@@ -278,12 +278,15 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 	home, err := os.UserHomeDir()
 	vim, parsed := claudeVimModeDetail(os.Getenv, home)
 	assumed := !parsed
-	vim = vim || assumed
+	vim = vimModeFrom(vim, parsed)
 	if err != nil {
 		teardownLogf("remote: UserHomeDir failed (%v); vim mode detected as %v", err, vim)
 	}
 	if assumed {
-		where := "home dir " + home
+		where := "home dir unknown"
+		if home != "" {
+			where = "home dir " + home
+		}
 		if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
 			where = "CLAUDE_CONFIG_DIR " + dir
 		}
@@ -307,11 +310,11 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 }
 
 // vimNormalMsg is the vim_normal refusal text. When vim mode is only assumed
-// (no settings readable), it says so, since every send would otherwise read
+// (no claude settings file parsed), it says so, since every send would otherwise read
 // as a NORMAL-mode refusal with no hint why.
 func (r *webRemote) vimNormalMsg(msg string) string {
 	if r.vimAssumed {
-		return "the remote assumes vim mode because claude's settings couldn't be read; " + msg
+		return "the remote assumes vim mode because claude's settings couldn't be read or parsed; " + msg
 	}
 	return msg
 }

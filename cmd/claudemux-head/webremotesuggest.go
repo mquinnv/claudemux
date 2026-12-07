@@ -93,7 +93,8 @@ const (
 // sanitized: the full error goes to the log only. suggestErrAPI is a prefix:
 // for an API status with no reason of its own the reason is
 // "api error <status>" (e.g. "api error 404"). When the API's error body has
-// them, ": <type>: <message>" follows (see apiErrorDetail), e.g.
+// them, ": <type>: <message>" follows (either alone when only one is present;
+// see apiErrorDetail for when it is left off), e.g.
 // "api error 400: invalid_request_error: Your credit balance is too low".
 // Callers match on the "api error <status>" prefix only. suggestErrBusy is
 // running out of time while waiting for a call slot, as distinct from a slow
@@ -459,9 +460,9 @@ func tailRunesExact(s string, n int) string {
 //   - error: Error is the short reason, a suggestErr* value ("api error"
 //     carries the HTTP status and, when the body has them, the API's error
 //     type and message, e.g. "api error 404: not_found_error: ...").
-//     Besides the call's own failures this includes "no pane" and "no screen", which handleSession
-//     sets when there is nothing to draft from; SuggestWebReplies also returns
-//     "no screen" for an empty capture.
+//     Besides the call's own failures this includes "no pane" and
+//     "no screen", which handleSession sets when there is nothing to draft
+//     from; SuggestWebReplies also returns "no screen" for an empty capture.
 type remoteSuggestState struct {
 	Status suggestStatus      `json:"status"`
 	Items  []remoteSuggestion `json:"items,omitempty"`

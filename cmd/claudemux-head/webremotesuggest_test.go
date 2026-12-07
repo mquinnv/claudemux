@@ -250,6 +250,9 @@ func TestSuggestRepliesAPIErrors(t *testing.T) {
 // "api error <status>" prefix the page and suggestBackoff match on stays.
 func TestSuggestRepliesAPIErrorDetail(t *testing.T) {
 	long := strings.Repeat("x", 300)
+	// longWide is multi-byte, so a byte-based clip would not keep
+	// suggestAPIDetailRunes runes.
+	longWide := strings.Repeat("é", 200)
 	for _, tc := range []struct {
 		what   string
 		status int
@@ -272,6 +275,10 @@ func TestSuggestRepliesAPIErrorDetail(t *testing.T) {
 			"api error 400: invalid_request_error: too low"},
 		{"long", 400, `{"type":"error","error":{"type":"invalid_request_error","message":"` + long + `"}}`,
 			"api error 400: " + truncateRunes("invalid_request_error: "+long, suggestAPIDetailRunes)},
+		{"long multibyte", 400, `{"type":"error","error":{"type":"invalid_request_error","message":"` + longWide + `"}}`,
+			"api error 400: " + truncateRunes("invalid_request_error: "+longWide, suggestAPIDetailRunes)},
+		{"C1 control rune", 400, `{"type":"error","error":{"type":"invalid_request_error","message":"bad\u009b31mcsi"}}`,
+			"api error 400"},
 	} {
 		api := newFakeMessagesAPI(t, tc.status, tc.body)
 		_, err := api.summarizer().SuggestWebReplies(context.Background(), waitingSession("Idle"), "screen", nil)
@@ -293,6 +300,14 @@ func TestSuggestRepliesAPIErrorDetail(t *testing.T) {
 	}
 	if !strings.HasSuffix(reason, "…") {
 		t.Errorf("long reason %q has no ellipsis", reason)
+	}
+
+	// A multi-byte long message is clipped by runes, not bytes.
+	api = newFakeMessagesAPI(t, 400, `{"type":"error","error":{"type":"invalid_request_error","message":"`+longWide+`"}}`)
+	_, err = api.summarizer().SuggestWebReplies(context.Background(), waitingSession("Idle"), "screen", nil)
+	wide := suggestReason(err)
+	if n := len([]rune(strings.TrimPrefix(wide, "api error 400: "))); n != suggestAPIDetailRunes {
+		t.Errorf("long multibyte detail is %d runes, want %d: %q", n, suggestAPIDetailRunes, wide)
 	}
 	if got := suggestBackoff(reason); got != suggestConfigRetry {
 		t.Errorf("suggestBackoff(long 400) = %v, want suggestConfigRetry", got)

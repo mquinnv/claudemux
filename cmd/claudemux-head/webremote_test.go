@@ -285,8 +285,9 @@ func newTestRemote(t *testing.T, fleet *webFleet, gen remoteSuggester) (*webRemo
 func newTestRemoteWith(t *testing.T, fleet *webFleet, gen remoteSuggester, token string, tokenErr error) (*webRemote, *fakeRemoteTmux, http.Handler) {
 	t.Helper()
 	// newWebRemote reads claude's editor mode from $HOME or CLAUDE_CONFIG_DIR:
-	// point those at an empty dir so construction never reads the developer's
-	// own settings. vimMode and vimAssumed are then pinned to false below.
+	// point HOME at an empty dir and clear CLAUDE_CONFIG_DIR so construction
+	// never reads the developer's own settings. vimMode and vimAssumed are then
+	// pinned to false below.
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	ft := &fakeRemoteTmux{screens: map[string]string{}}
@@ -1920,9 +1921,13 @@ func TestRemotePromptStateGuards(t *testing.T) {
 		{what: "a single rule", screen: "out\n" + rule + "\n  ? for shortcuts\n", code: "unrecognized"},
 		{what: "draft", screen: idleScreen("half"), code: "draft"},
 		{what: "bottom rule too far above the end", screen: farUpScreen(), code: "unrecognized"},
+		// idleScreen's footer is one line; two more reach promptTailLines (3).
+		{what: "tail exactly at promptTailLines", screen: idleScreen("") + "a\nb\n", empty: true},
+		{what: "tail one over promptTailLines", screen: idleScreen("half") + "a\nb\nc\n", code: "unrecognized"},
 		{what: "adjacent rules", screen: "out\n" + rule + "\n" + rule + "\n  ? for shortcuts\n", code: "unrecognized"},
 		{what: "first inner line lacks the prompt glyph", screen: "out\n" + rule + "\n  1. Yes\n  2. No\n" + rule + "\n", code: "unrecognized"},
 		{what: "vim off, NORMAL footer, draft", screen: normalFooterScreen("half"), code: "vim_normal"},
+		{what: "vim off, NORMAL footer, empty box", screen: normalFooterScreen(""), code: "vim_normal"},
 		{what: "vim on, INSERT, empty box", screen: vimInsertScreen(""), vim: true, empty: true},
 		{what: "vim on, no INSERT footer, empty box", screen: idleScreen(""), vim: true, code: "vim_normal"},
 	} {
@@ -1940,16 +1945,29 @@ func TestNewWebRemoteVimMode(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		file, content string
-		vim, assumed  bool
+		// configDir points CLAUDE_CONFIG_DIR at an empty dir, so the file
+		// written under HOME must be ignored.
+		configDir bool
+		// noHome sets HOME to "": os.UserHomeDir then fails on darwin/linux.
+		noHome       bool
+		vim, assumed bool
 	}{
 		{name: "no settings", vim: true, assumed: true},
 		{name: "settings.json normal", file: filepath.Join(".claude", "settings.json"), content: `{"editorMode":"normal"}`},
 		{name: ".claude.json vim", file: ".claude.json", content: `{"editorMode":"vim"}`, vim: true},
+		{name: "empty CLAUDE_CONFIG_DIR hides HOME", file: ".claude.json", content: `{"editorMode":"vim"}`, configDir: true, vim: true, assumed: true},
+		{name: "no home dir", noHome: true, vim: true, assumed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			if tc.noHome {
+				t.Setenv("HOME", "")
+			}
 			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			if tc.configDir {
+				t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			}
 			if tc.file != "" {
 				p := filepath.Join(home, tc.file)
 				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

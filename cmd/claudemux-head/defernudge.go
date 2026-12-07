@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -138,13 +141,21 @@ func dimOnly(raw string) bool {
 }
 
 // claudeVimMode reports whether claude's editor is in vim mode. True if any
-// config file says "vim"; false if at least one was read and none says vim;
-// true when none could be read, because a wrong "false" types into a prompt
-// that may be in NORMAL mode. claudeVimModeDetail says which files are read.
+// config file says "vim"; false if at least one parsed and none says vim;
+// true when none parsed (missing or malformed), because a wrong "false" types
+// into a prompt that may be in NORMAL mode. claudeVimModeDetail says which
+// files are read.
 func claudeVimMode(getenv func(string) string, home string) bool {
-	vim, parsed := claudeVimModeDetail(getenv, home)
-	return vim || !parsed
+	return vimModeFrom(claudeVimModeDetail(getenv, home))
 }
+
+// vimModeFrom is the claudeVimMode rule: true when a parsed file says vim, or
+// when nothing parsed.
+func vimModeFrom(vim, parsed bool) bool { return vim || !parsed }
+
+// vimConfigSkipLogOnce limits the "config file skipped" log line to once per
+// head: claudeVimModeDetail runs on every nudge.
+var vimConfigSkipLogOnce sync.Once
 
 // claudeVimModeDetail reads the top-level "editorMode" of .claude.json and
 // settings.json (under CLAUDE_CONFIG_DIR when set, else the home directory)
@@ -162,12 +173,16 @@ func claudeVimModeDetail(getenv func(string) string, home string) (vim, parsed b
 	for _, p := range paths {
 		blob, err := os.ReadFile(p)
 		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				logVimConfigSkip(p, err)
+			}
 			continue
 		}
 		var body struct {
 			EditorMode string `json:"editorMode"`
 		}
-		if json.Unmarshal(blob, &body) != nil {
+		if err := json.Unmarshal(blob, &body); err != nil {
+			logVimConfigSkip(p, err)
 			continue
 		}
 		parsed = true
@@ -176,6 +191,14 @@ func claudeVimModeDetail(getenv func(string) string, home string) (vim, parsed b
 		}
 	}
 	return false, parsed
+}
+
+// logVimConfigSkip logs, once per head, a config file that exists but could
+// not be read or parsed, so a silently assumed vim mode can be traced.
+func logVimConfigSkip(path string, err error) {
+	vimConfigSkipLogOnce.Do(func() {
+		teardownLogf("nudge: skipped claude config %s: %v", path, err)
+	})
 }
 
 // vimNotInsert reports whether the footer names a vim mode that is not INSERT.
@@ -314,10 +337,19 @@ func nudgeClaudePaneOutcome(pane, text string) nudgeOutcome {
 	}
 	home, homeErr := os.UserHomeDir()
 	vim, parsed := claudeVimModeDetail(os.Getenv, home)
-	vimOn := vim || !parsed // same rule as claudeVimMode
+	vimOn := vimModeFrom(vim, parsed)
 	if !parsed {
 		vimAssumedLogOnce.Do(func() {
-			teardownLogf("nudge: no claude config parsed (home err: %v); assuming vim mode", homeErr)
+			var where string
+			switch dir := os.Getenv("CLAUDE_CONFIG_DIR"); {
+			case dir != "":
+				where = "CLAUDE_CONFIG_DIR " + dir
+			case home != "":
+				where = "home dir " + home
+			default:
+				where = fmt.Sprintf("home dir unknown (%v)", homeErr)
+			}
+			teardownLogf("nudge: no claude config parsed in %s; assuming vim mode", where)
 		})
 	}
 	// Each tmux call gets its own deadline; see teardownSendCmd.
