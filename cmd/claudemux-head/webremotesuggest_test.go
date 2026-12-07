@@ -267,6 +267,9 @@ func TestSuggestRepliesAPIErrorDetail(t *testing.T) {
 		{"no error object", 400, `{"type":"error"}`, "api error 400"},
 		{"not json", 400, `oops`, "api error 400"},
 		{"message only", 400, `{"error":{"message":"only"}}`, "api error 400: only"},
+		{"type only", 400, `{"error":{"type":"overloaded_error"}}`, "api error 400: overloaded_error"},
+		{"crlf collapsed", 400, `{"type":"error","error":{"type":"invalid_request_error","message":"too\r\nlow"}}`,
+			"api error 400: invalid_request_error: too low"},
 		{"long", 400, `{"type":"error","error":{"type":"invalid_request_error","message":"` + long + `"}}`,
 			"api error 400: " + truncateRunes("invalid_request_error: "+long, suggestAPIDetailRunes)},
 	} {
@@ -533,6 +536,7 @@ func TestRemoteSuggestionsKeyPressedKeepsConfigBackoff(t *testing.T) {
 	}{
 		{suggestErrAuth, suggestAuthRetry},
 		{"api error 404", suggestConfigRetry},
+		{"api error 400: invalid_request_error: Your credit balance is too low", suggestConfigRetry},
 		{suggestErrRateLimit, suggestRetryAfter},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {

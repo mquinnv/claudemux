@@ -186,8 +186,8 @@ type webRemote struct {
 	tmux    remoteTmux
 	suggest *remoteSuggestions
 	vimMode bool
-	// vimAssumed: vimMode is true only because no claude config could be
-	// read (claudeVimMode's safe default), not because editorMode says vim.
+	// vimAssumed: vimMode is true only because no claude config file parsed
+	// (claudeVimModeDetail's parsed=false), not because editorMode says vim.
 	vimAssumed bool
 	// sleep is time.Sleep, swapped out by tests.
 	sleep func(time.Duration)
@@ -283,7 +283,11 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		teardownLogf("remote: UserHomeDir failed (%v); vim mode detected as %v", err, vim)
 	}
 	if assumed {
-		teardownLogf("remote: no claude settings could be read; assuming vim mode, so sends are refused unless the footer shows -- INSERT --")
+		where := "home dir " + home
+		if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+			where = "CLAUDE_CONFIG_DIR " + dir
+		}
+		teardownLogf("remote: no claude settings file parsed (looked in %s); assuming vim mode, so sends are refused unless the footer shows -- INSERT --", where)
 	}
 	return &webRemote{
 		fleet:      fleet,

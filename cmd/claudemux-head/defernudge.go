@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -302,13 +303,23 @@ const (
 	nudgeSent                        // text typed and submitted
 )
 
+// vimAssumedLogOnce limits the "vim mode assumed" log line to once per head:
+// the nudge path runs often and the answer rarely changes.
+var vimAssumedLogOnce sync.Once
+
 // nudgeClaudePaneOutcome is nudgeClaudePane reporting how far it got.
 func nudgeClaudePaneOutcome(pane, text string) nudgeOutcome {
 	if pane == "" {
 		return nudgeRefused
 	}
-	home, _ := os.UserHomeDir()
-	vimOn := claudeVimMode(os.Getenv, home)
+	home, homeErr := os.UserHomeDir()
+	vim, parsed := claudeVimModeDetail(os.Getenv, home)
+	vimOn := vim || !parsed // same rule as claudeVimMode
+	if !parsed {
+		vimAssumedLogOnce.Do(func() {
+			teardownLogf("nudge: no claude config parsed (home err: %v); assuming vim mode", homeErr)
+		})
+	}
 	// Each tmux call gets its own deadline; see teardownSendCmd.
 	capCtx, cancelCap := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	out, err := exec.CommandContext(capCtx, "tmux", "capture-pane", "-e", "-p", "-t", pane).Output()

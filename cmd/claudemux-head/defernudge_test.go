@@ -91,7 +91,7 @@ func TestClaudeVimModeDetail(t *testing.T) {
 	cases := []struct {
 		name        string
 		home        []file // written under a temp home
-		cfg         []file // written under a temp CLAUDE_CONFIG_DIR, which is then set
+		cfg         []file // written under a temp CLAUDE_CONFIG_DIR, which is then set (nil leaves CLAUDE_CONFIG_DIR unset; an empty slice sets it to an empty dir)
 		emptyHome   bool   // pass home "" and chdir into the temp home
 		vim, parsed bool
 	}{
@@ -114,6 +114,12 @@ func TestClaudeVimModeDetail(t *testing.T) {
 			name:      "empty home reads nothing from the current directory",
 			home:      []file{{".claude.json", `{"editorMode":"vim"}`}},
 			emptyHome: true,
+		},
+		{
+			name:      "empty home still reads CLAUDE_CONFIG_DIR",
+			cfg:       []file{{"settings.json", `{"editorMode":"normal"}`}},
+			emptyHome: true,
+			parsed:    true,
 		},
 	}
 	write := func(t *testing.T, dir string, files []file) {

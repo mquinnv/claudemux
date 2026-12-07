@@ -338,6 +338,9 @@ func TestStartSwitchboardWebControlSuggestOn(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-test-not-a-real-key")
 	t.Setenv("ANTHROPIC_BASE_URL", api.URL)
 	t.Setenv(remoteTokenKey, testRemoteToken)
+	// newWebRemote reads claude config; keep it off the developer's real one.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 
 	cfg := defaultConfig()
 	cfg.Web.Listen = "127.0.0.1:0"

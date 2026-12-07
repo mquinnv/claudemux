@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -283,9 +284,9 @@ func newTestRemote(t *testing.T, fleet *webFleet, gen remoteSuggester) (*webRemo
 
 func newTestRemoteWith(t *testing.T, fleet *webFleet, gen remoteSuggester, token string, tokenErr error) (*webRemote, *fakeRemoteTmux, http.Handler) {
 	t.Helper()
-	// newWebRemote reads claude's editor mode from $HOME (or
-	// CLAUDE_CONFIG_DIR): point both at nothing so a developer's own
-	// settings cannot change vimMode/vimAssumed. Both are then pinned below.
+	// newWebRemote reads claude's editor mode from $HOME or CLAUDE_CONFIG_DIR:
+	// point those at an empty dir so construction never reads the developer's
+	// own settings. vimMode and vimAssumed are then pinned to false below.
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	ft := &fakeRemoteTmux{screens: map[string]string{}}
@@ -1904,7 +1905,7 @@ func normalFooterScreen(draft string) string {
 	return "● Done.\n\n" + rule + "\n❯ " + draft + "\n" + rule + "\n  -- NORMAL --\n"
 }
 
-// remotePromptState's structural guards, one screen per branch.
+// remotePromptState's structural guards, one screen per guard.
 func TestRemotePromptStateGuards(t *testing.T) {
 	rule := strings.Repeat("─", 30)
 	for _, tc := range []struct {
@@ -1915,17 +1916,54 @@ func TestRemotePromptStateGuards(t *testing.T) {
 		code   string
 	}{
 		{what: "empty box", screen: idleScreen(""), empty: true},
+		{what: "no rules at all", screen: "out\nmore output\n", code: "unrecognized"},
+		{what: "a single rule", screen: "out\n" + rule + "\n  ? for shortcuts\n", code: "unrecognized"},
 		{what: "draft", screen: idleScreen("half"), code: "draft"},
 		{what: "bottom rule too far above the end", screen: farUpScreen(), code: "unrecognized"},
 		{what: "adjacent rules", screen: "out\n" + rule + "\n" + rule + "\n  ? for shortcuts\n", code: "unrecognized"},
 		{what: "first inner line lacks the prompt glyph", screen: "out\n" + rule + "\n  1. Yes\n  2. No\n" + rule + "\n", code: "unrecognized"},
 		{what: "vim off, NORMAL footer, draft", screen: normalFooterScreen("half"), code: "vim_normal"},
 		{what: "vim on, INSERT, empty box", screen: vimInsertScreen(""), vim: true, empty: true},
+		{what: "vim on, no INSERT footer, empty box", screen: idleScreen(""), vim: true, code: "vim_normal"},
 	} {
 		empty, code := remotePromptState(tc.screen, tc.vim)
 		if empty != tc.empty || code != tc.code {
 			t.Errorf("%s: got (%v, %q), want (%v, %q)", tc.what, empty, code, tc.empty, tc.code)
 		}
+	}
+}
+
+// newWebRemote derives vimMode/vimAssumed from claude's settings: with none
+// readable it assumes vim (and says so); a parsed editorMode is taken as is.
+// Not parallel: it sets HOME and CLAUDE_CONFIG_DIR.
+func TestNewWebRemoteVimMode(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		file, content string
+		vim, assumed  bool
+	}{
+		{name: "no settings", vim: true, assumed: true},
+		{name: "settings.json normal", file: filepath.Join(".claude", "settings.json"), content: `{"editorMode":"normal"}`},
+		{name: ".claude.json vim", file: ".claude.json", content: `{"editorMode":"vim"}`, vim: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			if tc.file != "" {
+				p := filepath.Join(home, tc.file)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(tc.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := newWebRemote(testFleet(), defaultConfig(), testRemoteToken, nil)
+			if r.vimMode != tc.vim || r.vimAssumed != tc.assumed {
+				t.Errorf("vimMode, vimAssumed = %v, %v; want %v, %v", r.vimMode, r.vimAssumed, tc.vim, tc.assumed)
+			}
+		})
 	}
 }
 
