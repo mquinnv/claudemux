@@ -2414,7 +2414,7 @@ func TestBuildRemoteFocus(t *testing.T) {
 	if f == nil || f.Kind != "ask" || f.Text != "Which colour do you choose?" {
 		t.Fatalf("ask focus = %+v", f)
 	}
-	if len(f.Options) < 3 || f.Options[0] != (remoteFocusRow{1, "Red"}) || f.Options[2] != (remoteFocusRow{3, "Blue"}) {
+	if len(f.Options) < 3 || f.Options[0] != (remoteFocusRow{N: 1, Label: "Red", Desc: "Choose red"}) || f.Options[2] != (remoteFocusRow{N: 3, Label: "Blue", Desc: "Choose blue"}) {
 		t.Errorf("ask options = %+v", f.Options)
 	}
 

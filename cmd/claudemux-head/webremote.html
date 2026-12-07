@@ -112,7 +112,7 @@ main {
 .focus-text {
   font-size: 15px; line-height: 1.4; white-space: pre-wrap; word-break: break-word;
 }
-.focus.permit .focus-text, .focus.plan .focus-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.focus.permit .focus-text, .focus.plan .focus-text, .focus.dialog .focus-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 .opts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .opt {
   display: flex; align-items: center; gap: 10px; text-align: left;
@@ -120,6 +120,8 @@ main {
   font-weight: 600; font-size: 15px;
 }
 .opt .keynum { flex: none; }
+.opt-desc { display: block; font-weight: 400; font-size: 13px; color: var(--dim); margin-top: 2px; }
+.focus-header { font-size: 12px; color: var(--dim); margin-bottom: 4px; white-space: pre-wrap; }
 
 /* ---------- context excerpt (above the focus) ---------- */
 .context { margin: 0 14px 10px; }
@@ -205,6 +207,13 @@ main {
 @keyframes sh { to { background-position: -200% 0; } }
 .note { color: var(--faint); font-size: 13px; padding: 4px 2px; }
 .note.bad { color: var(--bad); }
+.next-bar {
+  display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 5;
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel2)); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  border-radius: 10px; padding: 8px 12px; margin: 0 0 12px; font-size: 14px;
+}
+.next-bar .next-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next-bar button { flex: none; font-weight: 700; padding: 6px 12px; border-radius: 8px; background: var(--accent); color: #000; border: 0; }
 .banner { background: var(--bad); color: #fff; border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; font-size: 14px; }
 .fixed-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .fixed {
@@ -559,7 +568,7 @@ const S = {
   current: null,      // name of the session on screen
   pinned: null,       // name opened from the list (conduct holds on it)
   skipped: new Map(), // name -> episode walked away from
-  answered: new Map(),// name -> episode we just answered
+  answered: new Map(),// name -> { ep, at }: the episode we just answered, and when
   detail: null,       // last /session payload for current
   detailError: '',    // why the last /session poll failed, if it did
   detailAt: 0,        // when S.detail was last loaded (ms)
@@ -618,7 +627,13 @@ async function api(path, body, timeoutMs) {
 
 // ---------- conduction ----------
 const byName = name => S.sessions.find(s => s.name === name);
-const isHeld = s => (S.skipped.get(s.name) === s.episode) || (S.answered.get(s.name) === s.episode);
+// An answer holds its episode for ANSWERED_HOLD_MS (the lobby's
+// remoteAnsweredHold): long enough for the session to publish its next
+// state, not so long that a send which never moved it on (a local slash
+// command writes no turn) hides a still-waiting session for good.
+const ANSWERED_HOLD_MS = 45000;
+const answeredHeld = s => { const a = S.answered.get(s.name); return !!a && a.ep === s.episode && Date.now() - a.at < ANSWERED_HOLD_MS; };
+const isHeld = s => (S.skipped.get(s.name) === s.episode) || answeredHeld(s);
 
 // The phone's conductor, a sibling of the lobby's: stay on the session
 // being answered while it still waits; once it is answered, skipped or
@@ -664,7 +679,7 @@ function pickCurrent() {
   if (S.queue.length && [...S.skipped.keys()].length) {
     for (const name of S.queue) {
       const s = byName(name);
-      if (s && S.answered.get(s.name) !== s.episode) { S.skipped.clear(); return name; }
+      if (s && !answeredHeld(s)) { S.skipped.clear(); return name; }
     }
   }
   return null;
@@ -672,7 +687,7 @@ function pickCurrent() {
 
 function forgetStale() {
   for (const [name, ep] of [...S.skipped]) { const s = byName(name); if (!s || s.episode !== ep) S.skipped.delete(name); }
-  for (const [name, ep] of [...S.answered]) { const s = byName(name); if (!s || s.episode !== ep) S.answered.delete(name); }
+  for (const [name, a] of [...S.answered]) { const s = byName(name); if (!s || s.episode !== a.ep || Date.now() - a.at >= ANSWERED_HOLD_MS) S.answered.delete(name); }
 }
 
 // ---------- polling ----------
@@ -909,7 +924,7 @@ async function doKey(name, episode, key, advance, okMsg) {
 // episode: hold it so conduction moves on even before the session's state
 // catches up.
 function afterAnswer(name, episode) {
-  S.answered.set(name, episode);
+  S.answered.set(name, { ep: episode, at: Date.now() });
   pollQueue();
 }
 
@@ -1030,6 +1045,38 @@ function sessionRow(s) {
   r.classList.toggle('current', s.name === S.current);
   r.onclick = () => openSession(s.name);
   return r;
+}
+
+// nextWaiting is the session conduction would show next if the one on
+// screen let go: the first queued, not held, other than the current one.
+function nextWaiting() {
+  for (const name of S.queue) {
+    const q = byName(name);
+    if (q && name !== S.current && !isHeld(q)) return q;
+  }
+  return null;
+}
+
+// A session you opened yourself (pinned), one held by a draft, or one left
+// on screen while conduction is paused never yanks away; when it isn't the one waiting on you, a sticky
+// bar names who is and goes there on tap.
+function nextBar(m, cur) {
+  if (cur.waiting && !cur.deferred) return;
+  // Conducting with nothing holding the screen moves on by itself; a draft
+  // in the composer holds it, so say who is waiting then too.
+  if (!S.pinned && S.conduct && $('input').value.trim() === '') return;
+  const nx = nextWaiting();
+  if (!nx) return;
+  const bar = el('div', 'next-bar');
+  const more = S.queue.filter(n => n !== S.current).length - 1;
+  bar.append(el('span', null, '⏳'), el('span', 'next-name', (nx.emoji ? nx.emoji + ' ' : '') + nx.name + ' is waiting' + (more > 0 ? ' (+' + more + ')' : '')));
+  const go = el('button', null, 'Go →');
+  go.onclick = () => {
+    if (S.conduct) { S.awaitNew = null; S.pinned = null; S.current = null; pollQueue(); }
+    else openSession(nx.name);
+  };
+  bar.append(go);
+  m.append(bar);
 }
 
 function openSession(name) {
@@ -1240,6 +1287,7 @@ function renderDetail() {
     m.append(el('div', 'banner', 'Refresh failed: ' + S.detailError + (when ? ' — showing the screen from ' + when : ' — retrying')));
   }
   const detailErr = !d && !!S.detailError;
+  nextBar(m, s);
 
   const card = el('div', 'card');
   const head = el('div', 'sess-head');
@@ -1265,6 +1313,8 @@ function renderDetail() {
   if (fc && (fc.text || (fc.options && fc.options.length))) {
     const box = el('div', 'focus ' + fc.kind);
     box.append(el('div', 'focus-label', FOCUS_LABEL[fc.kind] || 'Now'));
+    // Several questions: the tab strip says which one this is (☒ answered).
+    if (fc.header && /\s{2,}/.test(fc.header)) box.append(el('div', 'focus-header', fc.header));
     if (fc.text) box.append(el('div', 'focus-text', fc.text));
     card.append(box);
   }
@@ -1345,7 +1395,9 @@ function renderDetail() {
         const k = String(o.n);
         const b = el('button', 'opt');
         b.dataset.key = k;
-        b.append(el('span', 'keynum', k), el('span', null, o.label));
+        const lab = el('span', null, o.label);
+        if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
+        b.append(el('span', 'keynum', k), lab);
         b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true));
         opts.append(b);
       });

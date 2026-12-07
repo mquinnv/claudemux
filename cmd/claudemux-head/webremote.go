@@ -206,7 +206,8 @@ type webRemote struct {
 	// published a new state since the first, so a second send would pile up
 	// in the prompt. Keys are not covered: a multi-question dialog keeps one
 	// episode across its questions, and a key may do nothing at all.
-	answered map[string]string
+	// A record lapses after remoteAnsweredHold (see answeredEpisode).
+	answered map[string]remoteAnswered
 	// projectDirs are launch.project_dirs, the roots the New picker lists
 	// (webnewsession.go). They are a startup snapshot: a lobby restart picks
 	// up changes to launch.project_dirs.
@@ -294,7 +295,7 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		vimMode:    vim,
 		vimAssumed: assumed,
 		sleep:      time.Sleep,
-		answered:   map[string]string{},
+		answered:   map[string]remoteAnswered{},
 		transcript: webRemoteTranscript(),
 
 		projectDirs: slices.Clone(cfg.Launch.ProjectDirs),
@@ -582,14 +583,18 @@ type remoteSessionView struct {
 // with it instead of making you dig through the screen: an open dialog's
 // question and numbered choices, or else Claude's last message.
 type remoteFocus struct {
-	Kind    string           `json:"kind"` // ask | permit | plan | dialog | message
-	Text    string           `json:"text"`
+	Kind string `json:"kind"` // ask | permit | plan | dialog | message
+	Text string `json:"text"`
+	// Header is an ask dialog's tab line, arrows trimmed: which question of
+	// several is showing and which are answered (☒).
+	Header  string           `json:"header,omitempty"`
 	Options []remoteFocusRow `json:"options,omitempty"`
 }
 
 type remoteFocusRow struct {
 	N     int    `json:"n"`
 	Label string `json:"label"`
+	Desc  string `json:"desc,omitempty"`
 }
 
 // remoteFocusRunes caps Focus.Text; the screen below has the rest.
@@ -601,7 +606,10 @@ const remoteFocusRunes = 700
 func buildRemoteFocus(plain, lastText string) *remoteFocus {
 	dlg := parsePaneDialog(plain)
 	if dlg.Kind != dialogNone {
-		f := &remoteFocus{Text: headRunes(strings.TrimSpace(dlg.Prompt), remoteFocusRunes)}
+		f := &remoteFocus{
+			Text:   headRunes(strings.TrimSpace(dlg.Prompt), remoteFocusRunes),
+			Header: strings.TrimSpace(strings.Trim(dlg.Header, "←→ ")),
+		}
 		switch dlg.Kind {
 		case dialogAsk, dialogAskComplex:
 			f.Kind = "ask"
@@ -613,10 +621,18 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 			f.Kind = "dialog"
 		}
 		for _, row := range dlg.Rows {
-			f.Options = append(f.Options, remoteFocusRow{N: row.N, Label: row.Label})
+			f.Options = append(f.Options, remoteFocusRow{N: row.N, Label: row.Label, Desc: row.Desc})
 		}
 		if f.Text != "" || len(f.Options) > 0 {
 			return f
+		}
+	}
+	if dlg.Kind == dialogUnknown {
+		// A dialog whose layout isn't recognised still shows what it asks:
+		// its text block, so you don't have to dig through the screen. No
+		// options: keys stay the bare digits.
+		if t := dialogBlockText(plain); t != "" {
+			return &remoteFocus{Kind: "dialog", Text: tailRunes(t, remoteFocusRunes)}
 		}
 	}
 	if t := strings.TrimSpace(lastText); t != "" {
@@ -624,6 +640,41 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 	}
 	return nil
 }
+
+// dialogBlockText is the block of a plain capture above its last non-blank
+// line (the dialog footer, included), up to the nearest rule line with at
+// least three non-blank lines below it, capped at dialogBlockLines lines.
+// Rules inside the block are dropped. "" when the capture is blank.
+func dialogBlockText(plain string) string {
+	lines := strings.Split(plain, "\n")
+	end := len(lines) - 1
+	for end >= 0 && strings.TrimSpace(lines[end]) == "" {
+		end--
+	}
+	var rev []string
+	nonBlank := 0
+	for i := end; i >= 0 && len(rev) < dialogBlockLines; i-- {
+		l := strings.TrimRight(lines[i], " \t\r")
+		if isRuleLine(l) {
+			if nonBlank >= 3 {
+				break
+			}
+			continue
+		}
+		if strings.TrimSpace(l) != "" {
+			nonBlank++
+		}
+		rev = append(rev, l)
+	}
+	out := make([]string, 0, len(rev))
+	for i := len(rev) - 1; i >= 0; i-- {
+		out = append(out, rev[i])
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// dialogBlockLines caps dialogBlockText.
+const dialogBlockLines = 30
 
 // remoteTranscriptView is everything the session view takes from a pane's
 // transcript in one read.
@@ -756,7 +807,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			// screens still go to the summary model, because the remote is
 			// token-gated and shows those sessions anyway.
 			screen := v.Screen
-			r.suggest.ensure(s, r.replies, func() string { return screen })
+			r.suggest.ensureScreen(s, r.replies, screen)
 			// Conduction is a walk down the queue, so draft the next stop's
 			// replies while this one is being read.
 			if next, ok := remoteNextInQueue(queue, s.Name); ok {
@@ -910,17 +961,34 @@ func (r *webRemote) target(w http.ResponseWriter, name, episode string, send boo
 func (r *webRemote) answeredEpisode(name string) string {
 	r.answeredMu.Lock()
 	defer r.answeredMu.Unlock()
-	return r.answered[name]
+	a, ok := r.answered[name]
+	if !ok || time.Since(a.at) >= remoteAnsweredHold {
+		return ""
+	}
+	return a.episode
 }
+
+// remoteAnswered is one answered record: the episode and when the send landed.
+type remoteAnswered struct {
+	episode string
+	at      time.Time
+}
+
+// remoteAnsweredHold is how long a send's episode stays "answered". A send
+// that never moves the session on (a local slash command such as /color
+// writes no turn, so the published state and its since stay put) must not
+// lock the session out of a second send, nor out of the page's conduction,
+// for good. The page uses the same hold (ANSWERED_HOLD_MS).
+const remoteAnsweredHold = 45 * time.Second
 
 // markAnswered records that a send landed in name's episode.
 func (r *webRemote) markAnswered(name, episode string) {
 	r.answeredMu.Lock()
 	defer r.answeredMu.Unlock()
 	if r.answered == nil {
-		r.answered = map[string]string{}
+		r.answered = map[string]remoteAnswered{}
 	}
-	r.answered[name] = episode
+	r.answered[name] = remoteAnswered{episode: episode, at: time.Now()}
 }
 
 // forgetAnswered drops name's record.

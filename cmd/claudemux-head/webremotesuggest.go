@@ -77,6 +77,12 @@ const (
 	// suggestKeyHold is how long keyPressed waits before a new call, so the
 	// pane can redraw a dialog's next question before its screen is captured.
 	suggestKeyHold = 1500 * time.Millisecond
+	// suggestScreenRetry is how soon a "no usable replies" or "bad response"
+	// episode is retried once its screen has changed since the failed call
+	// (see screenSig): the first call often catches a dialog mid-draw, and
+	// waiting out suggestNoRepliesRetry left "Nothing to suggest" up for ten
+	// minutes over a screen that had long since settled.
+	suggestScreenRetry = 10 * time.Second
 )
 
 // suggestStatus is a session's suggestion state as the page sees it.
@@ -439,6 +445,23 @@ type remoteSuggestEntry struct {
 	// call identifies the call that owns the entry, so a call superseded by
 	// a key press cannot write its result over a later call's.
 	call uint64
+	// sig is screenSig of the screen the owning call drafted from, "" until
+	// the call has read it.
+	sig string
+}
+
+// screenSig fingerprints a screen for "has it changed since the last call":
+// digits and whitespace are dropped, so a clock, a counter or a timer in the
+// status line doesn't count as a change.
+func screenSig(screen string) string {
+	var b strings.Builder
+	for _, r := range screen {
+		if (r >= '0' && r <= '9') || r == ' ' || r == '\t' || r == '\n' || r == '\r' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // remoteSuggestions caches one entry per session, for its current episode,
@@ -492,7 +515,7 @@ func (c *remoteSuggestions) needsCall(sess swSession) bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.needsCallLocked(sess, webRemoteEpisode(sess))
+	return c.needsCallLocked(sess, webRemoteEpisode(sess), "")
 }
 
 // needsCallLocked is the decision ensure and needsCall share: a waiting
@@ -500,7 +523,11 @@ func (c *remoteSuggestions) needsCall(sess swSession) bool {
 // call in flight, failed less than its back-off ago (see suggestBackoff), or
 // held by keyPressed until a time not yet reached. c.mu must be held; the
 // caller has checked enabled and isWaiting.
-func (c *remoteSuggestions) needsCallLocked(sess swSession, ep string) bool {
+//
+// sig, when not "", is screenSig of the screen on hand right now: an episode
+// that failed with "no usable replies" or "bad response" over a different
+// screen is due again after suggestScreenRetry instead of its full back-off.
+func (c *remoteSuggestions) needsCallLocked(sess swSession, ep, sig string) bool {
 	e, ok := c.entries[sess.Name]
 	if !ok || e.episode != ep {
 		return true
@@ -508,7 +535,15 @@ func (c *remoteSuggestions) needsCallLocked(sess swSession, ep string) bool {
 	if !e.hold.IsZero() {
 		return !c.now().Before(e.hold)
 	}
-	return e.status == suggestStatusError && c.now().Sub(e.at) >= suggestBackoff(e.reason)
+	if e.status != suggestStatusError {
+		return false
+	}
+	age := c.now().Sub(e.at)
+	if sig != "" && e.sig != "" && sig != e.sig &&
+		(e.reason == suggestErrNoReplies || e.reason == suggestErrBadResp) && age >= suggestScreenRetry {
+		return true
+	}
+	return age >= suggestBackoff(e.reason)
 }
 
 // keyPressed drops the chips of name's episode after the remote pressed a
@@ -546,12 +581,22 @@ func (c *remoteSuggestions) keyPressed(name string) {
 // screen is read only when a call actually starts, in the call's goroutine.
 // Never blocks.
 func (c *remoteSuggestions) ensure(sess swSession, fixed []string, screen func() string) {
+	c.ensureSig(sess, fixed, screen, "")
+}
+
+// ensureScreen is ensure for a caller that already holds the screen: a
+// changed screen shortens a "no usable replies" back-off (see needsCallLocked).
+func (c *remoteSuggestions) ensureScreen(sess swSession, fixed []string, screen string) {
+	c.ensureSig(sess, fixed, func() string { return screen }, screenSig(screen))
+}
+
+func (c *remoteSuggestions) ensureSig(sess swSession, fixed []string, screen func() string, sig string) {
 	if !c.enabled() || !isWaiting(sess.State) {
 		return
 	}
 	ep := webRemoteEpisode(sess)
 	c.mu.Lock()
-	if !c.needsCallLocked(sess, ep) {
+	if !c.needsCallLocked(sess, ep, sig) {
 		c.mu.Unlock()
 		return
 	}
@@ -581,7 +626,13 @@ func (c *remoteSuggestions) ensure(sess swSession, fixed []string, screen func()
 			return
 		}
 		defer func() { <-c.sem }()
-		items, err := c.gen.SuggestWebReplies(ctx, sess, screen(), fixed)
+		scr := screen()
+		c.mu.Lock()
+		if e, ok := c.entries[sess.Name]; ok && e.call == call {
+			e.sig = screenSig(scr)
+		}
+		c.mu.Unlock()
+		items, err := c.gen.SuggestWebReplies(ctx, sess, scr, fixed)
 		c.finishCall(sess.Name, ep, call, items, err)
 	}()
 }
