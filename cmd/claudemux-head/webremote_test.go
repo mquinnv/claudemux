@@ -1244,9 +1244,9 @@ func TestToRemoteSessionPR(t *testing.T) {
 }
 
 // The remote carries the handoff families the lobby draws: the validated
-// parent, the orphan's From, the depth, and each parent's children in launch
-// order, in both the queue and the session detail. A link whose created time
-// does not match (a recycled name) is not a parent.
+// parent, the orphan's From, and each parent's children in launch order, in
+// both the queue and the session detail. A link whose created time does not
+// match (a recycled name) is not a parent; a lone session carries none of it.
 func TestRemoteFamilies(t *testing.T) {
 	sessions := swArrangeFamilies([]swSession{
 		{Name: "root", State: "Thinking", Since: rt0, Created: 100, Context: -1},
@@ -1255,6 +1255,7 @@ func TestRemoteFamilies(t *testing.T) {
 		{Name: "grand", State: "Thinking", Since: rt0, Created: 400, Parent: "kid1", ParentCreated: 200, Context: -1},
 		{Name: "orphan", State: "Thinking", Since: rt0, Created: 500, Parent: "gone", ParentCreated: 50, Context: -1},
 		{Name: "stranger", State: "Thinking", Since: rt0, Created: 600, Parent: "root", ParentCreated: 99, Context: -1},
+		{Name: "loner", State: "Thinking", Since: rt0, Created: 700, Context: -1},
 	})
 	_, _, h := newTestRemote(t, testFleet(sessions...), nil)
 	rec := remoteDo(t, h, "GET", "/api/remote/queue", testRemoteToken, nil)
@@ -1273,6 +1274,7 @@ func TestRemoteFamilies(t *testing.T) {
 		"grand":    {parent: "kid1"},
 		"orphan":   {from: "gone"},
 		"stranger": {from: "root"},
+		"loner":    {},
 	}
 	if len(v.Sessions) != len(want) {
 		t.Fatalf("sessions = %d, want %d", len(v.Sessions), len(want))
@@ -1289,12 +1291,27 @@ func TestRemoteFamilies(t *testing.T) {
 		t.Errorf("detail kid1 = parent %q children %v", d.Session.Parent, d.Session.Children)
 	}
 
-	// A lone session carries none of it on the wire.
-	b, _ := json.Marshal(toRemoteSession(idleSession(), 0))
-	for _, k := range []string{`"parent"`, `"from"`, `"children"`} {
-		if strings.Contains(string(b), k) {
-			t.Errorf("lone session JSON carries %s: %s", k, b)
+	// A lone session carries none of it on the wire, as the queue serves it.
+	var raw struct {
+		Sessions []map[string]json.RawMessage `json:"sessions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, s := range raw.Sessions {
+		if string(s["name"]) != `"loner"` {
+			continue
 		}
+		found = true
+		for _, k := range []string{"parent", "from", "children"} {
+			if v, ok := s[k]; ok {
+				t.Errorf("lone session JSON carries %q: %s", k, v)
+			}
+		}
+	}
+	if !found {
+		t.Error("lone session missing from the queue JSON")
 	}
 }
 

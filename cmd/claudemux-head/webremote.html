@@ -1062,13 +1062,14 @@ function sessionRow(s, fam) {
   if (pc) nm.append(pc);
   // A child whose parent is listed elsewhere (another group, or filtered
   // out) names it. A row with only `from` names its launcher, but that link
-  // no longer holds: the launcher ended, or its name now belongs to a
-  // different session (reuse, or a cycle the server broke).
+  // could not be confirmed: the launcher ended, its name now belongs to a
+  // different session (reuse, or a cycle the server broke), or the launch
+  // record is incomplete.
   if (s.parent && !(fam && fam.underParent)) {
     nm.append(el('span', 'row-from', '↳ ' + s.parent));
   } else if (s.from) {
     const f = el('span', 'row-from stale', '↳ ' + s.from);
-    f.title = 'launched from ' + s.from + '; that link no longer holds (' + s.from + ' ended, or the name now belongs to a different session)';
+    f.title = 'launched from ' + s.from + '; that link could not be confirmed (' + s.from + ' ended, its name was reused, or the launch record is incomplete)';
     nm.append(f);
   }
   nm.title = s.name;
@@ -1086,9 +1087,9 @@ function sessionRow(s, fam) {
 // familyLine is the detail header's handoff family: "↳ from parent" and a
 // chip per child, each opening that session. parent is server-validated, so
 // it is a link even before the list has caught up with it (openSession
-// handles a name not yet listed). A bare `from` (the link no longer holds:
-// the launcher ended, or its name was reused) is plain faint text, not a
-// link. null for a lone session.
+// handles a name not yet listed). A bare `from` (the link could not be
+// confirmed: the launcher ended, its name was reused, or the launch record is
+// incomplete) is plain faint text, not a link. null for a lone session.
 function familyLine(ds) {
   const kids = (ds.children || []).filter(byName);
   if (!ds.parent && !ds.from && !kids.length) return null;
@@ -1103,7 +1104,7 @@ function familyLine(ds) {
     f.append(go('fam-link', '↳ from ' + ds.parent, ds.parent, 'Open ' + ds.parent + ', which launched this session'));
   } else if (ds.from) {
     const g = el('span', 'fam-gone', '↳ from ' + ds.from);
-    g.title = 'launched from ' + ds.from + '; that link no longer holds (' + ds.from + ' ended, or the name now belongs to a different session)';
+    g.title = 'launched from ' + ds.from + '; that link could not be confirmed (' + ds.from + ' ended, its name was reused, or the launch record is incomplete)';
     f.append(g);
   }
   kids.forEach(k => f.append(go('fam-link', '└ ' + k, k, 'Open ' + k + ', launched from this session')));
@@ -1554,8 +1555,10 @@ function renderComposer(s) {
   $('deferBtn').textContent = s.deferred ? 'Undefer' : 'Defer';
   // The wrap-up command (teardown.command; empty means opted out, so no
   // button) only at an idle prompt: never into a dialog (it would become an
-  // answer) and never queued behind a turn.
-  $('doneBtn').classList.toggle('hidden', !S.doneCommand || !(s.waiting && !s.dialog));
+  // answer), never queued behind a turn, and never on a session already
+  // closing (resting at its prompt mid-teardown: a second run is the duplicate
+  // the head's teardown exists to prevent).
+  $('doneBtn').classList.toggle('hidden', !S.doneCommand || !!s.closing || !(s.waiting && !s.dialog));
   if (S.doneCommand) {
     $('doneBtn').textContent = S.doneCommand;
     $('doneBtn').title = 'Wrap up: run ' + S.doneCommand + ' in this session';
@@ -1985,6 +1988,11 @@ $('escBtn').onclick = () => {
 $('doneBtn').onclick = () => {
   const cmd = S.doneCommand;
   const s = byName(S.current); if (!s || !cmd) return;
+  if (s.closing) {
+    toast(s.name + ' is already wrapping up; ' + cmd + ' not sent.', { err: true, duration: 6000 });
+    pollQueue();
+    return;
+  }
   if (!s.waiting || s.dialog) {
     toast(s.name + ' is no longer at an idle prompt; ' + cmd + ' not sent.', { err: true, duration: 6000 });
     pollQueue();
@@ -1992,7 +2000,7 @@ $('doneBtn').onclick = () => {
   }
   const name = s.name, episode = s.episode;
   confirmSheet('Run ' + cmd + ' in ' + name + '?',
-    'Types ' + cmd + ' into ' + name + ' to wrap the session up (for most projects: check the work is merged, then remove its worktree and branch). The session may close when it finishes.',
+    'Types ' + cmd + ' into ' + name + ' to wrap the session up. It runs whatever that command does in this project.',
     'Send ' + cmd, () => sendWithUndo('Sending ' + cmd + ' to ' + name, () => doSend(name, episode, cmd, { noEscape: true })));
 };
 $('deferBtn').onclick = async () => {
