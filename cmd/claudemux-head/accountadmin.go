@@ -7,17 +7,35 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// swAccountWarnMsg carries the startup account-dir check result to the lobby.
+// swAccountWarnMsg carries an account check's result to the lobby.
 type swAccountWarnMsg struct{ warn string }
 
-// accountCheckCmd checks each configured account dir once, off the Update
-// loop. nil (nothing runs) when no account has a config dir.
+// swAccountRecheckMsg is the tick that re-runs accountCheckCmd.
+type swAccountRecheckMsg struct{}
+
+// accountRecheckInterval is how often a multi-account lobby repeats
+// accountCheckCmd. A login can change under a running lobby (a /login in any
+// session), so one check at startup is not enough; once a minute costs a few
+// stats and a small JSON decode per account.
+const accountRecheckInterval = time.Minute
+
+// accountCheckCmd checks the configured accounts off the Update loop: each
+// account dir's links, and whether two accounts share one Claude login. dirs
+// maps every account to its config dir, "" for the ~/.claude account. nil
+// (nothing runs) when there is neither a dir to check nor a pair to compare.
 func accountCheckCmd(dirs map[string]string) tea.Cmd {
-	if len(dirs) == 0 {
+	withDir := 0
+	for _, d := range dirs {
+		if d != "" {
+			withDir++
+		}
+	}
+	if withDir == 0 && len(dirs) < 2 {
 		return nil
 	}
 	return func() tea.Msg {
@@ -28,7 +46,15 @@ func accountCheckCmd(dirs map[string]string) tea.Cmd {
 		}
 		sort.Strings(names)
 		var warns []string
+		// First: a shared login wastes a whole subscription, a link problem
+		// only misplaces some files, and the notice row clips at its width.
+		if w := sharedLoginWarning(home, dirs); w != "" {
+			warns = append(warns, w)
+		}
 		for _, n := range names {
+			if dirs[n] == "" {
+				continue
+			}
 			probs, err := checkAccountDir(home, dirs[n])
 			if err != nil {
 				warns = append(warns, fmt.Sprintf("account %s: %v - run claudemux-head account setup %s", n, err, n))
@@ -42,11 +68,12 @@ func accountCheckCmd(dirs map[string]string) tea.Cmd {
 	}
 }
 
-// accountDirsOf maps account name to config dir for accounts that have one.
+// accountDirsOf maps every account name to its config dir, "" for the
+// ~/.claude account.
 func accountDirsOf(c ClaudeConfig) map[string]string {
 	out := map[string]string{}
 	for _, n := range c.Names() {
-		if d, err := c.ConfigDir(n); err == nil && d != "" {
+		if d, err := c.ConfigDir(n); err == nil {
 			out[n] = d
 		}
 	}
@@ -153,6 +180,12 @@ func runAccountCheck(args []string, stdout, stderr io.Writer) int {
 			rc = 1
 		} else {
 			fmt.Fprintf(stdout, "%s: %s, ok\n", n, dir)
+		}
+	}
+	if len(args) == 0 {
+		if w := sharedLoginWarning(home, accountDirsOf(cfg.Claude)); w != "" {
+			fmt.Fprintf(stdout, "problem: %s\n", w)
+			rc = 1
 		}
 	}
 	return rc

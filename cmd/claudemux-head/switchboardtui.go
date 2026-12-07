@@ -332,8 +332,10 @@ type swModel struct {
 	width    int
 	height   int
 	lastErr  string
-	// accountWarn is the one-line account-dir warning from the startup check;
-	// it shares the tmux error row and yields to a live tmux error.
+	// accountWarn is the one-line account warning (dir links, shared logins)
+	// from accountCheckCmd, which a multi-account lobby re-runs every
+	// accountRecheckInterval; it shares the tmux error row and yields to a
+	// live tmux error.
 	accountWarn string
 	accountDirs map[string]string
 	// claude is the `claude:` block, read once at startup: which accounts
@@ -1313,7 +1315,14 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case swAccountWarnMsg:
 		m.accountWarn = msg.warn
-		return m, nil
+		// Only a multi-account lobby has a login that can drift onto another
+		// account's; a single account keeps the one startup check.
+		if !m.claude.Multi() {
+			return m, nil
+		}
+		return m, tea.Tick(accountRecheckInterval, func(time.Time) tea.Msg { return swAccountRecheckMsg{} })
+	case swAccountRecheckMsg:
+		return m, accountCheckCmd(m.accountDirs)
 	case swCreateMsg:
 		m.createBusy = false
 		if msg.err != nil {
