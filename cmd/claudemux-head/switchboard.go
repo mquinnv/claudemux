@@ -111,7 +111,10 @@ type swSession struct {
 	// or its name reused), "" otherwise. FamilyColor is the family root's
 	// Color on every member of a family of two or more, "" on a lone row; the
 	// lobby draws it as the gutter bar that ties a family's rows together.
+	// ParentLink names the parent when the link held — the session this row
+	// is drawn under — "" for a root (From then says why, if it had a parent).
 	Depth        int
+	ParentLink   string
 	TreePrefix   string
 	DetailPrefix string
 	FamilyGroup  swGroup

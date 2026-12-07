@@ -460,6 +460,29 @@ type remoteSession struct {
 	PRURL    string `json:"pr_url,omitempty"`
 	PRState  string `json:"pr_state,omitempty"`
 	PRChecks string `json:"pr_checks,omitempty"`
+	// Parent names the session that launched this one when the handoff link
+	// holds (swArrangeFamilies validated it: parent live, created matches);
+	// From names a launcher whose link did not hold (gone, or its name
+	// reused). Depth is the nesting level the lobby draws, and Children the
+	// sessions linked under this one, in launch order. The page draws the
+	// family tree from these without re-deriving any link.
+	Parent   string   `json:"parent,omitempty"`
+	From     string   `json:"from,omitempty"`
+	Depth    int      `json:"depth,omitempty"`
+	Children []string `json:"children,omitempty"`
+}
+
+// remoteChildren maps each parent to its linked children, in the arranged
+// fleet's order (swArrangeFamilies emits a family's children in launch
+// order).
+func remoteChildren(all []swSession) map[string][]string {
+	kids := map[string][]string{}
+	for _, s := range all {
+		if s.ParentLink != "" {
+			kids[s.ParentLink] = append(kids[s.ParentLink], s.Name)
+		}
+	}
+	return kids
 }
 
 // remoteDialog reports a published state whose screen is a picker.
@@ -493,6 +516,9 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 		PR:          swPRText(s),
 		PRURL:       prURL(s.PRRepo, s.PRNumber),
 		PRState:     prStateWord(s.PRStatus, s.PRStatusKnown && s.PRNumber > 0),
+		Parent:      s.ParentLink,
+		From:        s.From,
+		Depth:       s.Depth,
 	}
 	if swPRChecks(s) != "" {
 		rs.PRChecks = s.PRStatus.Checks
@@ -539,9 +565,12 @@ func (r *webRemote) queueView() remoteQueueView {
 		v.Queue = append(v.Queue, s.Name)
 	}
 	names := map[string]bool{}
+	kids := remoteChildren(all)
 	for _, s := range all {
 		names[s.Name] = true
-		v.Sessions = append(v.Sessions, toRemoteSession(s, pos[s.Name]))
+		rs := toRemoteSession(s, pos[s.Name])
+		rs.Children = kids[s.Name]
+		v.Sessions = append(v.Sessions, rs)
 	}
 	r.suggest.prune(names)
 	r.pruneAnswered(names)
@@ -711,7 +740,8 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusNotFound, "gone", "no session named "+strconv.Quote(name))
 		return
 	}
-	queue := conductQueue(r.fleet.rawSessions())
+	all := r.fleet.rawSessions()
+	queue := conductQueue(all)
 	pos := 0
 	for i, q := range queue {
 		if q.Name == s.Name {
@@ -719,6 +749,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	v := remoteSessionView{Session: toRemoteSession(s, pos)}
+	v.Session.Children = remoteChildren(all)[s.Name]
 	captured := false
 	if s.ClaudePane != "" {
 		var tv remoteTranscriptView

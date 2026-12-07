@@ -1243,6 +1243,62 @@ func TestToRemoteSessionPR(t *testing.T) {
 	}
 }
 
+// The remote carries the handoff families the lobby draws: the validated
+// parent, the orphan's From, the depth, and each parent's children in launch
+// order, in both the queue and the session detail. A link whose created time
+// does not match (a recycled name) is not a parent.
+func TestRemoteFamilies(t *testing.T) {
+	sessions := swArrangeFamilies([]swSession{
+		{Name: "root", State: "Thinking", Since: rt0, Created: 100, Context: -1},
+		{Name: "kid2", State: "Idle", Since: rt0, Created: 300, Parent: "root", ParentCreated: 100, Context: -1},
+		{Name: "kid1", State: "Thinking", Since: rt0, Created: 200, Parent: "root", ParentCreated: 100, Context: -1},
+		{Name: "grand", State: "Thinking", Since: rt0, Created: 400, Parent: "kid1", ParentCreated: 200, Context: -1},
+		{Name: "orphan", State: "Thinking", Since: rt0, Created: 500, Parent: "gone", ParentCreated: 50, Context: -1},
+		{Name: "stranger", State: "Thinking", Since: rt0, Created: 600, Parent: "root", ParentCreated: 99, Context: -1},
+	})
+	_, _, h := newTestRemote(t, testFleet(sessions...), nil)
+	rec := remoteDo(t, h, "GET", "/api/remote/queue", testRemoteToken, nil)
+	var v remoteQueueView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	type fam struct {
+		parent, from string
+		depth        int
+		children     []string
+	}
+	want := map[string]fam{
+		"root":     {children: []string{"kid1", "kid2"}},
+		"kid1":     {parent: "root", depth: 1, children: []string{"grand"}},
+		"kid2":     {parent: "root", depth: 1},
+		"grand":    {parent: "kid1", depth: 2},
+		"orphan":   {from: "gone"},
+		"stranger": {from: "root"},
+	}
+	if len(v.Sessions) != len(want) {
+		t.Fatalf("sessions = %d, want %d", len(v.Sessions), len(want))
+	}
+	for _, s := range v.Sessions {
+		got := fam{s.Parent, s.From, s.Depth, s.Children}
+		if !reflect.DeepEqual(got, want[s.Name]) {
+			t.Errorf("%s: family = %+v, want %+v", s.Name, got, want[s.Name])
+		}
+	}
+
+	d := decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=kid1", testRemoteToken, nil))
+	if d.Session.Parent != "root" || d.Session.Depth != 1 || !reflect.DeepEqual(d.Session.Children, []string{"grand"}) {
+		t.Errorf("detail kid1 = parent %q depth %d children %v", d.Session.Parent, d.Session.Depth, d.Session.Children)
+	}
+
+	// A lone session carries none of it on the wire.
+	b, _ := json.Marshal(toRemoteSession(idleSession(), 0))
+	for _, k := range []string{`"parent"`, `"from"`, `"depth"`, `"children"`} {
+		if strings.Contains(string(b), k) {
+			t.Errorf("lone session JSON carries %s: %s", k, b)
+		}
+	}
+}
+
 func TestRemoteTokenRules(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Summary.APIKeyFile = t.TempDir() + "/env"
