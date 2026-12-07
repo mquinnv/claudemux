@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -187,8 +186,8 @@ type webRemote struct {
 	tmux    remoteTmux
 	suggest *remoteSuggestions
 	vimMode bool
-	// vimAssumed: vimMode is true only because no claude config could be
-	// read (claudeVimMode's safe default), not because editorMode says vim.
+	// vimAssumed: vimMode is true only because no claude config file parsed
+	// (claudeVimModeDetail's parsed=false), not because editorMode says vim.
 	vimAssumed bool
 	// sleep is time.Sleep, swapped out by tests.
 	sleep func(time.Duration)
@@ -277,13 +276,21 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		}
 	}
 	home, err := os.UserHomeDir()
-	vim := claudeVimMode(os.Getenv, home)
+	vim, parsed := claudeVimModeDetail(os.Getenv, home)
+	assumed := !parsed
+	vim = vimModeFrom(vim, parsed)
 	if err != nil {
 		teardownLogf("remote: UserHomeDir failed (%v); vim mode detected as %v", err, vim)
 	}
-	assumed := vim && !claudeConfigReadable(os.Getenv, home)
 	if assumed {
-		teardownLogf("remote: no claude settings could be read; assuming vim mode, so sends are refused unless the footer shows -- INSERT --")
+		where := "home dir unknown"
+		if home != "" {
+			where = "home dir " + home
+		}
+		if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+			where = "CLAUDE_CONFIG_DIR " + dir
+		}
+		teardownLogf("remote: no claude settings file parsed (looked in %s); assuming vim mode, so sends are refused unless the footer shows -- INSERT --", where)
 	}
 	return &webRemote{
 		fleet:      fleet,
@@ -302,35 +309,12 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 	}
 }
 
-// claudeConfigReadable reports whether any of the files claudeVimMode reads
-// parses, mirroring its path choice. When none does, claudeVimMode returns
-// true as a guess, and the remote says so in its refusals.
-func claudeConfigReadable(getenv func(string) string, home string) bool {
-	paths := []string{filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude", "settings.json")}
-	if dir := getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		paths = []string{filepath.Join(dir, ".claude.json"), filepath.Join(dir, "settings.json")}
-	}
-	for _, p := range paths {
-		blob, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var body struct {
-			EditorMode string `json:"editorMode"`
-		}
-		if json.Unmarshal(blob, &body) == nil {
-			return true
-		}
-	}
-	return false
-}
-
 // vimNormalMsg is the vim_normal refusal text. When vim mode is only assumed
-// (no settings readable), it says so, since every send would otherwise read
+// (no claude settings file parsed), it says so, since every send would otherwise read
 // as a NORMAL-mode refusal with no hint why.
 func (r *webRemote) vimNormalMsg(msg string) string {
 	if r.vimAssumed {
-		return "the remote assumes vim mode because claude's settings couldn't be read; " + msg
+		return "the remote assumes vim mode because claude's settings couldn't be read or parsed; " + msg
 	}
 	return msg
 }

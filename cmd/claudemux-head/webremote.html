@@ -670,6 +670,34 @@ function pickCurrent() {
   return null;
 }
 
+// The session on screen (or the pinned one) is really gone: closed,
+// renamed, or the lobby answered "gone". Conduction moving on after an
+// answer never comes here. If it was the session on screen and the
+// composer holds a draft, the draft is kept and nothing is targeted, so a
+// Return can't send it to whichever session would have come next;
+// conduction pauses (and the toast says so) only if it was on. droppedWrite
+// means a reply, key or defer aimed at it was refused as "gone": every
+// message then says nothing was sent, so a tapped reply can't read as
+// delivered. Otherwise (no draft, or only the pinned session vanished
+// while another is on screen) a short note is enough and conduction, if
+// on, carries on.
+function sessionVanished(name, droppedWrite) {
+  if (!name || (name !== S.current && name !== S.pinned)) return false;
+  const wasCurrent = name === S.current;
+  if (S.pinned === name) S.pinned = null;
+  if (wasCurrent) { S.current = null; S.detail = null; S.detailError = ''; S.screenTall = false; }
+  if (wasCurrent && $('input').value.trim() !== '') {
+    const pausedNow = S.conduct;
+    S.conduct = false;
+    toast(name + ' is gone; ' + (droppedWrite ? 'nothing was sent; ' : '') + 'your draft is kept' + (pausedNow ? ' and conducting is paused' : ''), { err: true, duration: 6000 });
+  } else if (droppedWrite) {
+    toast(name + ' is gone; nothing was sent', { err: true, duration: 5000 });
+  } else {
+    toast(name + ' ended', { duration: 1600 });
+  }
+  return true;
+}
+
 function forgetStale() {
   for (const [name, ep] of [...S.skipped]) { const s = byName(name); if (!s || s.episode !== ep) S.skipped.delete(name); }
   for (const [name, ep] of [...S.answered]) { const s = byName(name); if (!s || s.episode !== ep) S.answered.delete(name); }
@@ -724,6 +752,10 @@ async function pollQueue() {
     S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest;
     S.online = true; S.setupError = ''; S.apiError = '';
     forgetStale();
+    // S.sessions lists every session, waiting or not: one missing from it
+    // has closed or been renamed.
+    if (S.pinned && !byName(S.pinned)) sessionVanished(S.pinned);
+    if (S.current && !byName(S.current)) sessionVanished(S.current);
     const next = pickCurrent();
     if (next !== S.current) { S.current = next; S.detail = null; S.detailError = ''; S.screenTall = false; pollDetail(); }
     render();
@@ -742,7 +774,7 @@ async function pollDetail() {
     S.detail = d; S.detailError = ''; S.detailAt = Date.now();
   } catch (e) {
     if (seq !== detailSeq || name !== S.current) return;
-    if (e.code === 'gone') { rearm = false; S.current = null; pollQueue(); return; }
+    if (e.code === 'gone') { rearm = false; sessionVanished(name); S.current = null; pollQueue(); return; }
     try {
       S.detailError = e.message;
       if (isGlobalFailure(e)) handleApiFailure(e);
@@ -786,8 +818,16 @@ function handleApiFailure(e) {
 // lobby as a whole (not this one action): route it like a poll failure.
 // Returns true when it handled e. "gone" is a 404 too, so it is checked
 // before the global test, which would read 404 as "remote is off".
-function handleWriteFailure(e) {
-  if (e.code === 'gone') { toast(e.message, { err: true }); pollQueue(); return true; }
+// name is the session the write was aimed at: if it is the one on screen
+// (or pinned), sessionVanished says nothing was sent and, if it was on
+// screen with a draft, that the draft is kept (pausing conduction so the
+// draft can't drift to the next session); otherwise the server's message
+// is shown.
+function handleWriteFailure(e, name) {
+  if (e.code === 'gone') {
+    if (!sessionVanished(name, true)) toast(e.message, { err: true });
+    pollQueue(); return true;
+  }
   if (isGlobalFailure(e)) { handleApiFailure(e); return true; }
   return false;
 }
@@ -864,7 +904,7 @@ async function doSend(name, episode, text, opts = {}) {
     } else if (e.code === 'unconfirmed') {
       // It may have landed: refresh now so the screen shows whether it did.
       toast(e.message, { err: true, duration: 8000 }); pollDetail();
-    } else if (!handleWriteFailure(e)) {
+    } else if (!handleWriteFailure(e, name)) {
       toast(e.message, { err: true });
     }
   }
@@ -899,7 +939,7 @@ async function doKey(name, episode, key, advance, okMsg) {
     pollDetail();
   } catch (e) {
     if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollDetail(); return; }
-    if (handleWriteFailure(e)) return;
+    if (handleWriteFailure(e, name)) return;
     toast(e.message, { err: true });
     if (e.code === 'moved') pollQueue();
   }
@@ -1318,7 +1358,12 @@ function renderDetail() {
     } else if (sg.status === 'error' && sg.error && sg.error.startsWith('api error 404')) {
       box.append(el('div', 'note bad', 'Suggestions failed (' + sg.error + '): the API refused the request — check summary.model. Retrying in about 5 minutes.'));
     } else if (sg.status === 'error' && sg.error && sg.error.startsWith('api error 4')) {
-      box.append(el('div', 'note bad', 'Suggestions failed (' + sg.error + '): the API refused the request (CLAUDEMUX_TEARDOWN_LOG has the details). Retrying in about 5 minutes.'));
+      // The reason carries the API's own type and message ("api error 400:
+      // invalid_request_error: ...") when the API sent one. A bare status,
+      // or a type with no message, still needs pointing at the log.
+      const first = sg.error.indexOf(': ', 'api error 4'.length);
+      const detailed = first !== -1 && sg.error.indexOf(': ', first + 2) !== -1;
+      box.append(el('div', 'note bad', 'Suggestions failed (' + sg.error + '): the API refused the request' + (detailed ? '.' : ' (CLAUDEMUX_TEARDOWN_LOG has the details).') + ' Retrying in about 5 minutes.'));
     } else if (sg.status === 'error' && sg.error === 'busy') {
       box.append(el('div', 'note', 'Suggestions are queued behind other drafts — retrying shortly.'));
     } else if (sg.status === 'error' && sg.error === 'bad response') {
@@ -1832,7 +1877,16 @@ async function sendTyped() {
   if (S.sending) return;
   const s = byName(S.current);
   const text = input.value.trim();
-  if (!s || !text) return;
+  if (!text) return;
+  // No session targeted (one vanished under a draft, or none is up):
+  // never guess where the text should go.
+  if (!s) {
+    // The targeted session is no longer listed: say it is gone rather
+    // than asking for a pick.
+    if (S.current) { sessionVanished(S.current); pollQueue(); }
+    else toast('Pick a session first; your draft is kept', { err: true, duration: 3000 });
+    return;
+  }
   S.sending = true; $('sendBtn').disabled = true;
   try {
     // Typed text has already been read and edited: no undo window.
@@ -1862,7 +1916,7 @@ $('deferBtn').onclick = async () => {
       pollQueue();
     } catch (e) {
       if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
-      else if (!handleWriteFailure(e)) toast(e.message, { err: true });
+      else if (!handleWriteFailure(e, s.name)) toast(e.message, { err: true });
     }
     return;
   }
@@ -1883,7 +1937,7 @@ $('deferBtn').onclick = async () => {
         return false;
       }
       if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
-      else if (!handleWriteFailure(e)) toast(e.message, { err: true });
+      else if (!handleWriteFailure(e, s.name)) toast(e.message, { err: true });
       return true;
     }
   });
