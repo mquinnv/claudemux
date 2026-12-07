@@ -118,6 +118,12 @@ type Event struct {
 	// it. Empty when the entry is not a launch, which is nearly always.
 	BgTaskID  string
 	BgAgentID string
+	// BgOutputPath is where the harness writes a background shell's output
+	// (`backgroundOutputPath`, beside BgTaskID). The shell holds it open for
+	// writing until it exits, which is the only per-task liveness signal a
+	// shell leaves — see bgTracker's shell probe. Older Claude Code versions
+	// do not write it; empty then, and the shell falls back to the flat cap.
+	BgOutputPath string
 	// BgQueuedAgentID is the recipient of a SendMessage the harness only
 	// QUEUED — evidence that background work may be running, but not proof it
 	// is: the same record comes back for a message queued to something that is
@@ -464,6 +470,7 @@ func extractLaunch(ev *Event, toolUseResult json.RawMessage) {
 	}
 	var res struct {
 		BackgroundTaskID string `json:"backgroundTaskId"`
+		BackgroundOutput string `json:"backgroundOutputPath"`
 		IsAsync          bool   `json:"isAsync"`
 		Background       bool   `json:"background"`
 		AgentID          string `json:"agentId"`
@@ -483,6 +490,9 @@ func extractLaunch(ev *Event, toolUseResult json.RawMessage) {
 		return
 	}
 	ev.BgTaskID = res.BackgroundTaskID
+	if res.BackgroundTaskID != "" {
+		ev.BgOutputPath = res.BackgroundOutput
+	}
 	// The bool is the load-bearing half: the same `Agent` tool dispatches
 	// foreground agents (and the same `Skill` tool runs skills inline), and
 	// only a launch that ends the main thread's turn counts. Async agents say

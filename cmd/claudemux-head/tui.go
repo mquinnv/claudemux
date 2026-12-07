@@ -1769,6 +1769,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.trust.started(now)
 			cmds = append(cmds, trustProbeCmd(m.claudePane))
 		}
+		// The verdict lands in m.bg and is read by the next poll's recompute.
+		for id, path := range m.bg.shellProbesDue(now) {
+			cmds = append(cmds, shellProbeCmd(id, path))
+		}
 		if c := m.maybePublishClosing(); c != nil {
 			cmds = append(cmds, c)
 		}
@@ -1967,6 +1971,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case trustProbeMsg:
 		m.trust.observe(msg.up, msg.ok, time.Now())
+		return m, nil
+
+	case shellProbeMsg:
+		m.bg.observeShellProbe(msg.id, msg.path, msg.alive, msg.ok, time.Now())
 		return m, nil
 
 	case summarizerMsg:

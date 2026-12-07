@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -283,11 +284,18 @@ func newTestRemote(t *testing.T, fleet *webFleet, gen remoteSuggester) (*webRemo
 
 func newTestRemoteWith(t *testing.T, fleet *webFleet, gen remoteSuggester, token string, tokenErr error) (*webRemote, *fakeRemoteTmux, http.Handler) {
 	t.Helper()
+	// newWebRemote reads claude's editor mode from $HOME or CLAUDE_CONFIG_DIR:
+	// point HOME at an empty dir and clear CLAUDE_CONFIG_DIR so construction
+	// never reads the developer's own settings. vimMode and vimAssumed are then
+	// pinned to false below.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	ft := &fakeRemoteTmux{screens: map[string]string{}}
 	cfg := defaultConfig()
 	r := newWebRemote(fleet, cfg, token, gen)
 	r.tmux = ft
 	r.vimMode = false
+	r.vimAssumed = false
 	r.sleep = ft.sleep
 	r.transcript = nil
 	h := webHandlerWith(fleet, webAllow{}, nil, func(mux *http.ServeMux) { r.register(mux, tokenErr) })
@@ -1243,6 +1251,117 @@ func TestToRemoteSessionPR(t *testing.T) {
 	}
 }
 
+// The remote carries the handoff families the lobby draws: the validated
+// parent, the orphan's From, and each parent's children in launch order, in
+// both the queue and the session detail. A link whose created time does not
+// match (a recycled name) is not a parent; a lone session carries none of it.
+func TestRemoteFamilies(t *testing.T) {
+	sessions := swArrangeFamilies([]swSession{
+		{Name: "root", State: "Thinking", Since: rt0, Created: 100, Context: -1},
+		{Name: "kid2", State: "Idle", Since: rt0, Created: 300, Parent: "root", ParentCreated: 100, Context: -1},
+		{Name: "kid1", State: "Thinking", Since: rt0, Created: 200, Parent: "root", ParentCreated: 100, Context: -1},
+		{Name: "grand", State: "Thinking", Since: rt0, Created: 400, Parent: "kid1", ParentCreated: 200, Context: -1},
+		{Name: "orphan", State: "Thinking", Since: rt0, Created: 500, Parent: "gone", ParentCreated: 50, Context: -1},
+		{Name: "stranger", State: "Thinking", Since: rt0, Created: 600, Parent: "root", ParentCreated: 99, Context: -1},
+		{Name: "loner", State: "Thinking", Since: rt0, Created: 700, Context: -1},
+	})
+	_, _, h := newTestRemote(t, testFleet(sessions...), nil)
+	rec := remoteDo(t, h, "GET", "/api/remote/queue", testRemoteToken, nil)
+	var v remoteQueueView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	type fam struct {
+		parent, from string
+		children     []string
+	}
+	want := map[string]fam{
+		"root":     {children: []string{"kid1", "kid2"}},
+		"kid1":     {parent: "root", children: []string{"grand"}},
+		"kid2":     {parent: "root"},
+		"grand":    {parent: "kid1"},
+		"orphan":   {from: "gone"},
+		"stranger": {from: "root"},
+		"loner":    {},
+	}
+	if len(v.Sessions) != len(want) {
+		t.Fatalf("sessions = %d, want %d", len(v.Sessions), len(want))
+	}
+	for _, s := range v.Sessions {
+		got := fam{s.Parent, s.From, s.Children}
+		if !reflect.DeepEqual(got, want[s.Name]) {
+			t.Errorf("%s: family = %+v, want %+v", s.Name, got, want[s.Name])
+		}
+	}
+
+	d := decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=kid1", testRemoteToken, nil))
+	if d.Session.Parent != "root" || !reflect.DeepEqual(d.Session.Children, []string{"grand"}) {
+		t.Errorf("detail kid1 = parent %q children %v", d.Session.Parent, d.Session.Children)
+	}
+
+	// A lone session carries none of it on the wire, as the queue serves it.
+	var raw struct {
+		Sessions []map[string]json.RawMessage `json:"sessions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, s := range raw.Sessions {
+		if string(s["name"]) != `"loner"` {
+			continue
+		}
+		found = true
+		for _, k := range []string{"parent", "from", "children"} {
+			if v, ok := s[k]; ok {
+				t.Errorf("lone session JSON carries %q: %s", k, v)
+			}
+		}
+	}
+	if !found {
+		t.Error("lone session missing from the queue JSON")
+	}
+}
+
+// The queue tells the page which wrap-up command its /done button sends:
+// teardown.command when it is a slash command, and nothing (the button
+// hidden) when it is opted out or not a slash command.
+func TestRemoteQueueDoneCommand(t *testing.T) {
+	for _, tc := range []struct {
+		teardown string
+		want     string
+	}{
+		{"/done", "/done"},
+		{"  /wrap-up  ", "/wrap-up"},
+		{"", ""},
+		{"exit", ""},
+	} {
+		cfg := defaultConfig()
+		cfg.Teardown.Command = tc.teardown
+		r := newWebRemote(testFleet(idleSession()), cfg, testRemoteToken, nil)
+		if r.doneCommand != tc.want {
+			t.Errorf("teardown %q: doneCommand = %q, want %q", tc.teardown, r.doneCommand, tc.want)
+		}
+	}
+
+	r, _, h := newTestRemote(t, testFleet(idleSession()), nil)
+	for _, cmd := range []string{"/done", ""} {
+		r.doneCommand = cmd
+		rec := remoteDo(t, h, "GET", "/api/remote/queue", testRemoteToken, nil)
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		got, present := raw["done_command"]
+		switch {
+		case cmd == "" && present:
+			t.Errorf("empty done command: queue carries done_command %v", got)
+		case cmd != "" && got != cmd:
+			t.Errorf("done_command = %v, want %q", got, cmd)
+		}
+	}
+}
+
 func TestRemoteTokenRules(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Summary.APIKeyFile = t.TempDir() + "/env"
@@ -1853,6 +1972,11 @@ func TestRemoteSendVimAndReplaceSafety(t *testing.T) {
 		// box (a numbered dialog drawn in a frame, say).
 		{what: "box without the prompt glyph, replace", screen: strings.Repeat("─", 30) + "\n  1. Yes\n" + strings.Repeat("─", 30) + "\n", replace: true,
 			status: http.StatusConflict, code: "unrecognized"},
+		{what: "box far above the end of the screen, replace", screen: farUpScreen(), replace: true,
+			status: http.StatusConflict, code: "unrecognized"},
+		// vim mode off, but the footer names NORMAL: the footer wins.
+		{what: "vim off, NORMAL footer, draft, replace", screen: normalFooterScreen("half"), replace: true,
+			status: http.StatusConflict, code: "vim_normal"},
 		{what: "draft, replace, C-u clears nothing", screen: idleScreen("half"), clearScreen: idleScreen("half"), replace: true,
 			status: http.StatusConflict, code: "not_cleared", msg: "not typed", calls: []string{"keys %1 C-u"}},
 		{what: "draft, replace, C-u clears it", screen: idleScreen("half"), replace: true,
@@ -1878,6 +2002,120 @@ func TestRemoteSendVimAndReplaceSafety(t *testing.T) {
 		if got := ft.log(); !reflect.DeepEqual(got, tc.calls) {
 			t.Errorf("%s: calls = %q, want %q", tc.what, got, tc.calls)
 		}
+	}
+}
+
+// farUpScreen is an empty input box followed by more output lines than
+// promptTailLines allows: the box is history, not the live prompt.
+func farUpScreen() string {
+	return idleScreen("") + "line one\nline two\nline three\nline four\n"
+}
+
+// normalFooterScreen is an input box whose footer names vim NORMAL mode.
+func normalFooterScreen(draft string) string {
+	rule := strings.Repeat("─", 30)
+	return "● Done.\n\n" + rule + "\n❯ " + draft + "\n" + rule + "\n  -- NORMAL --\n"
+}
+
+// remotePromptState's structural guards, one screen per guard.
+func TestRemotePromptStateGuards(t *testing.T) {
+	rule := strings.Repeat("─", 30)
+	for _, tc := range []struct {
+		what   string
+		screen string
+		vim    bool
+		empty  bool
+		code   string
+	}{
+		{what: "empty box", screen: idleScreen(""), empty: true},
+		{what: "no rules at all", screen: "out\nmore output\n", code: "unrecognized"},
+		{what: "a single rule", screen: "out\n" + rule + "\n  ? for shortcuts\n", code: "unrecognized"},
+		{what: "draft", screen: idleScreen("half"), code: "draft"},
+		{what: "bottom rule too far above the end", screen: farUpScreen(), code: "unrecognized"},
+		// idleScreen's footer is one line; two more reach promptTailLines (3).
+		{what: "tail exactly at promptTailLines", screen: idleScreen("") + "a\nb\n", empty: true},
+		{what: "tail one over promptTailLines", screen: idleScreen("half") + "a\nb\nc\n", code: "unrecognized"},
+		{what: "adjacent rules", screen: "out\n" + rule + "\n" + rule + "\n  ? for shortcuts\n", code: "unrecognized"},
+		{what: "first inner line lacks the prompt glyph", screen: "out\n" + rule + "\n  1. Yes\n  2. No\n" + rule + "\n", code: "unrecognized"},
+		{what: "vim off, NORMAL footer, draft", screen: normalFooterScreen("half"), code: "vim_normal"},
+		{what: "vim off, NORMAL footer, empty box", screen: normalFooterScreen(""), code: "vim_normal"},
+		{what: "vim on, INSERT, empty box", screen: vimInsertScreen(""), vim: true, empty: true},
+		{what: "vim on, no INSERT footer, empty box", screen: idleScreen(""), vim: true, code: "vim_normal"},
+	} {
+		empty, code := remotePromptState(tc.screen, tc.vim)
+		if empty != tc.empty || code != tc.code {
+			t.Errorf("%s: got (%v, %q), want (%v, %q)", tc.what, empty, code, tc.empty, tc.code)
+		}
+	}
+}
+
+// newWebRemote derives vimMode/vimAssumed from claude's settings: with none
+// readable it assumes vim (and says so); a parsed editorMode is taken as is.
+// Not parallel: it sets HOME and CLAUDE_CONFIG_DIR.
+func TestNewWebRemoteVimMode(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		file, content string
+		// configDir points CLAUDE_CONFIG_DIR at an empty dir, so the file
+		// written under HOME must be ignored.
+		configDir bool
+		// noHome sets HOME to "": os.UserHomeDir then fails on darwin/linux.
+		noHome       bool
+		vim, assumed bool
+	}{
+		{name: "no settings", vim: true, assumed: true},
+		{name: "settings.json normal", file: filepath.Join(".claude", "settings.json"), content: `{"editorMode":"normal"}`},
+		{name: ".claude.json vim", file: ".claude.json", content: `{"editorMode":"vim"}`, vim: true},
+		{name: "empty CLAUDE_CONFIG_DIR hides HOME", file: ".claude.json", content: `{"editorMode":"vim"}`, configDir: true, vim: true, assumed: true},
+		{name: "no home dir", noHome: true, vim: true, assumed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			if tc.noHome {
+				t.Setenv("HOME", "")
+			}
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			if tc.configDir {
+				t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			}
+			if tc.file != "" {
+				p := filepath.Join(home, tc.file)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(tc.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := newWebRemote(testFleet(), defaultConfig(), testRemoteToken, nil)
+			if r.vimMode != tc.vim || r.vimAssumed != tc.assumed {
+				t.Errorf("vimMode, vimAssumed = %v, %v; want %v, %v", r.vimMode, r.vimAssumed, tc.vim, tc.assumed)
+			}
+		})
+	}
+}
+
+// When vim mode is only assumed (no claude settings readable), the
+// vim_normal refusal says so.
+func TestRemoteSendVimAssumedMessage(t *testing.T) {
+	s := idleSession()
+	r, ft, h := newTestRemote(t, testFleet(s), nil)
+	r.vimMode = true
+	r.vimAssumed = true
+	ft.screens["%1"] = idleScreen("")
+	rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+		remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "go"})
+	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "vim_normal" {
+		t.Fatalf("got %d %s, want 409 vim_normal", rec.Code, rec.Body)
+	}
+	var e remoteErrorBody
+	_ = json.Unmarshal(rec.Body.Bytes(), &e)
+	if !strings.Contains(e.Message, "assumes vim mode") {
+		t.Errorf("message %q does not say vim mode is assumed", e.Message)
+	}
+	if got := ft.log(); len(got) != 0 {
+		t.Errorf("calls = %q, want none", got)
 	}
 }
 

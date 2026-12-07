@@ -76,6 +76,9 @@ type bgLaunch struct {
 	// persistent monitor) rather than at either cap below.
 	Monitor bool
 	Timeout time.Duration
+	// OutputPath is a shell's own output file (Event.BgOutputPath), the
+	// handle its liveness probe checks. Empty for everything else.
+	OutputPath string
 }
 
 // bgLaunches returns the background work this event started. An entry
@@ -83,7 +86,7 @@ type bgLaunch struct {
 func bgLaunches(e Event) []bgLaunch {
 	var ids []bgLaunch
 	if e.BgTaskID != "" {
-		ids = append(ids, bgLaunch{ID: e.BgTaskID})
+		ids = append(ids, bgLaunch{ID: e.BgTaskID, OutputPath: e.BgOutputPath})
 	}
 	if e.BgAgentID != "" {
 		ids = append(ids, bgLaunch{ID: e.BgAgentID, Agent: true})
@@ -213,12 +216,26 @@ func bgCompletions(e Event) []string {
 // file's creation. Fleet measurement 2026-08-13: real agents run hours (max
 // observed 11h), which is why a flat 30-minute cap cannot work for them.
 //
-// Background shells leave no per-task file, so they keep the flat cap. It
-// stays at 30 minutes deliberately: a backgrounded dev server runs (and
-// stays silent) indefinitely, and a longer cap would hide its session from
-// the conductor for the whole overrun.
+// Background shells write no transcript of their own, but the harness names
+// each one's output file on the launch record (backgroundOutputPath) and the
+// shell — with every child it forks — holds that file open for writing until
+// it exits. Inside bgShellMaxAge a shell counts on its launch alone, as it
+// always did. Past it, a shell whose launch named an output file is asked
+// whether anything still holds the file (lsof, off the UI path, every
+// bgShellProbeEvery) and counts for as long as something does, up to
+// bgAgentMaxAge. That is what keeps a session polling a job hours away in
+// Background instead of Unsure (ag-admin-2, 2026-12-07: a 14-hour ssh poll
+// loop went Unsure 30 minutes in while its pane read "1 shell still
+// running"). A shell launched by a Claude Code too old to name its output
+// file keeps the flat cap.
+//
+// A dev server now reads Background past 30 minutes rather than Unsure.
+// Neither state is one isWaiting matches, so the conductor's behaviour does
+// not change — only the doubt marker does, and the doubt was false: the
+// server is running.
 const (
 	bgShellMaxAge     = 30 * time.Minute
+	bgShellProbeEvery = 2 * time.Minute
 	bgAgentMaxAge     = 24 * time.Hour
 	bgAgentStallAge   = 15 * time.Minute
 	bgAgentSpawnGrace = 2 * time.Minute
@@ -245,7 +262,35 @@ type bgTask struct {
 	// forward.
 	monitor bool
 	timeout time.Duration
+
+	// outputPath is bgLaunch.OutputPath carried forward: the file a shell's
+	// probe asks about. Empty means the shell has no probe and keeps the cap.
+	outputPath string
+	// confirmed: the tracker has seen this task alive — it was tracked
+	// inside its liveness window, or a probe found it running. Only a
+	// confirmed task leaves doubt behind when it is dropped; an unconfirmed
+	// one is a replayed seed the tracker was still checking, and dropping
+	// it is the "history, not news" rule (see observe), not a guess.
+	confirmed bool
+	// The shell probe's state: probeAt is when the latest verdict landed,
+	// probed whether one has, probeAlive what it said, probing whether one
+	// is out now.
+	probeAt    time.Time
+	probed     bool
+	probeAlive bool
+	probing    bool
 }
+
+// liveness is alive's verdict on an unfinished launch. pending is a shell
+// past its cap whose probe has not answered yet: kept and counted until it
+// does.
+type liveness int
+
+const (
+	dead liveness = iota
+	live
+	pending
+)
 
 // bgTracker holds the background tasks a session has launched and not yet
 // seen finish, keyed by task id.
@@ -328,7 +373,7 @@ func (b *bgTracker) observe(events []Event, now time.Time) {
 			if _, tracked := b.tasks[l.ID]; tracked && l.Queued {
 				continue
 			}
-			task := bgTask{at: at, agent: l.Agent, queued: l.Queued, monitor: l.Monitor, timeout: l.Timeout}
+			task := bgTask{at: at, agent: l.Agent, queued: l.Queued, monitor: l.Monitor, timeout: l.Timeout, outputPath: l.OutputPath}
 			// A launch the head never once saw alive is history, not news: a
 			// seed replaying an 8-hour-old shell that never notified must not
 			// be counted, because it would expire on the very next poll and
@@ -338,8 +383,20 @@ func (b *bgTracker) observe(events []Event, now time.Time) {
 			// dead unless it is a queued revival of an agent whose
 			// transcript is stale, and that is live news: it is tracked, and
 			// if the agent stays silent it expires into doubt as before.
-			if _, tracked := b.tasks[l.ID]; !tracked && now.Sub(at) > bgAgentSpawnGrace && !b.alive(l.ID, task, now) {
-				continue
+			//
+			// A shell old enough to need its probe is neither: it is kept
+			// unconfirmed, and dropped silently if the probe finds it gone.
+			if prev, tracked := b.tasks[l.ID]; tracked {
+				task.confirmed = prev.confirmed
+			} else if now.Sub(at) > bgAgentSpawnGrace {
+				switch b.alive(l.ID, task, now) {
+				case dead:
+					continue
+				case live:
+					task.confirmed = true
+				}
+			} else {
+				task.confirmed = true
 			}
 			b.tasks[l.ID] = task
 		}
@@ -352,18 +409,27 @@ func (b *bgTracker) observe(events []Event, now time.Time) {
 // remembered in expired until the next conversation turn (see unsure).
 func (b *bgTracker) outstanding(now time.Time) (int, time.Time) {
 	var oldest time.Time
+	count := 0
 	for id, task := range b.tasks {
-		if !b.alive(id, task, now) {
+		switch b.alive(id, task, now) {
+		case dead:
 			delete(b.tasks, id)
-			b.expired++
-			b.expiredAt = now
+			if task.confirmed {
+				b.expired++
+				b.expiredAt = now
+			}
 			continue
 		}
+		// pending counts: a replayed shell still awaiting its first probe
+		// reads Background for the second the probe takes, never Idle —
+		// isWaiting matches Idle, and a head restart must not flash a
+		// running session into the conductor's queue.
+		count++
 		if oldest.IsZero() || task.at.Before(oldest) {
 			oldest = task.at
 		}
 	}
-	return len(b.tasks), oldest
+	return count, oldest
 }
 
 // unsure reports how many launches the tracker gave up on since the last
@@ -376,21 +442,21 @@ func (b *bgTracker) unsure() int {
 // alive decides whether an unfinished launch still counts — see the expiry
 // constants for the regime rationale. The os.Stat here runs per outstanding
 // agent per poll (~1/s), a handful of stats at most.
-func (b *bgTracker) alive(id string, task bgTask, now time.Time) bool {
+func (b *bgTracker) alive(id string, task bgTask, now time.Time) liveness {
 	if task.monitor {
 		if task.timeout == 0 {
-			return now.Sub(task.at) <= bgAgentMaxAge
+			return verdict(now.Sub(task.at) <= bgAgentMaxAge)
 		}
-		return now.Sub(task.at) <= task.timeout+bgMonitorGrace
+		return verdict(now.Sub(task.at) <= task.timeout+bgMonitorGrace)
 	}
 	if !task.agent {
-		return now.Sub(task.at) <= bgShellMaxAge
+		return shellAlive(task, now)
 	}
 	if now.Sub(task.at) > bgAgentMaxAge {
-		return false
+		return dead
 	}
 	if b.subagentsDir == "" {
-		return now.Sub(task.at) <= bgShellMaxAge
+		return verdict(now.Sub(task.at) <= bgShellMaxAge)
 	}
 	fi, err := os.Stat(filepath.Join(b.subagentsDir, "agent-"+id+".jsonl"))
 	if err != nil {
@@ -399,7 +465,79 @@ func (b *bgTracker) alive(id string, task bgTask, now time.Time) bool {
 		// agent already running has written its transcript long since, so a
 		// missing file means the recipient was never an agent of this
 		// session and nothing here is running.
-		return !task.queued && now.Sub(task.at) <= bgAgentSpawnGrace
+		return verdict(!task.queued && now.Sub(task.at) <= bgAgentSpawnGrace)
 	}
-	return now.Sub(fi.ModTime()) <= bgAgentStallAge
+	return verdict(now.Sub(fi.ModTime()) <= bgAgentStallAge)
+}
+
+func verdict(ok bool) liveness {
+	if ok {
+		return live
+	}
+	return dead
+}
+
+// shellAlive is a background shell's liveness: its launch inside
+// bgShellMaxAge, the probe's latest word past it (see the expiry constants).
+// A shell with no output path, or whose output file is gone, has nothing to
+// probe and keeps the flat cap.
+func shellAlive(task bgTask, now time.Time) liveness {
+	age := now.Sub(task.at)
+	if age <= bgShellMaxAge {
+		return live
+	}
+	if task.outputPath == "" || age > bgAgentMaxAge {
+		return dead
+	}
+	if task.probed {
+		return verdict(task.probeAlive)
+	}
+	if _, err := os.Stat(task.outputPath); err != nil {
+		return dead
+	}
+	return pending
+}
+
+// shellProbesDue lists the shells past their cap whose liveness needs asking
+// now — none out already, and no verdict newer than bgShellProbeEvery — and
+// marks each as probing. The caller runs shellProbeCmd for each.
+func (b *bgTracker) shellProbesDue(now time.Time) map[string]string {
+	var due map[string]string
+	for id, task := range b.tasks {
+		if task.agent || task.monitor || task.probing || task.outputPath == "" {
+			continue
+		}
+		if now.Sub(task.at) <= bgShellMaxAge || now.Sub(task.at) > bgAgentMaxAge {
+			continue
+		}
+		if task.probed && now.Sub(task.probeAt) < bgShellProbeEvery {
+			continue
+		}
+		task.probing = true
+		b.tasks[id] = task
+		if due == nil {
+			due = map[string]string{}
+		}
+		due[id] = task.outputPath
+	}
+	return due
+}
+
+// observeShellProbe records a probe's verdict. A probe that could not run
+// (ok false) counts as dead: that is the flat cap's answer, and an unknown
+// must not hold a session in Background for a day. A verdict for a task
+// already retired — its completion landed while the probe ran — is dropped.
+func (b *bgTracker) observeShellProbe(id, path string, alive, ok bool, now time.Time) {
+	task, tracked := b.tasks[id]
+	if !tracked || task.outputPath != path {
+		return
+	}
+	task.probing = false
+	task.probed = true
+	task.probeAt = now
+	task.probeAlive = ok && alive
+	if task.probeAlive {
+		task.confirmed = true
+	}
+	b.tasks[id] = task
 }

@@ -97,9 +97,14 @@ const (
 
 // Failure reasons shown on the page (remoteSuggestState.Error). Short and
 // sanitized: the full error goes to the log only. suggestErrAPI is a prefix:
-// the reason is "api error <status>", e.g. "api error 404", for an API status
-// with no reason of its own. suggestErrBusy is running out of time while
-// waiting for a call slot, as distinct from a slow API call (timeout).
+// for an API status with no reason of its own the reason is
+// "api error <status>" (e.g. "api error 404"). When the API's error body has
+// them, ": <type>: <message>" follows (either alone when only one is present;
+// see apiErrorDetail for when it is left off), e.g.
+// "api error 400: invalid_request_error: Your credit balance is too low".
+// Callers match on the "api error <status>" prefix only. suggestErrBusy is
+// running out of time while waiting for a call slot, as distinct from a slow
+// API call (timeout).
 const (
 	suggestErrAuth      = "auth"
 	suggestErrRateLimit = "rate limit"
@@ -138,7 +143,11 @@ func suggestReason(err error) string {
 		case 408, 504:
 			return suggestErrTimeout
 		}
-		return fmt.Sprintf("%s %d", suggestErrAPI, ae.StatusCode)
+		reason := fmt.Sprintf("%s %d", suggestErrAPI, ae.StatusCode)
+		if d := apiErrorDetail(ae.RawJSON()); d != "" {
+			reason += ": " + d
+		}
+		return reason
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return suggestErrTimeout
@@ -159,6 +168,40 @@ func suggestReason(err error) string {
 		return suggestErrNetwork
 	}
 	return suggestErrInternal
+}
+
+// suggestAPIDetailRunes caps the API error detail appended to an
+// "api error <status>" reason.
+const suggestAPIDetailRunes = 120
+
+// apiErrorDetail is "<type>: <message>" from an API error body of the form
+// {"error":{"type":...,"message":...}}, whitespace collapsed and clipped to
+// suggestAPIDetailRunes; either half alone when the other is missing. It is
+// "" when the body doesn't parse, carries neither, or contains a control
+// character other than whitespace (whitespace is collapsed), so the reason
+// falls back to plain "api error <status>".
+func apiErrorDetail(raw string) string {
+	var body struct {
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if raw == "" || json.Unmarshal([]byte(raw), &body) != nil {
+		return ""
+	}
+	typ := collapseWhitespace(body.Error.Type)
+	msg := collapseWhitespace(body.Error.Message)
+	if hasControlRunes(typ) || hasControlRunes(msg) {
+		return ""
+	}
+	var parts []string
+	for _, p := range []string{typ, msg} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return truncateRunes(strings.Join(parts, ": "), suggestAPIDetailRunes)
 }
 
 var webSuggestSystemPrompt = `You draft one-tap replies that a developer sends from their PHONE to a Claude Code session that is waiting on them. You see the bottom of the session's terminal and its state.
@@ -421,10 +464,11 @@ func tailRunesExact(s string, n int) string {
 //     next call waits out suggestKeyHold;
 //   - ready: Items holds the drafted replies;
 //   - error: Error is the short reason, a suggestErr* value ("api error"
-//     carries the HTTP status, e.g. "api error 404"). Besides the call's own
-//     failures this includes "no pane" and "no screen", which handleSession
-//     sets when there is nothing to draft from; SuggestWebReplies also returns
-//     "no screen" for an empty capture.
+//     carries the HTTP status and, when the body has them, the API's error
+//     type and message, e.g. "api error 404: not_found_error: ...").
+//     Besides the call's own failures this includes "no pane" and
+//     "no screen", which handleSession sets when there is nothing to draft
+//     from; SuggestWebReplies also returns "no screen" for an empty capture.
 type remoteSuggestState struct {
 	Status suggestStatus      `json:"status"`
 	Items  []remoteSuggestion `json:"items,omitempty"`
