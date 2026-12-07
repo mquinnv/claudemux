@@ -1264,14 +1264,13 @@ func TestRemoteFamilies(t *testing.T) {
 	}
 	type fam struct {
 		parent, from string
-		depth        int
 		children     []string
 	}
 	want := map[string]fam{
 		"root":     {children: []string{"kid1", "kid2"}},
-		"kid1":     {parent: "root", depth: 1, children: []string{"grand"}},
-		"kid2":     {parent: "root", depth: 1},
-		"grand":    {parent: "kid1", depth: 2},
+		"kid1":     {parent: "root", children: []string{"grand"}},
+		"kid2":     {parent: "root"},
+		"grand":    {parent: "kid1"},
 		"orphan":   {from: "gone"},
 		"stranger": {from: "root"},
 	}
@@ -1279,22 +1278,61 @@ func TestRemoteFamilies(t *testing.T) {
 		t.Fatalf("sessions = %d, want %d", len(v.Sessions), len(want))
 	}
 	for _, s := range v.Sessions {
-		got := fam{s.Parent, s.From, s.Depth, s.Children}
+		got := fam{s.Parent, s.From, s.Children}
 		if !reflect.DeepEqual(got, want[s.Name]) {
 			t.Errorf("%s: family = %+v, want %+v", s.Name, got, want[s.Name])
 		}
 	}
 
 	d := decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=kid1", testRemoteToken, nil))
-	if d.Session.Parent != "root" || d.Session.Depth != 1 || !reflect.DeepEqual(d.Session.Children, []string{"grand"}) {
-		t.Errorf("detail kid1 = parent %q depth %d children %v", d.Session.Parent, d.Session.Depth, d.Session.Children)
+	if d.Session.Parent != "root" || !reflect.DeepEqual(d.Session.Children, []string{"grand"}) {
+		t.Errorf("detail kid1 = parent %q children %v", d.Session.Parent, d.Session.Children)
 	}
 
 	// A lone session carries none of it on the wire.
 	b, _ := json.Marshal(toRemoteSession(idleSession(), 0))
-	for _, k := range []string{`"parent"`, `"from"`, `"depth"`, `"children"`} {
+	for _, k := range []string{`"parent"`, `"from"`, `"children"`} {
 		if strings.Contains(string(b), k) {
 			t.Errorf("lone session JSON carries %s: %s", k, b)
+		}
+	}
+}
+
+// The queue tells the page which wrap-up command its /done button sends:
+// teardown.command when it is a slash command, and nothing (the button
+// hidden) when it is opted out or not a slash command.
+func TestRemoteQueueDoneCommand(t *testing.T) {
+	for _, tc := range []struct {
+		teardown string
+		want     string
+	}{
+		{"/done", "/done"},
+		{"  /wrap-up  ", "/wrap-up"},
+		{"", ""},
+		{"exit", ""},
+	} {
+		cfg := defaultConfig()
+		cfg.Teardown.Command = tc.teardown
+		r := newWebRemote(testFleet(idleSession()), cfg, testRemoteToken, nil)
+		if r.doneCommand != tc.want {
+			t.Errorf("teardown %q: doneCommand = %q, want %q", tc.teardown, r.doneCommand, tc.want)
+		}
+	}
+
+	r, _, h := newTestRemote(t, testFleet(idleSession()), nil)
+	for _, cmd := range []string{"/done", ""} {
+		r.doneCommand = cmd
+		rec := remoteDo(t, h, "GET", "/api/remote/queue", testRemoteToken, nil)
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		got, present := raw["done_command"]
+		switch {
+		case cmd == "" && present:
+			t.Errorf("empty done command: queue carries done_command %v", got)
+		case cmd != "" && got != cmd:
+			t.Errorf("done_command = %v, want %q", got, cmd)
 		}
 	}
 }

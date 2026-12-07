@@ -244,11 +244,11 @@ main {
 .rail.down { top: 50%; bottom: -9px; }
 .rail.bar { top: -9px; bottom: -9px; }
 .row-from { color: var(--faint); font-size: 12px; font-weight: 500; flex: none; white-space: nowrap; }
-.row-from.gone { text-decoration: line-through; }
+.row-from.stale { font-style: italic; }
 .sess-family { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; }
 .fam-link { color: var(--dim); background: var(--chip); border: 1px solid var(--chip-line); border-radius: 999px; padding: 2px 8px; font-size: 12px; font-weight: 600; }
 .fam-link:hover { color: var(--text); }
-.fam-gone { color: var(--faint); }
+.fam-gone { color: var(--faint); font-style: italic; }
 .row-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .row-name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* The session's PR, tinted by state as on the status page and lobby. */
@@ -485,7 +485,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     <div class="actions" id="actions">
       <button class="act primary" id="skipBtn">Skip ⏭</button>
       <button class="act" id="deferBtn">Defer</button>
-      <button class="act hidden" id="doneBtn" title="Wrap up: run /done in this session">/done</button>
+      <button class="act hidden" id="doneBtn" title="Wrap up: run the wrap-up command in this session">/done</button>
       <button class="act" id="escBtn">Esc</button>
       <button class="act hidden" id="queueBtn">Back to queue</button>
       <button class="act kbd-only" id="helpBtn" title="Keyboard shortcuts (?)">?</button>
@@ -737,6 +737,7 @@ async function pollQueue() {
   // page error, not a failed refresh.
   try {
     S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest;
+    S.doneCommand = q.done_command || '';
     S.online = true; S.setupError = ''; S.apiError = '';
     forgetStale();
     const next = pickCurrent();
@@ -1060,12 +1061,14 @@ function sessionRow(s, fam) {
   const pc = prChip(s, false);
   if (pc) nm.append(pc);
   // A child whose parent is listed elsewhere (another group, or filtered
-  // out) names it; an orphan names the launcher that is gone.
+  // out) names it. A row with only `from` names its launcher, but that link
+  // no longer holds: the launcher ended, or its name now belongs to a
+  // different session (reuse, or a cycle the server broke).
   if (s.parent && !(fam && fam.underParent)) {
     nm.append(el('span', 'row-from', '↳ ' + s.parent));
   } else if (s.from) {
-    const f = el('span', 'row-from gone', '↳ ' + s.from);
-    f.title = 'launched from ' + s.from + ', which is no longer running';
+    const f = el('span', 'row-from stale', '↳ ' + s.from);
+    f.title = 'launched from ' + s.from + '; that link no longer holds (' + s.from + ' ended, or the name now belongs to a different session)';
     nm.append(f);
   }
   nm.title = s.name;
@@ -1081,7 +1084,11 @@ function sessionRow(s, fam) {
 }
 
 // familyLine is the detail header's handoff family: "↳ from parent" and a
-// chip per child, each opening that session. null for a lone session.
+// chip per child, each opening that session. parent is server-validated, so
+// it is a link even before the list has caught up with it (openSession
+// handles a name not yet listed). A bare `from` (the link no longer holds:
+// the launcher ended, or its name was reused) is plain faint text, not a
+// link. null for a lone session.
 function familyLine(ds) {
   const kids = (ds.children || []).filter(byName);
   if (!ds.parent && !ds.from && !kids.length) return null;
@@ -1092,11 +1099,11 @@ function familyLine(ds) {
     b.onclick = () => openSession(name);
     return b;
   };
-  if (ds.parent && byName(ds.parent)) {
+  if (ds.parent) {
     f.append(go('fam-link', '↳ from ' + ds.parent, ds.parent, 'Open ' + ds.parent + ', which launched this session'));
-  } else if (ds.parent || ds.from) {
-    const g = el('span', 'fam-gone', '↳ from ' + (ds.parent || ds.from));
-    if (ds.from) g.title = ds.from + ' is no longer running';
+  } else if (ds.from) {
+    const g = el('span', 'fam-gone', '↳ from ' + ds.from);
+    g.title = 'launched from ' + ds.from + '; that link no longer holds (' + ds.from + ' ended, or the name now belongs to a different session)';
     f.append(g);
   }
   kids.forEach(k => f.append(go('fam-link', '└ ' + k, k, 'Open ' + k + ', launched from this session')));
@@ -1545,9 +1552,14 @@ function renderComposer(s) {
   $('skipBtn').classList.toggle('hidden', !!S.pinned || !s.waiting);
   $('queueBtn').classList.toggle('hidden', !S.pinned);
   $('deferBtn').textContent = s.deferred ? 'Undefer' : 'Defer';
-  // /done wraps a session up, so only at an idle prompt: never into a
-  // dialog (it would become an answer) and never queued behind a turn.
-  $('doneBtn').classList.toggle('hidden', !(s.waiting && !s.dialog));
+  // The wrap-up command (teardown.command; empty means opted out, so no
+  // button) only at an idle prompt: never into a dialog (it would become an
+  // answer) and never queued behind a turn.
+  $('doneBtn').classList.toggle('hidden', !S.doneCommand || !(s.waiting && !s.dialog));
+  if (S.doneCommand) {
+    $('doneBtn').textContent = S.doneCommand;
+    $('doneBtn').title = 'Wrap up: run ' + S.doneCommand + ' in this session';
+  }
   $('escBtn').classList.toggle('hidden', s.waiting && !s.dialog);
   $('escBtn').textContent = s.waiting ? 'Esc' : 'Interrupt';
   setComposerHeight();
@@ -1592,7 +1604,9 @@ function familyOrder(rows) {
   });
   kids.forEach((ks, p) => {
     const order = here.get(p).children || [];
-    ks.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+    const at = n => { const i = order.indexOf(n); return i < 0 ? Infinity : i; };
+    // Infinity - Infinity is NaN; treat two unlisted children as equal.
+    ks.sort((a, b) => { const x = at(a.name), y = at(b.name); return x === y ? 0 : x - y; });
   });
   const out = [], seen = new Set();
   const walk = (s, depth, rails, more) => {
@@ -1963,15 +1977,23 @@ $('escBtn').onclick = () => {
   const s = byName(S.current); if (!s) return;
   doKey(s.name, '', 'Escape', false, s.waiting ? 'Dismissed' : 'Interrupted ' + s.name);
 };
-// /done is the wrap-up skill (merge-gated worktree and branch cleanup):
-// confirmed first, then sent like any reply, inside the Undo window. The
-// episode is captured now, so a session that moved on refuses it.
+// doneBtn types the configured wrap-up command (teardown.command, from the
+// queue payload's done_command): confirmed first, then sent like any reply,
+// inside the Undo window. The episode is captured now, so a session that
+// moved on refuses it; noEscape means a dialog that opened meanwhile is
+// refused outright rather than offered "Dismiss and send".
 $('doneBtn').onclick = () => {
-  const s = byName(S.current); if (!s || !s.waiting || s.dialog) return;
+  const cmd = S.doneCommand;
+  const s = byName(S.current); if (!s || !cmd) return;
+  if (!s.waiting || s.dialog) {
+    toast(s.name + ' is no longer at an idle prompt; ' + cmd + ' not sent.', { err: true, duration: 6000 });
+    pollQueue();
+    return;
+  }
   const name = s.name, episode = s.episode;
-  confirmSheet('Run /done in ' + name + '?',
-    'It wraps the session up: checks the work is merged, then removes its worktree and branch. The skill still asks before deleting anything.',
-    'Send /done', () => sendWithUndo('Sending /done to ' + name, () => doSend(name, episode, '/done')));
+  confirmSheet('Run ' + cmd + ' in ' + name + '?',
+    'Types ' + cmd + ' into ' + name + ' to wrap the session up (for most projects: check the work is merged, then remove its worktree and branch). The session may close when it finishes.',
+    'Send ' + cmd, () => sendWithUndo('Sending ' + cmd + ' to ' + name, () => doSend(name, episode, cmd, { noEscape: true })));
 };
 $('deferBtn').onclick = async () => {
   const s = byName(S.current); if (!s) return;

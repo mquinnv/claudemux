@@ -216,6 +216,9 @@ type webRemote struct {
 	launch func(ctx context.Context, query string) (string, error)
 	// launchMu serializes the remote's own launches (see handleNew).
 	launchMu sync.Mutex
+	// doneCommand is teardown.command when it is a slash command, else "":
+	// what the page's /done button types (empty hides the button).
+	doneCommand string
 }
 
 // remoteTokenError is why the remote's API is off. Error is the detail for
@@ -299,7 +302,19 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 
 		projectDirs: slices.Clone(cfg.Launch.ProjectDirs),
 		launch:      launchSession,
+		doneCommand: remoteDoneCommand(cfg.Teardown.Command),
 	}
+}
+
+// remoteDoneCommand is the wrap-up command the page's /done button sends:
+// teardown.command trimmed, or "" when it is opted out or not a slash
+// command.
+func remoteDoneCommand(cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if !strings.HasPrefix(cmd, "/") {
+		return ""
+	}
+	return cmd
 }
 
 // claudeConfigReadable reports whether any of the files claudeVimMode reads
@@ -462,13 +477,13 @@ type remoteSession struct {
 	PRChecks string `json:"pr_checks,omitempty"`
 	// Parent names the session that launched this one when the handoff link
 	// holds (swArrangeFamilies validated it: parent live, created matches);
-	// From names a launcher whose link did not hold (gone, or its name
-	// reused). Depth is the nesting level the lobby draws, and Children the
-	// sessions linked under this one, in launch order. The page draws the
-	// family tree from these without re-deriving any link.
+	// From names a launcher whose link did not hold (it ended, its name now
+	// belongs to a different session, or the link was cut to break a
+	// cycle). Children are the sessions linked under this one, in launch
+	// order. The page re-nests within each list from Parent and Children
+	// without re-deriving any link.
 	Parent   string   `json:"parent,omitempty"`
 	From     string   `json:"from,omitempty"`
-	Depth    int      `json:"depth,omitempty"`
 	Children []string `json:"children,omitempty"`
 }
 
@@ -518,7 +533,6 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 		PRState:     prStateWord(s.PRStatus, s.PRStatusKnown && s.PRNumber > 0),
 		Parent:      s.ParentLink,
 		From:        s.From,
-		Depth:       s.Depth,
 	}
 	if swPRChecks(s) != "" {
 		rs.PRChecks = s.PRStatus.Checks
@@ -546,6 +560,9 @@ type remoteQueueView struct {
 	Queue    []string        `json:"queue"`
 	Replies  []string        `json:"replies"`
 	Suggest  bool            `json:"suggest"`
+	// DoneCommand is the session wrap-up command the page's /done button
+	// sends (teardown.command); empty hides the button.
+	DoneCommand string `json:"done_command,omitempty"`
 }
 
 // conductQueue is the lobby's own order (waitingQueue) with no snoozes: the
@@ -559,7 +576,7 @@ func (r *webRemote) queueView() remoteQueueView {
 	all := r.fleet.rawSessions()
 	q := conductQueue(all)
 	pos := map[string]int{}
-	v := remoteQueueView{Sessions: []remoteSession{}, Queue: []string{}, Replies: r.replies, Suggest: r.suggest.enabled()}
+	v := remoteQueueView{Sessions: []remoteSession{}, Queue: []string{}, Replies: r.replies, Suggest: r.suggest.enabled(), DoneCommand: r.doneCommand}
 	for i, s := range q {
 		pos[s.Name] = i + 1
 		v.Queue = append(v.Queue, s.Name)
@@ -735,12 +752,14 @@ func webRemoteTranscript() func(pane string) remoteTranscriptView {
 
 func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	name := req.URL.Query().Get("name")
-	s, ok := r.lookup(name)
-	if !ok {
+	// One snapshot for the session, its queue position and its children.
+	all := r.fleet.rawSessions()
+	i := slices.IndexFunc(all, func(x swSession) bool { return x.Name == name })
+	if i < 0 {
 		remoteError(w, http.StatusNotFound, "gone", "no session named "+strconv.Quote(name))
 		return
 	}
-	all := r.fleet.rawSessions()
+	s := all[i]
 	queue := conductQueue(all)
 	pos := 0
 	for i, q := range queue {
