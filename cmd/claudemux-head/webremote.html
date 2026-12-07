@@ -235,6 +235,20 @@ main {
 .row-name { font-weight: 650; }
 .row-sub { color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-sub.deferred, .defer-reason { color: var(--defer-reason); }
+/* Handoff families: a child row is indented under its parent and tied to it
+   by thin rails in the margin, like the lobby's tree (├ └ │). --d is the
+   row's depth in the list; .rail spans are absolutely placed in the indent. */
+.row.child { position: relative; margin-left: calc(var(--d) * 18px); width: calc(100% - var(--d) * 18px); }
+.rail { position: absolute; left: var(--x); width: 9px; border-left: 1.5px solid var(--chip-line); pointer-events: none; }
+.rail.elbow { top: -9px; height: calc(50% + 9px); border-bottom: 1.5px solid var(--chip-line); border-bottom-left-radius: 7px; }
+.rail.down { top: 50%; bottom: -9px; }
+.rail.bar { top: -9px; bottom: -9px; }
+.row-from { color: var(--faint); font-size: 12px; font-weight: 500; flex: none; white-space: nowrap; }
+.row-from.stale { font-style: italic; }
+.sess-family { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; }
+.fam-link { color: var(--dim); background: var(--chip); border: 1px solid var(--chip-line); border-radius: 999px; padding: 2px 8px; font-size: 12px; font-weight: 600; }
+.fam-link:hover { color: var(--text); }
+.fam-gone { color: var(--faint); font-style: italic; }
 .row-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .row-name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* The session's PR, tinted by state as on the status page and lobby. */
@@ -471,6 +485,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     <div class="actions" id="actions">
       <button class="act primary" id="skipBtn">Skip ⏭</button>
       <button class="act" id="deferBtn">Defer</button>
+      <button class="act hidden" id="doneBtn" title="Wrap up: run the wrap-up command in this session">/done</button>
       <button class="act" id="escBtn">Esc</button>
       <button class="act hidden" id="queueBtn">Back to queue</button>
       <button class="act kbd-only" id="helpBtn" title="Keyboard shortcuts (?)">?</button>
@@ -750,6 +765,7 @@ async function pollQueue() {
   // page error, not a failed refresh.
   try {
     S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest;
+    S.doneCommand = q.done_command || '';
     S.online = true; S.setupError = ''; S.apiError = '';
     forgetStale();
     // S.sessions lists every session, waiting or not: one missing from it
@@ -1025,7 +1041,7 @@ function renderEmpty() {
     : 'Retrying…'));
   if (S.online && S.sessions.length && !WIDE.matches) {
     const list = el('div', 'mini-list');
-    S.sessions.forEach(s => list.append(sessionRow(s)));
+    familyOrder(S.sessions).forEach(([s, fam]) => list.append(sessionRow(s, fam)));
     box.append(list);
   }
   m.append(box);
@@ -1051,8 +1067,32 @@ function prChip(s, link) {
   return a;
 }
 
-function sessionRow(s) {
+// sessionRow draws one list row. fam is its place in the list's tree
+// (familyOrder): depth, the ancestor rails still running, whether it has a
+// later sibling, and whether its parent is drawn in this same list.
+function sessionRow(s, fam) {
   const r = el('button', 'row');
+  const depth = fam ? fam.depth : 0;
+  if (depth) {
+    r.classList.add('child');
+    r.style.setProperty('--d', depth);
+    // An ancestor at level L sits (depth - L) indents left of this row's own
+    // connector, which is 12px left of the row.
+    fam.rails.forEach((on, i) => {
+      if (!on) return;
+      const rl = el('span', 'rail bar');
+      rl.style.setProperty('--x', (-12 - (depth - 1 - i) * 18) + 'px');
+      r.append(rl);
+    });
+    const elbow = el('span', 'rail elbow');
+    elbow.style.setProperty('--x', '-12px');
+    r.append(elbow);
+    if (fam.more) {
+      const dn = el('span', 'rail down');
+      dn.style.setProperty('--x', '-12px');
+      r.append(dn);
+    }
+  }
   r.append(swatch(s.color));
   const mid = el('div', 'row-main');
   const nm = el('div', 'row-name');
@@ -1060,6 +1100,18 @@ function sessionRow(s) {
   // Not a link inside the row button (nested interactive); o opens it.
   const pc = prChip(s, false);
   if (pc) nm.append(pc);
+  // A child whose parent is listed elsewhere (another group, or filtered
+  // out) names it. A row with only `from` names its launcher, but that link
+  // could not be confirmed: the launcher ended, its name now belongs to a
+  // different session (reuse, or a cycle the server broke), or the launch
+  // record is incomplete.
+  if (s.parent && !(fam && fam.underParent)) {
+    nm.append(el('span', 'row-from', '↳ ' + s.parent));
+  } else if (s.from) {
+    const f = el('span', 'row-from stale', '↳ ' + s.from);
+    f.title = 'launched from ' + s.from + '; that link could not be confirmed (' + s.from + ' ended, its name was reused, or the launch record is incomplete)';
+    nm.append(f);
+  }
   nm.title = s.name;
   mid.append(nm);
   const why = s.deferred && s.defer_reason;
@@ -1070,6 +1122,33 @@ function sessionRow(s) {
   r.classList.toggle('current', s.name === S.current);
   r.onclick = () => openSession(s.name);
   return r;
+}
+
+// familyLine is the detail header's handoff family: "↳ from parent" and a
+// chip per child, each opening that session. parent is server-validated, so
+// it is a link even before the list has caught up with it (openSession
+// handles a name not yet listed). A bare `from` (the link could not be
+// confirmed: the launcher ended, its name was reused, or the launch record is
+// incomplete) is plain faint text, not a link. null for a lone session.
+function familyLine(ds) {
+  const kids = (ds.children || []).filter(byName);
+  if (!ds.parent && !ds.from && !kids.length) return null;
+  const f = el('div', 'sess-family');
+  const go = (cls, text, name, tip) => {
+    const b = el('button', cls, text);
+    b.title = tip;
+    b.onclick = () => openSession(name);
+    return b;
+  };
+  if (ds.parent) {
+    f.append(go('fam-link', '↳ from ' + ds.parent, ds.parent, 'Open ' + ds.parent + ', which launched this session'));
+  } else if (ds.from) {
+    const g = el('span', 'fam-gone', '↳ from ' + ds.from);
+    g.title = 'launched from ' + ds.from + '; that link could not be confirmed (' + ds.from + ' ended, its name was reused, or the launch record is incomplete)';
+    f.append(g);
+  }
+  kids.forEach(k => f.append(go('fam-link', '└ ' + k, k, 'Open ' + k + ', launched from this session')));
+  return f;
 }
 
 function openSession(name) {
@@ -1290,6 +1369,8 @@ function renderDetail() {
   if (dpc) { dpc.style.marginLeft = '8px'; dpc.style.fontSize = '14px'; sn.append(dpc); }
   t.append(sn);
   if (ds.description) t.append(el('div', 'sess-desc', ds.description));
+  const famLine = familyLine(ds);
+  if (famLine) t.append(famLine);
   head.append(t);
   head.append(el('span', 'pill ' + stateClass(ds), stateText(ds)));
   card.append(head);
@@ -1517,6 +1598,16 @@ function renderComposer(s) {
   $('skipBtn').classList.toggle('hidden', !!S.pinned || !s.waiting);
   $('queueBtn').classList.toggle('hidden', !S.pinned);
   $('deferBtn').textContent = s.deferred ? 'Undefer' : 'Defer';
+  // The wrap-up command (teardown.command; empty means opted out, so no
+  // button) only at an idle prompt: never into a dialog (it would become an
+  // answer), never queued behind a turn, and never on a session already
+  // closing (resting at its prompt mid-teardown: a second run is the duplicate
+  // the head's teardown exists to prevent).
+  $('doneBtn').classList.toggle('hidden', !S.doneCommand || !!s.closing || !(s.waiting && !s.dialog));
+  if (S.doneCommand) {
+    $('doneBtn').textContent = S.doneCommand;
+    $('doneBtn').title = 'Wrap up: run ' + S.doneCommand + ' in this session';
+  }
   $('escBtn').classList.toggle('hidden', s.waiting && !s.dialog);
   $('escBtn').textContent = s.waiting ? 'Esc' : 'Interrupt';
   setComposerHeight();
@@ -1545,6 +1636,42 @@ function sessionGroups() {
     ['Deferred', S.sessions.filter(s => s.deferred)],
   ];
 }
+// familyOrder lays one list's rows out as trees: a row whose parent (the
+// server-validated handoff link) is in the same list sits under it, children
+// in launch order; every other row keeps its place. A child whose parent is
+// in another group stays in its own group and says "↳ parent" instead, so
+// WAITING still means waiting. Returns [session, fam] pairs for sessionRow.
+function familyOrder(rows) {
+  const here = new Map(rows.map(s => [s.name, s]));
+  const kids = new Map(), roots = [];
+  rows.forEach(s => {
+    if (s.parent && s.parent !== s.name && here.has(s.parent)) {
+      if (!kids.has(s.parent)) kids.set(s.parent, []);
+      kids.get(s.parent).push(s);
+    } else roots.push(s);
+  });
+  kids.forEach((ks, p) => {
+    const order = here.get(p).children || [];
+    const at = n => { const i = order.indexOf(n); return i < 0 ? Infinity : i; };
+    // Infinity - Infinity is NaN; treat two unlisted children as equal.
+    ks.sort((a, b) => { const x = at(a.name), y = at(b.name); return x === y ? 0 : x - y; });
+  });
+  const out = [], seen = new Set();
+  const walk = (s, depth, rails, more) => {
+    if (seen.has(s.name)) return;
+    seen.add(s.name);
+    out.push([s, { depth, rails, more, underParent: depth > 0 }]);
+    const ks = kids.get(s.name) || [];
+    // Children inherit this row's rail: running on while it has a later
+    // sibling. A root's own level draws no rail.
+    const next = depth ? rails.concat([more]) : rails;
+    ks.forEach((k, i) => walk(k, depth + 1, next, i < ks.length - 1));
+  };
+  roots.forEach(s => walk(s, 0, [], false));
+  // Anything a cycle hid (the server breaks cycles; this is a backstop).
+  rows.forEach(s => { if (!seen.has(s.name)) out.push([s, null]); });
+  return out;
+}
 // sideQuery filters the wide sidebar (⌘F); the phone sheet ignores it.
 let sideQuery = '';
 function matchesQuery(s, q) {
@@ -1560,7 +1687,7 @@ function fillSessionList(list, q) {
     shown += rows.length;
     if (!rows.length) return;
     list.append(el('div', 'group-label', label + ' · ' + rows.length));
-    rows.forEach(s => list.append(sessionRow(s)));
+    familyOrder(rows).forEach(([s, fam]) => list.append(sessionRow(s, fam)));
   });
   if (!S.sessions.length) list.append(el('div', 'note', 'No sessions.'));
   else if (q && !shown) list.append(el('div', 'note', 'No sessions match “' + q + '”.'));
@@ -1574,7 +1701,7 @@ function renderSidebar() {
   const side = $('sidebar'), list = $('sideList');
   const sig = JSON.stringify([S.current, sideQuery, S.sessions.length, sessionGroups().map(([label, rows]) => [label, rows.map(s =>
     [s.name, s.emoji, s.color, stateText(s), stateClass(s), s.queue, !!s.deferred, s.defer_reason, s.summary, s.topic, s.prompt,
-     s.pr, s.pr_state, s.pr_checks])])]);
+     s.pr, s.pr_state, s.pr_checks, s.parent, s.from, s.children])])]);
   if (sig === sidebarSig && list.childNodes.length) return;
   sidebarSig = sig;
   const y = side.scrollTop;
@@ -1906,6 +2033,29 @@ $('queueBtn').onclick = () => { S.awaitNew = null; S.pinned = null; S.current = 
 $('escBtn').onclick = () => {
   const s = byName(S.current); if (!s) return;
   doKey(s.name, '', 'Escape', false, s.waiting ? 'Dismissed' : 'Interrupted ' + s.name);
+};
+// doneBtn types the configured wrap-up command (teardown.command, from the
+// queue payload's done_command): confirmed first, then sent like any reply,
+// inside the Undo window. The episode is captured now, so a session that
+// moved on refuses it; noEscape means a dialog that opened meanwhile is
+// refused outright rather than offered "Dismiss and send".
+$('doneBtn').onclick = () => {
+  const cmd = S.doneCommand;
+  const s = byName(S.current); if (!s || !cmd) return;
+  if (s.closing) {
+    toast(s.name + ' is already wrapping up; ' + cmd + ' not sent.', { err: true, duration: 6000 });
+    pollQueue();
+    return;
+  }
+  if (!s.waiting || s.dialog) {
+    toast(s.name + ' is no longer at an idle prompt; ' + cmd + ' not sent.', { err: true, duration: 6000 });
+    pollQueue();
+    return;
+  }
+  const name = s.name, episode = s.episode;
+  confirmSheet('Run ' + cmd + ' in ' + name + '?',
+    'Types ' + cmd + ' into ' + name + ' to wrap the session up. It runs whatever that command does in this project.',
+    'Send ' + cmd, () => sendWithUndo('Sending ' + cmd + ' to ' + name, () => doSend(name, episode, cmd, { noEscape: true })));
 };
 $('deferBtn').onclick = async () => {
   const s = byName(S.current); if (!s) return;
