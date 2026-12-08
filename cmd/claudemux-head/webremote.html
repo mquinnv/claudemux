@@ -1862,6 +1862,8 @@ function openNewSheet() {
   if (!newKeepFilter) $('newFilter').value = '';
   newKeepFilter = false;
   $('newSheet').classList.remove('hidden');
+  // Focus only once the sheet is shown: a display:none input can't take it.
+  $('newFilter').focus();
   return loadProjects();
 }
 function pickRow(title, sub, go, onPick) {
@@ -1966,6 +1968,9 @@ $('newBtn').onclick = openNewSheet;
 $('newClose').onclick = closeNewSheet;
 $('newFilter').addEventListener('input', renderNewSheet);
 $('newFilter').addEventListener('keydown', e => {
+  // The sheet opens with this box focused, and onShortcut ignores keys typed
+  // in a text box, so Esc has to close the sheet from here.
+  if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); closeNewSheet(); return; }
   if (e.key !== 'Enter' || e.isComposing) return;
   e.preventDefault();
   // An empty filter would launch whichever project happens to be listed first.
