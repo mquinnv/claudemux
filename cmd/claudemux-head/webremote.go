@@ -205,7 +205,8 @@ type webRemote struct {
 	// published a new state since the first, so a second send would pile up
 	// in the prompt. Keys are not covered: a multi-question dialog keeps one
 	// episode across its questions, and a key may do nothing at all.
-	answered map[string]string
+	// A record lapses after remoteAnsweredHold (see answeredEpisode).
+	answered map[string]remoteAnswered
 	// projectDirs are launch.project_dirs, the roots the New picker lists
 	// (webnewsession.go). They are a startup snapshot: a lobby restart picks
 	// up changes to launch.project_dirs.
@@ -304,7 +305,7 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		vimMode:    vim,
 		vimAssumed: assumed,
 		sleep:      time.Sleep,
-		answered:   map[string]string{},
+		answered:   map[string]remoteAnswered{},
 		transcript: webRemoteTranscript(),
 
 		projectDirs: slices.Clone(cfg.Launch.ProjectDirs),
@@ -612,26 +613,37 @@ type remoteSessionView struct {
 // with it instead of making you dig through the screen: an open dialog's
 // question and numbered choices, or else Claude's last message.
 type remoteFocus struct {
-	Kind    string           `json:"kind"` // ask | permit | plan | dialog | message
-	Text    string           `json:"text"`
+	Kind string `json:"kind"` // ask | permit | plan | dialog | message
+	Text string `json:"text"`
+	// Header is an ask dialog's tab line, arrows trimmed: the questions of a
+	// multi-question (or multi-select) dialog and which are answered.
+	Header  string           `json:"header,omitempty"`
 	Options []remoteFocusRow `json:"options,omitempty"`
 }
 
 type remoteFocusRow struct {
 	N     int    `json:"n"`
 	Label string `json:"label"`
+	Desc  string `json:"desc,omitempty"`
+	// Free marks a row that means typing ("Type something", "Chat about
+	// this"): the page shows no button for it.
+	Free bool `json:"free,omitempty"`
 }
 
 // remoteFocusRunes caps Focus.Text; the screen below has the rest.
 const remoteFocusRunes = 700
 
-// buildRemoteFocus reads plain (escape-free) screen text for a dialog and
-// falls back to lastText, the transcript's last assistant message. Nil when
-// there is neither.
+// buildRemoteFocus reads plain (escape-free) screen text for a dialog; for a
+// dialog it can't read (dialogUnknown) it shows the dialog's text block
+// (dialogBlockText); otherwise it falls back to lastText, the transcript's
+// last assistant message. Nil when there is none of these.
 func buildRemoteFocus(plain, lastText string) *remoteFocus {
 	dlg := parsePaneDialog(plain)
 	if dlg.Kind != dialogNone {
-		f := &remoteFocus{Text: headRunes(strings.TrimSpace(dlg.Prompt), remoteFocusRunes)}
+		f := &remoteFocus{
+			Text:   headRunes(strings.TrimSpace(dlg.Prompt), remoteFocusRunes),
+			Header: strings.TrimSpace(strings.Trim(dlg.Header, "←→ ")),
+		}
 		switch dlg.Kind {
 		case dialogAsk, dialogAskComplex:
 			f.Kind = "ask"
@@ -643,10 +655,19 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 			f.Kind = "dialog"
 		}
 		for _, row := range dlg.Rows {
-			f.Options = append(f.Options, remoteFocusRow{N: row.N, Label: row.Label})
+			f.Options = append(f.Options, remoteFocusRow{N: row.N, Label: row.Label, Desc: row.Desc, Free: row.FreeText})
 		}
 		if f.Text != "" || len(f.Options) > 0 {
 			return f
+		}
+	}
+	if dlg.Kind == dialogUnknown {
+		// A dialog whose layout isn't recognised still shows what it asks:
+		// its text block, so you don't have to dig through the screen. No
+		// options: keys stay the bare digits.
+		if t := dialogBlockText(plain); t != "" {
+			// Head, not tail: the title and question sit at the top.
+			return &remoteFocus{Kind: "dialog", Text: headRunes(t, remoteFocusRunes)}
 		}
 	}
 	if t := strings.TrimSpace(lastText); t != "" {
@@ -654,6 +675,44 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 	}
 	return nil
 }
+
+// dialogBlockText is the block of a plain capture ending at its last
+// non-blank line (the dialog footer) and reaching up to the nearest rule
+// line with at least three non-blank lines below it, always capped at
+// dialogBlockLines lines (blank ones count, skipped rules don't): with no
+// such rule in reach, that is the last dialogBlockLines lines, which can
+// include scrollback. Rules inside the block are dropped. "" when the
+// capture is blank.
+func dialogBlockText(plain string) string {
+	lines := strings.Split(plain, "\n")
+	end := len(lines) - 1
+	for end >= 0 && strings.TrimSpace(lines[end]) == "" {
+		end--
+	}
+	var rev []string
+	nonBlank := 0
+	for i := end; i >= 0 && len(rev) < dialogBlockLines; i-- {
+		l := strings.TrimRight(lines[i], " \t\r")
+		if isRuleLine(l) {
+			if nonBlank >= 3 {
+				break
+			}
+			continue
+		}
+		if strings.TrimSpace(l) != "" {
+			nonBlank++
+		}
+		rev = append(rev, l)
+	}
+	out := make([]string, 0, len(rev))
+	for i := len(rev) - 1; i >= 0; i-- {
+		out = append(out, rev[i])
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// dialogBlockLines caps dialogBlockText.
+const dialogBlockLines = 30
 
 // remoteTranscriptView is everything the session view takes from a pane's
 // transcript in one read.
@@ -754,6 +813,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	v := remoteSessionView{Session: toRemoteSession(s, pos)}
 	v.Session.Children = remoteChildren(all)[s.Name]
 	captured := false
+	question := "" // dialogQuestion of the captured screen
 	if s.ClaudePane != "" {
 		var tv remoteTranscriptView
 		if r.transcript != nil {
@@ -768,12 +828,10 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			teardownLogf("remote: capture %s (%s): %v", s.Name, s.ClaudePane, err)
 		} else {
 			captured = true
-			v.PromptEmpty = promptEmpty(raw, r.vimMode)
-			v.Screen = remoteScreenText(raw, remoteScreenLines)
-			v.Focus = buildRemoteFocus(v.Screen, tv.LastText)
-			if v.PromptEmpty {
-				v.Screen = remoteTrimPromptBox(v.Screen)
-			}
+			var full string
+			full, v.Screen, v.PromptEmpty = remoteScreenFrom(raw, r.vimMode)
+			v.Focus = buildRemoteFocus(full, tv.LastText)
+			question = dialogQuestion(full)
 		}
 	}
 	waiting := isWaiting(s.State)
@@ -789,8 +847,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			// Drafted from the unfiltered fleet on purpose: hide_private_orgs
 			// screens still go to the summary model, because the remote is
 			// token-gated and shows those sessions anyway.
-			screen := v.Screen
-			r.suggest.ensure(s, r.replies, func() string { return screen })
+			r.suggest.ensureScreen(s, r.replies, v.Screen, question)
 			// Conduction is a walk down the queue, so draft the next stop's
 			// replies while this one is being read.
 			if next, ok := remoteNextInQueue(queue, s.Name); ok {
@@ -810,13 +867,82 @@ func (r *webRemote) prefetch(next swSession) {
 	if !r.suggest.needsCall(next) {
 		return
 	}
-	raw, err := r.tmux.capture(next.ClaudePane, false, remoteScreenLines)
+	// Captured and trimmed exactly as handleSession does, so both paths
+	// draft from (and sign, see screenSig) the same text: a failed prefetch
+	// must not look like a changed screen the moment the session is opened.
+	raw, err := r.tmux.capture(next.ClaudePane, true, remoteScreenLines)
 	if err != nil {
 		teardownLogf("remote: prefetch capture %s (%s): %v", next.Name, next.ClaudePane, err)
 		return
 	}
-	screen := remoteScreenText(raw, remoteScreenLines)
-	r.suggest.ensure(next, r.replies, func() string { return screen })
+	full, screen, _ := remoteScreenFrom(raw, r.vimMode)
+	r.suggest.ensureScreen(next, r.replies, screen, dialogQuestion(full))
+}
+
+// dialogQuestion is the question an open dialog on plain screen text asks,
+// exactly as buildRemoteFocus puts it in the page's focus text; "" when no
+// recognised dialog is open. Suggestions record it (the question they were
+// drafted for) and keyOfferMismatch compares against it, so all three agree.
+// An unrecognised dialog has no question: its focus text is the whole dialog
+// block, cursor marker and typed text included, so every arrow or keystroke
+// would read as a new question (a billed redraft each, and a digit tapped
+// after an arrow refused as "moved").
+func dialogQuestion(plain string) string {
+	if k := parsePaneDialog(plain).Kind; k == dialogNone || k == dialogUnknown {
+		return ""
+	}
+	if f := buildRemoteFocus(plain, ""); f != nil {
+		return f.Text
+	}
+	return ""
+}
+
+// keyOfferMismatch reports why the dialog on plain screen text no longer
+// offers label at row n under question; "" means it still does. The
+// question is compared as dialogQuestion reads it (the page's focus text, or
+// the question a suggestion was drafted for). An empty question skips the
+// question check; an empty label skips the row check (a bare key, or a
+// suggestion chip over a dialog whose rows weren't read). Questions of one
+// dialog often share labels (Yes/No on every tab), so the label alone can't
+// tell them apart. A free-text row is refused: pressing it opens typing,
+// which no key from the page can finish.
+func keyOfferMismatch(plain string, n int, label, question string) string {
+	dlg := parsePaneDialog(plain)
+	if question != "" {
+		if now := dialogQuestion(plain); now != question {
+			return fmt.Sprintf("question is now %q (dialog kind %v)", now, dlg.Kind)
+		}
+	}
+	if label == "" {
+		return ""
+	}
+	for _, row := range dlg.Rows {
+		if row.N == n {
+			if row.Label != label {
+				return fmt.Sprintf("row %d is now %q", n, row.Label)
+			}
+			if row.FreeText {
+				return fmt.Sprintf("row %d is free text", n)
+			}
+			return ""
+		}
+	}
+	return fmt.Sprintf("no row %d (dialog kind %v, %d rows)", n, dlg.Kind, len(dlg.Rows))
+}
+
+// remoteScreenFrom turns a capture taken with escapes into the plain screen
+// (full, which buildRemoteFocus reads) and the screen the page shows and the
+// summary model drafts from (shown: full with an empty input box trimmed
+// off). handleSession and prefetch both go through it, so they draft from
+// and sign (screenSig) the same text.
+func remoteScreenFrom(raw string, vim bool) (full, shown string, empty bool) {
+	empty = promptEmpty(raw, vim)
+	full = remoteScreenText(raw, remoteScreenLines)
+	shown = full
+	if empty {
+		shown = remoteTrimPromptBox(full)
+	}
+	return full, shown, empty
 }
 
 // remoteNextInQueue is the queued session after name (the head of the queue
@@ -886,6 +1012,18 @@ type remoteKeyReq struct {
 	Name    string `json:"name"`
 	Episode string `json:"episode"`
 	Key     string `json:"key"`
+	// Label, when set with a digit, is the option the page showed for that
+	// digit. A multi-question dialog keeps one episode across its
+	// questions, so the episode alone can't tell question 1's "2. Large"
+	// from question 2's "2. Square": the lobby re-reads the dialog and
+	// refuses the key when row Key no longer says Label (see keyOfferMismatch).
+	Label string `json:"label,omitempty"`
+	// Question, with a digit, is the question the key answers: the one the
+	// page showed above its option, or the one a suggestion chip was drafted
+	// for. Questions of one dialog often share labels, so the lobby also
+	// refuses the key when the dialog's question (dialogQuestion) differs.
+	// It is checked even without Label (a bare key over unread rows).
+	Question string `json:"question,omitempty"`
 }
 
 type remoteDeferReq struct {
@@ -944,17 +1082,34 @@ func (r *webRemote) target(w http.ResponseWriter, name, episode string, send boo
 func (r *webRemote) answeredEpisode(name string) string {
 	r.answeredMu.Lock()
 	defer r.answeredMu.Unlock()
-	return r.answered[name]
+	a, ok := r.answered[name]
+	if !ok || time.Since(a.at) >= remoteAnsweredHold {
+		return ""
+	}
+	return a.episode
 }
+
+// remoteAnswered is one answered record: the episode and when the send landed.
+type remoteAnswered struct {
+	episode string
+	at      time.Time
+}
+
+// remoteAnsweredHold is how long a send's episode stays "answered". A send
+// that never moves the session on (a local slash command such as /color
+// writes no turn, so the published state and its since stay put) must not
+// lock the session out of a second send for good. The page applies the same
+// hold to its conduction (ANSWERED_HOLD_MS).
+const remoteAnsweredHold = 45 * time.Second
 
 // markAnswered records that a send landed in name's episode.
 func (r *webRemote) markAnswered(name, episode string) {
 	r.answeredMu.Lock()
 	defer r.answeredMu.Unlock()
 	if r.answered == nil {
-		r.answered = map[string]string{}
+		r.answered = map[string]remoteAnswered{}
 	}
-	r.answered[name] = episode
+	r.answered[name] = remoteAnswered{episode: episode, at: time.Now()}
 }
 
 // forgetAnswered drops name's record.
@@ -1178,6 +1333,19 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 	s, ok := r.target(w, body.Name, body.Episode, false)
 	if !ok {
 		return
+	}
+	if (body.Label != "" || body.Question != "") && len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9' {
+		raw, err := r.tmux.capture(s.ClaudePane, true, remoteScreenLines)
+		if err != nil {
+			teardownLogf("remote: key %s for %s: re-reading the dialog failed: %v", body.Key, s.Name, err)
+			remoteError(w, http.StatusBadGateway, "tmux", "couldn't re-read the question: "+err.Error())
+			return
+		}
+		if why := keyOfferMismatch(remoteScreenText(raw, remoteScreenLines), int(body.Key[0]-'0'), body.Label, body.Question); why != "" {
+			teardownLogf("remote: key %s (%q) for %s refused: %s", body.Key, body.Label, s.Name, why)
+			remoteError(w, http.StatusConflict, "moved", "the question in "+s.Name+" changed; nothing was pressed. Check the options again")
+			return
+		}
 	}
 	if err := r.tmux.keys(s.ClaudePane, body.Key); err != nil {
 		teardownLogf("remote: key %s in %s failed: %v", body.Key, s.Name, err)
