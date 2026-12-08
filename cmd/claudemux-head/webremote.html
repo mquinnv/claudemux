@@ -629,7 +629,7 @@ const S = {
   setupError: hashTokenError,
   screenTall: false,
   contextOpen: { name: null, open: false }, // phone: the Context row's state, per session on screen
-  endPending: new Map(), // name → { timer, at, sawExiting }: end requests sent, awaiting each session's exit
+  endPending: new Map(), // name → pending end (see watchEnd): end requests sent, awaiting each session's exit
   queueAt: 0,            // when the last queue poll succeeded (ms)
 };
 
@@ -767,6 +767,10 @@ function pickCurrent() {
 // on, carries on.
 function sessionVanished(name, droppedWrite) {
   if (!name || (name !== S.current && name !== S.pinned)) return false;
+  // A pending end on screen is settled here (settleEndPending leaves it):
+  // leaving the list is "ended" only once exiting was seen.
+  const pend = S.endPending.get(name);
+  if (pend) { clearTimeout(pend.timer); S.endPending.delete(name); }
   const wasCurrent = name === S.current;
   if (S.pinned === name) S.pinned = null;
   if (wasCurrent) { S.current = null; S.detail = null; S.detailError = ''; S.screenTall = false; }
@@ -776,6 +780,8 @@ function sessionVanished(name, droppedWrite) {
     toast(name + ' is gone; ' + (droppedWrite ? 'nothing was sent; ' : '') + 'your draft is kept' + (pausedNow ? ' and conducting is paused' : ''), { err: true, duration: 6000 });
   } else if (droppedWrite) {
     toast(name + ' is gone; nothing was sent', { err: true, duration: 5000 });
+  } else if (pend && !pend.sawExiting) {
+    toast(name + ' left the session list; check the lobby', { err: true, duration: 6000 });
   } else {
     toast(name + ' ended', { duration: 1600 });
   }
@@ -2335,17 +2341,19 @@ $('endBtn').onclick = () => {
     // 2^53), less the skew allowance: the floor for a verdict when the
     // POST's own stamp never arrives.
     const tapNs = BigInt(Date.now() - END_CLOCK_SKEW_MS) * 1000000n;
+    // A verdict already listed at the tap answers an earlier request.
+    const prevAt = (s.end_result && s.end_result.at) || '';
     try {
       const r = await api('/api/remote/end', { name, force });
       toast('Ending ' + name + '…', { duration: 2400 });
-      watchEnd(name, (r && r.at) || '', tapNs);
+      watchEnd(name, (r && r.at) || '', tapNs, prevAt);
       pollQueue();
     } catch (e) {
       if (e.code === 'unconfirmed') {
         // The request may have been written even though no answer came
         // back: follow it up all the same, matching by the tap time.
         toast(e.message, { err: true, duration: 8000 });
-        watchEnd(name, '', tapNs);
+        watchEnd(name, '', tapNs, prevAt);
         pollQueue();
       } else if (!handleWriteFailure(e, name)) {
         // notready, busy, exiting (and nohead, tmux): the server's sentence
@@ -2367,24 +2375,25 @@ $('endBtn').onclick = () => {
 // One pending end per session, keyed by name: a second tap on another
 // session doesn't cancel the first one's follow-up; a newer request for the
 // same session replaces it. at is the request's stamp from the POST ('' when
-// its answer was lost); since is the tap's floor in nanos (see
-// endVerdictMatches).
-function watchEnd(name, at, since) {
+// its answer was lost); since is the tap's floor in nanos and prevAt the
+// stamp of the verdict listed at the tap, if any (see endVerdictMatches).
+function watchEnd(name, at, since, prevAt) {
   const prev = S.endPending.get(name);
   if (prev) clearTimeout(prev.timer);
-  const p = { timer: 0, at, since, startedAt: Date.now(), sawExiting: false, leftExitingAt: 0, warned: false };
+  const p = { timer: 0, at, since, prevAt: prevAt || '', startedAt: Date.now(), sawExiting: false, leftExitingAt: 0, warned: false };
   S.endPending.set(name, p);
   armEndFollowup(name, p, END_FOLLOWUP_MS);
 }
 
 // endVerdictMatches says whether the head's verdict r answers p's request:
 // by the exact stamp when the POST returned one, otherwise by any verdict
-// stamped at or after the tap (less the clock-skew allowance), compared as
-// BigInt since the nanos exceed 2^53.
+// stamped at or after the tap (less the clock-skew allowance) other than
+// the one already listed at the tap, compared as BigInt since the nanos
+// exceed 2^53.
 function endVerdictMatches(p, r) {
   if (!r || typeof r.at !== 'string') return false;
   if (p.at) return r.at === p.at;
-  if (typeof p.since !== 'bigint') return false;
+  if (typeof p.since !== 'bigint' || r.at === p.prevAt) return false;
   try { return BigInt(r.at) >= p.since; } catch (e) { return false; }
 }
 
@@ -2406,7 +2415,10 @@ function armEndFollowup(name, p, ms) {
         toast("Couldn't confirm " + name + ' ended; the lobby is not answering.', { err: true, duration: 8000 });
       }
       if (Date.now() - p.startedAt < END_GIVEUP_MS) armEndFollowup(name, p, END_RECHECK_MS);
-      else S.endPending.delete(name);
+      else {
+        S.endPending.delete(name);
+        toast('Stopped checking on ' + name + '; check the lobby.', { err: true, duration: 8000 });
+      }
       return;
     }
     const s = byName(name);
@@ -2431,8 +2443,10 @@ function endFailed(name, p, reason) {
 }
 
 // Each poll judges every pending end (pollQueue calls this on success, after
-// stamping S.queueAt). Leaving the list is success: said here unless the
-// session was on screen, where sessionVanished says it on the same poll. A
+// stamping S.queueAt). Leaving the list after exiting showed is success;
+// leaving it without (a head that died or restarted, a rename) is only
+// reported as gone from the list. Either is said here unless the session
+// was on screen, where sessionVanished says it on the same poll. A
 // verdict matching this request (endVerdictMatches) says why it stayed.
 // Seeing exiting re-arms the backstop past the head's exit wait. A session
 // that showed exiting and then shows anything else aborted its exit; its
@@ -2442,8 +2456,10 @@ function settleEndPending() {
   for (const [name, p] of [...S.endPending]) {
     const s = byName(name);
     if (!s) {
+      if (name === S.current || name === S.pinned) continue; // sessionVanished settles it
       clearTimeout(p.timer); S.endPending.delete(name);
-      if (name !== S.current && name !== S.pinned) toast(name + ' ended', { duration: 2400 });
+      if (p.sawExiting) toast(name + ' ended', { duration: 2400 });
+      else toast(name + ' left the session list; check the lobby', { err: true, duration: 6000 });
       continue;
     }
     const r = s.end_result;

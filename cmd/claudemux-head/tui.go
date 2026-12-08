@@ -1307,7 +1307,8 @@ func (m model) pollData() tea.Cmd {
 }
 
 // applyHeadPoll copies the shared tmux read into msg: the lobby's conduct
-// heartbeat, this session's defer mark, its lineage and the fleet. hp.ok is
+// heartbeat, this session's defer mark, its remote end request, its lineage
+// and the fleet. hp.ok is
 // false only when the head is outside tmux, when the batched exec failed, or
 // when this head's row was missing or had no session name (see forPane); a
 // leader whose snapshot predates its own defer write answers from a fresh read
@@ -1998,9 +1999,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// gate checks above, not where the defer mark is applied: `end` rides
 		// on a ready gate and `force` on a resting state, and both must be
 		// this poll's reading, not the last one's. The polls that return
-		// early (a rotation, a gate reopened or a direct arm aborted) leave the
-		// request unconsumed; the next poll, a second later, judges it against
-		// the phase they left behind.
+		// early (a rotation or move, a gate reopened, or a direct arm
+		// aborted) leave the request unconsumed; the next poll, a second
+		// later, judges it against the phase they left behind.
 		var endCmd tea.Cmd
 		m, endCmd = m.handleEndRequest(msg.endRequest, msg.time)
 		allPub = tea.Batch(allPub, endCmd)
@@ -2234,6 +2235,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Ended on purpose: never offer this session back after a reboot.
 		removeSessionRecord(sessionRecordDir(), m.recordName)
 		return m, killSessionCmd(m.selfPane)
+
+	case killFailedMsg:
+		// claude has exited but the session still stands: say so, rather
+		// than let the exit wait time out as "claude didn't exit".
+		if m.teardown != teardownExiting {
+			return m, nil
+		}
+		return m.abortTeardown("couldn't close the tmux session", time.Now()), nil
 
 	case creditMsg:
 		m.credits = mergeCreditResult(m.credits, msg.credits, time.Now())

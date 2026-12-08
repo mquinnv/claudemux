@@ -659,8 +659,13 @@ type promptKeysError struct {
 func (e *promptKeysError) Error() string { return string(e.stage) + ": " + e.err.Error() }
 func (e *promptKeysError) Unwrap() error { return e.err }
 
+// errPromptKeysCancelled is sendPromptKeys' answer when its beforeEnter said
+// no: the text is typed, unsubmitted, and the caller decides what to do
+// with it (see clearUnsubmitted).
+var errPromptKeysCancelled = errors.New("cancelled before Enter")
+
 // promptKeysFailedAt is the stage err (from sendPromptKeys) failed at, "" when
-// it is not a stage failure (no pane or text to send).
+// it is not a stage failure (no pane or text to send, or cancelled).
 func promptKeysFailedAt(err error) promptKeysStage {
 	var pe *promptKeysError
 	if errors.As(err, &pe) {
@@ -686,7 +691,11 @@ func promptKeysFailedAt(err error) promptKeysStage {
 // literal: both are plain keystrokes claude consumes in order, and there is no
 // completion popup to outrun. The delay sits before the Enter only — see
 // teardownKeyDelay.
-func sendPromptKeys(pane, text string) error {
+//
+// beforeEnter, when non-nil, is asked right before the Enter: false skips it
+// and returns errPromptKeysCancelled with the text still typed. nil submits
+// unconditionally.
+func sendPromptKeys(pane, text string, beforeEnter func() bool) error {
 	pre, enter, ok := promptKeysArgs(pane, text)
 	if !ok {
 		return errors.New("no pane or text to send")
@@ -699,6 +708,9 @@ func sendPromptKeys(pane, text string) error {
 		}
 	}
 	time.Sleep(teardownKeyDelay) // see teardownKeyDelay
+	if beforeEnter != nil && !beforeEnter() {
+		return errPromptKeysCancelled
+	}
 	if err := (execRemoteTmux{}).run(enter); err != nil {
 		return &promptKeysError{stage: promptStageEnter, err: err}
 	}
@@ -751,13 +763,12 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 		if !ok || pane == "" {
 			return teardownSentMsg{note: "no claude pane"}
 		}
-		if err := sendPromptKeys(pane, text); err != nil {
+		if err := sendPromptKeys(pane, text, nil); err != nil {
 			teardownLogf("typing %q into %s failed: %v", text, pane, err)
-			if promptKeysFailedAt(err) == promptStageEnter {
-				// Typed but not submitted: don't leave it in the prompt for
-				// the next Enter to run. The note is the same either way;
-				// the log says whether the clear landed.
-				clearUnsubmitted(pane, text)
+			// Typed but not submitted: don't leave it in the prompt for the
+			// next Enter to run, and say so on the chip if that failed too.
+			if promptKeysFailedAt(err) == promptStageEnter && !clearUnsubmitted(pane, text) {
+				return teardownSentMsg{note: "wrap-up left typed in prompt", keepNote: true}
 			}
 			return teardownSentMsg{note: "wrap-up didn't submit"}
 		}
@@ -880,7 +891,9 @@ func rescueSwitches(client string) [][]string {
 // the old behavior.
 //
 // nil when there is no pane to resolve a session from, so callers can append
-// it unconditionally — the same contract as renameTabCmd.
+// it unconditionally — the same contract as renameTabCmd. A session that
+// could not be looked up or killed is logged and reported as killFailedMsg;
+// success returns nothing, since the kill takes the head with it.
 func killSessionCmd(selfPane string) tea.Cmd {
 	if selfPane == "" {
 		return nil
@@ -900,12 +913,14 @@ func killSessionCmd(selfPane string) tea.Cmd {
 			"-p", "-t", selfPane, "#{session_id}").Output()
 		cancelOut()
 		if err != nil {
-			return nil
+			teardownLogf("kill: looking up the session of %s failed: %v", selfPane, err)
+			return killFailedMsg{err}
 		}
 		session := strings.TrimSpace(string(out))
 		args, ok := killSessionArgs(session)
 		if !ok {
-			return nil
+			teardownLogf("kill: no session id for %s", selfPane)
+			return killFailedMsg{errors.New("no session id")}
 		}
 
 		// Rescue attached clients before the session under them disappears.
@@ -925,7 +940,13 @@ func killSessionCmd(selfPane string) tea.Cmd {
 			}
 		}
 
-		_ = run(args...)
+		if err := run(args...); err != nil {
+			teardownLogf("kill: kill-session %s failed: %v", session, err)
+			return killFailedMsg{err}
+		}
 		return nil
 	}
 }
+
+// killFailedMsg reports a killSessionCmd that left the session standing.
+type killFailedMsg struct{ err error }

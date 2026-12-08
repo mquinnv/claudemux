@@ -73,8 +73,8 @@ func (w *trustWatch) observe(up, ok bool, now time.Time) {
 	}
 }
 
-// trustToolName marks trustOverride's Awaiting: the remote's force path
-// refuses it as still starting (see handleEndRequest).
+// trustToolName marks trustOverride's Awaiting: a remote end request (either
+// verb) refuses it as still starting (see remoteStartingReason).
 const trustToolName = "trust folder"
 
 // trustOverride upgrades Starting to Awaiting while the trust dialog is on

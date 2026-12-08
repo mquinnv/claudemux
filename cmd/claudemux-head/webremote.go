@@ -542,9 +542,17 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 	}
 	if at, verdict, reason, ok := parseEndResult(s.EndResult); ok {
 		rs.EndResult = &remoteEndResult{At: at, Verdict: verdict, Reason: reason}
+	} else if s.EndResult != "" {
+		if _, seen := badEndResultsLogged.LoadOrStore(s.EndResult, true); !seen {
+			teardownLogf("remote: %s has an unreadable end result %q; not shown", s.Name, s.EndResult)
+		}
 	}
 	return rs
 }
+
+// badEndResultsLogged holds each malformed end result already logged, so a
+// value the lobby lists on every poll is logged once.
+var badEndResultsLogged sync.Map
 
 // remoteQueueView is GET /api/remote/queue: every session, the conduct queue
 // as names in order, and the canned replies.
@@ -1447,6 +1455,10 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 	// A state the head would not publish is refused by both verbs rather
 	// than guessed at.
 	kind, known := publishedStateKind(s.State)
+	if !known {
+		remoteError(w, http.StatusConflict, "unknownstate", s.Name+"'s state isn't recognised; end it from its status pane")
+		return
+	}
 	verb := endVerbEnd
 	if body.Force {
 		verb = endVerbForce
@@ -1454,11 +1466,11 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 		// stuck Error, Background or Unsure session is exactly what force is
 		// for. Starting is refused too: its screen may be a startup dialog
 		// that /exit's Enter would answer.
-		if known && kind == StateWaiting {
+		if kind == StateWaiting {
 			remoteError(w, http.StatusConflict, "busy", s.Name+" is still starting; wait for it to finish")
 			return
 		}
-		if !known || !remoteForceAllowed(kind) {
+		if !remoteForceAllowed(kind) {
 			remoteError(w, http.StatusConflict, "busy", s.Name+" is busy; wait for it to finish its turn")
 			return
 		}
@@ -1469,7 +1481,7 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 		}
 		// The head's own end gate (remoteEndAllowed): claude at rest at its
 		// prompt, no dialog open.
-		if !known || !remoteEndAllowed(kind) {
+		if !remoteEndAllowed(kind) {
 			remoteError(w, http.StatusConflict, "busy", s.Name+" is busy; wait for it to finish its turn")
 			return
 		}

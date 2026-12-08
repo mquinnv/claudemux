@@ -65,8 +65,9 @@ const snapshotMaxAge = 1500 * time.Millisecond
 // with distinct files each format elects its own poller and nobody parses rows
 // written by the other binary. Any change to snapshotArgs or the formats and
 // tags it embeds (fleetFormat, lineageFormat, deferMarkFormat, snapPaneFormat)
-// already changes the key on its own; bump this only for a change to how the
-// output is parsed that leaves the argv untouched.
+// already changes the key on its own, so a bump is needed only for a change
+// to how the output is parsed that leaves the argv untouched (bumping it
+// alongside a format change as well is harmless).
 const snapshotFormatVersion = "3"
 
 // Section tags. Every line of the batched output starts with one, so the

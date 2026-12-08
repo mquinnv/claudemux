@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -146,7 +147,7 @@ func TestHandleEndRequest(t *testing.T) {
 		{name: "request exactly endRequestMaxAge ahead accepted", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, now.Add(endRequestMaxAge)), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true, commitAt: now.Add(endRequestMaxAge)},
 		{name: "stale request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbForce, now.Add(-endRequestMaxAge-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
 		{name: "far-future request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbForce, now.Add(endRequestMaxAge+time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
-		{name: "pre-start request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, start.Add(-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
+		{name: "stale pre-start request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, start.Add(-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
 		{name: "garbage consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: "kill 1", wantPhase: teardownReady, wantSeen: true, wantCmd: true},
 		{name: "repeated value ignored", phase: teardownReady, kind: StateIdle, repeated: true, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantSeen: true},
 		{name: "no pane does nothing", phase: teardownReady, kind: StateIdle, noPane: true, raw: fresh(endVerbForce), wantPhase: teardownReady, wantSeen: true},
@@ -334,6 +335,10 @@ func TestRemoteExitScreenNote(t *testing.T) {
 		{"multi-select question", readFixture(t, "dialog_ask_multi.txt"), nil, "a dialog is still open"},
 		{"plan approval", readFixture(t, "dialog_plan.txt"), nil, "a dialog is still open"},
 		{"unrecognised select dialog", "Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n\nEnter to confirm · Esc to cancel\n", nil, "a dialog is still open"},
+		// A turn started since the poll: claude's working indicator.
+		{"working", permitRunningCapture, nil, "claude is working"},
+		// The same words scrolled well up into the conversation are not.
+		{"working words in scrollback", "(12s · esc to interrupt)\n" + strings.Repeat("output\n", remoteWorkingTailLines) + readFixture(t, "prompt_empty.txt"), nil, ""},
 	}
 	for _, name := range []string{"prompt_empty.txt", "prompt_bare.txt", "prompt_normal.txt", "prompt_draft.txt", "prompt_suggestion.txt", "prompt_trydraft.txt", "prompt_agentpanel.txt"} {
 		cases = append(cases, struct {

@@ -2548,7 +2548,10 @@ func TestRemotePageEndButton(t *testing.T) {
 		"Background agents and shells it is running stop too.",
 		// The head's verdict, matched to this request by the POST's stamp
 		// (remoteEndOK.At, remoteSession.EndResult).
-		"watchEnd(name, (r && r.at) || '', tapNs)",
+		"watchEnd(name, (r && r.at) || '', tapNs, prevAt)",
+		// A stampless match must not be the verdict already listed at the tap.
+		"const prevAt = (s.end_result && s.end_result.at) || '';",
+		"if (typeof p.since !== 'bigint' || r.at === p.prevAt) return false;",
 		"const r = s.end_result;",
 		"if (endVerdictMatches(p, r)) { endFailed(name, p, r.reason); continue; }",
 		"if (p.at) return r.at === p.at;",
@@ -2557,12 +2560,19 @@ func TestRemotePageEndButton(t *testing.T) {
 		// A lost POST answer is still followed up, matched by the tap time
 		// as BigInt nanos (beyond 2^53) less the clock-skew allowance.
 		"const tapNs = BigInt(Date.now() - END_CLOCK_SKEW_MS) * 1000000n;",
-		"watchEnd(name, '', tapNs);",
+		"watchEnd(name, '', tapNs, prevAt);",
 		"try { return BigInt(r.at) >= p.since; } catch (e) { return false; }",
 		// Leaving exiting waits one more poll for the verdict; a vanished
-		// session off screen is announced here.
+		// session off screen is announced here, as ended only once exiting
+		// was seen (the list also drops dead heads and renames), and one on
+		// screen is left to sessionVanished, which applies the same rule.
 		"if (!p.leftExitingAt) { p.leftExitingAt = Date.now(); continue; }",
-		"if (name !== S.current && name !== S.pinned) toast(name + ' ended'",
+		"if (name === S.current || name === S.pinned) continue; // sessionVanished settles it",
+		"if (p.sawExiting) toast(name + ' ended', { duration: 2400 });",
+		"else toast(name + ' left the session list; check the lobby', { err: true, duration: 6000 });",
+		"} else if (pend && !pend.sawExiting) {\n    toast(name + ' left the session list; check the lobby'",
+		// The give-up says it stopped checking.
+		"toast('Stopped checking on ' + name + '; check the lobby.'",
 		// The stale backstop keeps the entry, says so once, and gives up.
 		"if (Date.now() - p.startedAt < END_GIVEUP_MS) armEndFollowup(name, p, END_RECHECK_MS);",
 		"if (s.closing === 'exiting' && !p.sawExiting) {",
@@ -2573,7 +2583,7 @@ func TestRemotePageEndButton(t *testing.T) {
 	}
 	// The unconfirmed branch arms the follow-up too.
 	if i := strings.Index(page, "if (e.code === 'unconfirmed') {\n        // The request may have been written"); i < 0 ||
-		!strings.Contains(page[i:i+400], "watchEnd(name, '', tapNs);") {
+		!strings.Contains(page[i:i+400], "watchEnd(name, '', tapNs, prevAt);") {
 		t.Error("the end button's unconfirmed branch no longer arms watchEnd")
 	}
 	// The skew allowance must be generous (lobby and phone are usually
@@ -2966,8 +2976,8 @@ func TestRemoteEnd(t *testing.T) {
 		{"direct", true, 200, "", set("force")},
 		{"ready", true, 200, "", set("force")},
 		// A state the head would not publish is refused rather than guessed at.
-		{"unknown", true, 409, "busy", ""},
-		{"unknown", false, 409, "notready", ""},
+		{"unknown", true, 409, "unknownstate", ""},
+		{"unknown", false, 409, "unknownstate", ""},
 		// end mirrors the head's remoteEndAllowed: Idle only.
 		{"readyawait", false, 409, "busy", ""},
 		{"readyerr", false, 409, "busy", ""},
@@ -2991,6 +3001,13 @@ func TestRemoteEnd(t *testing.T) {
 		if c.call != "" && (len(got) != 1 || got[0] != c.call) {
 			t.Errorf("%s force=%v: calls %q, want %q", c.name, c.force, got, c.call)
 		}
+	}
+	// The page shows the server's sentence, so it must name the way out.
+	rec := remoteDo(t, h, "POST", "/api/remote/end", testRemoteToken, remoteEndReq{Name: "unknown", Force: true})
+	var e remoteErrorBody
+	_ = json.Unmarshal(rec.Body.Bytes(), &e)
+	if want := "unknown's state isn't recognised; end it from its status pane"; e.Message != want {
+		t.Errorf("unknown state message = %q, want %q", e.Message, want)
 	}
 }
 

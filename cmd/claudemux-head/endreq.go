@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -79,8 +80,9 @@ func parseEndRequest(v string) (verb endVerb, at time.Time, ok bool) {
 }
 
 // endRequestArgs is the tmux argv writing a request to the session that owns
-// pane (the web remote passes the target's head pane, or its claude pane when
-// it has no head). The same invocation first unsets any earlier verdict
+// pane (the web remote passes the target's head pane; a session with no head
+// is refused upstream, since nothing would read the request). The same
+// invocation first unsets any earlier verdict
 // (endResultOption), so a result an older request left is never read as this
 // one's. ok=false without a pane: a target-less set-option would land on
 // whatever session tmux guesses, and this one ends sessions.
@@ -247,10 +249,13 @@ func remoteExitDismissArgs(pane string, kind StateKind) [][]string {
 // shows no dialog and /exit may be typed, otherwise why nothing is typed.
 // The state the commit was judged on is a poll old and the Esc may not have
 // closed what it was sent to, so the screen itself is the last check: /exit's
-// Enter into any dialog (a permission prompt, a question, a startup consent)
-// would confirm whatever option is highlighted, unseen from the phone. Every
-// doubt refuses: an unreadable or blank pane, and any dialog parsePaneDialog
-// or permissionDialogUp sees, recognised or not.
+// Enter into any dialog (a permission prompt, a question) would confirm
+// whatever option is highlighted, unseen from the phone. Startup consents are
+// kept out by the state gate (remoteStartingReason, remoteForceAllowed); this
+// check catches them only when they look like a dialog parsePaneDialog or
+// permissionDialogUp knows. Every doubt refuses: an unreadable or blank pane,
+// any dialog those see, recognised or not, and a turn that started since the
+// poll (claude's working indicator, see claudeWorkingUp).
 func remoteExitScreenNote(capture string, err error) string {
 	if err != nil || strings.TrimSpace(capture) == "" {
 		return "couldn't read the screen"
@@ -258,13 +263,41 @@ func remoteExitScreenNote(capture string, err error) string {
 	if parsePaneDialog(capture).Kind != dialogNone || permissionDialogUp(capture) {
 		return "a dialog is still open"
 	}
+	if claudeWorkingUp(capture) {
+		return "claude is working"
+	}
 	return ""
 }
 
+// claudeWorkingUp reports whether capture shows claude's working indicator
+// ("✻ Cogitating… (12s · esc to interrupt)"), which sits just above the
+// prompt box while a turn runs. Only the last remoteWorkingTailLines
+// non-blank lines count, so the words scrolled up into the conversation are
+// not read as a running turn.
+func claudeWorkingUp(capture string) bool {
+	lines := strings.Split(capture, "\n")
+	seen := 0
+	for i := len(lines) - 1; i >= 0 && seen < remoteWorkingTailLines; i-- {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		seen++
+		if strings.Contains(lines[i], "esc to interrupt") {
+			return true
+		}
+	}
+	return false
+}
+
+// remoteWorkingTailLines bounds claudeWorkingUp's search: the prompt box,
+// the statusline and a todo list under the indicator fit well inside it.
+const remoteWorkingTailLines = 20
+
 // remoteExitCancelledNote is what a remote /exit send reports when the
-// commit it serves was aborted (esc at the pane, a rotation) before any key
-// was typed. The handler drops it (the phase or gen no longer matches);
-// it is named only for the log and the tests.
+// commit it serves was aborted (esc at the pane, a rotation) before its
+// Enter: either nothing was typed, or the typed /exit was cleared again. The
+// handler drops it (the phase or gen no longer matches); it is named only
+// for the log and the tests.
 const remoteExitCancelledNote = "cancelled before typing"
 
 // remoteExitCmd is the remote paths' (end and force) /exit send. kind is the
@@ -274,9 +307,10 @@ const remoteExitCancelledNote = "cancelled before typing"
 //
 //  1. The pane is captured the way the remote reads dialogs and judged by
 //     remoteExitScreenNote. An unreadable or blank screen refuses.
-//  2. Only when that screen shows a dialog AND the state says claude is
-//     stopped on one (remoteExitDismissArgs: force from a question or a
-//     permission prompt; end never commits there) is one Escape sent, given
+//  2. Only when the state says claude is stopped on a dialog
+//     (remoteExitDismissArgs: force from a question or a permission prompt;
+//     end never commits there) AND that screen shows one is one Escape sent,
+//     given
 //     remoteEscapeSettle (the web remote's own pause after closing a dialog
 //     before typing into the prompt it reveals), and the screen captured and
 //     judged again. A dialog the state did not know about (it opened since
@@ -285,8 +319,9 @@ const remoteExitCancelledNote = "cancelled before typing"
 //     (the dialog already went; a stray Escape at an empty prompt is not
 //     harmless, see remoteExitDismissArgs) and proceeds on the clean screen.
 //  3. Only a dialog-free screen gets sendPromptKeys' C-u, "/exit", Enter,
-//     and only if the commit was not cancelled meanwhile. A failed Enter
-//     leaves "/exit" typed in the prompt, so it is cleared best-effort.
+//     and only if the commit was not cancelled meanwhile; the signal is read
+//     again right before the Enter. A failed or cancelled Enter leaves
+//     "/exit" typed in the prompt, so it is cleared best-effort.
 //
 // Every failure's note is kept on the chip (keepNote) rather than read as
 // "claude didn't exit", and reaches the phone as the abort's reason (see
@@ -333,7 +368,13 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 		if isCancelled("/exit") {
 			return teardownSentMsg{note: remoteExitCancelledNote, keepNote: true}
 		}
-		if err := sendPromptKeys(pane, "/exit"); err != nil {
+		err = sendPromptKeys(pane, "/exit", func() bool { return cancelled == nil || !cancelled.Load() })
+		if errors.Is(err, errPromptKeysCancelled) {
+			teardownLogf("remote end: commit cancelled before the Enter on %s; clearing /exit", pane)
+			clearUnsubmitted(pane, "/exit")
+			return teardownSentMsg{note: remoteExitCancelledNote, keepNote: true}
+		}
+		if err != nil {
 			teardownLogf("remote end: typing /exit into %s failed: %v", pane, err)
 			if promptKeysFailedAt(err) != promptStageEnter {
 				return teardownSentMsg{note: "couldn't type /exit", keepNote: true}
@@ -458,8 +499,11 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		var exit tea.Cmd
 		m, exit = m.commitRemoteExit(now, at)
 		return m, tea.Batch(consume, exit)
+	default:
+		// parseEndRequest admits only the verbs above; a new one must be
+		// decided here, not fall through to nothing.
+		return m.refuseEndRequest("unknown request", raw, at, now), consume
 	}
-	return m, consume
 }
 
 // commitRemoteExit commits the exit for the remote request stamped at, with

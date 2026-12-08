@@ -18,9 +18,11 @@ import (
 // capture-pane, and success for every send. Env vars make single steps fail:
 // FAKE_NO_PANES (empty listing), FAKE_FAIL_ESC (the Escape send),
 // FAKE_FAIL_SEND (the literal /exit send), FAKE_FAIL_ENTER (the Enter), and
-// FAKE_FAIL_RECLEAR (a C-u sent after the Enter failed). FAKE_AFTER_ESC names
-// a file whose contents become the screen once an Escape lands, so a test can
-// show a dialog that closes. It returns the log's path.
+// FAKE_FAIL_RECLEAR (a C-u sent after the Enter failed) and FAKE_FAIL_KILL
+// (kill-session). FAKE_AFTER_ESC names a file whose contents become the
+// screen once an Escape lands, so a test can show a dialog that closes, and
+// FAKE_TEXT_MARK a file created once the literal text is sent. It returns
+// the log's path.
 func fakeEndTmux(t *testing.T, screen string) string {
 	t.Helper()
 	bin, dir := t.TempDir(), t.TempDir()
@@ -48,9 +50,12 @@ send-keys)
 		[ -n "$FAKE_AFTER_ESC" ] && cp "$FAKE_AFTER_ESC" "` + screenFile + `"
 		exit 0 ;;
 	esac
-	case "$*" in *" -l "*) [ -n "$FAKE_FAIL_SEND" ] && exit 1 ;; esac
+	case "$*" in *" -l "*) [ -n "$FAKE_FAIL_SEND" ] && exit 1; [ -n "$FAKE_TEXT_MARK" ] && : > "$FAKE_TEXT_MARK" ;; esac
 	case "$*" in *" Enter") [ -n "$FAKE_FAIL_ENTER" ] && { : > "` + enterFailed + `"; exit 1; } ;; esac
 	case "$*" in *" C-u") [ -n "$FAKE_FAIL_RECLEAR" ] && [ -e "` + enterFailed + `" ] && exit 1 ;; esac
+	exit 0 ;;
+kill-session)
+	[ -n "$FAKE_FAIL_KILL" ] && { echo "fake: kill refused" >&2; exit 1; }
 	exit 0 ;;
 esac
 exit 0
@@ -59,7 +64,7 @@ exit 0
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	for _, env := range []string{"FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_AFTER_ESC"} {
+	for _, env := range []string{"FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_AFTER_ESC", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL"} {
 		t.Setenv(env, "")
 	}
 	return log
@@ -198,6 +203,145 @@ func TestRemoteExitCmdCancelled(t *testing.T) {
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if !sig.Load() || next.(model).endExitCancel != nil {
 		t.Errorf("signal set=%v held=%v after esc, want set and released", sig.Load(), next.(model).endExitCancel != nil)
+	}
+}
+
+// A remote commit aborted while /exit sits typed in the key delay never gets
+// its Enter: the signal is read again right before it, and the typed /exit
+// is cleared.
+func TestRemoteExitCmdCancelledBeforeEnter(t *testing.T) {
+	log := fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
+	mark := filepath.Join(t.TempDir(), "typed")
+	t.Setenv("FAKE_TEXT_MARK", mark)
+	cancelled := new(atomic.Bool)
+	go func() {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if _, err := os.Stat(mark); err == nil {
+				cancelled.Store(true) // inside the teardownKeyDelay before the Enter
+				return
+			}
+		}
+	}()
+	msg := remoteExitCmd("%0", t.TempDir(), StateIdle, cancelled)()
+	if got, ok := msg.(teardownSentMsg); !ok || got.note != remoteExitCancelledNote || got.pane != "" {
+		t.Errorf("msg = %#v, want the cancelled note", msg)
+	}
+	want := []string{"capture-pane -p -J -t %1", "send-keys -t %1 C-u", "send-keys -t %1 -l -- /exit", "send-keys -t %1 C-u"}
+	if got := tmuxCalls(t, log); !reflect.DeepEqual(got, want) {
+		t.Errorf("tmux calls = %q, want %q (no Enter, then a clear)", got, want)
+	}
+}
+
+// A kill that fails after claude exited aborts the exit with its own reason,
+// which a remote commit publishes as its verdict, instead of timing out as
+// "claude didn't exit". A kill that succeeds returns nothing.
+func TestKillSessionFailureAbortsExit(t *testing.T) {
+	fakeEndTmux(t, "")
+	if msg := killSessionCmd("%0")(); msg != nil {
+		t.Errorf("successful kill returned %#v, want nil", msg)
+	}
+	t.Setenv("FAKE_FAIL_KILL", "1")
+	msg := killSessionCmd("%0")()
+	if kf, ok := msg.(killFailedMsg); !ok || kf.err == nil {
+		t.Fatalf("msg = %#v, want killFailedMsg with the error", msg)
+	}
+	now := time.Now()
+	reqAt := now.Add(-3 * time.Second)
+	m := teardownTestModel()
+	m.teardown = teardownExiting
+	m.teardownAt = now.Add(-time.Second)
+	m.endRemoteAt = reqAt
+	next, _ := m.update(msg)
+	got := next.(model)
+	const reason = "couldn't close the tmux session"
+	if got.teardown != teardownIdle || got.teardownNote != reason {
+		t.Errorf("phase=%v note=%q, want aborted with %q", got.teardown, got.teardownNote, reason)
+	}
+	if want := []string{endResultValue(reqAt, endVerdictFailed, reason)}; !reflect.DeepEqual(got.endResults, want) {
+		t.Errorf("results = %q, want %q", got.endResults, want)
+	}
+}
+
+// The wrap-up arm's send is gen-tagged, so its failure is accepted: the arm
+// aborts to idle saying the wrap-up didn't submit.
+func TestTeardownArmSendFailureAborts(t *testing.T) {
+	fakeEndTmux(t, "")
+	t.Setenv("FAKE_FAIL_SEND", "1")
+	m := teardownTestModel()
+	m.selfPane = "%0"
+	m.paneDir = t.TempDir()
+	m, cmd := m.teardownKey()
+	if m.teardown != teardownSent || cmd == nil {
+		t.Fatalf("phase=%v cmd=%v, want armed with a send", m.teardown, cmd != nil)
+	}
+	msg := cmd()
+	if s, ok := msg.(teardownSentMsg); !ok || s.gen != m.teardownGen {
+		t.Fatalf("msg = %#v, want tagged with gen %d", msg, m.teardownGen)
+	}
+	next, _ := m.Update(msg)
+	if got := next.(model); got.teardown != teardownIdle || got.teardownNote != "wrap-up didn't submit" {
+		t.Errorf("phase=%v note=%q, want idle and \"wrap-up didn't submit\"", got.teardown, got.teardownNote)
+	}
+}
+
+// A wrap-up send whose Enter fails clears the typed text; when that clear
+// fails too, the note says the text was left in the prompt.
+func TestTeardownSendCmdEnterFailure(t *testing.T) {
+	want := []string{"send-keys -t %1 C-u", "send-keys -t %1 -l -- /done", "send-keys -t %1 Enter", "send-keys -t %1 C-u"}
+	for _, c := range []struct {
+		name string
+		env  []string
+		msg  teardownSentMsg
+	}{
+		{"clear lands", []string{"FAKE_FAIL_ENTER"}, teardownSentMsg{note: "wrap-up didn't submit"}},
+		{"clear fails", []string{"FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR"}, teardownSentMsg{note: "wrap-up left typed in prompt", keepNote: true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			log := fakeEndTmux(t, "")
+			for _, env := range c.env {
+				t.Setenv(env, "1")
+			}
+			if got := teardownSendCmd("%0", t.TempDir(), "/done")(); got != c.msg {
+				t.Errorf("msg = %#v, want %#v", got, c.msg)
+			}
+			if got := tmuxCalls(t, log); !reflect.DeepEqual(got, want) {
+				t.Errorf("tmux calls = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A remote force commit made while the wrap-up's send was still in flight
+// ignores that send's late answer: it carries the arm's gen.
+func TestLateWrapUpAnswerAfterRemoteForceIgnored(t *testing.T) {
+	now := time.Unix(1754700000, 0).Add(10 * time.Minute)
+	m := endReqTestModel(teardownSent, StateIdle)
+	m.teardownGen = 5
+	m.teardownSubmitted = true
+	m, _ = m.handleEndRequest(endRequestValue(endVerbForce, now), now)
+	if m.teardown != teardownExiting || m.teardownGen == 5 {
+		t.Fatalf("phase=%v gen=%d, want a force commit with a new gen", m.teardown, m.teardownGen)
+	}
+	next, _ := m.update(teardownSentMsg{note: "wrap-up didn't submit", gen: 5})
+	if got := next.(model); got.teardown != teardownExiting || len(got.endResults) != 0 {
+		t.Errorf("phase=%v results=%q, want the commit untouched", got.teardown, got.endResults)
+	}
+}
+
+// A remote exit that succeeds (the keys land, then claude is gone) publishes
+// no verdict: the session is about to disappear.
+func TestRemoteExitSuccessPublishesNothing(t *testing.T) {
+	m := teardownTestModel()
+	m.teardown = teardownReady
+	m, _ = m.commitRemoteExit(time.Now(), time.Now().Add(-time.Second))
+	next, _ := m.update(teardownSentMsg{pane: "%7", gen: m.teardownGen})
+	m = next.(model)
+	if m.teardown != teardownExiting || m.teardownExitPane != "%7" || len(m.endResults) != 0 {
+		t.Fatalf("phase=%v pane=%q results=%q, want exiting on %%7, no verdict", m.teardown, m.teardownExitPane, m.endResults)
+	}
+	next, cmd := m.update(claudeGoneMsg{gone: true})
+	if got := next.(model); len(got.endResults) != 0 || cmd == nil {
+		t.Errorf("results=%q cmd=%v, want no verdict and the kill", got.endResults, cmd != nil)
 	}
 }
 
