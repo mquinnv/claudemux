@@ -194,6 +194,10 @@ func stateEmoji(kind StateKind) string {
 		// Not confidently idle. The question mark withholds exactly the claim
 		// the green circle would make.
 		return emojiCell("❓")
+	case StateBlocked:
+		// Locked out until the human picks an account: waiting on you, like
+		// the stop sign, but not something a keypress at the prompt answers.
+		return emojiCell("🔒")
 	}
 	return emojiCell("❔")
 }

@@ -242,8 +242,9 @@ type quietWatch struct {
 	anchor   time.Time
 	nextAt   time.Time
 	interval time.Duration
-	up       bool      // a dialog was on screen at the last capture
-	upSince  time.Time // when this process first saw the current dialog
+	up       bool        // a dialog was on screen at the last capture
+	dialog   quietDialog // which one, while up
+	upSince  time.Time   // when this process first saw the current dialog
 	probing  bool
 }
 
@@ -258,10 +259,18 @@ func quietBusy(s State) bool {
 	return false
 }
 
-// rebind restarts the watch when the session stopped being busy or the
+// quietArmed reports whether the quiet watch should look at the pane at all:
+// for every busy state, and for an Idle one only when the transcript says a
+// turn was due and never started (accountSuspect). Idle is otherwise left
+// alone, so the switchboard's waiting sessions cost no captures.
+func quietArmed(s State, events []Event) bool {
+	return quietBusy(s) || (s.Kind == StateIdle && accountSuspect(events))
+}
+
+// rebind restarts the watch when the session stopped being armed or the
 // transcript moved.
-func (w *quietWatch) rebind(busy bool, last time.Time) {
-	if !busy || last.IsZero() {
+func (w *quietWatch) rebind(armed bool, last time.Time) {
+	if !armed || last.IsZero() {
 		*w = quietWatch{probing: w.probing}
 		return
 	}
@@ -271,8 +280,8 @@ func (w *quietWatch) rebind(busy bool, last time.Time) {
 }
 
 // probeDue reports whether the pane should be captured now.
-func (w *quietWatch) probeDue(busy bool, last time.Time, pane string, now time.Time) bool {
-	w.rebind(busy, last)
+func (w *quietWatch) probeDue(armed bool, last time.Time, pane string, now time.Time) bool {
+	w.rebind(armed, last)
 	if pane == "" || w.anchor.IsZero() || w.probing {
 		return false
 	}
@@ -282,21 +291,21 @@ func (w *quietWatch) probeDue(busy bool, last time.Time, pane string, now time.T
 // observe records one capture taken for anchor. A capture for an anchor the
 // watch has since moved past says nothing about the present. A failed capture
 // keeps the current interval.
-func (w *quietWatch) observe(anchor time.Time, up, ok bool, now time.Time) {
+func (w *quietWatch) observe(anchor time.Time, dialog quietDialog, ok bool, now time.Time) {
 	w.probing = false
 	if !w.anchor.Equal(anchor) {
 		return
 	}
 	switch {
 	case !ok:
-	case up:
-		if !w.up {
+	case dialog != quietNoDialog:
+		if !w.up || w.dialog != dialog {
 			w.upSince = now
 		}
-		w.up = true
+		w.up, w.dialog = true, dialog
 		w.interval = quietProbeWhileUp
 	default:
-		w.up = false
+		w.up, w.dialog = false, quietNoDialog
 		switch {
 		case w.interval < quietProbeFirst:
 			w.interval = quietProbeFirst
@@ -311,9 +320,18 @@ func (w *quietWatch) observe(anchor time.Time, up, ok bool, now time.Time) {
 }
 
 // quietOverride upgrades a busy state to Awaiting while the quiet watch has a
-// dialog on screen.
+// permission dialog on screen, and to Blocked while it has the account
+// dialog. The account dialog upgrades Idle too: the watch only probes an Idle
+// session that accountSuspect armed, and Idle would invite typing at a prompt
+// the dialog has replaced.
 func quietOverride(s State, w quietWatch) State {
-	if !w.up || !quietBusy(s) {
+	if !w.up {
+		return s
+	}
+	if w.dialog == quietAccountDialog && (quietBusy(s) || s.Kind == StateIdle) {
+		return State{Kind: StateBlocked, ToolName: blockedAccount, Since: w.upSince, Anchored: true}
+	}
+	if w.dialog != quietPermissionDialog || !quietBusy(s) {
 		return s
 	}
 	name := ""
@@ -339,7 +357,7 @@ func lastEventTime(events []Event) time.Time {
 // taken for.
 type quietProbeMsg struct {
 	anchor time.Time
-	up     bool
+	dialog quietDialog
 	ok     bool
 }
 
@@ -352,6 +370,6 @@ func quietProbeCmd(pane string, anchor time.Time) tea.Cmd {
 		if err != nil {
 			return quietProbeMsg{anchor: anchor}
 		}
-		return quietProbeMsg{anchor: anchor, up: permissionDialogUp(out), ok: true}
+		return quietProbeMsg{anchor: anchor, dialog: quietDialogOn(out), ok: true}
 	}
 }

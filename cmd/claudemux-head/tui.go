@@ -145,11 +145,12 @@ type model struct {
 	// dialog the hook's marker (same dir) announced — see permit.go.
 	permit permitWatch
 	// quiet watches the pane for a dialog no hook announced, while the
-	// transcript is still and the state says busy (permit.go). quietBusy and
+	// transcript is still and the state says busy — or Idle with the trail
+	// the account dialog leaves (permit.go, blocked.go). quietArmed and
 	// quietLast are the inputs recompute saw, before any dialog override.
-	quiet     quietWatch
-	quietBusy bool
-	quietLast time.Time
+	quiet      quietWatch
+	quietArmed bool
+	quietLast  time.Time
 	// trust tracks whether the claude pane is showing the folder trust
 	// dialog, which blocks a session before any hook or transcript exists —
 	// see trust.go. claudeUnmapped is the poll's half of its gate: a claude
@@ -718,9 +719,9 @@ func (m *model) recomputeFromEvents(now time.Time) {
 	bgCount, bgOldest := m.bg.outstanding(now)
 	m.state = classifyState(m.allEvents, bgCount, bgOldest, m.bg.unsure(), now)
 	m.state = askOverride(m.state, m.allEvents, askMarkerTime(m.askDir, m.sessionID))
-	m.quietBusy = quietBusy(m.state)
+	m.quietArmed = quietArmed(m.state, m.allEvents)
 	m.quietLast = lastEventTime(m.allEvents)
-	m.quiet.rebind(m.quietBusy, m.quietLast)
+	m.quiet.rebind(m.quietArmed, m.quietLast)
 	permit := readPermitMarker(m.askDir, m.sessionID)
 	m.state = permitOverride(m.state, permit, m.permit.confirmed(permit))
 	m.state = quietOverride(m.state, m.quiet)
@@ -1761,7 +1762,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.permit.probing = true
 			cmds = append(cmds, permitProbeCmd(m.claudePane, permit.At))
 		}
-		if m.quiet.probeDue(m.quietBusy, m.quietLast, m.claudePane, now) {
+		if m.quiet.probeDue(m.quietArmed, m.quietLast, m.claudePane, now) {
 			m.quiet.probing = true
 			cmds = append(cmds, quietProbeCmd(m.claudePane, m.quiet.anchor))
 		}
@@ -1966,7 +1967,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case quietProbeMsg:
-		m.quiet.observe(msg.anchor, msg.up, msg.ok, time.Now())
+		m.quiet.observe(msg.anchor, msg.dialog, msg.ok, time.Now())
 		return m, nil
 
 	case trustProbeMsg:
@@ -3288,6 +3289,14 @@ func (m model) teardownKey() (model, tea.Cmd) {
 	case teardownIdle:
 		if m.selfPane == "" {
 			return m, nil // not in tmux: nothing to type into, nothing to kill
+		}
+		if m.state.Kind == StateBlocked {
+			// The wrap-up's text would be refused and its Enter would pick
+			// whichever choice the dialog has selected — by default, exiting
+			// Claude Code. Say why nothing happened instead.
+			m.teardownNote = "can't wrap up: " + blockedWhy(m.state.ToolName)
+			m.teardownNoteAt = time.Now()
+			return m, nil
 		}
 		m.teardown = teardownSent
 		m.teardownAt = time.Now()

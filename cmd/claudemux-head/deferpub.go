@@ -235,7 +235,7 @@ func undeferMessage(blocker, text string) string {
 // string. Typing into a permission prompt would answer it with the message's
 // first character, and a question dialog would take it as a menu choice or as
 // the start of a free-text answer; a starting session may not have an input to
-// type into.
+// type into. A blocked one is on a dialog that takes no text at all.
 func undeferBlocked(state, claudePane string) string {
 	switch {
 	case claudePane == "":
@@ -246,6 +246,9 @@ func undeferBlocked(state, claudePane string) string {
 		return "on a question"
 	case state == "Starting":
 		return "still starting"
+	}
+	if reason, ok := publishedBlocked(state); ok {
+		return blockedWhy(reason)
 	}
 	return ""
 }

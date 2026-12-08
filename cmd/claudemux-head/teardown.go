@@ -299,10 +299,11 @@ func teardownTurnEnded(kind StateKind) bool {
 	return true
 }
 
-// teardownAwaitingAnswer reports whether claude is stopped on a question or a
-// permission prompt: the turn has paused, but the wrap-up has not finished.
+// teardownAwaitingAnswer reports whether claude is stopped on a question, a
+// permission prompt or a blocking dialog: the turn has paused, but the
+// wrap-up has not finished.
 func teardownAwaitingAnswer(kind StateKind) bool {
-	return kind == StateAsking || kind == StateAwaiting
+	return kind == StateAsking || kind == StateAwaiting || kind == StateBlocked
 }
 
 // teardownGateOpen reports whether the second `x` press should be offered.

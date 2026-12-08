@@ -512,7 +512,7 @@ func (c *remoteSuggestions) get(sess swSession) remoteSuggestState {
 	if !c.enabled() {
 		return remoteSuggestState{Status: suggestStatusOff}
 	}
-	if !isWaiting(sess.State) {
+	if !suggestWaiting(sess.State) {
 		return remoteSuggestState{Status: suggestStatusOff}
 	}
 	c.mu.Lock()
@@ -531,7 +531,7 @@ func (c *remoteSuggestions) get(sess swSession) remoteSuggestState {
 // needsCall reports whether ensure(sess, ...) would start a new call right
 // now. Callers use it to skip capturing a screen nobody will read.
 func (c *remoteSuggestions) needsCall(sess swSession) bool {
-	if !c.enabled() || !isWaiting(sess.State) {
+	if !c.enabled() || !suggestWaiting(sess.State) {
 		return false
 	}
 	c.mu.Lock()
@@ -590,7 +590,7 @@ func (c *remoteSuggestions) keyPressed(name string) {
 // screen is read only when a call actually starts, in the call's goroutine.
 // Never blocks.
 func (c *remoteSuggestions) ensure(sess swSession, fixed []string, screen func() string) {
-	if !c.enabled() || !isWaiting(sess.State) {
+	if !c.enabled() || !suggestWaiting(sess.State) {
 		return
 	}
 	ep := webRemoteEpisode(sess)

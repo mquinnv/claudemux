@@ -137,13 +137,17 @@ type swSnapshot struct {
 }
 
 // isWaiting reports whether a published state means "paused waiting on
-// input": Claude's turn ended, an AskUserQuestion is pending, or a permission
-// dialog is up ("Awaiting"). Exact-match on statePublishValue strings —
-// anything unknown is not waiting.
+// input": Claude's turn ended, an AskUserQuestion is pending, a permission
+// dialog is up ("Awaiting"), or a dialog only the human can answer is
+// ("Blocked:<reason>"). Exact-match on statePublishValue strings, apart from
+// the Blocked prefix — anything unknown is not waiting.
 // "Tool:AskUserQuestion" stays for heads older than the Asking state, which
 // could publish it in the brief window after a question flushed. "Unsure:N"
 // is deliberately absent: it is Idle the head no longer trusts.
 func isWaiting(state string) bool {
+	if _, blocked := publishedBlocked(state); blocked {
+		return true
+	}
 	return state == "Idle" || state == "Asking" || state == "Awaiting" || state == "Tool:AskUserQuestion"
 }
 

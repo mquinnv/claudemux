@@ -55,7 +55,7 @@ func TestQuietWatchBacksOffAndFindsDialog(t *testing.T) {
 	// Misses double the interval up to the cap.
 	want := []time.Duration{quietProbeFirst, 2 * quietProbeFirst, 4 * quietProbeFirst, quietProbeMax, quietProbeMax}
 	for i, d := range want {
-		w.observe(last, false, true, now)
+		w.observe(last, quietNoDialog, true, now)
 		if w.interval != d {
 			t.Fatalf("miss %d: interval %v, want %v", i, w.interval, d)
 		}
@@ -70,7 +70,7 @@ func TestQuietWatchBacksOffAndFindsDialog(t *testing.T) {
 	}
 
 	// A hit shows Awaiting and keeps probing quickly to notice the answer.
-	w.observe(last, true, true, now)
+	w.observe(last, quietPermissionDialog, true, now)
 	got := quietOverride(State{Kind: StateThinking, Since: last}, w)
 	if got.Kind != StateAwaiting || !got.Since.Equal(now) {
 		t.Errorf("override = %+v, want Awaiting since %v", got, now)
@@ -81,14 +81,14 @@ func TestQuietWatchBacksOffAndFindsDialog(t *testing.T) {
 
 	// A second hit keeps the first sighting as Since.
 	w.probing = true
-	w.observe(last, true, true, now.Add(quietProbeWhileUp))
+	w.observe(last, quietPermissionDialog, true, now.Add(quietProbeWhileUp))
 	if !w.upSince.Equal(now) {
 		t.Errorf("upSince moved to %v on a repeat sighting", w.upSince)
 	}
 
 	// The answer: the dialog is gone and the state reads as before.
 	w.probing = true
-	w.observe(last, false, true, now.Add(2*quietProbeWhileUp))
+	w.observe(last, quietNoDialog, true, now.Add(2*quietProbeWhileUp))
 	if got := quietOverride(State{Kind: StateThinking}, w); got.Kind != StateThinking {
 		t.Errorf("override after the dialog left = %v, want Thinking", got.Kind)
 	}
@@ -102,7 +102,7 @@ func TestQuietWatchTranscriptMovesResets(t *testing.T) {
 	var w quietWatch
 	w.probeDue(true, last, "%1", now)
 	w.probing = true
-	w.observe(last, true, true, now)
+	w.observe(last, quietPermissionDialog, true, now)
 
 	moved := now.Add(time.Second)
 	if w.probeDue(true, moved, "%1", moved) {
@@ -112,14 +112,14 @@ func TestQuietWatchTranscriptMovesResets(t *testing.T) {
 		t.Error("dialog verdict survived the transcript moving")
 	}
 	w.probing = true
-	w.observe(last, true, true, moved) // late answer for the old anchor
+	w.observe(last, quietPermissionDialog, true, moved) // late answer for the old anchor
 	if w.up {
 		t.Error("late capture for the old anchor applied")
 	}
 }
 
 func TestQuietOverrideKinds(t *testing.T) {
-	w := quietWatch{up: true, upSince: time.Unix(100, 0)}
+	w := quietWatch{up: true, dialog: quietPermissionDialog, upSince: time.Unix(100, 0)}
 	for _, k := range []StateKind{StateTool, StateThinking, StateBackground, StateUnsure} {
 		if got := quietOverride(State{Kind: k, ToolName: "Bash"}, w); got.Kind != StateAwaiting {
 			t.Errorf("%v not upgraded to Awaiting", k)

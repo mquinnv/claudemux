@@ -1054,6 +1054,12 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	if reason, blocked := publishedBlocked(s.State); blocked {
+		// Not a dialog to dismiss: the account dialog's Esc exits Claude Code,
+		// and it refuses typed text.
+		remoteError(w, http.StatusConflict, "blocked", s.Name+" is "+blockedWhy(reason)+": answer it on its screen. Nothing was typed")
+		return
+	}
 	pane := s.ClaudePane
 	// done names what has already changed in the session, so a later failure
 	// says what state it left behind ("partial") rather than a bare 502.
@@ -1174,6 +1180,17 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 	if err := req.Context().Err(); err != nil {
 		teardownLogf("remote: key %s for %s dropped, client gone: %v", body.Key, body.Name, err)
 		return
+	}
+	if body.Key == "Escape" {
+		// A blocked session's Esc does not interrupt or dismiss: on the
+		// account dialog it exits Claude Code. Arrows and Enter still reach
+		// it, so the dialog can be answered from the screen the page shows.
+		if s, ok := r.lookup(body.Name); ok {
+			if reason, blocked := publishedBlocked(s.State); blocked {
+				remoteError(w, http.StatusConflict, "blocked", s.Name+" is "+blockedWhy(reason)+": Esc there exits Claude Code, so it was not sent")
+				return
+			}
+		}
 	}
 	s, ok := r.target(w, body.Name, body.Episode, false)
 	if !ok {

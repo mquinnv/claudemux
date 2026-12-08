@@ -47,6 +47,9 @@ func statePublishValue(s State) string {
 		// Deliberately NOT in isWaiting's set: the claude pane is still
 		// booting, so the conductor must not escort a human into it.
 		return "Starting"
+	case StateBlocked:
+		// In isWaiting's set: the human is the only way out of it.
+		return "Blocked:" + s.ToolName
 	}
 	return ""
 }
@@ -81,6 +84,8 @@ func publishedStateKind(v string) (StateKind, bool) {
 		return StateBackground, true
 	case strings.HasPrefix(v, "Unsure:"):
 		return StateUnsure, true
+	case strings.HasPrefix(v, "Blocked:"):
+		return StateBlocked, true
 	}
 	return StateIdle, false
 }
