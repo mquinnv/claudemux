@@ -998,6 +998,7 @@ launch:
   shell_size: ""
   shell_command: ""
   project_dirs: []
+  model: ""
 
 teardown:
   command: /done
@@ -1112,6 +1113,13 @@ web:
   `claudemux -w <existing-session>` attaches without marking it, silently ignoring
   `-w`, the same way name/color only apply at creation. Combine with `-n` to force a
   new session if you need `-w`/`-W` to take effect.
+- `launch.model` — consumed by `claudemux`, not the TUI. Passed to `claude` as
+  `--model <value>` on every fresh launch: an alias (`opus`, `sonnet`, `fable`) or a full
+  model id. Claude Code's `/model` saves its pick as the default for every later session,
+  so one `/model fable` for a hard task quietly becomes the model for the next ten easy
+  ones. This pins new claudemux sessions back to a known model. The flag lasts only for
+  that session, and `/model` mid-session still works. A resume (`-r`, reboot restore)
+  gets no flag, so it keeps the model it was running. Empty (the default) passes nothing.
 - `launch.project_dirs` — consumed by `claudemux`, not the TUI. The roots to search by
   name for a launch query that is not a real directory. A directory named *exactly* the
   query wins before zoxide is consulted (zoxide matches substrings, so `pa` would
