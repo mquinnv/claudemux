@@ -70,7 +70,7 @@ func TestQuietOverrideAnchored(t *testing.T) {
 }
 
 // The account dialog on an Idle session, answered: the next capture finds no
-// dialog and the session reads Idle again, on the slow interval.
+// dialog and the session reads Idle again, with the watch on quietProbeFirst.
 func TestQuietWatchIdleDialogLeaves(t *testing.T) {
 	w, last, now := quietUp(t, quietAccountDialog)
 	idle := State{Kind: StateIdle, Since: last}
@@ -170,8 +170,8 @@ func TestQuietWatchFailedCaptureKeepsDialog(t *testing.T) {
 
 // A pane that stays unreadable is not showing a dialog to anyone: after
 // quietProbeMaxFails failures in a row the watch stops saying Blocked and
-// falls back to its slow interval. If the pane comes back with the dialog, it
-// is found again as a new sighting.
+// goes back to quietProbeFirst. If the pane comes back with the dialog, it is
+// found again as a new sighting.
 func TestQuietWatchFailedCapturesDropDialog(t *testing.T) {
 	w, last, now := quietUp(t, quietAccountDialog)
 	idle := State{Kind: StateIdle}
@@ -187,7 +187,7 @@ func TestQuietWatchFailedCapturesDropDialog(t *testing.T) {
 		t.Errorf("override = %v, want Idle", got.Kind)
 	}
 	if w.interval != quietProbeFirst || !w.nextAt.Equal(now.Add(quietProbeFirst)) {
-		t.Errorf("interval/nextAt = %v/%v, want the slow interval from now", w.interval, w.nextAt)
+		t.Errorf("interval/nextAt = %v/%v, want quietProbeFirst from now", w.interval, w.nextAt)
 	}
 
 	// Further failures keep that interval and assert nothing.

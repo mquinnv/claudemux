@@ -104,7 +104,7 @@ func accountDialogUp(capture string) bool {
 			continue
 		}
 		if strings.HasPrefix(line, "❯") {
-			return false // a prompt row: the prompt box is up, so no dialog is
+			return false // a prompt row: the prompt box is up, so no dialog is up
 		}
 		if strings.Contains(strings.ToLower(line), "esc to exit") {
 			footer = i

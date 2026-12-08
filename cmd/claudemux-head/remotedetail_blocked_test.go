@@ -78,10 +78,12 @@ func TestRemoteBlockedPromptReadersRefuseAccountDialog(t *testing.T) {
 	}
 }
 
-// A send looks for the account dialog only on a session published as Blocked.
-// In the window before the head publishes it, a send (even one allowed to
-// replace a draft) must stop at the unrecognised screen without touching the
-// pane.
+// A send that presses no Escape looks for the account dialog only on a session
+// published as Blocked; the Escape of dismiss-and-send has its own pane read
+// (see TestRemoteSendEscapeRefusedOverAccountDialog). On a session published
+// as Idle with the dialog on its pane, such a send (even one allowed to
+// replace a draft) must stop at the unrecognised screen with nothing pressed
+// or typed.
 func TestRemoteBlockedSendBeforeDetectionTypesNothing(t *testing.T) {
 	for _, name := range remoteBlockedFixtures {
 		s := idleSession()

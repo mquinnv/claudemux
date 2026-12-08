@@ -55,8 +55,9 @@ func TestAccountDialogUpNegatives(t *testing.T) {
 }
 
 // quietDialogOn asks accountDialogUp first. The first capture is one both
-// detectors accept, so the order decides it; the second is the account dialog
-// in the scrollback of a live permission dialog.
+// detectors accept, so the order decides it; the second has "Esc to cancel"
+// quoted above the account dialog; the third is the account dialog in the
+// scrollback of a live permission dialog.
 func TestQuietDialogOnPrecedence(t *testing.T) {
 	both := readFixture(t, "dialog_account.txt") + "  press Esc to cancel\n"
 	if !accountDialogUp(both) || !permissionDialogUp(both) {
@@ -142,7 +143,7 @@ func TestAccountDialogUpTitleWindow(t *testing.T) {
 	}
 
 	// The real dialog with every long row wrapped once, as a narrow pane
-	// would draw it, and a full statusline under it.
+	// would draw it, alone and with as many rows under it as the slack allows.
 	wrapped := "⏺ Done.\n\n" + title +
 		"  Started as    someone@example.co.uk\n  (someone@example.com's Organization)\n" +
 		"  Logged in as  someone@example.com\n  (Example Org Two)\n\n" +

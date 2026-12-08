@@ -981,9 +981,10 @@ async function doKey(name, episode, key, advance, okMsg, offer) {
     pollDetail();
   } catch (e) {
     if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollDetail(); return; }
-    // An Esc the lobby would not send: on the account dialog it exits
-    // Claude Code. Refresh, so the Interrupt button gives way to the
-    // blocked card.
+    // An Esc or Enter the lobby would not send: on the account dialog Esc
+    // exits Claude Code and Enter confirms the selected row. Re-read the
+    // queue and the detail, which show the blocked card once the session
+    // is published as Blocked.
     if (e.code === 'blocked') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); pollDetail(); return; }
     if (handleWriteFailure(e, name)) return;
     toast(e.message, { err: true });

@@ -208,9 +208,15 @@ func TestAccountExitSelected(t *testing.T) {
 			t.Errorf("%s: false, want true: the default row is selected", name)
 		}
 	}
+	// A prompt row above the dialog's title is not one of its markers.
+	const earlier = "❯ an earlier prompt\n"
+	if !accountExitSelected(earlier + readFixture(t, "dialog_account.txt")) {
+		t.Error("default row under an earlier prompt: false, want true")
+	}
 	both := strings.Replace(readFixture(t, "dialog_account.txt"), "  Change login", "❯ Change login", 1)
 	for _, tt := range []struct{ name, capture string }{
 		{"change login selected", accountDialogOn(t, "Change login")},
+		{"change login selected under an earlier prompt", earlier + accountDialogOn(t, "Change login")},
 		{"don't ask again selected", accountDialogOn(t, "Continue, and don't ask again")},
 		{"no marker", accountDialogOn(t, "")},
 		{"two markers", both},

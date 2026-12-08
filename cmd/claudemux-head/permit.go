@@ -238,10 +238,10 @@ const (
 const quietProbeWhileUp = 3 * time.Second
 
 // quietProbeMaxFails is the number of consecutive failed captures, while a
-// dialog is up, at which the watch stops asserting it. A capture that fails says nothing,
-// and one blip must not flicker the state; but a pane that stays unreadable
-// (the human picked "Exit Claude Code" and it died) is not showing a dialog
-// to anyone.
+// dialog is up, at which the watch stops asserting it. A capture that fails
+// says nothing, and one blip must not flicker the state; but a pane that stays
+// unreadable (the human picked "Exit Claude Code" and it died) is not showing
+// a dialog to anyone.
 const quietProbeMaxFails = 3
 
 // quietWatch remembers what the pane has shown since the transcript last
@@ -323,7 +323,7 @@ func (w *quietWatch) probeDue(armed bool, last time.Time, pane string, now time.
 // record, so a capture for the current anchor might not arrive until the turn
 // ends. A failed capture keeps the current interval (quietProbeFirst when
 // there is none yet) and a dialog that was up, until quietProbeMaxFails in a
-// row drop the dialog and return the watch to its slow interval, to be found
+// row drop the dialog and put the watch back on quietProbeFirst, to be found
 // again if the pane comes back with it.
 func (w *quietWatch) observe(anchor time.Time, dialog quietDialog, ok bool, now time.Time) {
 	w.probing = false
