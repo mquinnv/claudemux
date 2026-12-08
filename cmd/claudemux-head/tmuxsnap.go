@@ -67,7 +67,7 @@ const snapshotMaxAge = 1500 * time.Millisecond
 // tags it embeds (fleetFormat, lineageFormat, deferMarkFormat, snapPaneFormat)
 // already changes the key on its own; bump this only for a change to how the
 // output is parsed that leaves the argv untouched.
-const snapshotFormatVersion = "2"
+const snapshotFormatVersion = "3"
 
 // Section tags. Every line of the batched output starts with one, so the
 // continuation of a value containing a newline is normally dropped rather than
@@ -81,13 +81,14 @@ const (
 
 // snapPaneFormat is one row per pane on the server: enough to rebuild a
 // session-scoped listPanes listing for any head, plus the session name its
-// lineage needs and the defer mark its poll reads. The path is last because it
-// is the one field that may contain a tab; the free text this tool writes into
-// the row (the defer reason) has its tabs flattened by sanitizeDeferReason.
-// SplitN keeps any tabs in the path.
+// lineage needs, the defer mark its poll reads and the end request the remote
+// may have written. The path is last because it is the one field that may
+// contain a tab; the free text this tool writes into the row (the defer
+// reason) has its tabs flattened by sanitizeDeferReason, and the end request is
+// "<verb> <nanos>" with no tab. SplitN keeps any tabs in the path.
 func snapPaneFormat() string {
 	return snapTagPane + "#{pane_id}\t#{session_id}\t#{session_name}\t#{pane_dead}\t#{window_id}\t#{pane_current_command}\t" +
-		deferMarkFormat() + "\t#{pane_current_path}"
+		deferMarkFormat() + "\t#{" + endRequestOption + "}\t#{pane_current_path}"
 }
 
 // snapshotArgs is the single batched tmux invocation. A bare ";" argument
@@ -117,6 +118,7 @@ type tmuxSnapshot struct {
 type snapPane struct {
 	id, sessionID, sessionName, dead, windowID, command, path string
 	mark                                                      deferMark
+	endReq                                                    string
 }
 
 // parsedSnapshot splits a snapshot's output into its sections. fleet and
@@ -147,15 +149,17 @@ func parseSnapshot(out string) parsedSnapshot {
 			}
 		case strings.HasPrefix(line, snapTagPane):
 			// id, session_id, session_name, dead, window, command, 5 defer
-			// fields, path: 12 fields, the path keeping any tabs of its own.
-			f := strings.SplitN(strings.TrimPrefix(line, snapTagPane), "\t", 12)
-			if len(f) < 12 || f[0] == "" {
+			// fields, end request, path: 13 fields, the path keeping any tabs
+			// of its own.
+			f := strings.SplitN(strings.TrimPrefix(line, snapTagPane), "\t", 13)
+			if len(f) < 13 || f[0] == "" {
 				continue
 			}
 			p.panes = append(p.panes, snapPane{
 				id: f[0], sessionID: f[1], sessionName: f[2], dead: f[3], windowID: f[4], command: f[5],
-				mark: parseDeferMark(strings.Join(f[6:11], "\t")),
-				path: f[11],
+				mark:   parseDeferMark(strings.Join(f[6:11], "\t")),
+				endReq: f[11],
+				path:   f[12],
 			})
 		}
 	}
@@ -224,6 +228,7 @@ type headPoll struct {
 	listing     string
 	conduct     string
 	mark        deferMark
+	endReq      string // this session's raw @claudemux_end_request, "" when unset
 	sessionName string
 	lineage     []crumb
 	fleet       []fleetRow
@@ -241,6 +246,7 @@ func (p parsedSnapshot) forPane(selfPane, preferSession string) headPoll {
 		listing:     p.paneListing(me),
 		conduct:     p.conduct,
 		mark:        me.mark,
+		endReq:      me.endReq,
 		sessionName: me.sessionName,
 		lineage:     parseLineage(p.lineage, me.sessionName),
 		fleet:       parseFleet(p.fleet),

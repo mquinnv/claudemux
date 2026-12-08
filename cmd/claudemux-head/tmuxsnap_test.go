@@ -22,10 +22,10 @@ const snapFixture = "F\ts1\t100\tidle\t1\t\n" +
 	"L\ts2\t200\ts1\t100\t🐻\tbear\n" +
 	"C\tconducting 1796140000\n" +
 	"C\tconducting 1796140000\n" +
-	"P\t%1\t$1\ts1\t0\t@1\tclaudemux-head\t1\twaiting on s2\ts2\t200\t1\t/Users/me/proj\n" +
-	"P\t%2\t$1\ts1\t0\t@1\tclaude\t1\twaiting on s2\ts2\t200\t1\t/Users/me/with space\tand tab\n" +
-	"P\t%3\t$1\ts1\t1\t@2\tzsh\t\t\t\t\t\t/tmp\n" +
-	"P\t%4\t$2\ts2\t0\t@3\tclaude\t\t\t\t\t\t/Users/me/other\n" +
+	"P\t%1\t$1\ts1\t0\t@1\tclaudemux-head\t1\twaiting on s2\ts2\t200\t1\tforce 1754700000000000000\t/Users/me/proj\n" +
+	"P\t%2\t$1\ts1\t0\t@1\tclaude\t1\twaiting on s2\ts2\t200\t1\t\t/Users/me/with space\tand tab\n" +
+	"P\t%3\t$1\ts1\t1\t@2\tzsh\t\t\t\t\t\t\t/tmp\n" +
+	"P\t%4\t$2\ts2\t0\t@3\tclaude\t\t\t\t\t\t\t/Users/me/other\n" +
 	"stray line from a value with a newline\n"
 
 func TestParseSnapshotAnswersOneHead(t *testing.T) {
@@ -47,6 +47,9 @@ func TestParseSnapshotAnswersOneHead(t *testing.T) {
 	if hp.sessionName != "s1" {
 		t.Errorf("sessionName = %q", hp.sessionName)
 	}
+	if hp.endReq != "force 1754700000000000000" {
+		t.Errorf("endReq = %q, want the session's end request", hp.endReq)
+	}
 	if len(hp.fleet) != 2 || hp.fleet[1].Name != "s2" || hp.fleet[1].State != "thinking" {
 		t.Errorf("fleet = %+v", hp.fleet)
 	}
@@ -60,6 +63,9 @@ func TestParseSnapshotAnswersOneHead(t *testing.T) {
 	}
 	if child.mark != (deferMark{}) {
 		t.Errorf("s2's unset mark = %+v, want zero", child.mark)
+	}
+	if child.endReq != "" {
+		t.Errorf("s2's unset endReq = %q, want empty", child.endReq)
 	}
 	if child.listing != "%4 @3 claude /Users/me/other\n" {
 		t.Errorf("s2 listing = %q", child.listing)
@@ -84,9 +90,9 @@ const snapFixtureGrouped = "F\tg1\t500\tidle\t1\t\n" +
 	"L\tg1\t500\t\t\t\t\n" +
 	"L\tg2\t600\t\t\t\t\n" +
 	"L\tg3\t700\t\t\t\t\n" +
-	"P\t%5\t$5\tg1\t0\t@7\tclaude\t\t\t\t\t\t/a\n" +
-	"P\t%5\t$6\tg2\t0\t@7\tclaude\t1\tgrouped\tg3\t700\t\t/a\n" +
-	"P\t%6\t$8\tg3\t0\t@9\tzsh\t\t\t\t\t\t/b\n"
+	"P\t%5\t$5\tg1\t0\t@7\tclaude\t\t\t\t\t\t\t/a\n" +
+	"P\t%5\t$6\tg2\t0\t@7\tclaude\t1\tgrouped\tg3\t700\t\t\t/a\n" +
+	"P\t%6\t$8\tg3\t0\t@9\tzsh\t\t\t\t\t\t\t/b\n"
 
 // A pane in a window linked into two sessions answers from the session this
 // head was started in ($TMUX's third field), not whichever row came first.
@@ -305,8 +311,8 @@ func TestSharedPollFollowerReadsSnapshot(t *testing.T) {
 // fallback exec returns in the tests that must tell fresh data from the
 // published snapshot's.
 var snapFixtureUndeferred = strings.Replace(snapFixture,
-	"P\t%1\t$1\ts1\t0\t@1\tclaudemux-head\t1\twaiting on s2\ts2\t200\t1\t",
-	"P\t%1\t$1\ts1\t0\t@1\tclaudemux-head\t\t\t\t\t\t", 1)
+	"P\t%1\t$1\ts1\t0\t@1\tclaudemux-head\t1\twaiting on s2\ts2\t200\t1\tforce 1754700000000000000\t",
+	"P\t%1\t$1\ts1\t0\t@1\tclaudemux-head\t\t\t\t\t\t\t", 1)
 
 func TestSharedPollFollowerFallsBack(t *testing.T) {
 	if snapFixtureUndeferred == snapFixture {
@@ -443,7 +449,7 @@ func TestSnapshotMaxAgeLeavesConductHeadroom(t *testing.T) {
 	}
 }
 
-// parseSnapshot splits a pane row into 12 fields assuming deferMarkFormat
+// parseSnapshot splits a pane row into 13 fields assuming deferMarkFormat
 // prints exactly five.
 func TestDeferMarkFormatHasFiveFields(t *testing.T) {
 	if n := strings.Count(deferMarkFormat(), "\t"); n != 4 {
@@ -505,6 +511,8 @@ func TestSnapshotArgsAgainstRealTmux(t *testing.T) {
 	tm("set-option", "-p", "-t", self, deferOnOption, "beta")
 	tm("set-option", "-p", "-t", self, deferOnCreatedOption, "12345")
 	tm("set-option", "-p", "-t", self, deferOnSeenOption, "1")
+	// Session-scoped, as the remote writes it; the pane's row must still see it.
+	tm("set-option", "-t", self, endRequestOption, "end 1754700000000000000")
 
 	// A dead pane in self's session, kept on screen by remain-on-exit, which
 	// the listing must filter out just as list-panes -f does.
@@ -541,6 +549,9 @@ func TestSnapshotArgsAgainstRealTmux(t *testing.T) {
 	}
 	if want := parseDeferMark(tm("display-message", "-p", "-t", self, deferMarkFormat())); hp.mark != want {
 		t.Errorf("mark = %+v, display-message says %+v", hp.mark, want)
+	}
+	if hp.endReq != "end 1754700000000000000" {
+		t.Errorf("endReq = %q, want the session-scoped request", hp.endReq)
 	}
 	if hp.sessionName != "alpha" {
 		t.Errorf("sessionName = %q", hp.sessionName)

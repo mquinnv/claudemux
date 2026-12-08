@@ -1290,6 +1290,7 @@ func applyHeadPoll(hp headPoll, msg *dataMsg) {
 	}
 	msg.conductRaw = hp.conduct
 	msg.deferMark, msg.deferMarkOK = hp.mark, true
+	msg.endRequest = hp.endReq
 	msg.sessionName, msg.lineage, msg.lineageOK = hp.sessionName, hp.lineage, true
 	msg.fleet, msg.fleetOK = hp.fleet, true
 }
@@ -1308,6 +1309,7 @@ type dataMsg struct {
 	conductMissed bool
 	deferMark     deferMark  // this session's defer, valid when deferMarkOK
 	deferMarkOK   bool       // the mark read succeeded; false keeps the last mark
+	endRequest    string     // this session's raw end request, "" when none; only set when the self row was found
 	fleet         []fleetRow // every session, for judging a defer's blocker
 	fleetOK       bool       // the listing succeeded; false is never "blocker gone"
 	claudePane    string     // the claude pane this poll bound to, "" when none was seen
