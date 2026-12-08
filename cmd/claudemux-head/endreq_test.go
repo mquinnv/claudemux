@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -63,5 +65,177 @@ func TestEndRequestClearArgs(t *testing.T) {
 	}
 	if a, ok := endRequestClearArgs(""); ok || a != nil {
 		t.Errorf("endRequestClearArgs with no pane = %v, %v; want nil, false", a, ok)
+	}
+}
+
+// endReqTestModel is a head in the given phase and state whose start predates
+// every request time used below, so only the case under test can refuse.
+func endReqTestModel(phase teardownPhase, kind StateKind) model {
+	m := teardownTestModel()
+	m.teardown = phase
+	m.state = State{Kind: kind}
+	m.startedAt = time.Unix(1754700000, 0)
+	return m
+}
+
+func TestHandleEndRequest(t *testing.T) {
+	start := time.Unix(1754700000, 0)
+	now := start.Add(10 * time.Minute)
+	fresh := func(verb string) string { return endRequestValue(verb, now.Add(-2*time.Second)) }
+	cases := []struct {
+		name      string
+		phase     teardownPhase
+		kind      StateKind
+		blocked   bool
+		noPane    bool
+		repeated  bool // m.endRequestSeen already holds raw
+		raw       string
+		wantPhase teardownPhase
+		wantNote  string
+		wantSeen  bool // endRequestSeen == raw afterwards
+		wantCmd   bool
+	}{
+		{name: "empty value is nothing", phase: teardownReady, kind: StateIdle, raw: "", wantPhase: teardownReady, wantSeen: true},
+		{name: "end from ready exits", phase: teardownReady, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
+		{name: "end from idle refused", phase: teardownIdle, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownIdle, wantNote: "remote end refused: not ready", wantSeen: true, wantCmd: true},
+		{name: "end from blocked wrap-up refused", phase: teardownSent, kind: StateAsking, blocked: true, raw: fresh(endVerbEnd), wantPhase: teardownSent, wantNote: "remote end refused: not ready", wantSeen: true, wantCmd: true},
+		{name: "end from direct refused", phase: teardownDirect, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownDirect, wantNote: "remote end refused: not ready", wantSeen: true, wantCmd: true},
+		{name: "force from idle exits", phase: teardownIdle, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
+		{name: "force from blocked wrap-up exits", phase: teardownSent, kind: StateAsking, blocked: true, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
+		{name: "force from direct exits", phase: teardownDirect, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
+		{name: "force from ready exits", phase: teardownReady, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
+		{name: "force while thinking refused", phase: teardownIdle, kind: StateThinking, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
+		{name: "force while tool refused", phase: teardownIdle, kind: StateTool, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
+		{name: "force while compacting refused", phase: teardownSent, kind: StateCompacting, raw: fresh(endVerbForce), wantPhase: teardownSent, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
+		{name: "force while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
+		{name: "end while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
+		{name: "stale request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbForce, now.Add(-endRequestMaxAge-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
+		{name: "far-future request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbForce, now.Add(endRequestMaxAge+time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
+		{name: "pre-start request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, start.Add(-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
+		{name: "garbage consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: "kill 1", wantPhase: teardownReady, wantSeen: true, wantCmd: true},
+		{name: "repeated value ignored", phase: teardownReady, kind: StateIdle, repeated: true, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantSeen: true},
+		{name: "no pane does nothing", phase: teardownReady, kind: StateIdle, noPane: true, raw: fresh(endVerbForce), wantPhase: teardownReady, wantSeen: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := endReqTestModel(c.phase, c.kind)
+			m.startedAt = start
+			m.teardownBlocked = c.blocked
+			if c.blocked {
+				m.teardownBlockReason = "unpushed"
+				m.teardownAuto = true
+			}
+			if c.noPane {
+				m.selfPane = ""
+			}
+			if c.repeated {
+				m.endRequestSeen = c.raw
+			}
+			got, cmd := m.handleEndRequest(c.raw, now)
+			if got.teardown != c.wantPhase {
+				t.Errorf("phase = %v, want %v", got.teardown, c.wantPhase)
+			}
+			if got.teardownNote != c.wantNote {
+				t.Errorf("note = %q, want %q", got.teardownNote, c.wantNote)
+			}
+			if c.wantNote != "" && !got.teardownNoteAt.Equal(now) {
+				t.Errorf("noteAt = %v, want %v so the note TTL applies", got.teardownNoteAt, now)
+			}
+			if seen := got.endRequestSeen == c.raw; seen != c.wantSeen {
+				t.Errorf("endRequestSeen = %q, want recorded=%v", got.endRequestSeen, c.wantSeen)
+			}
+			if (cmd != nil) != c.wantCmd {
+				t.Errorf("cmd non-nil = %v, want %v", cmd != nil, c.wantCmd)
+			}
+			if c.wantPhase == teardownExiting && c.phase != teardownExiting {
+				if !got.teardownAt.Equal(now) || got.teardownExitPane != "" {
+					t.Errorf("exiting bookkeeping: at=%v exitPane=%q", got.teardownAt, got.teardownExitPane)
+				}
+				// Nothing stale from the gate may reach the chip or the
+				// lobby's closing value once the session is exiting.
+				if got.teardownBlocked || got.teardownBlockReason != "" || got.teardownAuto {
+					t.Errorf("stale gate fields: blocked=%v reason=%q auto=%v",
+						got.teardownBlocked, got.teardownBlockReason, got.teardownAuto)
+				}
+				if v := closingPublishValue(got.teardown, got.teardownBlocked); v != "exiting" {
+					t.Errorf("closing value = %q, want exiting", v)
+				}
+			}
+		})
+	}
+}
+
+// A refused value is recorded, so a re-read of it on the next poll (before
+// the unset lands) is not refused, or acted on, a second time.
+func TestHandleEndRequestRefusedOnceOnly(t *testing.T) {
+	now := time.Unix(1754700000, 0).Add(10 * time.Minute)
+	m := endReqTestModel(teardownIdle, StateIdle)
+	raw := endRequestValue(endVerbEnd, now)
+	m, _ = m.handleEndRequest(raw, now)
+	m.teardownNote = ""
+	m.teardown = teardownReady
+	m, cmd := m.handleEndRequest(raw, now.Add(time.Second))
+	if m.teardown != teardownReady || m.teardownNote != "" || cmd != nil {
+		t.Errorf("second read of the same request acted: phase=%v note=%q cmd=%v", m.teardown, m.teardownNote, cmd != nil)
+	}
+}
+
+// A remote commit ends the session: an armed `c` ladder must not stay armed
+// under it, or a later `c` would respawn claude mid-exit.
+func TestHandleEndRequestDisarmsRestart(t *testing.T) {
+	now := time.Unix(1754700000, 0).Add(10 * time.Minute)
+	m := endReqTestModel(teardownIdle, StateIdle)
+	m.claudeRestartArmed = true
+	got, _ := m.handleEndRequest(endRequestValue(endVerbForce, now), now)
+	if got.teardown != teardownExiting || got.claudeRestartArmed {
+		t.Errorf("phase=%v restartArmed=%v, want exiting and disarmed", got.teardown, got.claudeRestartArmed)
+	}
+}
+
+// The pre-start guard needs a start stamp; a zero one would admit any
+// leftover request from before a head restart.
+func TestNewModelStampsStart(t *testing.T) {
+	before := time.Now()
+	m := newModel(defaultConfig(), filepath.Join(t.TempDir(), "x.jsonl"), "", false)
+	if m.startedAt.Before(before) || m.startedAt.After(time.Now()) {
+		t.Errorf("startedAt = %v, want stamped at construction", m.startedAt)
+	}
+}
+
+// The poll delivers the request and the head acts on it.
+func TestPollDeliversEndRequest(t *testing.T) {
+	now := time.Now()
+	m := teardownTestModel()
+	m.teardown = teardownReady
+	m.startedAt = now.Add(-time.Minute)
+	raw := endRequestValue(endVerbEnd, now)
+	next, cmd := m.Update(dataMsg{time: now, rateLimitErr: errors.New("no rate limits in this test"), endRequest: raw})
+	got := next.(model)
+	if got.teardown != teardownExiting || got.endRequestSeen != raw || cmd == nil {
+		t.Errorf("phase=%v seen=%q cmd=%v, want exiting, consumed, cmds issued", got.teardown, got.endRequestSeen, cmd != nil)
+	}
+}
+
+// A ready gate is only evidence as of the poll that opened it: when the same
+// poll that carries the request also shows the session resumed, the gate
+// reopens first and the request must not commit on the stale evidence.
+func TestPollEndRequestJudgedAfterGateReopens(t *testing.T) {
+	now := time.Now()
+	base, _ := pollPrompt(teardownTestModel(), "start the work", now.Add(-time.Second))
+	base.teardown = teardownReady
+	base.startedAt = now.Add(-time.Minute)
+	raw := endRequestValue(endVerbEnd, now)
+	msg := dataMsg{time: now, rateLimitErr: errors.New("no rate limits in this test"), endRequest: raw}
+	msg.newEvents = []Event{{Type: "user", UserText: "one more thing", Timestamp: now.Format(time.RFC3339)}}
+	next, _ := base.Update(msg)
+	got := next.(model)
+	if got.teardown == teardownExiting {
+		t.Fatal("end request committed on a gate the same poll reopened")
+	}
+	// Next poll, same value still set: judged against the reopened phase.
+	next, _ = got.Update(dataMsg{time: now.Add(time.Second), rateLimitErr: errors.New("no rate limits in this test"), endRequest: raw})
+	got = next.(model)
+	if got.teardown == teardownExiting || got.teardownNote != "remote end refused: not ready" {
+		t.Errorf("phase=%v note=%q, want refused as not ready", got.teardown, got.teardownNote)
 	}
 }

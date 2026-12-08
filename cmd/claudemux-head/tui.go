@@ -496,6 +496,15 @@ type model struct {
 	// teardownNoteTTL and then dropped.
 	teardownNote   string
 	teardownNoteAt time.Time
+	// endRequestSeen is the last remote end request this head consumed
+	// (handleEndRequest), raw. The unset it issues lands asynchronously, so
+	// the next poll can still read the same value; this is what stops it
+	// being judged twice.
+	endRequestSeen string
+	// startedAt is when this head was constructed. An end request stamped
+	// before it was written for a previous head of this session (left behind
+	// by a restart) and must never end the session the user has since resumed.
+	startedAt time.Time
 	// claudeRestartArmed is the `c` ladder: armed by one press, committed by
 	// `c` (resume) or `n` (new session), cancelled by esc. See claudereboot.go.
 	// Not persisted across a head restart, for the same reason teardown isn't.
@@ -645,6 +654,7 @@ func newModel(cfg Config, jsonlPath, sessionID string, followActive bool) model 
 		teardownCmdText:    cfg.Teardown.Command,
 		deferAutoNudge:     cfg.Defer.AutoNudge,
 		shellSplitSize:     shellSplitSize("", cfg.Launch.ShellSize),
+		startedAt:          time.Now(),
 		// Init fires the seed summarize call when summarizer != nil and a
 		// session is actually bound (see Init below); this flag must already
 		// be held at that point, for the same reason polling starts true
@@ -1939,6 +1949,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.abortTeardown("session resumed", msg.time), allPub
 			}
 		}
+		// A remote end request is judged here, after the recompute and the
+		// gate checks above, not where the defer mark is applied: `end` rides
+		// on a ready gate and `force` on a resting state, and both must be
+		// this poll's reading, not the last one's. The polls that return
+		// early (a rotation, a gate reopened or a direct arm aborted) leave the
+		// request unconsumed; the next poll, a second later, judges it against
+		// the phase they left behind.
+		var endCmd tea.Cmd
+		m, endCmd = m.handleEndRequest(msg.endRequest, msg.time)
+		allPub = tea.Batch(allPub, endCmd)
 		if m.shouldSummarize(prevKind, msg.time) {
 			return m, tea.Batch(m.issueSummarize(), allPub)
 		}
@@ -3311,12 +3331,20 @@ func (m model) teardownKey() (model, tea.Cmd) {
 		return m, teardownSendCmd(m.selfPane, m.paneDir, m.teardownCmdText)
 
 	case teardownReady:
-		m.teardown = teardownExiting
-		m.teardownExitPane = ""
-		m.teardownAt = time.Now()
-		return m, teardownSendCmd(m.selfPane, m.paneDir, "/exit")
+		return m.commitTeardownExit(time.Now())
 	}
 	return m, nil
+}
+
+// commitTeardownExit is the shared last step of every ladder: type /exit and
+// wait for claude to go (the tick's claudeGone probe then kills the session).
+// One place, so the keys and the remote end request cannot drift apart on
+// what "committed" means.
+func (m model) commitTeardownExit(now time.Time) (model, tea.Cmd) {
+	m.teardown = teardownExiting
+	m.teardownExitPane = ""
+	m.teardownAt = now
+	return m, teardownSendCmd(m.selfPane, m.paneDir, "/exit")
 }
 
 // teardownDirectKey advances the direct teardown ladder one press of `X`.
@@ -3351,10 +3379,7 @@ func (m model) teardownDirectKey() (model, tea.Cmd) {
 
 	case teardownDirect:
 		teardownLogf("direct-commit jsonl=%s", m.jsonlPath)
-		m.teardown = teardownExiting
-		m.teardownExitPane = ""
-		m.teardownAt = time.Now()
-		return m, teardownSendCmd(m.selfPane, m.paneDir, "/exit")
+		return m.commitTeardownExit(time.Now())
 	}
 	return m, nil
 }
