@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -217,8 +218,10 @@ func permitProbeCmd(pane string, at time.Time) tea.Cmd {
 //
 // What every such session has in common is a transcript that has stopped
 // moving while the state says work is happening. quietWatch probes the pane
-// only then, backing off while nothing is found, so a session that is busy and
-// writing costs nothing, and a quiet one costs one capture every few minutes.
+// only then (and, since the account dialog, an Idle session that accountSuspect
+// flags — see quietArmed), backing off while nothing is found, so a session
+// that is busy and writing costs nothing, and a quiet one costs one capture
+// every few minutes.
 
 // quietAfter is how long the transcript must be still before the pane is
 // looked at. Long enough that a session streaming a reply is never probed.
@@ -235,6 +238,13 @@ const (
 // is noticed quickly.
 const quietProbeWhileUp = 3 * time.Second
 
+// quietProbeMaxFails is how many captures in a row may fail while a dialog is
+// up before the watch stops asserting it. A capture that fails says nothing,
+// and one blip must not flicker the state; but a pane that stays unreadable
+// (the human picked "Exit Claude Code" and it died) is not showing a dialog
+// to anyone.
+const quietProbeMaxFails = 3
+
 // quietWatch remembers what the pane has shown since the transcript last
 // moved. anchor is the newest transcript timestamp; when it changes the watch
 // starts over, since a moving transcript means the session is not blocked.
@@ -245,6 +255,7 @@ type quietWatch struct {
 	up       bool        // a dialog was on screen at the last capture
 	dialog   quietDialog // which one, while up
 	upSince  time.Time   // when this process first saw the current dialog
+	fails    int         // captures that failed in a row while up
 	probing  bool
 }
 
@@ -260,9 +271,10 @@ func quietBusy(s State) bool {
 }
 
 // quietArmed reports whether the quiet watch should look at the pane at all:
-// for every busy state, and for an Idle one only when the transcript says a
-// turn was due and never started (accountSuspect). Idle is otherwise left
-// alone, so the switchboard's waiting sessions cost no captures.
+// for every busy state, and for an Idle one only when accountSuspect finds the
+// account dialog's trail in the transcript: a queued prompt that never
+// started, or the account-changed notice. Idle is otherwise left alone, so the
+// switchboard's waiting sessions cost no captures.
 func quietArmed(s State, events []Event) bool {
 	return quietBusy(s) || (s.Kind == StateIdle && accountSuspect(events))
 }
@@ -290,7 +302,9 @@ func (w *quietWatch) probeDue(armed bool, last time.Time, pane string, now time.
 
 // observe records one capture taken for anchor. A capture for an anchor the
 // watch has since moved past says nothing about the present. A failed capture
-// keeps the current interval.
+// keeps the current interval and, for the first few, a dialog that was up;
+// quietProbeMaxFails of them in a row drop the dialog and return the watch to
+// its slow interval, to be found again if the pane comes back with it.
 func (w *quietWatch) observe(anchor time.Time, dialog quietDialog, ok bool, now time.Time) {
 	w.probing = false
 	if !w.anchor.Equal(anchor) {
@@ -298,14 +312,23 @@ func (w *quietWatch) observe(anchor time.Time, dialog quietDialog, ok bool, now 
 	}
 	switch {
 	case !ok:
+		if !w.up {
+			break
+		}
+		if w.fails++; w.fails >= quietProbeMaxFails {
+			teardownLogf("quiet watch: dropping dialog=%d seen since %s: %d captures failed in a row",
+				w.dialog, w.upSince.Format(time.RFC3339), w.fails)
+			w.up, w.dialog, w.upSince, w.fails = false, quietNoDialog, time.Time{}, 0
+			w.interval = quietProbeFirst
+		}
 	case dialog != quietNoDialog:
 		if !w.up || w.dialog != dialog {
 			w.upSince = now
 		}
-		w.up, w.dialog = true, dialog
+		w.up, w.dialog, w.fails = true, dialog, 0
 		w.interval = quietProbeWhileUp
 	default:
-		w.up, w.dialog = false, quietNoDialog
+		w.up, w.dialog, w.fails = false, quietNoDialog, 0
 		switch {
 		case w.interval < quietProbeFirst:
 			w.interval = quietProbeFirst
@@ -354,12 +377,52 @@ func lastEventTime(events []Event) time.Time {
 }
 
 // quietProbeMsg is one quiet-watch capture, tagged with the anchor it was
-// taken for.
+// taken for. err is why the capture failed, when ok is false.
 type quietProbeMsg struct {
 	anchor time.Time
 	dialog quietDialog
 	ok     bool
+	err    error
 }
+
+// quietProbeLogEvery is the least time between two logged capture failures.
+// While a dialog is up the pane is captured every quietProbeWhileUp, and a
+// dead pane would otherwise write a line for each.
+const quietProbeLogEvery = time.Minute
+
+// quietProbeLog rate-limits the quiet watch's capture-failure log: the first
+// failure of a run is logged, then one per quietProbeLogEvery carrying the
+// count that went unlogged, and a success starts a new run. It is locked
+// because the captures run off the Update loop.
+type quietProbeLog struct {
+	mu      sync.Mutex
+	last    time.Time // when a failure was last logged; zero when the run is over
+	skipped int       // failures since then that were not logged
+}
+
+// failed records one failed capture and reports whether to log it, and how
+// many earlier ones went unlogged.
+func (l *quietProbeLog) failed(now time.Time) (log bool, skipped int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.last.IsZero() && now.Sub(l.last) < quietProbeLogEvery {
+		l.skipped++
+		return false, 0
+	}
+	skipped = l.skipped
+	l.last, l.skipped = now, 0
+	return true, skipped
+}
+
+// succeeded ends the run, so the next failure is logged at once.
+func (l *quietProbeLog) succeeded() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.last, l.skipped = time.Time{}, 0
+}
+
+// quietCaptureLog is the head's one quiet watch's log limiter.
+var quietCaptureLog quietProbeLog
 
 // quietProbeCmd captures the claude pane for the quiet watch.
 func quietProbeCmd(pane string, anchor time.Time) tea.Cmd {
@@ -368,8 +431,12 @@ func quietProbeCmd(pane string, anchor time.Time) tea.Cmd {
 		defer cancel()
 		out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
 		if err != nil {
-			return quietProbeMsg{anchor: anchor}
+			if log, skipped := quietCaptureLog.failed(time.Now()); log {
+				teardownLogf("quiet watch: capture pane=%s failed (%d more since the last line): %v", pane, skipped, err)
+			}
+			return quietProbeMsg{anchor: anchor, err: err}
 		}
+		quietCaptureLog.succeeded()
 		return quietProbeMsg{anchor: anchor, dialog: quietDialogOn(out), ok: true}
 	}
 }

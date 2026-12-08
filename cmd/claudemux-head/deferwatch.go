@@ -65,6 +65,11 @@ func judgeBlocker(link deferLink, seen bool, rows []fleetRow, rowsOK bool) block
 		if r.State == "" || isBooting(r.State) {
 			return blockerHold
 		}
+		// isWaiting includes "Blocked:<reason>" on purpose: a blocker stuck
+		// on the account dialog counts as stopped, exactly as one resting on
+		// a permission dialog (Awaiting) or a question (Asking) does. It is
+		// not working, and its dependents should not wait on a human who may
+		// never come back to it.
 		if !isWaiting(r.State) {
 			return blockerWorking
 		}

@@ -138,7 +138,7 @@ type swSnapshot struct {
 
 // isWaiting reports whether a published state means "paused waiting on
 // input": Claude's turn ended, an AskUserQuestion is pending, a permission
-// dialog is up ("Awaiting"), or a dialog only the human can answer is
+// dialog is up ("Awaiting"), or a dialog that takes no typed answer is up
 // ("Blocked:<reason>"). Exact-match on statePublishValue strings, apart from
 // the Blocked prefix — anything unknown is not waiting.
 // "Tool:AskUserQuestion" stays for heads older than the Asking state, which

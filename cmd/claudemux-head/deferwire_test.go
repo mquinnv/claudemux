@@ -222,11 +222,30 @@ func TestDeferOwnState(t *testing.T) {
 		{State{Kind: StateWaiting}, false, false},
 		{State{Kind: StateBackground, BgCount: 1}, false, false},
 		{State{Kind: StateUnsure, BgCount: 1}, false, false},
+		// The nudge types text and Enter, and Enter on the account dialog
+		// exits Claude Code.
+		{State{Kind: StateBlocked, ToolName: blockedAccount}, false, false},
 	}
 	for _, c := range cases {
 		idle, working := deferOwnState(c.s)
 		if idle != c.idle || working != c.working {
 			t.Errorf("%s: idle = %v working = %v, want %v %v", statePublishValue(c.s), idle, working, c.idle, c.working)
 		}
+	}
+}
+
+// A session stopped on the account dialog still has its defer released once
+// the blocker stops, but without the nudge: the nudge's Enter would confirm
+// the dialog's selected row.
+func TestWatchDeferNoNudgeWhileBlocked(t *testing.T) {
+	m := watchedModel(linkedMark(true))
+	m.state = State{Kind: StateBlocked, ToolName: blockedAccount}
+	m.fleet, m.fleetOK = blockerFleet("Idle"), true
+	if cmd := m.watchDefer(t0, true); cmd != nil {
+		t.Fatal("first poll returned a cmd; the grace period must run first")
+	}
+	cmd := m.watchDefer(t0.Add(21*time.Second), true)
+	if cmd == nil || m.deferRelease != watchClear {
+		t.Errorf("cmd = %v release = %v, want a clear without a nudge", cmd != nil, m.deferRelease)
 	}
 }

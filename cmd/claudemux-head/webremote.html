@@ -500,7 +500,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
       <button class="act kbd-only" id="helpBtn" title="Keyboard shortcuts (?)">?</button>
     </div>
     <div class="target" id="target"></div>
-    <div class="inputrow">
+    <div class="inputrow" id="inputRow">
       <textarea id="input" rows="1" placeholder="Message…" enterkeyhint="send" autocapitalize="sentences" autocomplete="off"></textarea>
       <button class="send" id="sendBtn" aria-label="Send">↑</button>
     </div>
@@ -928,6 +928,11 @@ async function doSend(name, episode, text, opts = {}) {
       // Either the session moved on, or it was already answered and is
       // still moving on: the server's message says which.
       toast(e.message, { err: true }); pollQueue();
+    } else if (e.code === 'blocked') {
+      // A dialog nothing may type into (the account dialog): nothing was
+      // typed, and no Replace or Dismiss offer. Refresh so the page shows
+      // the blocked card instead of the composer it sent from.
+      toast(e.message, { err: true, duration: 8000 }); pollQueue(); pollDetail();
     } else if (e.code === 'partial') {
       // The session was changed before the failure: show how, and refresh
       // so the screen matches what actually landed.
@@ -976,6 +981,10 @@ async function doKey(name, episode, key, advance, okMsg, offer) {
     pollDetail();
   } catch (e) {
     if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollDetail(); return; }
+    // An Esc the lobby would not send: on the account dialog it exits
+    // Claude Code. Refresh, so the Interrupt button gives way to the
+    // blocked card.
+    if (e.code === 'blocked') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); pollDetail(); return; }
     if (handleWriteFailure(e, name)) return;
     toast(e.message, { err: true });
     if (e.code === 'moved') { pollQueue(); pollDetail(); }
@@ -1476,8 +1485,24 @@ function renderDetail() {
   };
   if (!(ds.dialog && (fc && fc.options || []).some(o => !o.free && o.n >= 1 && o.n <= 9))) appendKbdHint();
 
+  // Blocked on a dialog nothing may type into (the account dialog): say
+  // so, and offer only the keys the lobby still passes on. No Esc (there it
+  // exits Claude Code), no suggestions, quick replies or composer: the
+  // lobby refuses every one of them with "blocked".
+  if (ds.blocked) {
+    m.append(el('div', 'section-label', 'Blocked'));
+    m.append(el('div', 'note bad', ds.name + ' is ' + ds.blocked + '. Nothing can be typed into it: choose an option with the arrows and Enter (check the screen below for which one is selected), or answer it at the desk. Esc is not offered, because there it exits Claude Code.'));
+    const keys = el('div', 'keys');
+    [['↑', 'Up'], ['↓', 'Down'], ['⏎', 'Enter']].forEach(([label, k]) => {
+      const b = el('button', 'key small', label);
+      b.onclick = () => doKey(ds.name, ds.episode, k, k === 'Enter');
+      keys.append(b);
+    });
+    m.append(keys);
+  }
+
   // Summary-model suggestions.
-  if (ds.waiting) {
+  if (ds.waiting && !ds.blocked) {
     const lab = el('div', 'section-label');
     lab.append(el('span', 'spark', '✦'), document.createTextNode(' Suggested'));
     m.append(lab);
@@ -1564,7 +1589,7 @@ function renderDetail() {
   }
 
   // Fixed replies: always available while waiting at a prompt.
-  if (ds.waiting && !ds.dialog && S.replies.length) {
+  if (ds.waiting && !ds.dialog && !ds.blocked && S.replies.length) {
     m.append(el('div', 'section-label', 'Quick replies'));
     const row = el('div', 'fixed-row');
     S.replies.forEach(r => {
@@ -1687,7 +1712,11 @@ function renderComposer(s) {
   c.classList.remove('hidden');
   const tgt = $('target'); tgt.textContent = '';
   tgt.append(document.createTextNode('to '), el('b', null, s.name));
-  if (s.dialog) tgt.append(document.createTextNode(' · question open: sending will offer to dismiss it'));
+  // A blocked session takes no typed text at all: no input row, and the
+  // target line says why (the card above has the keys that do work).
+  $('inputRow').classList.toggle('hidden', !!s.blocked);
+  if (s.blocked) tgt.append(document.createTextNode(' · blocked: nothing can be typed into this dialog'));
+  else if (s.dialog) tgt.append(document.createTextNode(' · question open: sending will offer to dismiss it'));
   else if (!s.waiting) tgt.append(document.createTextNode(' · busy: your message queues behind the turn'));
   $('skipBtn').classList.toggle('hidden', !!S.pinned || !s.waiting);
   $('queueBtn').classList.toggle('hidden', !S.pinned);
@@ -1696,12 +1725,15 @@ function renderComposer(s) {
   // button) only at an idle prompt: never into a dialog (it would become an
   // answer), never queued behind a turn, and never on a session already
   // closing (resting at its prompt mid-teardown: a second run is the duplicate
-  // the head's teardown exists to prevent).
-  $('doneBtn').classList.toggle('hidden', !S.doneCommand || !!s.closing || !(s.waiting && !s.dialog));
+  // the head's teardown exists to prevent). Nor on a blocked session, whose
+  // dialog refuses typed text.
+  $('doneBtn').classList.toggle('hidden', !S.doneCommand || !!s.closing || !(s.waiting && !s.dialog && !s.blocked));
   if (S.doneCommand) {
     $('doneBtn').textContent = S.doneCommand;
     $('doneBtn').title = 'Wrap up: run ' + S.doneCommand + ' in this session';
   }
+  // (A blocked session is waiting and not a dialog, so its Esc is hidden
+  // here too: on the account dialog Esc exits Claude Code.)
   $('escBtn').classList.toggle('hidden', s.waiting && !s.dialog);
   $('escBtn').textContent = s.waiting ? 'Esc' : 'Interrupt';
   setComposerHeight();
@@ -2108,6 +2140,9 @@ async function sendTyped() {
     else toast('Pick a session first; your draft is kept', { err: true, duration: 3000 });
     return;
   }
+  // The input row is hidden for a blocked session, but Return in a box
+  // that still has focus must not send either.
+  if (s.blocked) { toast(s.name + ' is ' + s.blocked + '; nothing can be typed into it. Your draft is kept.', { err: true, duration: 6000 }); return; }
   S.sending = true; $('sendBtn').disabled = true;
   try {
     // Typed text has already been read and edited: no undo window.
@@ -2141,7 +2176,7 @@ $('doneBtn').onclick = () => {
     pollQueue();
     return;
   }
-  if (!s.waiting || s.dialog) {
+  if (!s.waiting || s.dialog || s.blocked) {
     toast(s.name + ' is no longer at an idle prompt; ' + cmd + ' not sent.', { err: true, duration: 6000 });
     pollQueue();
     return;
@@ -2325,7 +2360,9 @@ function onShortcut(e) {
     const cur = byName(S.current);
     if (cur && cur.waiting && cur.dialog && !$('escBtn').classList.contains('hidden')) $('escBtn').click(); else done = false;
   } else if (k === '/' || k === 'r') {
-    $('input').focus();
+    // No box to focus on a blocked session (its input row is hidden).
+    const cur = byName(S.current);
+    if (cur && cur.blocked) done = false; else $('input').focus();
   } else if (k === 'n') {
     openNewSheet();
   } else if (k === '?') {

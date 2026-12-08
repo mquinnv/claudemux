@@ -44,12 +44,12 @@ const (
 	// from Background because nothing is known to be running. Clears on the
 	// next conversation event (see bgTracker.expired).
 	StateUnsure
-	// StateBlocked: Claude Code is stopped on a dialog that is neither a
-	// question nor a permission prompt, and that no hook or transcript
-	// record announces — today only the account-mismatch dialog (see
-	// blocked.go), which ToolName names as the reason. Waiting on the human
-	// like Awaiting, but nothing may be typed into it: the dialog refuses
-	// text, and its Esc exits Claude Code.
+	// StateBlocked: Claude Code is stopped on a dialog that takes no typed
+	// text and whose Esc exits Claude Code — today only the account-mismatch
+	// dialog (see blocked.go), which ToolName names as the reason. Waiting on
+	// the human like Awaiting, but nothing may be typed into it for them:
+	// they have to choose on the dialog itself. (The folder trust dialog is
+	// not this state: it is published as Awaiting — see trust.go.)
 	StateBlocked
 )
 

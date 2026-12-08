@@ -16,10 +16,10 @@ import (
 //	  Continue, and don't ask again for … → …
 //	Enter to confirm · Esc to exit
 //
-// No hook fires for it and nothing is written to the transcript, so the head
-// went on reading the turn that was about to start: Thinking (for hours) when
-// a user record was the newest turn, Idle when a queued prompt or task
-// notification was still waiting in the queue. Either way the session is
+// No hook fires for it and no transcript record announces the dialog itself,
+// so the head went on reading the turn that was about to start: Thinking (for
+// hours) when a user record was the newest turn, Idle when a queued prompt or
+// task notification was still waiting in the queue. Either way the session is
 // blocked on the human, and the dialog refuses typed text — and its Esc exits
 // Claude Code — so nothing may type into it on the human's behalf.
 //
@@ -52,36 +52,64 @@ func quietDialogOn(capture string) quietDialog {
 	return quietNoDialog
 }
 
-// accountDialogTailLines is how many non-blank lines at the bottom of the pane
-// may hold the account dialog: its title, two account rows, four choices and
-// the footer, with slack for a choice that wraps on a narrow pane and for a
-// statusline or tmux border below it.
-const accountDialogTailLines = 12
+// accountFooterSlackLines is how many non-blank lines may sit under the
+// dialog's footer. The dialog takes the place of the prompt box, so on the
+// captured panes the footer is the last line; the slack is for one border
+// and a statusline of up to four rows, should a build draw them.
+const accountFooterSlackLines = 5
+
+// accountDialogBodyLines is how many non-blank lines above the footer are
+// searched for the dialog's title. Unwrapped, the dialog is seven lines there
+// (the title, two account rows, four choices), which leaves five for rows
+// that wrap on a narrow pane; Claude Code normally cuts a long row short with
+// "…" rather than wrapping it. The count starts at the footer, so the lines
+// under it take nothing from this window.
+const accountDialogBodyLines = 12
 
 // accountDialogUp reports whether a capture of the claude pane ends in the
 // account-mismatch dialog. Its footer reads "Esc to exit" (not the "Esc to
 // cancel" every permission dialog closes with), the title starts "This session
-// belongs to another" (followed by "account" or "organization"), and an
-// account row or the "Change login" choice sits between them — the title
+// belongs to another" (followed by "account" or "organization"), and a
+// "Started as" row or the "Change login" choice sits between them — the title
 // alone could be someone quoting it in the conversation.
+//
+// The dialog replaces the prompt box, so a footer with a prompt row ("❯ …")
+// or a pair of box borders under it is the dialog quoted in the conversation
+// above a live prompt, not the dialog itself.
 func accountDialogUp(capture string) bool {
 	lines := strings.Split(capture, "\n")
-	seen := 0
-	footer, detail := false, false
-	for i := len(lines) - 1; i >= 0 && seen < accountDialogTailLines; i-- {
+	footer := -1
+	under, rules := 0, 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "❯") {
+			return false // a prompt row: the prompt box is up, so no dialog is
+		}
+		if strings.Contains(strings.ToLower(line), "esc to exit") {
+			footer = i
+			break
+		}
+		under++
+		if strings.HasPrefix(line, "───") {
+			rules++
+		}
+		if under > accountFooterSlackLines || rules > 1 {
+			return false
+		}
+	}
+	if footer < 0 {
+		return false
+	}
+	detail := false
+	for i, seen := footer-1, 0; i >= 0 && seen < accountDialogBodyLines; i-- {
 		line := strings.TrimSpace(lines[i])
 		if line == "" {
 			continue
 		}
 		seen++
-		if !footer {
-			// The footer is the dialog's last line; only a statusline or a
-			// border may sit under it.
-			if seen <= permitDialogTailLines && strings.Contains(strings.ToLower(line), "esc to exit") {
-				footer = true
-			}
-			continue
-		}
 		row := strings.TrimSpace(strings.TrimPrefix(line, "❯"))
 		if strings.HasPrefix(row, "Started as") || row == "Change login" {
 			detail = true
@@ -106,6 +134,15 @@ const accountChangedNotice = "account or organization changed"
 // rare on an Idle session; the pane decides whether the dialog is really up,
 // and the quiet watch waits for quietAfter of stillness before looking, so a
 // queue that is drained a moment later costs nothing.
+//
+// Known gap: a prompt enqueued while a turn was still running sits before
+// that turn's final assistant record, so it is not counted, and a session the
+// dialog stops on such a prompt stays Idle unless the notice is there too.
+// Replaying the queue over the whole tail would catch it, but real
+// transcripts do not balance: of 313 sampled in December 2026, 5 carried
+// enqueues (task notifications, agent messages) that were never dequeued or
+// removed while the session ran on for dozens of turns. Counting those would
+// leave such a session suspect, and probed, for the rest of its life.
 func accountSuspect(events []Event) bool {
 	start := 0
 	for i := len(events) - 1; i >= 0; i-- {

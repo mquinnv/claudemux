@@ -147,7 +147,8 @@ type model struct {
 	// quiet watches the pane for a dialog no hook announced, while the
 	// transcript is still and the state says busy — or Idle with the trail
 	// the account dialog leaves (permit.go, blocked.go). quietArmed and
-	// quietLast are the inputs recompute saw, before any dialog override.
+	// quietLast are the inputs recompute saw, after askOverride and before
+	// the permit and quiet overrides.
 	quiet      quietWatch
 	quietArmed bool
 	quietLast  time.Time
@@ -3294,7 +3295,7 @@ func (m model) teardownKey() (model, tea.Cmd) {
 			// The wrap-up's text would be refused and its Enter would pick
 			// whichever choice the dialog has selected — by default, exiting
 			// Claude Code. Say why nothing happened instead.
-			m.teardownNote = "can't wrap up: " + blockedWhy(m.state.ToolName)
+			m.teardownNote = teardownBlockedNote(m.state.ToolName)
 			m.teardownNoteAt = time.Now()
 			return m, nil
 		}
@@ -3315,7 +3316,9 @@ func (m model) teardownKey() (model, tea.Cmd) {
 			return m, nil
 		}
 		m.teardownSubmitted = false
-		return m, teardownSendCmd(m.selfPane, m.paneDir, m.teardownCmdText)
+		// The state check above is only as fresh as the last poll; the send
+		// looks at the pane itself before it types (see teardownWrapUpCmd).
+		return m, teardownWrapUpCmd(m.selfPane, m.paneDir, m.teardownCmdText)
 
 	case teardownReady:
 		m.teardown = teardownExiting

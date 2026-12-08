@@ -300,8 +300,8 @@ func teardownTurnEnded(kind StateKind) bool {
 }
 
 // teardownAwaitingAnswer reports whether claude is stopped on a question, a
-// permission prompt or a blocking dialog: the turn has paused, but the
-// wrap-up has not finished.
+// permission prompt or a blocking dialog: claude is resting, but the wrap-up
+// has not finished.
 func teardownAwaitingAnswer(kind StateKind) bool {
 	return kind == StateAsking || kind == StateAwaiting || kind == StateBlocked
 }
@@ -658,16 +658,63 @@ func sendPromptKeys(pane, text string) error {
 	return run(enter)
 }
 
-// teardownSendCmd types text into the session's claude pane and submits it.
+// teardownBlockedNote is the status-line reason for refusing to type the
+// wrap-up into a session stopped on a blocking dialog.
+func teardownBlockedNote(reason string) string {
+	return "can't wrap up: " + blockedWhy(reason)
+}
+
+// wrapUpRefusal decides, from a fresh capture of the claude pane, whether the
+// wrap-up may be typed into it: "" to go ahead, otherwise the abort note.
+//
+// teardownKey already refuses a session whose published state is Blocked, but
+// that state lags the screen by up to a poll (and by the quiet watch's own
+// delay). sendPromptKeys ends in an Enter, and on the account dialog Enter
+// confirms the selected row, by default "Exit Claude Code". A capture that
+// failed refuses too: nothing is typed into a pane that could not be read.
+func wrapUpRefusal(capture string, captureOK bool) string {
+	if !captureOK {
+		return "wrap-up didn't submit"
+	}
+	if accountDialogUp(capture) {
+		return teardownBlockedNote(blockedAccount)
+	}
+	return ""
+}
+
+// teardownSendCmd types text into the session's claude pane and submits it,
+// with no look at the screen first. It is the "/exit" send; the wrap-up goes
+// through teardownWrapUpCmd.
 //
 // The pane is resolved here rather than cached on the model so it is always
 // the pane whose transcript the head currently follows, even if the session
 // rotated a moment ago.
 func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
+	return teardownSend(selfPane, paneDir, text, false)
+}
+
+// teardownWrapUpCmd is teardownSendCmd for the wrap-up command: it captures
+// the pane first and types nothing when wrapUpRefusal objects. The "/exit"
+// send skips the check: its Enter on the account dialog exits claude, which is
+// what that send is for.
+func teardownWrapUpCmd(selfPane, paneDir, text string) tea.Cmd {
+	return teardownSend(selfPane, paneDir, text, true)
+}
+
+func teardownSend(selfPane, paneDir, text string, checkScreen bool) tea.Cmd {
 	return func() tea.Msg {
 		_, _, pane, ok := mappedTranscript(selfPane, paneDir)
 		if !ok || pane == "" {
 			return teardownSentMsg{note: "no claude pane"}
+		}
+		if checkScreen {
+			// Its own deadline, like every tmux call here (see sendPromptKeys).
+			ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+			out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
+			cancel()
+			if note := wrapUpRefusal(out, err == nil); note != "" {
+				return teardownSentMsg{note: note}
+			}
 		}
 		if err := sendPromptKeys(pane, text); err != nil {
 			return teardownSentMsg{note: "wrap-up didn't submit"}

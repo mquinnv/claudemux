@@ -195,8 +195,9 @@ func stateEmoji(kind StateKind) string {
 		// the green circle would make.
 		return emojiCell("❓")
 	case StateBlocked:
-		// Locked out until the human picks an account: waiting on you, like
-		// the stop sign, but not something a keypress at the prompt answers.
+		// Waiting on you, like the stop sign, but nothing can be typed into
+		// it for you: the human has to choose on the dialog itself (today,
+		// the account dialog).
 		return emojiCell("🔒")
 	}
 	return emojiCell("❔")

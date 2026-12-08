@@ -383,6 +383,9 @@ func TestSwCloseBadgeByPhase(t *testing.T) {
 		{"blocked", "Idle", "BLOCKED", swBadgeCloseWaitStyle},
 		{"blocked", "Asking", "CONFIRM", swBadgeCloseWaitStyle},
 		{"blocked", "Awaiting", "CONFIRM", swBadgeCloseWaitStyle},
+		// On the account dialog the row is not asking /done's question.
+		{"wrapup", "Blocked:account", "BLOCKED", swBadgeCloseWaitStyle},
+		{"blocked", "Blocked:account", "BLOCKED", swBadgeCloseWaitStyle},
 		{"ready", "Idle", "READY", swBadgeCloseReadyStyle},
 		{"direct", "Busy", "KILL?", swBadgeCloseReadyStyle},
 		{"exiting", "Idle", "EXITING", swBadgeCloseRunStyle},

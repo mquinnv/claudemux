@@ -166,7 +166,9 @@ var swCloseStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("204"))
 //     either phase, or ended with the gate still shut. The waiting orange,
 //     filled, because the session is waiting on the human exactly as an
 //     Idle row is. CONFIRM is the question; BLOCKED means the wrap-up
-//     stopped with the gate shut and nothing pending to answer.
+//     stopped with the gate shut and nothing pending to answer, or is
+//     stuck on a dialog that is not its question (a "Blocked:<reason>"
+//     state — the account dialog).
 //   - ready: the gate is open (or `X` armed the direct kill); one more key
 //     in the head ends the session. Filled rose.
 var (
@@ -194,6 +196,12 @@ func swCloseBadgeLabel(closing, state string) (string, lipgloss.Style) {
 	}
 	switch closing {
 	case "wrapup":
+		// A wrap-up that landed on a Blocked dialog (the account dialog) is
+		// waiting on the human, but not on /done's confirmation: CONFIRM
+		// would name a question that is not there.
+		if _, blocked := publishedBlocked(state); blocked {
+			return "BLOCKED", swBadgeCloseWaitStyle
+		}
 		if isWaiting(state) {
 			return "CONFIRM", swBadgeCloseWaitStyle
 		}

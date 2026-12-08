@@ -49,10 +49,16 @@ func statePublishValue(s State) string {
 		return "Starting"
 	case StateBlocked:
 		// In isWaiting's set: the human is the only way out of it.
-		return "Blocked:" + s.ToolName
+		return blockedPublishPrefix + s.ToolName
 	}
 	return ""
 }
+
+// blockedPublishPrefix leads StateBlocked's published value; the reason
+// follows it ("Blocked:account"). statePublishValue writes it and
+// publishedStateKind reads it back, and publishedBlocked (blocked.go) must
+// split on the same prefix for the round trip to hold.
+const blockedPublishPrefix = "Blocked:"
 
 // publishedStateKind is statePublishValue's inverse, for the lobby: it sees
 // only the published string, but draws the same action emoji the head does.
@@ -84,7 +90,7 @@ func publishedStateKind(v string) (StateKind, bool) {
 		return StateBackground, true
 	case strings.HasPrefix(v, "Unsure:"):
 		return StateUnsure, true
-	case strings.HasPrefix(v, "Blocked:"):
+	case strings.HasPrefix(v, blockedPublishPrefix):
 		return StateBlocked, true
 	}
 	return StateIdle, false
