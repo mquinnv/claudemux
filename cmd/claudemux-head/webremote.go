@@ -1417,12 +1417,15 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusConflict, "exiting", s.Name+" is already exiting")
 		return
 	}
-	// Resting is the queue view's own waiting notion: not mid-turn.
-	resting := isWaiting(s.State)
 	verb := endVerbEnd
 	if body.Force {
 		verb = endVerbForce
-		if !resting {
+		// Same mid-turn test as the head's own force gate, not isWaiting: a
+		// stuck Error, Background or Unsure session is exactly what force is
+		// for. A state the head would not publish is refused rather than
+		// guessed at.
+		kind, known := publishedStateKind(s.State)
+		if !known || !teardownTurnEnded(kind) {
 			remoteError(w, http.StatusConflict, "busy", s.Name+" is busy; wait for it to finish its turn")
 			return
 		}
@@ -1431,7 +1434,7 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 			remoteError(w, http.StatusConflict, "notready", s.Name+" has not finished its wrap-up")
 			return
 		}
-		if !resting || remoteDialog(s.State) {
+		if !isWaiting(s.State) || remoteDialog(s.State) {
 			remoteError(w, http.StatusConflict, "busy", s.Name+" is busy; wait for it to finish its turn")
 			return
 		}
