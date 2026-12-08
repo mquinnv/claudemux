@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task.
 
+> **Note (as shipped):** the shipped values differ from this plan in places. A request's max age is 20s (`endRequestMaxAge`), not 60s. Force is refused while the session is still starting (including the folder-trust prompt). Both verbs go through a screen-checked `/exit` send (`remoteExitCmd`), and `end` is allowed only from Idle (`remoteEndAllowed`). The page's force offer uses `FORCE_RESTING`. The head publishes its verdict back on `@claudemux_end_result` (refused, or failed after a commit), and the page reports it by the request stamp `POST /api/remote/end` returns. Where this plan and the code disagree, the code (`endreq.go`, `webremote.go`, `webremote.html`) is the authority.
+
 **Goal:** Let the phone remote (`/remote`) end a finished session: an **End session** tap once a wrap-up is `ready` (the second `x`), and a **Force end…** (the `X X` ladder) for any session resting at its prompt, including one stuck at `closing · blocked`.
 
 **Architecture:** The lobby never kills anything. The remote writes a session-scoped request mark `@claudemux_end_request` = `"<verb> <unix-nanos>"` (`verb` ∈ `end`, `force`) on the session. The shared tmux snapshot poll (`tmuxsnap.go`) already reads each head's own pane row every ~1s; it gains this field. The head acts on a *new* request (edge on the value, younger than 60s, newer than the head's own start), unsets the mark, and enters its existing `teardownExiting` path (`/exit`, wait, kill-session; abort-and-stay-alive on timeout). All the head's safety behaviour is reused unchanged.

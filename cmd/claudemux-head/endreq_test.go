@@ -10,7 +10,7 @@ import (
 
 func TestEndRequestRoundTrip(t *testing.T) {
 	at := time.Unix(1754700000, 123456789)
-	for _, verb := range []string{endVerbEnd, endVerbForce} {
+	for _, verb := range []endVerb{endVerbEnd, endVerbForce} {
 		v := endRequestValue(verb, at)
 		gotVerb, gotAt, ok := parseEndRequest(v)
 		if !ok || gotVerb != verb || !gotAt.Equal(at) {
@@ -33,7 +33,10 @@ func TestParseEndRequestRejectsGarbage(t *testing.T) {
 func TestEndRequestArgs(t *testing.T) {
 	at := time.Unix(1754700000, 0)
 	got, ok := endRequestArgs("%7", endVerbForce, at)
-	want := []string{"set-option", "-t", "%7", "@claudemux_end_request", "force 1754700000000000000"}
+	// The old verdict goes in the same invocation as the new request, so no
+	// poll can read the new request beside a result meant for an older one.
+	want := []string{"set-option", "-t", "%7", "-u", "@claudemux_end_result", ";",
+		"set-option", "-t", "%7", "@claudemux_end_request", "force 1754700000000000000"}
 	if !ok || !reflect.DeepEqual(got, want) {
 		t.Errorf("endRequestArgs = %v, %v; want %v", got, ok, want)
 	}
@@ -81,37 +84,54 @@ func endReqTestModel(phase teardownPhase, kind StateKind) model {
 func TestHandleEndRequest(t *testing.T) {
 	start := time.Unix(1754700000, 0)
 	now := start.Add(10 * time.Minute)
-	fresh := func(verb string) string { return endRequestValue(verb, now.Add(-2*time.Second)) }
+	reqAt := now.Add(-2 * time.Second)
+	fresh := func(verb endVerb) string { return endRequestValue(verb, reqAt) }
+	const (
+		notReady = "not ready"
+		busy     = "claude is busy"
+		starting = "claude is still starting"
+	)
+	// wantRefused is the reason of the refused verdict published back to the
+	// phone ("" for none); its chip note is "remote end refused: " + it.
+	// wantCommit rows commit an exit, so they carry remoteExitCmd and stamp
+	// endRemoteAt; every other row with wantCmd is consume-only.
 	cases := []struct {
-		name      string
-		phase     teardownPhase
-		kind      StateKind
-		blocked   bool
-		noPane    bool
-		repeated  bool // m.endRequestSeen already holds raw
-		raw       string
-		wantPhase teardownPhase
-		wantNote  string
-		wantSeen  bool // endRequestSeen == raw afterwards
-		wantCmd   bool
+		name        string
+		phase       teardownPhase
+		kind        StateKind
+		blocked     bool
+		noPane      bool
+		repeated    bool // m.endRequestSeen already holds raw
+		raw         string
+		wantPhase   teardownPhase
+		wantRefused string
+		wantCommit  bool
+		wantSeen    bool // endRequestSeen == raw afterwards
+		wantCmd     bool
 	}{
 		{name: "empty value is nothing", phase: teardownReady, kind: StateIdle, raw: "", wantPhase: teardownReady, wantSeen: true},
-		{name: "end from ready exits", phase: teardownReady, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
-		{name: "end from idle refused", phase: teardownIdle, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownIdle, wantNote: "remote end refused: not ready", wantSeen: true, wantCmd: true},
-		{name: "end from blocked wrap-up refused", phase: teardownSent, kind: StateAsking, blocked: true, raw: fresh(endVerbEnd), wantPhase: teardownSent, wantNote: "remote end refused: not ready", wantSeen: true, wantCmd: true},
-		{name: "end from direct refused", phase: teardownDirect, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownDirect, wantNote: "remote end refused: not ready", wantSeen: true, wantCmd: true},
-		{name: "force from idle exits", phase: teardownIdle, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
-		{name: "force from blocked wrap-up exits", phase: teardownSent, kind: StateAsking, blocked: true, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
-		{name: "force from direct exits", phase: teardownDirect, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
-		{name: "force from ready exits", phase: teardownReady, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
-		{name: "force from permission prompt exits", phase: teardownIdle, kind: StateAwaiting, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
-		{name: "end from ready while thinking refused", phase: teardownReady, kind: StateThinking, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
-		{name: "end from ready on a question refused", phase: teardownReady, kind: StateAsking, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
-		{name: "end from ready on a permission prompt refused", phase: teardownReady, kind: StateAwaiting, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
-		{name: "force while thinking refused", phase: teardownIdle, kind: StateThinking, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
-		{name: "force while tool refused", phase: teardownIdle, kind: StateTool, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
-		{name: "force while starting refused", phase: teardownIdle, kind: StateWaiting, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantNote: "remote end refused: claude is still starting", wantSeen: true, wantCmd: true},
-		{name: "force while compacting refused", phase: teardownSent, kind: StateCompacting, raw: fresh(endVerbForce), wantPhase: teardownSent, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
+		{name: "end from ready exits", phase: teardownReady, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
+		{name: "end from idle refused", phase: teardownIdle, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownIdle, wantRefused: notReady, wantSeen: true, wantCmd: true},
+		{name: "end from blocked wrap-up refused", phase: teardownSent, kind: StateAsking, blocked: true, raw: fresh(endVerbEnd), wantPhase: teardownSent, wantRefused: notReady, wantSeen: true, wantCmd: true},
+		{name: "end from direct refused", phase: teardownDirect, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownDirect, wantRefused: notReady, wantSeen: true, wantCmd: true},
+		{name: "force from idle exits", phase: teardownIdle, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
+		{name: "force from blocked wrap-up exits", phase: teardownSent, kind: StateAsking, blocked: true, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
+		{name: "force from direct exits", phase: teardownDirect, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
+		{name: "force from ready exits", phase: teardownReady, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
+		{name: "force from permission prompt exits", phase: teardownIdle, kind: StateAwaiting, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
+		{name: "force on error exits", phase: teardownIdle, kind: StateError, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
+		{name: "end from ready while thinking refused", phase: teardownReady, kind: StateThinking, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantRefused: busy, wantSeen: true, wantCmd: true},
+		{name: "end from ready on a question refused", phase: teardownReady, kind: StateAsking, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantRefused: busy, wantSeen: true, wantCmd: true},
+		{name: "end from ready on a permission prompt refused", phase: teardownReady, kind: StateAwaiting, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantRefused: busy, wantSeen: true, wantCmd: true},
+		// The server's end gate is Idle only; the head's must not be looser.
+		{name: "end from ready while starting refused", phase: teardownReady, kind: StateWaiting, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantRefused: starting, wantSeen: true, wantCmd: true},
+		{name: "end from ready on error refused", phase: teardownReady, kind: StateError, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantRefused: busy, wantSeen: true, wantCmd: true},
+		{name: "end from ready with background work refused", phase: teardownReady, kind: StateBackground, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantRefused: busy, wantSeen: true, wantCmd: true},
+		{name: "end from ready while unsure refused", phase: teardownReady, kind: StateUnsure, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantRefused: busy, wantSeen: true, wantCmd: true},
+		{name: "force while thinking refused", phase: teardownIdle, kind: StateThinking, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantRefused: busy, wantSeen: true, wantCmd: true},
+		{name: "force while tool refused", phase: teardownIdle, kind: StateTool, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantRefused: busy, wantSeen: true, wantCmd: true},
+		{name: "force while starting refused", phase: teardownIdle, kind: StateWaiting, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantRefused: starting, wantSeen: true, wantCmd: true},
+		{name: "force while compacting refused", phase: teardownSent, kind: StateCompacting, raw: fresh(endVerbForce), wantPhase: teardownSent, wantRefused: busy, wantSeen: true, wantCmd: true},
 		{name: "force while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
 		{name: "end while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
 		{name: "stale request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbForce, now.Add(-endRequestMaxAge-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
@@ -140,11 +160,25 @@ func TestHandleEndRequest(t *testing.T) {
 			if got.teardown != c.wantPhase {
 				t.Errorf("phase = %v, want %v", got.teardown, c.wantPhase)
 			}
-			if got.teardownNote != c.wantNote {
-				t.Errorf("note = %q, want %q", got.teardownNote, c.wantNote)
+			wantNote := ""
+			var wantResults []string
+			if c.wantRefused != "" {
+				wantNote = "remote end refused: " + c.wantRefused
+				wantResults = []string{endResultValue(reqAt, endVerdictRefused, c.wantRefused)}
 			}
-			if c.wantNote != "" && !got.teardownNoteAt.Equal(now) {
+			if got.teardownNote != wantNote {
+				t.Errorf("note = %q, want %q", got.teardownNote, wantNote)
+			}
+			if wantNote != "" && !got.teardownNoteAt.Equal(now) {
 				t.Errorf("noteAt = %v, want %v so the note TTL applies", got.teardownNoteAt, now)
+			}
+			if !reflect.DeepEqual(got.endResults, wantResults) {
+				t.Errorf("published results = %q, want %q", got.endResults, wantResults)
+			}
+			if c.wantCommit && !got.endRemoteAt.Equal(reqAt) {
+				t.Errorf("endRemoteAt = %v, want the request's stamp %v on a commit", got.endRemoteAt, reqAt)
+			} else if !c.wantCommit && !got.endRemoteAt.IsZero() {
+				t.Errorf("endRemoteAt = %v, want zero without a commit", got.endRemoteAt)
 			}
 			if seen := got.endRequestSeen == c.raw; seen != c.wantSeen {
 				t.Errorf("endRequestSeen = %q, want recorded=%v", got.endRequestSeen, c.wantSeen)
@@ -255,8 +289,14 @@ func TestHandleEndRequestRefusesTrustDialog(t *testing.T) {
 	m := endReqTestModel(teardownIdle, StateWaiting)
 	m.state = trustOverride(m.state, trustWatch{up: true, since: now})
 	got, _ := m.handleEndRequest(endRequestValue(endVerbForce, now), now)
-	if got.teardown != teardownIdle || got.teardownNote != "remote end refused: claude is still starting" {
-		t.Errorf("phase=%v note=%q, want refused as still starting", got.teardown, got.teardownNote)
+	if got.teardown != teardownIdle || got.teardownNote != "remote end refused: the folder trust prompt is open" {
+		t.Errorf("phase=%v note=%q, want refused on the trust prompt", got.teardown, got.teardownNote)
+	}
+	// The server cannot see this dialog (it reads Awaiting), so the phone
+	// learns why from the published verdict.
+	want := []string{endResultValue(now, endVerdictRefused, "the folder trust prompt is open")}
+	if !reflect.DeepEqual(got.endResults, want) {
+		t.Errorf("results = %q, want %q", got.endResults, want)
 	}
 }
 

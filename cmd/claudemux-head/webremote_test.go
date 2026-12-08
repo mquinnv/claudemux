@@ -2534,9 +2534,41 @@ func TestRemotePageEndButton(t *testing.T) {
 	if ms, _ := strconv.Atoi(fu[1]); time.Duration(ms)*time.Millisecond <= endRequestMaxAge {
 		t.Errorf("END_FOLLOWUP_MS = %sms, want more than endRequestMaxAge (%v)", fu[1], endRequestMaxAge)
 	}
-	for _, want := range []string{"' did not end; check its status pane.'", "Background agents and shells it is running stop too."} {
+	// Once exiting shows, the head may wait teardownExitTimeout for claude to
+	// quit and then abort; the re-armed backstop must outlast that wait.
+	ex := regexp.MustCompile(`const END_EXITING_FOLLOWUP_MS = (\d+);`).FindStringSubmatch(page)
+	if ex == nil {
+		t.Fatal("END_EXITING_FOLLOWUP_MS not found in the page")
+	}
+	if ms, _ := strconv.Atoi(ex[1]); time.Duration(ms)*time.Millisecond <= teardownExitTimeout+5*time.Second {
+		t.Errorf("END_EXITING_FOLLOWUP_MS = %sms, want comfortably more than teardownExitTimeout (%v)", ex[1], teardownExitTimeout)
+	}
+	for _, want := range []string{
+		"' did not end; check its status pane.'",
+		"Background agents and shells it is running stop too.",
+		// The head's verdict, matched to this request by the POST's stamp
+		// (remoteEndOK.At, remoteSession.EndResult).
+		"watchEnd(name, (r && r.at) || '')",
+		"const r = s.end_result;",
+		"r.at === p.at",
+		"' did not end' + (reason ? ': ' + reason",
+		"\"Couldn't confirm \" + name + ' ended",
+	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
+		}
+	}
+	// The page's End session offer is the server's end gate: closing ready
+	// and waiting && !dialog, which must be exactly remoteEndAllowed.
+	if !strings.Contains(page, "if (s.closing === 'ready' && s.waiting && !s.dialog) return 'end';") {
+		t.Error("the page's endMode no longer gates end on ready && waiting && !dialog")
+	}
+	for _, st := range []string{"Idle", "Thinking", "Awaiting", "Error", "Compacting", "Asking", "Tool:AskUserQuestion",
+		"Starting", "Tool:Bash", "Background:2", "Unsure:1", webStateWord(""), "Weird"} {
+		page := isWaiting(st) && !remoteDialog(st)
+		kind, known := publishedStateKind(st)
+		if server := known && remoteEndAllowed(kind); page != server {
+			t.Errorf("state %q: page offers end = %v, server accepts end = %v", st, page, server)
 		}
 	}
 	m := regexp.MustCompile(`const FORCE_RESTING = new Set\(\[([^\]]*)\]\)`).FindStringSubmatch(page)
@@ -2845,11 +2877,15 @@ func TestRemoteEnd(t *testing.T) {
 		mk("tooling", "Tool:Bash", ""),
 		mk("starting", "Starting", ""),
 		mk("exiting", "Idle", "exiting"),
+		mk("unknown", "", ""),
+		mk("readyawait", "Awaiting", "ready"),
+		mk("readyerr", "Error", "ready"),
+		mk("readystarting", "Starting", "ready"),
 		noHead, noPanes,
 	)
 	_, ft, h := newTestRemote(t, fleet, nil)
 	set := func(verb string) string {
-		return "run set-option -t %0 " + endRequestOption + " " + verb
+		return "run set-option -t %0 -u " + endResultOption + " ; set-option -t %0 " + endRequestOption + " " + verb
 	}
 	cases := []struct {
 		name   string
@@ -2881,7 +2917,14 @@ func TestRemoteEnd(t *testing.T) {
 		{"blockedask", true, 200, "", set("force")},
 		{"direct", true, 200, "", set("force")},
 		{"ready", true, 200, "", set("force")},
-		{"nohead", false, 200, "", "run set-option -t %1 @claudemux_end_request end"},
+		// A state the head would not publish is refused rather than guessed at.
+		{"unknown", true, 409, "busy", ""},
+		{"unknown", false, 409, "notready", ""},
+		// end mirrors the head's remoteEndAllowed: Idle only.
+		{"readyawait", false, 409, "busy", ""},
+		{"readyerr", false, 409, "busy", ""},
+		{"readystarting", false, 409, "busy", ""},
+		{"nohead", false, 200, "", "run set-option -t %1 -u @claudemux_end_result ; set-option -t %1 @claudemux_end_request end"},
 	}
 	for _, c := range cases {
 		before := len(ft.log())
@@ -2897,6 +2940,69 @@ func TestRemoteEnd(t *testing.T) {
 		if c.call != "" && (len(got) != 1 || got[0] != c.call) {
 			t.Errorf("%s force=%v: calls %q, want %q", c.name, c.force, got, c.call)
 		}
+	}
+}
+
+// A successful end returns the request's stamp, which is the very nanos
+// written to tmux: the page keys the head's verdict by it.
+func TestRemoteEndReturnsStamp(t *testing.T) {
+	s := idleSession()
+	s.Closing = "ready"
+	_, ft, h := newTestRemote(t, testFleet(s), nil)
+	rec := remoteDo(t, h, "POST", "/api/remote/end", testRemoteToken, remoteEndReq{Name: "a"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d %s", rec.Code, rec.Body)
+	}
+	var got remoteEndOK
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.OK || got.At == "" {
+		t.Fatalf("response = %+v, want ok with a stamp", got)
+	}
+	// The stamp is a JSON string: a number this large loses its low digits
+	// as a JavaScript float.
+	if !strings.Contains(rec.Body.String(), `"at":"`+got.At+`"`) {
+		t.Errorf("body = %s, want at as a string", rec.Body)
+	}
+	calls := ft.log()
+	if len(calls) != 1 || !strings.HasSuffix(calls[0], endRequestOption+" end "+got.At) {
+		t.Errorf("calls = %q, want the request stamped %s", calls, got.At)
+	}
+}
+
+// The head's published verdict reaches the page on the queue's session row,
+// parsed; a malformed or absent one is left off.
+func TestRemoteQueueCarriesEndResult(t *testing.T) {
+	refused := idleSession()
+	refused.Closing = "ready"
+	refused.EndResult = "1754700000123456789 refused the folder trust prompt is open"
+	garbage := idleSession()
+	garbage.Name = "b"
+	garbage.EndResult = "nonsense"
+	plain := idleSession()
+	plain.Name = "c"
+	_, _, h := newTestRemote(t, testFleet(refused, garbage, plain), nil)
+	rec := remoteDo(t, h, "GET", "/api/remote/queue", testRemoteToken, nil)
+	var v remoteQueueView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]remoteSession{}
+	for _, s := range v.Sessions {
+		byName[s.Name] = s
+	}
+	want := &remoteEndResult{At: "1754700000123456789", Verdict: "refused", Reason: "the folder trust prompt is open"}
+	if got := byName["a"].EndResult; got == nil || *got != *want {
+		t.Errorf("a: end_result = %+v, want %+v", got, want)
+	}
+	for _, n := range []string{"b", "c"} {
+		if got := byName[n].EndResult; got != nil {
+			t.Errorf("%s: end_result = %+v, want none", n, got)
+		}
+	}
+	if !strings.Contains(rec.Body.String(), `"end_result":{"at":"1754700000123456789","verdict":"refused","reason":"the folder trust prompt is open"}`) {
+		t.Errorf("body lacks the end_result object: %s", rec.Body)
 	}
 }
 

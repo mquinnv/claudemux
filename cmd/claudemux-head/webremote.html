@@ -629,7 +629,8 @@ const S = {
   setupError: hashTokenError,
   screenTall: false,
   contextOpen: { name: null, open: false }, // phone: the Context row's state, per session on screen
-  endPending: null,   // { name, timer }: an end request sent, awaiting the session's exit
+  endPending: new Map(), // name → { timer, at, sawExiting }: end requests sent, awaiting each session's exit
+  queueAt: 0,            // when the last queue poll succeeded (ms)
 };
 
 // ---------- API ----------
@@ -834,6 +835,7 @@ async function pollQueue() {
   try {
     S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest;
     S.doneCommand = q.done_command || '';
+    S.queueAt = Date.now();
     settleEndPending();
     renderMeters(q);
     S.online = true; S.setupError = ''; S.apiError = '';
@@ -2297,9 +2299,16 @@ $('doneBtn').onclick = () => {
 // endBtn asks the session's head to end it (POST /api/remote/end): the head
 // exits claude and closes the tmux session; the page never kills anything.
 // The mode is re-read at the tap, so the sheet names what will be sent.
-// A request the head then declines (its own gate re-judges it) leaves the
-// session listed: the 25s follow-up says so instead of leaving silence.
+// The head re-judges the request and publishes a verdict when it declines it
+// or its exit later aborts (end_result, keyed by the stamp the POST
+// returned); watchEnd follows each request until the session leaves the list
+// or says why it stayed, with backstops for a head too old to answer.
 const END_FOLLOWUP_MS = 25000;
+// Once a session shows exiting, the head waits up to teardownExitTimeout
+// (15s) for claude to quit before it gives up; the backstop re-arms past it.
+const END_EXITING_FOLLOWUP_MS = 40000;
+// A queue poll older than this means the page can't see what happened.
+const END_STALE_MS = 20000;
 $('endBtn').onclick = () => {
   const s = byName(S.current); if (!s) return;
   const mode = endMode(s);
@@ -2313,9 +2322,9 @@ $('endBtn').onclick = () => {
   const name = s.name, force = mode === 'force';
   const go = async () => {
     try {
-      await api('/api/remote/end', { name, force });
+      const r = await api('/api/remote/end', { name, force });
       toast('Ending ' + name + '…', { duration: 2400 });
-      watchEnd(name);
+      watchEnd(name, (r && r.at) || '');
       pollQueue();
     } catch (e) {
       if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
@@ -2336,28 +2345,58 @@ $('endBtn').onclick = () => {
   }
 };
 
-// One pending end at a time: a newer request replaces the older follow-up.
-function watchEnd(name) {
-  if (S.endPending) clearTimeout(S.endPending.timer);
-  const timer = setTimeout(() => {
-    if (!S.endPending || S.endPending.timer !== timer) return;
-    S.endPending = null;
-    // Gone (sessionVanished already spoke, or it was off screen) or exiting:
-    // nothing to say.
-    const s = byName(name);
-    // An old head ignores the request and says nothing, so the status
-    // pane may not say why: point at it without promising a reason.
-    if (s && s.closing !== 'exiting') toast(name + ' did not end; check its status pane.', { err: true, duration: 8000 });
-  }, END_FOLLOWUP_MS);
-  S.endPending = { name, timer };
+// One pending end per session, keyed by name: a second tap on another
+// session doesn't cancel the first one's follow-up; a newer request for the
+// same session replaces it. at is the request's stamp from the POST.
+function watchEnd(name, at) {
+  const prev = S.endPending.get(name);
+  if (prev) clearTimeout(prev.timer);
+  const p = { timer: 0, at, sawExiting: false };
+  S.endPending.set(name, p);
+  armEndFollowup(name, p, END_FOLLOWUP_MS);
 }
 
-// A pending end is settled once the session leaves the list or reaches
-// exiting: the follow-up would only repeat what the page already shows.
+// armEndFollowup (re)arms p's backstop: when it fires with the session still
+// listed, the head never said why (an old head ignores the request
+// silently), so point at its status pane without promising a reason. A stale
+// queue poll means the page can't tell, and says that instead.
+function armEndFollowup(name, p, ms) {
+  clearTimeout(p.timer);
+  p.timer = setTimeout(() => {
+    if (S.endPending.get(name) !== p) return;
+    S.endPending.delete(name);
+    if (!S.online || Date.now() - S.queueAt > END_STALE_MS) {
+      toast("Couldn't confirm " + name + ' ended; the lobby is not answering.', { err: true, duration: 8000 });
+      return;
+    }
+    // Gone: it ended (sessionVanished spoke if it was on screen).
+    if (byName(name)) toast(name + ' did not end; check its status pane.', { err: true, duration: 8000 });
+  }, ms);
+}
+
+function endFailed(name, p, reason) {
+  clearTimeout(p.timer);
+  S.endPending.delete(name);
+  toast(name + ' did not end' + (reason ? ': ' + reason + '.' : '; check its status pane.'), { err: true, duration: 8000 });
+}
+
+// Each poll judges every pending end. Leaving the list is success. A
+// verdict stamped with this request's at says why it stayed. A session
+// that showed exiting and then shows anything else aborted its exit: say so
+// at once, with the verdict's reason if it has already landed. Seeing
+// exiting re-arms the backstop past the head's exit wait.
 function settleEndPending() {
-  const p = S.endPending; if (!p) return;
-  const s = byName(p.name);
-  if (!s || s.closing === 'exiting') { clearTimeout(p.timer); S.endPending = null; }
+  for (const [name, p] of [...S.endPending]) {
+    const s = byName(name);
+    if (!s) { clearTimeout(p.timer); S.endPending.delete(name); continue; }
+    const r = s.end_result;
+    if (r && p.at && r.at === p.at) { endFailed(name, p, r.reason); continue; }
+    if (s.closing === 'exiting') {
+      if (!p.sawExiting) { p.sawExiting = true; armEndFollowup(name, p, END_EXITING_FOLLOWUP_MS); }
+    } else if (p.sawExiting) {
+      endFailed(name, p, '');
+    }
+  }
 }
 
 $('deferBtn').onclick = async () => {

@@ -501,6 +501,15 @@ type model struct {
 	// the next poll can still read the same value; this is what stops it
 	// being judged twice.
 	endRequestSeen string
+	// endRemoteAt is the stamp of the remote end request whose commit is in
+	// flight (teardownExiting reached through handleEndRequest), zero when
+	// the exit in flight, if any, came from the keys. An abort of that exit
+	// is published back to the phone as a failed verdict keyed by it (see
+	// abortTeardown, endResultOption).
+	endRemoteAt time.Time
+	// endResults are endResultOption values queued this Update, written by
+	// Update's flush after the step that queued them returns.
+	endResults []string
 	// startedAt is when this head was constructed. An end request stamped
 	// before it was written for a previous head of this session (left behind
 	// by a restart) and must never end the session the user has since resumed.
@@ -1564,6 +1573,22 @@ func (m model) acquireSummarizer() tea.Cmd {
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	// Remote end verdicts queued by this step (handleEndRequest's refusals,
+	// abortTeardown of a remote exit) are written here, once, whichever of
+	// update's many returns produced them.
+	if nm, ok := next.(model); ok && len(nm.endResults) > 0 {
+		cmds := []tea.Cmd{cmd}
+		for _, v := range nm.endResults {
+			cmds = append(cmds, endResultCmd(nm.selfPane, v))
+		}
+		nm.endResults = nil
+		return nm, tea.Batch(cmds...)
+	}
+	return next, cmd
+}
+
+func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case undeferDoneMsg:
 		// The message could not be typed, so the session is still deferred;
@@ -3346,13 +3371,16 @@ func (m model) commitTeardownExit(now time.Time) (model, tea.Cmd) {
 }
 
 // commitTeardownExitWith is commitTeardownExit with the caller's own /exit
-// send: the remote force path must close an open dialog first (see
-// remoteExitCmd), which the keys never do. send must report through a
-// teardownSentMsg like teardownSendCmd, since the exit wait keys on it.
+// send: both remote verbs use remoteExitCmd, which checks the screen before
+// typing (and, for force only, since end never commits over a dialog, closes
+// an open one with Esc first); the keys never do either. send must report
+// through a teardownSentMsg like teardownSendCmd, since the exit wait keys on
+// it. It clears endRemoteAt; the remote caller sets it after.
 func (m model) commitTeardownExitWith(now time.Time, send tea.Cmd) (model, tea.Cmd) {
 	m.teardown = teardownExiting
 	m.teardownExitPane = ""
 	m.teardownAt = now
+	m.endRemoteAt = time.Time{}
 	return m, send
 }
 
@@ -3671,9 +3699,21 @@ func (m model) reopenTeardownGate(now time.Time) model {
 // abortTeardown returns to idle with a reason on the status line. Nothing that
 // already happened is undone — the wrap-up command has run, and only this
 // program's own sequencing stops.
+//
+// An exit committed by a remote end request (endRemoteAt set) that aborts is
+// also published back to the phone as a failed verdict with this note as its
+// reason; the phone otherwise only sees the session stay listed.
 func (m model) abortTeardown(note string, now time.Time) model {
 	teardownLogf("abort phase=%v note=%q submitted=%v blocked=%v jsonl=%s",
 		m.teardown, note, m.teardownSubmitted, m.teardownBlocked, m.jsonlPath)
+	if m.teardown == teardownExiting && !m.endRemoteAt.IsZero() {
+		reason := note
+		if reason == "" {
+			reason = "cancelled at the status pane" // esc at the pane
+		}
+		m = m.publishEndResult(m.endRemoteAt, endVerdictFailed, reason)
+	}
+	m.endRemoteAt = time.Time{}
 	m.teardown = teardownIdle
 	m.teardownBlocked = false
 	m.teardownBlockReason = ""

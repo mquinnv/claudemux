@@ -563,9 +563,11 @@ isn't mid-turn (stuck at `closing · blocked`, errored, or with a question open)
 wrap-up check, like `X X`; uncommitted or unpushed work stays on disk. A session still
 starting can't be force-ended. Neither kills anything itself: the remote leaves a request
 on the session, and its own head picks it up within about a second, presses Esc first if a
-question is open, checks the screen shows no dialog, sends `/exit`, and kills the tmux
-session once claude quits. If claude hasn't exited after 15 seconds the session is left
-alive and the page says it did not end. Stale requests are refused. Both need `web.control`.
+question or permission prompt is open, checks the screen shows no dialog, sends `/exit`, and
+kills the tmux session once claude quits. If the head refuses the request (claude got busy,
+the wrap-up isn't ready, a startup prompt is open) or the exit fails (a dialog is still on
+screen, or claude hasn't exited after 15 seconds), the session is left alive and the page
+says it did not end and why. Stale requests are ignored. Both need `web.control`.
 
 Because it types into your sessions, the remote is off unless you turn it on,
 and every API request also needs a token (the page itself loads without one),

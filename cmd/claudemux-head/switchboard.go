@@ -76,6 +76,11 @@ type swSession struct {
 	// the client here, since a closing session that waits is waiting on the
 	// human.
 	Closing string
+	// EndResult mirrors @claudemux_end_result: the head's raw verdict on a
+	// remote end request it did not carry through (see endResultOption), ""
+	// when none or the listing predates the field. Only the web remote reads
+	// it.
+	EndResult string
 	// Created is #{session_created} (unix seconds), 0 when unparseable or the
 	// listing predates the field. It identifies a session across name reuse
 	// (see parentCreatedOption) and orders a family's children.
@@ -182,7 +187,7 @@ const (
 // built from whatever parsed keeps the lobby rendering through transient
 // oddities. Formats (tab-separated):
 //
-//	sessOut:   #{session_name} #{@claudemux_state} #{@claudemux_state_since} #{@claudemux_context} #{@claudemux_summary} #{@claudemux_prompt} #{@claudemux_model} #{@claudemux_color} #{@claudemux_defer} #{@claudemux_defer_reason} #{@claudemux_emoji} #{@claudemux_stay} #{@claudemux_description} #{@claudemux_closing} #{session_created} #{@claudemux_parent} #{@claudemux_parent_created} #{@claudemux_pr}
+//	sessOut:   #{session_name} #{@claudemux_state} #{@claudemux_state_since} #{@claudemux_context} #{@claudemux_summary} #{@claudemux_prompt} #{@claudemux_model} #{@claudemux_color} #{@claudemux_defer} #{@claudemux_defer_reason} #{@claudemux_emoji} #{@claudemux_stay} #{@claudemux_description} #{@claudemux_closing} #{session_created} #{@claudemux_parent} #{@claudemux_parent_created} #{@claudemux_pr} #{@claudemux_account} #{@claudemux_end_result}
 //	paneOut:   #{session_name} #{pane_id} #{pane_current_command} #{window_name}
 //	clientOut: #{client_name} #{client_session} #{client_last_session}
 func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
@@ -224,13 +229,15 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 
 	for _, line := range strings.Split(sessOut, "\n") {
 		f := strings.Split(line, "\t")
-		// 19 fields in production: the stay mark is field 12, the project
+		// 20 fields in production: the stay mark is field 12, the project
 		// description 13, the closing mark 14, then session_created and the
-		// handoff-link pair, the active PR, then the account. The 13th/14th are optional
+		// handoff-link pair, the active PR, the account, then the remote end
+		// result. The 13th/14th are optional
 		// so 12- and 13-field listings (older fixtures) still parse; the
 		// family triple is all-or-nothing, so 15 and 16 fields are malformed;
-		// the PR is optional after it, and the account after that.
-		if len(f) < 12 || len(f) > 19 || len(f) == 15 || len(f) == 16 || f[0] == "" {
+		// the PR is optional after it, the account after that, and the end
+		// result last.
+		if len(f) < 12 || len(f) > 20 || len(f) == 15 || len(f) == 16 || f[0] == "" {
 			continue
 		}
 		if !heads[f[0]] || f[0] == snap.Lobby {
@@ -251,8 +258,11 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 				sess.PRRepo, sess.PRNumber = repo, num
 			}
 		}
-		if len(f) == 19 && accountNameRE.MatchString(f[18]) {
+		if len(f) >= 19 && accountNameRE.MatchString(f[18]) {
 			sess.Account = f[18]
+		}
+		if len(f) == 20 {
+			sess.EndResult = f[19]
 		}
 		if len(f) >= 17 {
 			if c, err := strconv.ParseInt(f[14], 10, 64); err == nil {

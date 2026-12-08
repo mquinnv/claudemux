@@ -449,6 +449,10 @@ type remoteSession struct {
 	Deferred    bool   `json:"deferred"`
 	DeferReason string `json:"defer_reason,omitempty"`
 	Closing     string `json:"closing,omitempty"`
+	// EndResult is the head's verdict on the last remote end request it did
+	// not carry through, absent when there is none. The page matches its At
+	// to the stamp POST /api/remote/end returned.
+	EndResult *remoteEndResult `json:"end_result,omitempty"`
 	// Queue is the 1-based place in the conduct queue, 0 when not queued.
 	Queue int  `json:"queue"`
 	Pane  bool `json:"pane"`
@@ -535,6 +539,9 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 	}
 	if s.Deferred {
 		rs.DeferReason = sanitizeDeferReason(s.DeferReason)
+	}
+	if at, verdict, reason, ok := parseEndResult(s.EndResult); ok {
+		rs.EndResult = &remoteEndResult{At: at, Verdict: string(verdict), Reason: reason}
 	}
 	return rs
 }
@@ -1044,6 +1051,23 @@ type remoteEndReq struct {
 	Force bool   `json:"force"`
 }
 
+// remoteEndOK is POST /api/remote/end's success: At is the request's
+// unix-nanos stamp as a string (a JSON number would lose precision in the
+// page), matched against the session's EndResult.At.
+type remoteEndOK struct {
+	OK bool   `json:"ok"`
+	At string `json:"at"`
+}
+
+// remoteEndResult is the head's published verdict on a remote end request it
+// did not carry through (endResultOption): At is the request's stamp,
+// Verdict "refused" or "failed", Reason a few words.
+type remoteEndResult struct {
+	At      string `json:"at"`
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason"`
+}
+
 type remoteOK struct {
 	OK bool `json:"ok"`
 }
@@ -1417,15 +1441,16 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusConflict, "exiting", s.Name+" is already exiting")
 		return
 	}
+	// A state the head would not publish is refused by both verbs rather
+	// than guessed at.
+	kind, known := publishedStateKind(s.State)
 	verb := endVerbEnd
 	if body.Force {
 		verb = endVerbForce
 		// The head's own force gate (remoteForceAllowed), not isWaiting: a
 		// stuck Error, Background or Unsure session is exactly what force is
-		// for. A state the head would not publish is refused rather than
-		// guessed at, and so is Starting, whose screen may be a startup
-		// dialog that /exit's Enter would answer.
-		kind, known := publishedStateKind(s.State)
+		// for. Starting is refused too: its screen may be a startup dialog
+		// that /exit's Enter would answer.
 		if known && kind == StateWaiting {
 			remoteError(w, http.StatusConflict, "busy", s.Name+" is still starting; wait for it to finish")
 			return
@@ -1439,12 +1464,15 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 			remoteError(w, http.StatusConflict, "notready", s.Name+" has not finished its wrap-up")
 			return
 		}
-		if !isWaiting(s.State) || remoteDialog(s.State) {
+		// The head's own end gate (remoteEndAllowed): claude at rest at its
+		// prompt, no dialog open.
+		if !known || !remoteEndAllowed(kind) {
 			remoteError(w, http.StatusConflict, "busy", s.Name+" is busy; wait for it to finish its turn")
 			return
 		}
 	}
-	args, ok := endRequestArgs(target, verb, time.Now())
+	now := time.Now()
+	args, ok := endRequestArgs(target, verb, now)
 	if !ok {
 		remoteError(w, http.StatusConflict, "nopane", s.Name+" has no pane to address")
 		return
@@ -1458,7 +1486,9 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	teardownLogf("remote: end(force=%v) for %s", body.Force, s.Name)
-	remoteJSON(w, remoteOK{OK: true})
+	// at is the request's stamp: the head keys any verdict it publishes back
+	// (remoteSession.EndResult) by it.
+	remoteJSON(w, remoteEndOK{OK: true, At: strconv.FormatInt(now.UnixNano(), 10)})
 }
 
 // handleDefer sets or clears the session's defer mark, the same defer mark
