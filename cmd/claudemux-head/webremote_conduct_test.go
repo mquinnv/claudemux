@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -154,15 +155,76 @@ func TestRemoteAnsweredLapses(t *testing.T) {
 	}
 }
 
-// A complex ask's rows are kept only for the recorded layout (ending in the
-// "Chat about this" row); anything else keeps the prompt and drops the rows.
+// A complex ask's rows are kept only for the recorded layout (options, then
+// "Type something", then "Chat about this"); a dialog that still reads as a
+// complex ask but breaks that layout keeps its prompt and drops the rows.
 func TestComplexAskRowsNeedRecordedLayout(t *testing.T) {
 	two := readFixture(t, "dialog_ask_two_questions.txt")
-	broken := strings.Replace(two, "4. Chat about this", "4. Something else", 1)
-	// Without the trailing Chat row the dialog doesn't even open as an ask
-	// (dialogUnknown); either way it must carry no rows.
-	if d := parsePaneDialog(broken); len(d.Rows) != 0 {
-		t.Errorf("without the Chat row: kind %v rows %+v, want no rows", d.Kind, d.Rows)
+	broken := strings.Replace(two, "3. Type something.", "3. Medium", 1)
+	d := parsePaneDialog(broken)
+	if d.Kind != dialogAskComplex || d.Prompt != "Which size do you want?" {
+		t.Fatalf("kind %v prompt %q: the broken layout must still read as a complex ask", d.Kind, d.Prompt)
+	}
+	if len(d.Rows) != 0 {
+		t.Errorf("rows %+v, want none without the Type something row", d.Rows)
+	}
+	if d := parsePaneDialog(two); len(d.Rows) != 4 {
+		t.Errorf("recorded layout: rows %+v, want 4", d.Rows)
+	}
+}
+
+// A labelled key is pressed only while the dialog still offers that label at
+// that digit; once the dialog has moved on (same episode), it is refused as
+// "moved" and nothing reaches the pane.
+func TestRemoteKeyLabelGuard(t *testing.T) {
+	s := idleSession()
+	s.State = "Asking"
+	_, ft, h := newTestRemote(t, testFleet(s), nil)
+	q1 := readFixture(t, "dialog_ask_two_questions.txt")
+	ft.screens["%1"] = q1
+
+	rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Label: "Large"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("matching label: got %d %s, want 200", rec.Code, rec.Body)
+	}
+
+	ft.set(func(f *fakeRemoteTmux) {
+		f.screens["%1"] = strings.Replace(q1, "2. Large", "2. Square", 1)
+		f.calls = nil
+	})
+	rec = remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Label: "Large"})
+	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "moved" {
+		t.Fatalf("changed label: got %d %s, want 409 moved", rec.Code, rec.Body)
+	}
+	ft.mu.Lock()
+	calls := append([]string(nil), ft.calls...)
+	ft.mu.Unlock()
+	if len(calls) != 0 {
+		t.Errorf("a refused key reached the pane: %v", calls)
+	}
+}
+
+// keyLabelMatches is what stops a labelled button for question 1 from
+// pressing its digit into question 2 of the same dialog (same episode).
+func TestKeyLabelMatches(t *testing.T) {
+	q1 := readFixture(t, "dialog_ask_two_questions.txt")
+	q2 := strings.NewReplacer("Which size do you want?", "Which shape do you want?",
+		"1. Small", "1. Round", "Small size", "Round shape",
+		"2. Large", "2. Square", "Large size", "Square shape").Replace(q1)
+	for _, tc := range []struct {
+		screen string
+		n      int
+		label  string
+		want   bool
+	}{
+		{q1, 2, "Large", true},
+		{q2, 2, "Large", false}, // the dialog moved on
+		{q1, 7, "Large", false}, // no such row
+		{"no dialog here\n", 1, "Large", false},
+	} {
+		if got := keyLabelMatches(tc.screen, tc.n, tc.label); got != tc.want {
+			t.Errorf("keyLabelMatches(row %d, %q) = %v, want %v", tc.n, tc.label, got, tc.want)
+		}
 	}
 }
 

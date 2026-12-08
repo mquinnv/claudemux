@@ -877,6 +877,18 @@ func (r *webRemote) prefetch(next swSession) {
 	r.suggest.ensureScreen(next, r.replies, screen)
 }
 
+// keyLabelMatches reports whether the dialog on plain screen text still
+// offers label at row n, read the same way buildRemoteFocus read it for the
+// page.
+func keyLabelMatches(plain string, n int, label string) bool {
+	for _, row := range parsePaneDialog(plain).Rows {
+		if row.N == n {
+			return row.Label == label
+		}
+	}
+	return false
+}
+
 // remoteScreenFrom turns a capture taken with escapes into the plain screen
 // (full, which buildRemoteFocus reads) and the screen the page shows and the
 // summary model drafts from (shown: full with an empty input box trimmed
@@ -959,6 +971,12 @@ type remoteKeyReq struct {
 	Name    string `json:"name"`
 	Episode string `json:"episode"`
 	Key     string `json:"key"`
+	// Label, when set with a digit, is the option the page showed for that
+	// digit. A multi-question dialog keeps one episode across its
+	// questions, so the episode alone can't tell question 1's "2. Large"
+	// from question 2's "2. Square": the lobby re-reads the dialog and
+	// refuses the key when row Key no longer says Label (see keyLabelMatches).
+	Label string `json:"label,omitempty"`
 }
 
 type remoteDeferReq struct {
@@ -1268,6 +1286,19 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 	s, ok := r.target(w, body.Name, body.Episode, false)
 	if !ok {
 		return
+	}
+	if body.Label != "" && len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9' {
+		raw, err := r.tmux.capture(s.ClaudePane, true, remoteScreenLines)
+		if err != nil {
+			teardownLogf("remote: key %s for %s: re-reading the dialog failed: %v", body.Key, s.Name, err)
+			remoteError(w, http.StatusBadGateway, "tmux", "couldn't re-read the question: "+err.Error())
+			return
+		}
+		if !keyLabelMatches(remoteScreenText(raw, remoteScreenLines), int(body.Key[0]-'0'), body.Label) {
+			teardownLogf("remote: key %s for %s refused: option is no longer %q", body.Key, s.Name, body.Label)
+			remoteError(w, http.StatusConflict, "moved", "the question in "+s.Name+" changed; nothing was pressed. Check the options again")
+			return
+		}
 	}
 	if err := r.tmux.keys(s.ClaudePane, body.Key); err != nil {
 		teardownLogf("remote: key %s in %s failed: %v", body.Key, s.Name, err)

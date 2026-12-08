@@ -243,11 +243,14 @@ func parsePaneDialog(capture string) paneDialog {
 		prompt := strings.Join(head[1:], " ")
 		if complex {
 			// Display rows only, and only for the layout recorded in the
-			// fixtures: numbered options ending in the "Chat about this" row.
-			// Anything else (the Submit tab, a redraw) keeps the prompt and no
-			// rows, so the page falls back to bare keys.
+			// fixtures, as strictly as a single ask: options, then "Type
+			// something" (checkbox stripped), then "Chat about this". Anything
+			// else (the Submit tab, a redraw, a typed-into free row) keeps
+			// the prompt and no rows, so the page falls back to bare keys.
 			out := build(false)
-			if len(out) < 2 || !strings.HasPrefix(out[len(out)-1].Label, "Chat about this") {
+			if len(out) < 3 ||
+				!strings.HasPrefix(dialogBoxRe.ReplaceAllString(out[len(out)-2].Label, ""), "Type something") ||
+				!strings.HasPrefix(out[len(out)-1].Label, "Chat about this") {
 				out = nil
 			}
 			return paneDialog{Kind: dialogAskComplex, Prompt: prompt, Rows: out, Header: header}

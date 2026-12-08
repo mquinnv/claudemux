@@ -962,9 +962,13 @@ async function offerReplaceAfterDismiss(name, text, opts) {
 // AskUserQuestion keeps one episode across its questions, so holding it
 // would hide the next question. Conduction moves on by itself once the
 // session stops waiting; `advance` just re-reads the queue right away.
-async function doKey(name, episode, key, advance, okMsg) {
+// label, when given, is the option text the button showed for key: the
+// lobby refuses the key ("moved") if the dialog no longer says that there,
+// e.g. a multi-question dialog that moved to its next question (same
+// episode) before this page caught up.
+async function doKey(name, episode, key, advance, okMsg, label) {
   try {
-    await api('/api/remote/key', { name, episode, key });
+    await api('/api/remote/key', { name, episode, key, label: label || undefined });
     if (okMsg) toast(okMsg, { duration: 1400 });
     if (advance) pollQueue();
     pollDetail();
@@ -972,7 +976,7 @@ async function doKey(name, episode, key, advance, okMsg) {
     if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollDetail(); return; }
     if (handleWriteFailure(e, name)) return;
     toast(e.message, { err: true });
-    if (e.code === 'moved') pollQueue();
+    if (e.code === 'moved') { pollQueue(); pollDetail(); }
   }
 }
 
@@ -1529,7 +1533,7 @@ function renderDetail() {
         const lab = el('span', null, o.label);
         if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
         b.append(el('span', 'keynum', k), lab);
-        b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true));
+        b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, o.label));
         opts.append(b);
       });
       m.append(opts);
