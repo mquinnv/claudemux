@@ -881,10 +881,14 @@ func (r *webRemote) prefetch(next swSession) {
 
 // dialogQuestion is the question an open dialog on plain screen text asks,
 // exactly as buildRemoteFocus puts it in the page's focus text; "" when no
-// dialog is open. Suggestions record it (the question they were drafted
-// for) and keyOfferMismatch compares against it, so all three agree.
+// recognised dialog is open. Suggestions record it (the question they were
+// drafted for) and keyOfferMismatch compares against it, so all three agree.
+// An unrecognised dialog has no question: its focus text is the whole dialog
+// block, cursor marker and typed text included, so every arrow or keystroke
+// would read as a new question (a billed redraft each, and a digit tapped
+// after an arrow refused as "moved").
 func dialogQuestion(plain string) string {
-	if parsePaneDialog(plain).Kind == dialogNone {
+	if k := parsePaneDialog(plain).Kind; k == dialogNone || k == dialogUnknown {
 		return ""
 	}
 	if f := buildRemoteFocus(plain, ""); f != nil {

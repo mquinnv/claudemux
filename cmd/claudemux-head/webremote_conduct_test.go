@@ -325,6 +325,72 @@ func TestKeyOfferRoundTrip(t *testing.T) {
 	}
 }
 
+// An unrecognised dialog has no question: its block moves with the cursor,
+// which must neither redraft suggestions nor refuse a bare digit.
+func TestUnknownDialogHasNoQuestion(t *testing.T) {
+	at := func(cursor int) string {
+		rows := []string{"  1. Opus", "  2. Sonnet", "  3. Haiku"}
+		rows[cursor] = "❯" + rows[cursor][1:]
+		return "scrollback\n" + strings.Repeat("─", 40) + "\n Pick a model\n\n" + strings.Join(rows, "\n") + "\n\nEnter to select · Esc to cancel\n"
+	}
+	for i := range 3 {
+		screen := at(i)
+		if f := buildRemoteFocus(screen, ""); f == nil || f.Kind != "dialog" {
+			t.Fatalf("cursor %d: focus = %+v, want an unrecognised dialog", i, f)
+		}
+		if q := dialogQuestion(screen); q != "" {
+			t.Errorf("cursor %d: dialogQuestion = %q, want none", i, q)
+		}
+		if why := keyOfferMismatch(screen, 2, "", dialogQuestion(at(0))); why != "" {
+			t.Errorf("cursor %d: bare key refused: %s", i, why)
+		}
+	}
+	gen := &fakeSuggester{out: []remoteSuggestion{{Label: "Sonnet", Key: "2"}}}
+	c := newRemoteSuggestions(gen)
+	s := idleSession()
+	c.ensureScreen(s, nil, at(0), dialogQuestion(at(0)))
+	waitFor(t, "the draft", func() bool { return c.get(s).Status == suggestStatusReady })
+	c.ensureScreen(s, nil, at(1), dialogQuestion(at(1)))
+	if st := c.get(s).Status; st != suggestStatusReady || gen.count() != 1 {
+		t.Fatalf("a cursor move redrafted: status %q, %d calls", st, gen.count())
+	}
+}
+
+// The session view and the prefetch both record the question their screen
+// asks, so the page shows the chips (question == focus text) and opening a
+// prefetched session doesn't redraft it.
+func TestSessionAndPrefetchRecordQuestion(t *testing.T) {
+	s := idleSession()
+	s.State = "Asking"
+	next := swSession{Name: "b", State: "Asking", Since: rt0.Add(time.Minute), ClaudePane: "%2", Context: -1}
+	gen := &fakeSuggester{out: []remoteSuggestion{{Label: "Large", Key: "2"}}}
+	r, ft, h := newTestRemote(t, testFleet(s, next), gen)
+	screen := readFixture(t, "dialog_ask_two_questions_ansi.txt")
+	ft.screens["%1"] = screen
+	ft.screens["%2"] = screen
+
+	v := decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil))
+	if v.Focus == nil || v.Focus.Text == "" {
+		t.Fatalf("focus = %+v", v.Focus)
+	}
+	waitFor(t, "drafts for a and the prefetch of b", func() bool {
+		return r.suggest.get(s).Status == suggestStatusReady && r.suggest.get(next).Status == suggestStatusReady
+	})
+	if q := r.suggest.get(s).Question; q != v.Focus.Text {
+		t.Errorf("session question %q, want the focus text %q", q, v.Focus.Text)
+	}
+	if q := r.suggest.get(next).Question; q != v.Focus.Text {
+		t.Errorf("prefetch question %q, want %q", q, v.Focus.Text)
+	}
+	vb := decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=b", testRemoteToken, nil))
+	if vb.Suggestions.Status != suggestStatusReady || vb.Suggestions.Question != vb.Focus.Text {
+		t.Fatalf("opening the prefetched session: %+v (focus %q)", vb.Suggestions, vb.Focus.Text)
+	}
+	if n := gen.count(); n != 2 {
+		t.Errorf("%d calls, want 2: opening a prefetched session must not redraft it", n)
+	}
+}
+
 // Free-text rows reach the page marked, so it draws no button for them.
 func TestFocusMarksFreeTextRows(t *testing.T) {
 	f := buildRemoteFocus(readFixture(t, "dialog_ask_two_questions.txt"), "")

@@ -1515,11 +1515,14 @@ function renderDetail() {
     } else if (sg.status === 'error' || !sg.items || !sg.items.length) {
       box.append(el('div', 'note', 'Nothing to suggest for this one.'));
     } else {
-      // A changed question redrafts on the lobby's next look (see
-      // needsCallLocked), so dropped chips are replaced within a poll or two.
-      const chips = sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
+      // Drafted for another question of the same dialog (answered at the
+      // desk, say): none of them, text or key, fits this one. The lobby
+      // redrafts on its next look when the dialog still asks a question
+      // (see needsCallLocked).
+      const stale = (sg.question || '') !== dialogFocusQuestion(fc);
+      const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
       if (chips.length) box.append(...chips);
-      else box.append(el('div', 'note', 'These suggestions were for an earlier question; redrafting.'));
+      else box.append(el('div', 'note', stale ? 'These suggestions were for an earlier question.' : 'Nothing to suggest for this one.'));
     }
     m.append(box);
   }
@@ -1624,7 +1627,7 @@ function renderDetail() {
 // The question the page's focus shows for an open dialog ('' for none): the
 // same text the lobby's dialogQuestion reads.
 function dialogFocusQuestion(fc) {
-  return fc && fc.kind !== 'message' && fc.text || '';
+  return fc && fc.kind !== 'message' && fc.kind !== 'dialog' && fc.text || '';
 }
 
 // A key chip is shown only while the dialog asks the question it was
