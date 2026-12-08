@@ -1,11 +1,10 @@
 package main
 
 import (
-	"context"
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -27,8 +26,9 @@ const endRequestOption = "@claudemux_end_request"
 // once the head's own teardown has reached ready; force skips the wrap-up and
 // commits to /exit from a resting session, which is how a blocked wrap-up
 // asking about unpushed work gets overridden from the phone. Both go through
-// remoteExitCmd: an Esc first when a dialog is up (only force can commit over
-// one), then a check of the screen, then /exit.
+// remoteExitCmd: a check of the screen, an Esc only when both the screen and
+// the state show a dialog (only force can commit over one) and a second
+// check, then /exit.
 type endVerb string
 
 const (
@@ -48,7 +48,15 @@ const endRequestMaxAge = 20 * time.Second
 // also the head's already-handled marker: two taps inside one second must not
 // collapse into one token and swallow the second.
 func endRequestValue(verb endVerb, now time.Time) string {
-	return fmt.Sprintf("%s %d", verb, now.UnixNano())
+	return string(verb) + " " + endRequestStamp(now)
+}
+
+// endRequestStamp is a request's stamp as written: decimal unix nanos. The
+// one formatter for both the tmux value (endRequestValue) and the stamp
+// handleEnd returns to the page (remoteEndOK.At), which the page matches
+// against the verdict's own At, so the two must never drift.
+func endRequestStamp(t time.Time) string {
+	return strconv.FormatInt(t.UnixNano(), 10)
 }
 
 // parseEndRequest decodes a published value. ok=false for absent, malformed or
@@ -105,9 +113,7 @@ func endRequestClearCmd(pane string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-		defer cancel()
-		if err := exec.CommandContext(ctx, "tmux", args...).Run(); err != nil {
+		if err := (execRemoteTmux{}).run(args); err != nil {
 			teardownLogf("remote end: unsetting the request failed (endRequestSeen still holds it): %v", err)
 		}
 		return nil
@@ -119,12 +125,14 @@ func endRequestClearCmd(pane string) tea.Cmd {
 // <refused|failed> <reason words>". The nanos are the request's own stamp,
 // which handleEnd also returned to the page, so the page can tell its
 // request's verdict from an older one. refused: the head declined the request
-// as it stood. failed: it committed, and the exit then aborted (the screen
-// check refused, /exit could not be typed, or claude did not exit in time).
+// as it stood. failed: it committed, and the exit then aborted, for example
+// because the screen check refused, /exit could not be typed or submitted,
+// claude did not exit in time, or someone pressed esc at the status pane.
 // Nothing is written on success, since the session is then gone, nor for a
-// request the head cannot read or one outside endRequestMaxAge, which nobody
-// is waiting on. Session-scoped like the request; handleEnd's next write
-// unsets it.
+// request the head cannot read, one outside endRequestMaxAge (nobody is
+// waiting on it), or one ignored because the session is already exiting
+// (that exit reports its own outcome). Session-scoped like the request;
+// handleEnd's next write unsets it.
 const endResultOption = "@claudemux_end_result"
 
 // endVerdict is the second word of an endResultOption value.
@@ -143,7 +151,7 @@ func endResultValue(at time.Time, verdict endVerdict, reason string) string {
 	if reason == "" {
 		reason = "no reason given"
 	}
-	return fmt.Sprintf("%d %s %s", at.UnixNano(), verdict, reason)
+	return fmt.Sprintf("%s %s %s", endRequestStamp(at), verdict, reason)
 }
 
 // parseEndResult decodes an endResultOption value; ok=false for absent or
@@ -182,9 +190,7 @@ func endResultCmd(pane, value string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-		defer cancel()
-		if err := exec.CommandContext(ctx, "tmux", args...).Run(); err != nil {
+		if err := (execRemoteTmux{}).run(args); err != nil {
 			teardownLogf("remote end: publishing result %q failed: %v", value, err)
 		}
 		return nil
@@ -227,7 +233,8 @@ func remoteForceAllowed(kind StateKind) bool {
 // highlighted (approving a tool call, picking "discard"), unseen by the
 // person on the phone. With no dialog open an Escape is not harmless: a
 // second one at an empty prompt opens claude's rewind menu, so it is sent
-// only when the state says a dialog is up.
+// only when the state says a dialog is up, and remoteExitCmd further sends
+// it only when the screen shows one too.
 func remoteExitDismissArgs(pane string, kind StateKind) [][]string {
 	if pane == "" || !teardownAwaitingAnswer(kind) {
 		return nil
@@ -254,30 +261,60 @@ func remoteExitScreenNote(capture string, err error) string {
 	return ""
 }
 
-// remoteExitCmd is the remote paths' (end and force) /exit send. When the
-// state says a dialog is open it is closed first and given
-// remoteEscapeSettle (the web remote's own pause after closing a dialog
-// before typing into the prompt it reveals) to go away. Then the pane is
-// captured the way the remote reads dialogs and judged by
-// remoteExitScreenNote; only a dialog-free screen gets sendPromptKeys' C-u,
-// "/exit", Enter. kind is the state the commit was judged on. All of it runs
-// inside the cmd, off the Update loop. Every failure's note is kept on the
-// chip (keepNote) rather than read as "claude didn't exit", and reaches the
-// phone as the abort's reason (see abortTeardown). The desk keys keep
-// teardownSendCmd: someone at the pane can see the screen.
-func remoteExitCmd(selfPane, paneDir string, kind StateKind) tea.Cmd {
+// remoteExitCancelledNote is what a remote /exit send reports when the
+// commit it serves was aborted (esc at the pane, a rotation) before any key
+// was typed. The handler drops it (the phase or gen no longer matches);
+// it is named only for the log and the tests.
+const remoteExitCancelledNote = "cancelled before typing"
+
+// remoteExitCmd is the remote paths' (end and force) /exit send. kind is the
+// state the commit was judged on; cancelled is the commit's own abort signal
+// (model.endExitCancel), set by abortTeardown. All of it runs inside the
+// cmd, off the Update loop:
+//
+//  1. The pane is captured the way the remote reads dialogs and judged by
+//     remoteExitScreenNote. An unreadable or blank screen refuses.
+//  2. Only when that screen shows a dialog AND the state says claude is
+//     stopped on one (remoteExitDismissArgs: force from a question or a
+//     permission prompt; end never commits there) is one Escape sent, given
+//     remoteEscapeSettle (the web remote's own pause after closing a dialog
+//     before typing into the prompt it reveals), and the screen captured and
+//     judged again. A dialog the state did not know about (it opened since
+//     the poll) is refused, never dismissed: nobody judged it. A state that
+//     says a dialog is up over a screen showing none gets no Escape at all
+//     (the dialog already went; a stray Escape at an empty prompt is not
+//     harmless, see remoteExitDismissArgs) and proceeds on the clean screen.
+//  3. Only a dialog-free screen gets sendPromptKeys' C-u, "/exit", Enter,
+//     and only if the commit was not cancelled meanwhile. A failed Enter
+//     leaves "/exit" typed in the prompt, so it is cleared best-effort.
+//
+// Every failure's note is kept on the chip (keepNote) rather than read as
+// "claude didn't exit", and reaches the phone as the abort's reason (see
+// abortTeardown). The desk keys keep teardownSendCmd: someone at the pane can
+// see the screen.
+func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
+		isCancelled := func(step string) bool {
+			if cancelled != nil && cancelled.Load() {
+				teardownLogf("remote end: commit cancelled before %s; nothing typed (self=%s)", step, selfPane)
+				return true
+			}
+			return false
+		}
 		_, _, pane, ok := mappedTranscript(selfPane, paneDir)
 		if !ok || pane == "" {
 			teardownLogf("remote end: no claude pane to type /exit into (self=%s)", selfPane)
 			return teardownSentMsg{note: "no claude pane", keepNote: true}
 		}
-		if dismiss := remoteExitDismissArgs(pane, kind); len(dismiss) > 0 {
+		capture, err := execRemoteTmux{}.capture(pane, false, 0)
+		note := remoteExitScreenNote(capture, err)
+		if dismiss := remoteExitDismissArgs(pane, kind); note != "" && err == nil &&
+			strings.TrimSpace(capture) != "" && len(dismiss) > 0 {
+			if isCancelled("the Escape") {
+				return teardownSentMsg{note: remoteExitCancelledNote, keepNote: true}
+			}
 			for _, args := range dismiss {
-				ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-				err := exec.CommandContext(ctx, "tmux", args...).Run()
-				cancel()
-				if err != nil {
+				if err := (execRemoteTmux{}).run(args); err != nil {
 					// Typing /exit into a dialog that may still be open is the
 					// hazard this exists to avoid, so a failed dismiss sends
 					// nothing; the Exiting handler aborts the teardown on the note.
@@ -286,15 +323,28 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind) tea.Cmd {
 				}
 			}
 			time.Sleep(remoteEscapeSettle)
+			capture, err = execRemoteTmux{}.capture(pane, false, 0)
+			note = remoteExitScreenNote(capture, err)
 		}
-		capture, err := execRemoteTmux{}.capture(pane, false, 0)
-		if note := remoteExitScreenNote(capture, err); note != "" {
-			teardownLogf("remote end: screen check on %s refused: %s (capture err=%v)", pane, note, err)
+		if note != "" {
+			teardownLogf("remote end: screen check on %s refused: %s (state=%v capture err=%v)", pane, note, kind, err)
 			return teardownSentMsg{note: note, keepNote: true}
+		}
+		if isCancelled("/exit") {
+			return teardownSentMsg{note: remoteExitCancelledNote, keepNote: true}
 		}
 		if err := sendPromptKeys(pane, "/exit"); err != nil {
 			teardownLogf("remote end: typing /exit into %s failed: %v", pane, err)
-			return teardownSentMsg{note: "couldn't type /exit", keepNote: true}
+			if promptKeysFailedAt(err) != promptStageEnter {
+				return teardownSentMsg{note: "couldn't type /exit", keepNote: true}
+			}
+			// "/exit" is in the prompt, unsubmitted: the next Enter anyone
+			// presses would end the session after the phone was told it
+			// stayed up. Clear it, and say on the chip if that failed too.
+			if clearUnsubmitted(pane, "/exit") {
+				return teardownSentMsg{note: "couldn't submit /exit", keepNote: true}
+			}
+			return teardownSentMsg{note: "/exit typed but not submitted", keepNote: true}
 		}
 		return teardownSentMsg{pane: pane}
 	}
@@ -308,7 +358,10 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind) tea.Cmd {
 // kill, the closing publish of "exiting") is the existing teardown machinery.
 // A commit records the request's stamp (endRemoteAt) so a later abort can be
 // published back as a failed verdict; a refusal of a readable, in-window
-// request publishes a refused one (see endResultOption).
+// request publishes a refused one (see endResultOption). Two in-window
+// requests get no verdict: one on a head with no pane (there is nowhere to
+// write it) and one that arrives while the session is already exiting (that
+// exit reports its own outcome; the chip notes the ignored request).
 //
 // Every new non-empty value is consumed whether or not it is acted on,
 // garbage included: this path ends sessions, so a mark the head cannot read,
@@ -338,8 +391,13 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 	}
 	if m.selfPane == "" || m.teardown == teardownExiting {
 		// No verdict: without a pane there is nowhere to write one, and an
-		// exiting session's own commit reports its outcome.
+		// exiting session's own commit reports its outcome. The chip says
+		// the request was seen, so nobody at the pane wonders about it.
 		teardownLogf("remote end: ignored %q phase=%v pane=%q", raw, m.teardown, m.selfPane)
+		if m.teardown == teardownExiting {
+			m.teardownNote = "remote end ignored: already exiting"
+			m.teardownNoteAt = now
+		}
 		return m, consume
 	}
 	switch verb {
@@ -366,8 +424,7 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		// remoteExitCmd, not the keys' send: it reads the screen before
 		// typing, since a dialog may have opened since the last poll.
 		var exit tea.Cmd
-		m, exit = m.commitTeardownExitWith(now, remoteExitCmd(m.selfPane, m.paneDir, m.state.Kind))
-		m.endRemoteAt = at
+		m, exit = m.commitRemoteExit(now, at)
 		return m, tea.Batch(consume, exit)
 	case endVerbForce:
 		// Mid-turn, /exit would be typed into a running turn; still starting,
@@ -379,6 +436,12 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		}
 		if !remoteForceAllowed(m.state.Kind) {
 			return m.refuseEndRequest("claude is busy", raw, at, now), consume
+		}
+		// The wrap-up's keys have landed but its turn has not visibly started
+		// (teardownSubmitted is still false): the state read above predates
+		// it, and /exit would be typed into a wrap-up that is about to run.
+		if m.teardown == teardownSent && !m.teardownSubmitted {
+			return m.refuseEndRequest("the wrap-up is starting", raw, at, now), consume
 		}
 		teardownLogf("direct-commit (remote) phase=%v jsonl=%s", m.teardown, m.jsonlPath)
 		// The same clearing teardownDirectKey's arm does, for the same reason:
@@ -393,11 +456,19 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		// common case) is closed before /exit is typed, and the screen is
 		// checked before typing; see remoteExitCmd.
 		var exit tea.Cmd
-		m, exit = m.commitTeardownExitWith(now, remoteExitCmd(m.selfPane, m.paneDir, m.state.Kind))
-		m.endRemoteAt = at
+		m, exit = m.commitRemoteExit(now, at)
 		return m, tea.Batch(consume, exit)
 	}
 	return m, consume
+}
+
+// commitRemoteExit commits the exit for the remote request stamped at, with
+// remoteExitCmd as the send and a fresh cancel signal that abortTeardown
+// sets, so an esc at the pane while the send is still settling types
+// nothing.
+func (m model) commitRemoteExit(now, at time.Time) (model, tea.Cmd) {
+	cancel := new(atomic.Bool)
+	return m.commitTeardownExitWith(now, at, cancel, remoteExitCmd(m.selfPane, m.paneDir, m.state.Kind, cancel))
 }
 
 // remoteStartingReason is why the session counts as still starting for a

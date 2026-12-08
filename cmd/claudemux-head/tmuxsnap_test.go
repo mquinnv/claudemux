@@ -116,6 +116,31 @@ func TestForPanePrefersOwnSessionForLinkedPane(t *testing.T) {
 	}
 }
 
+// The end request is session-scoped: a pane linked into two sessions whose
+// requests differ answers each head with its own session's request, never
+// the other group member's.
+func TestForPaneEndRequestPerGroupedSession(t *testing.T) {
+	fixture := strings.Replace(snapFixtureGrouped,
+		"P\t%5\t$5\tg1\t0\t@7\tclaude\t\t\t\t\t\t\t/a\n",
+		"P\t%5\t$5\tg1\t0\t@7\tclaude\t\t\t\t\t\tend 1754700000000000001\t/a\n", 1)
+	fixture = strings.Replace(fixture,
+		"P\t%5\t$6\tg2\t0\t@7\tclaude\t1\tgrouped\tg3\t700\t\t\t/a\n",
+		"P\t%5\t$6\tg2\t0\t@7\tclaude\t1\tgrouped\tg3\t700\t\tforce 1754700000000000002\t/a\n", 1)
+	if fixture == snapFixtureGrouped {
+		t.Fatal("fixture rows not replaced")
+	}
+	snap := parseSnapshot(fixture)
+	if hp := snap.forPane("%5", "$5"); hp.sessionName != "g1" || hp.endReq != "end 1754700000000000001" {
+		t.Errorf("forPane(%%5, $5) = session %q endReq %q, want g1's own request", hp.sessionName, hp.endReq)
+	}
+	if hp := snap.forPane("%5", "$6"); hp.sessionName != "g2" || hp.endReq != "force 1754700000000000002" {
+		t.Errorf("forPane(%%5, $6) = session %q endReq %q, want g2's own request", hp.sessionName, hp.endReq)
+	}
+	if hp := snap.forPane("%6", "$8"); hp.endReq != "" {
+		t.Errorf("forPane(%%6, $8) endReq = %q, want g3's (unset)", hp.endReq)
+	}
+}
+
 func TestTmuxSessionID(t *testing.T) {
 	cases := map[string]string{
 		"/tmp/tmux-501/default,123,6": "$6",

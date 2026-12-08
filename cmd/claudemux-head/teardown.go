@@ -582,12 +582,19 @@ const teardownTmuxTimeout = 2 * time.Second
 // the status chip. pane is the pane the text was typed into, set on success:
 // for the /exit send it is the pane the exit wait watches (see paneExited).
 //
-// keepNote marks a note that already says why the exit failed (the remote
-// path refusing on what the screen showed); the Exiting handler shows it
-// as is instead of its generic "claude didn't exit".
+// keepNote marks a note that already says why the exit failed: every
+// failure remoteExitCmd reports (no pane, a dialog that didn't close, the
+// screen check refusing, /exit not typed or not submitted); the Exiting
+// handler shows it as is instead of its generic "claude didn't exit".
+//
+// gen is the teardownGen of the arm or commit whose send this answers (set
+// by tagTeardownSent); the handler ignores a message whose gen is not the
+// current one, since it answers an attempt that was since cancelled and
+// replaced.
 type teardownSentMsg struct {
 	note, pane string
 	keepNote   bool
+	gen        int
 }
 
 // teardownProbeMsg carries one ready-gate observation. checkedClean records
@@ -630,9 +637,43 @@ func promptKeysArgs(pane, text string) (pre [][]string, enter []string, ok bool)
 	return [][]string{c, literal}, enter, true
 }
 
+// promptKeysStage names the step of sendPromptKeys that failed: the clear,
+// the literal text, or the Enter that submits it.
+type promptKeysStage string
+
+const (
+	promptStageClear promptKeysStage = "clear"
+	promptStageText  promptKeysStage = "text"
+	promptStageEnter promptKeysStage = "enter"
+)
+
+// promptKeysError is sendPromptKeys' failure: which stage failed, and tmux's
+// own error. The stage matters to the caller: a failed Enter leaves the text
+// typed but unsubmitted in claude's prompt, which a failed clear or text send
+// does not (see clearUnsubmitted).
+type promptKeysError struct {
+	stage promptKeysStage
+	err   error
+}
+
+func (e *promptKeysError) Error() string { return string(e.stage) + ": " + e.err.Error() }
+func (e *promptKeysError) Unwrap() error { return e.err }
+
+// promptKeysFailedAt is the stage err (from sendPromptKeys) failed at, "" when
+// it is not a stage failure (no pane or text to send).
+func promptKeysFailedAt(err error) promptKeysStage {
+	var pe *promptKeysError
+	if errors.As(err, &pe) {
+		return pe.stage
+	}
+	return ""
+}
+
 // sendPromptKeys types text into pane's claude input and submits it, blocking
 // for teardownKeyDelay — call it off the Update loop. The line is cleared
-// first; see promptKeysArgs.
+// first; see promptKeysArgs. A failure is a *promptKeysError naming the stage
+// (promptKeysFailedAt), so a caller can tell "nothing typed" from "typed but
+// not submitted"; tmux's stderr is carried in it (see tmuxError).
 //
 // Each tmux call gets its OWN deadline, per teardownTmuxTimeout's contract. A
 // single shared context would have to cover every subprocess plus the
@@ -650,18 +691,53 @@ func sendPromptKeys(pane, text string) error {
 	if !ok {
 		return errors.New("no pane or text to send")
 	}
-	run := func(args []string) error {
-		ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-		defer cancel()
-		return exec.CommandContext(ctx, "tmux", args...).Run()
-	}
-	for _, args := range pre {
-		if err := run(args); err != nil {
-			return err
+	// execRemoteTmux.run gives each call its own teardownTmuxTimeout.
+	stages := []promptKeysStage{promptStageClear, promptStageText}
+	for i, args := range pre {
+		if err := (execRemoteTmux{}).run(args); err != nil {
+			return &promptKeysError{stage: stages[i], err: err}
 		}
 	}
 	time.Sleep(teardownKeyDelay) // see teardownKeyDelay
-	return run(enter)
+	if err := (execRemoteTmux{}).run(enter); err != nil {
+		return &promptKeysError{stage: promptStageEnter, err: err}
+	}
+	return nil
+}
+
+// clearUnsubmitted is the best-effort cleanup after sendPromptKeys' Enter
+// failed: text sits typed but unsubmitted in claude's prompt, where the next
+// Enter anyone presses would submit it. One C-u clears the line. It reports
+// whether the clear went through, and logs either way.
+func clearUnsubmitted(pane, text string) bool {
+	args, ok := sendClearArgs(pane)
+	if !ok {
+		return false
+	}
+	if err := (execRemoteTmux{}).run(args); err != nil {
+		teardownLogf("clearing unsubmitted %q from %s failed: %v", text, pane, err)
+		return false
+	}
+	teardownLogf("cleared unsubmitted %q from %s", text, pane)
+	return true
+}
+
+// tagTeardownSent stamps the teardownSentMsg send reports with gen, the
+// teardownGen of the arm or commit that issued it, so the handler can drop a
+// late answer from an earlier attempt (see model.teardownGen). Other
+// messages pass through untouched; nil stays nil.
+func tagTeardownSent(gen int, send tea.Cmd) tea.Cmd {
+	if send == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		msg := send()
+		if s, ok := msg.(teardownSentMsg); ok {
+			s.gen = gen
+			return s
+		}
+		return msg
+	}
 }
 
 // teardownSendCmd types text into the session's claude pane and submits it.
@@ -676,6 +752,13 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 			return teardownSentMsg{note: "no claude pane"}
 		}
 		if err := sendPromptKeys(pane, text); err != nil {
+			teardownLogf("typing %q into %s failed: %v", text, pane, err)
+			if promptKeysFailedAt(err) == promptStageEnter {
+				// Typed but not submitted: don't leave it in the prompt for
+				// the next Enter to run. The note is the same either way;
+				// the log says whether the clear landed.
+				clearUnsubmitted(pane, text)
+			}
 			return teardownSentMsg{note: "wrap-up didn't submit"}
 		}
 		// Success here means the keystrokes were delivered, NOT that claude

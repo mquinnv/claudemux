@@ -2548,15 +2548,62 @@ func TestRemotePageEndButton(t *testing.T) {
 		"Background agents and shells it is running stop too.",
 		// The head's verdict, matched to this request by the POST's stamp
 		// (remoteEndOK.At, remoteSession.EndResult).
-		"watchEnd(name, (r && r.at) || '')",
+		"watchEnd(name, (r && r.at) || '', tapNs)",
 		"const r = s.end_result;",
-		"r.at === p.at",
+		"if (endVerdictMatches(p, r)) { endFailed(name, p, r.reason); continue; }",
+		"if (p.at) return r.at === p.at;",
 		"' did not end' + (reason ? ': ' + reason",
 		"\"Couldn't confirm \" + name + ' ended",
+		// A lost POST answer is still followed up, matched by the tap time
+		// as BigInt nanos (beyond 2^53) less the clock-skew allowance.
+		"const tapNs = BigInt(Date.now() - END_CLOCK_SKEW_MS) * 1000000n;",
+		"watchEnd(name, '', tapNs);",
+		"try { return BigInt(r.at) >= p.since; } catch (e) { return false; }",
+		// Leaving exiting waits one more poll for the verdict; a vanished
+		// session off screen is announced here.
+		"if (!p.leftExitingAt) { p.leftExitingAt = Date.now(); continue; }",
+		"if (name !== S.current && name !== S.pinned) toast(name + ' ended'",
+		// The stale backstop keeps the entry, says so once, and gives up.
+		"if (Date.now() - p.startedAt < END_GIVEUP_MS) armEndFollowup(name, p, END_RECHECK_MS);",
+		"if (s.closing === 'exiting' && !p.sawExiting) {",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
 		}
+	}
+	// The unconfirmed branch arms the follow-up too.
+	if i := strings.Index(page, "if (e.code === 'unconfirmed') {\n        // The request may have been written"); i < 0 ||
+		!strings.Contains(page[i:i+400], "watchEnd(name, '', tapNs);") {
+		t.Error("the end button's unconfirmed branch no longer arms watchEnd")
+	}
+	// The skew allowance must be generous (lobby and phone are usually
+	// different machines), and the give-up cap about two minutes.
+	for _, c := range []struct {
+		name     string
+		min, max time.Duration
+	}{
+		{"END_CLOCK_SKEW_MS", 5 * time.Second, 30 * time.Second},
+		{"END_GIVEUP_MS", 90 * time.Second, 3 * time.Minute},
+	} {
+		v := regexp.MustCompile(`const ` + c.name + ` = (\d+);`).FindStringSubmatch(page)
+		if v == nil {
+			t.Fatalf("%s not found in the page", c.name)
+		}
+		if ms, _ := strconv.Atoi(v[1]); time.Duration(ms)*time.Millisecond < c.min || time.Duration(ms)*time.Millisecond > c.max {
+			t.Errorf("%s = %sms, want between %v and %v", c.name, v[1], c.min, c.max)
+		}
+	}
+	// settleEndPending runs once per successful queue poll, after the poll
+	// is applied and S.queueAt stamped (the backstop reads S.queueAt to tell
+	// a stale page from a silent head), and not on the failure path.
+	pq := page[strings.Index(page, "async function pollQueue()"):]
+	pq = pq[:strings.Index(pq, "async function pollDetail()")]
+	applied := strings.Index(pq, "if (!q) return;")
+	stamp := strings.Index(pq, "S.queueAt = Date.now();")
+	settle := strings.Index(pq, "settleEndPending();")
+	if applied < 0 || stamp < applied || settle < stamp || strings.Count(pq, "settleEndPending();") != 1 {
+		t.Errorf("pollQueue: applied=%d stamp=%d settle=%d count=%d, want settleEndPending() once, after S.queueAt is stamped on the success path",
+			applied, stamp, settle, strings.Count(pq, "settleEndPending();"))
 	}
 	// The page's End session offer is the server's end gate: closing ready
 	// and waiting && !dialog, which must be exactly remoteEndAllowed.
@@ -2895,7 +2942,8 @@ func TestRemoteEnd(t *testing.T) {
 		call   string
 	}{
 		{"ghost", false, 404, "gone", ""},
-		{"bare", false, 409, "nopane", ""},
+		{"bare", false, 409, "nohead", ""},
+		{"bare", true, 409, "nohead", ""},
 		{"exiting", false, 409, "exiting", ""},
 		{"exiting", true, 409, "exiting", ""},
 		{"plain", false, 409, "notready", ""},
@@ -2924,7 +2972,10 @@ func TestRemoteEnd(t *testing.T) {
 		{"readyawait", false, 409, "busy", ""},
 		{"readyerr", false, 409, "busy", ""},
 		{"readystarting", false, 409, "busy", ""},
-		{"nohead", false, 200, "", "run set-option -t %1 -u @claudemux_end_result ; set-option -t %1 @claudemux_end_request end"},
+		// No head: nobody would read the request, so nothing is written, not
+		// even through the claude pane.
+		{"nohead", false, 409, "nohead", ""},
+		{"nohead", true, 409, "nohead", ""},
 	}
 	for _, c := range cases {
 		before := len(ft.log())

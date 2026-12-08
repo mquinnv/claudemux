@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/progress"
@@ -507,6 +508,18 @@ type model struct {
 	// is published back to the phone as a failed verdict keyed by it (see
 	// abortTeardown, endResultOption).
 	endRemoteAt time.Time
+	// endExitCancel is the in-flight remote exit's cancel signal, nil when
+	// none: remoteExitCmd checks it just before typing, and abortTeardown
+	// sets it, so an esc at the pane (or a rotation) while the remote send is
+	// still settling types nothing. A pointer because the model is copied by
+	// value on every Update; the cmd and the model must share one flag.
+	endExitCancel *atomic.Bool
+	// teardownGen counts teardown arms and exit commits. Every send they
+	// issue is tagged with it (tagTeardownSent), and the teardownSentMsg
+	// handler drops an answer whose gen is not the current one: a late
+	// answer from a cancelled attempt must not be read as the current
+	// attempt's, even when that attempt is in the same phase.
+	teardownGen int
 	// endResults are endResultOption values queued this Update, written by
 	// Update's flush after the step that queued them returns.
 	endResults []string
@@ -1577,7 +1590,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Remote end verdicts queued by this step (handleEndRequest's refusals,
 	// abortTeardown of a remote exit) are written here, once, whichever of
 	// update's many returns produced them.
-	if nm, ok := next.(model); ok && len(nm.endResults) > 0 {
+	nm, ok := next.(model)
+	if !ok {
+		// update always returns a model today; if that ever changes, any
+		// verdict this step queued would be lost without a trace.
+		teardownLogf("Update: step returned %T, not model; queued end results (if any) are not written", next)
+		return next, cmd
+	}
+	if len(nm.endResults) > 0 {
 		cmds := []tea.Cmd{cmd}
 		for _, v := range nm.endResults {
 			cmds = append(cmds, endResultCmd(nm.selfPane, v))
@@ -2097,6 +2117,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case teardownSentMsg:
 		if m.teardown != teardownSent && m.teardown != teardownExiting {
 			return m, nil // cancelled while the send was in flight
+		}
+		if msg.gen != m.teardownGen {
+			// An answer for an earlier arm or commit, cancelled and replaced
+			// while its send was in flight: it says nothing about this one.
+			teardownLogf("dropped stale send answer gen=%d current=%d note=%q", msg.gen, m.teardownGen, msg.note)
+			return m, nil
 		}
 		if msg.note != "" {
 			note := msg.note
@@ -3338,6 +3364,7 @@ func (m model) teardownKey() (model, tea.Cmd) {
 			return m, nil // not in tmux: nothing to type into, nothing to kill
 		}
 		m.teardown = teardownSent
+		m.teardownGen++
 		m.teardownAt = time.Now()
 		m.teardownPrompt = m.lastTyped
 		m.teardownArmedBusy = !teardownTurnEnded(m.state.Kind)
@@ -3354,7 +3381,7 @@ func (m model) teardownKey() (model, tea.Cmd) {
 			return m, nil
 		}
 		m.teardownSubmitted = false
-		return m, teardownSendCmd(m.selfPane, m.paneDir, m.teardownCmdText)
+		return m, tagTeardownSent(m.teardownGen, teardownSendCmd(m.selfPane, m.paneDir, m.teardownCmdText))
 
 	case teardownReady:
 		return m.commitTeardownExit(time.Now())
@@ -3367,21 +3394,26 @@ func (m model) teardownKey() (model, tea.Cmd) {
 // One place, so the keys and the remote end request cannot drift apart on
 // what "committed" means.
 func (m model) commitTeardownExit(now time.Time) (model, tea.Cmd) {
-	return m.commitTeardownExitWith(now, teardownSendCmd(m.selfPane, m.paneDir, "/exit"))
+	return m.commitTeardownExitWith(now, time.Time{}, nil, teardownSendCmd(m.selfPane, m.paneDir, "/exit"))
 }
 
 // commitTeardownExitWith is commitTeardownExit with the caller's own /exit
-// send: both remote verbs use remoteExitCmd, which checks the screen before
-// typing (and, for force only, since end never commits over a dialog, closes
-// an open one with Esc first); the keys never do either. send must report
-// through a teardownSentMsg like teardownSendCmd, since the exit wait keys on
-// it. It clears endRemoteAt; the remote caller sets it after.
-func (m model) commitTeardownExitWith(now time.Time, send tea.Cmd) (model, tea.Cmd) {
+// send: both remote verbs use remoteExitCmd (via commitRemoteExit), which
+// checks the screen before typing (and, for force only, since end never
+// commits over a dialog, closes an open one with Esc first); the keys never
+// do either. send must report through a teardownSentMsg like
+// teardownSendCmd, since the exit wait keys on it; it is tagged with this
+// commit's teardownGen. remoteAt is the remote request's stamp (zero from
+// the keys) and cancel the remote send's cancel signal (nil from the keys):
+// both are recorded for abortTeardown.
+func (m model) commitTeardownExitWith(now, remoteAt time.Time, cancel *atomic.Bool, send tea.Cmd) (model, tea.Cmd) {
 	m.teardown = teardownExiting
+	m.teardownGen++
 	m.teardownExitPane = ""
 	m.teardownAt = now
-	m.endRemoteAt = time.Time{}
-	return m, send
+	m.endRemoteAt = remoteAt
+	m.endExitCancel = cancel
+	return m, tagTeardownSent(m.teardownGen, send)
 }
 
 // teardownDirectKey advances the direct teardown ladder one press of `X`.
@@ -3404,6 +3436,7 @@ func (m model) teardownDirectKey() (model, tea.Cmd) {
 		}
 		teardownLogf("direct-arm jsonl=%s", m.jsonlPath)
 		m.teardown = teardownDirect
+		m.teardownGen++
 		m.teardownAt = time.Now()
 		// Nothing is probed on this ladder, so the fields the gate uses are
 		// cleared rather than captured: a stale blocked/auto reading left over
@@ -3528,6 +3561,7 @@ func (m *model) autoArmTeardown(prevTyped, prevSkill string, now time.Time) {
 	teardownLogf("auto-arm prompt=%q skill=%v worktree=%v cwd=%s",
 		m.lastTyped, skill && !typed, m.teardownInWorktree, m.teardownWorkDir)
 	m.teardown = teardownSent
+	m.teardownGen++
 	m.teardownAt = now
 	m.teardownPrompt = m.lastTyped
 	// Submitted, not pending: the prompt IS the evidence — it only reached the
@@ -3685,6 +3719,7 @@ func (m model) teardownProbeDue(now time.Time) bool {
 func (m model) reopenTeardownGate(now time.Time) model {
 	teardownLogf("reopen gate prompt=%q jsonl=%s", m.lastTyped, m.jsonlPath)
 	m.teardown = teardownSent
+	m.teardownGen++
 	m.teardownAt = now
 	m.teardownPrompt = m.lastTyped
 	m.teardownSubmitted = true
@@ -3702,10 +3737,15 @@ func (m model) reopenTeardownGate(now time.Time) model {
 //
 // An exit committed by a remote end request (endRemoteAt set) that aborts is
 // also published back to the phone as a failed verdict with this note as its
-// reason; the phone otherwise only sees the session stay listed.
+// reason; the phone otherwise only sees the session stay listed. Its send's
+// cancel signal is set too, so a remote /exit still settling types nothing.
 func (m model) abortTeardown(note string, now time.Time) model {
 	teardownLogf("abort phase=%v note=%q submitted=%v blocked=%v jsonl=%s",
 		m.teardown, note, m.teardownSubmitted, m.teardownBlocked, m.jsonlPath)
+	if m.endExitCancel != nil {
+		m.endExitCancel.Store(true)
+		m.endExitCancel = nil
+	}
 	if m.teardown == teardownExiting && !m.endRemoteAt.IsZero() {
 		reason := note
 		if reason == "" {

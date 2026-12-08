@@ -541,7 +541,7 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 		rs.DeferReason = sanitizeDeferReason(s.DeferReason)
 	}
 	if at, verdict, reason, ok := parseEndResult(s.EndResult); ok {
-		rs.EndResult = &remoteEndResult{At: at, Verdict: string(verdict), Reason: reason}
+		rs.EndResult = &remoteEndResult{At: at, Verdict: verdict, Reason: reason}
 	}
 	return rs
 }
@@ -1063,9 +1063,9 @@ type remoteEndOK struct {
 // did not carry through (endResultOption): At is the request's stamp,
 // Verdict "refused" or "failed", Reason a few words.
 type remoteEndResult struct {
-	At      string `json:"at"`
-	Verdict string `json:"verdict"`
-	Reason  string `json:"reason"`
+	At      string     `json:"at"`
+	Verdict endVerdict `json:"verdict"`
+	Reason  string     `json:"reason"`
 }
 
 type remoteOK struct {
@@ -1407,10 +1407,17 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 // exist to give the phone a plain reason now instead of a silent no-op, and
 // mirror what the head will accept.
 //
-// end is the polite path and needs the wrap-up to have finished (closing
-// ready) with claude resting. force skips the wrap-up but not a running turn:
+// end is the polite path: it needs closing ready with claude idle at its
+// prompt (remoteEndAllowed). force skips the wrap-up but not a running turn:
 // a session at a dialog counts as resting because the head dismisses the
 // dialog first, which is how a blocked wrap-up is overridden from the phone.
+// The head is stricter than these checks in places, notably on the
+// folder-trust prompt, which is published as Awaiting but which the head
+// refuses as still starting (remoteStartingReason).
+//
+// The request is written through the session's head pane only: a session
+// with no head has nobody to read the request, so it is refused (nohead)
+// rather than written where nothing would act on it.
 func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 	var body remoteEndReq
 	if !decodeRemote(w, req, &body) {
@@ -1429,12 +1436,8 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 	}
 	// A pane id resolves to the session for session-scoped options and, unlike
 	// a name, cannot prefix-match some other session.
-	target := s.HeadPane
-	if target == "" {
-		target = s.ClaudePane
-	}
-	if target == "" {
-		remoteError(w, http.StatusConflict, "nopane", s.Name+" has no pane to address")
+	if s.HeadPane == "" {
+		remoteError(w, http.StatusConflict, "nohead", s.Name+" has no status pane")
 		return
 	}
 	if s.Closing == "exiting" {
@@ -1472,11 +1475,8 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	now := time.Now()
-	args, ok := endRequestArgs(target, verb, now)
-	if !ok {
-		remoteError(w, http.StatusConflict, "nopane", s.Name+" has no pane to address")
-		return
-	}
+	// ok is always true here: HeadPane is non-empty, checked above.
+	args, _ := endRequestArgs(s.HeadPane, verb, now)
 	// Grouped sessions: tmux resolves the pane to one session, so a grouped
 	// twin's head may never see the request. That fails safe (no end), and
 	// the head's age and startedAt checks bound any late reading of it.
@@ -1488,7 +1488,7 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 	teardownLogf("remote: end(force=%v) for %s", body.Force, s.Name)
 	// at is the request's stamp: the head keys any verdict it publishes back
 	// (remoteSession.EndResult) by it.
-	remoteJSON(w, remoteEndOK{OK: true, At: strconv.FormatInt(now.UnixNano(), 10)})
+	remoteJSON(w, remoteEndOK{OK: true, At: endRequestStamp(now)})
 }
 
 // handleDefer sets or clears the session's defer mark, the same defer mark

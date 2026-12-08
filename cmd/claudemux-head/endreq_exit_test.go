@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,12 +17,16 @@ import (
 // head (%0) and a claude pane (%1) in one window, the screen fixture for
 // capture-pane, and success for every send. Env vars make single steps fail:
 // FAKE_NO_PANES (empty listing), FAKE_FAIL_ESC (the Escape send),
-// FAKE_FAIL_SEND (the literal /exit send). It returns the log's path.
+// FAKE_FAIL_SEND (the literal /exit send), FAKE_FAIL_ENTER (the Enter), and
+// FAKE_FAIL_RECLEAR (a C-u sent after the Enter failed). FAKE_AFTER_ESC names
+// a file whose contents become the screen once an Escape lands, so a test can
+// show a dialog that closes. It returns the log's path.
 func fakeEndTmux(t *testing.T, screen string) string {
 	t.Helper()
 	bin, dir := t.TempDir(), t.TempDir()
 	log := filepath.Join(dir, "tmux.log")
 	screenFile := filepath.Join(dir, "screen.txt")
+	enterFailed := filepath.Join(dir, "enter-failed")
 	if err := os.WriteFile(screenFile, []byte(screen), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -38,8 +43,14 @@ capture-pane)
 	cat "` + screenFile + `"
 	exit 0 ;;
 send-keys)
-	case "$*" in *Escape*) [ -n "$FAKE_FAIL_ESC" ] && exit 1 ;; esac
+	case "$*" in *Escape*)
+		[ -n "$FAKE_FAIL_ESC" ] && { echo "fake: escape refused" >&2; exit 1; }
+		[ -n "$FAKE_AFTER_ESC" ] && cp "$FAKE_AFTER_ESC" "` + screenFile + `"
+		exit 0 ;;
+	esac
 	case "$*" in *" -l "*) [ -n "$FAKE_FAIL_SEND" ] && exit 1 ;; esac
+	case "$*" in *" Enter") [ -n "$FAKE_FAIL_ENTER" ] && { : > "` + enterFailed + `"; exit 1; } ;; esac
+	case "$*" in *" C-u") [ -n "$FAKE_FAIL_RECLEAR" ] && [ -e "` + enterFailed + `" ] && exit 1 ;; esac
 	exit 0 ;;
 esac
 exit 0
@@ -48,9 +59,9 @@ exit 0
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FAKE_NO_PANES", "")
-	t.Setenv("FAKE_FAIL_ESC", "")
-	t.Setenv("FAKE_FAIL_SEND", "")
+	for _, env := range []string{"FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_AFTER_ESC"} {
+		t.Setenv(env, "")
+	}
 	return log
 }
 
@@ -72,12 +83,18 @@ func tmuxCalls(t *testing.T, log string) []string {
 	return out
 }
 
-// The remote /exit sequence, step by step: Escape only when a dialog is up,
-// then the screen capture, and only on a dialog-free screen C-u, /exit, Enter.
-// Every failure keeps its own note (keepNote) and types nothing further.
+// The remote /exit sequence, step by step: the screen is captured first; an
+// Escape goes only to a dialog both the screen and the state show, followed
+// by a second capture; and only a dialog-free screen gets C-u, /exit, Enter.
+// Every failure keeps its own note (keepNote) and types nothing further,
+// except that a failed Enter is followed by a C-u clearing the typed /exit.
 func TestRemoteExitCmdSequence(t *testing.T) {
 	prompt := readFixture(t, "prompt_empty.txt")
 	dialog := readFixture(t, "dialog_permit_bash.txt")
+	promptFile := filepath.Join(t.TempDir(), "prompt.txt")
+	if err := os.WriteFile(promptFile, []byte(prompt), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	const (
 		esc     = "send-keys -t %1 Escape"
 		capture = "capture-pane -p -J -t %1"
@@ -89,32 +106,47 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		name      string
 		kind      StateKind
 		screen    string
-		env       string // the FAKE_* failure to switch on, "" for none
+		env       []string // the FAKE_* switches to turn on
+		afterEsc  bool     // the dialog closes once the Escape lands
 		wantCalls []string
 		wantMsg   teardownSentMsg
 	}{
-		{name: "dialog closed then exit", kind: StateAsking, screen: prompt,
-			wantCalls: []string{esc, capture, clear, exit, enter}, wantMsg: teardownSentMsg{pane: "%1"}},
+		{name: "dialog closed then exit", kind: StateAsking, screen: dialog, afterEsc: true,
+			wantCalls: []string{capture, esc, capture, clear, exit, enter}, wantMsg: teardownSentMsg{pane: "%1"}},
 		{name: "at rest: no Escape", kind: StateIdle, screen: prompt,
 			wantCalls: []string{capture, clear, exit, enter}, wantMsg: teardownSentMsg{pane: "%1"}},
-		{name: "failed Escape sends nothing more", kind: StateAwaiting, screen: prompt, env: "FAKE_FAIL_ESC",
-			wantCalls: []string{esc}, wantMsg: teardownSentMsg{note: "dialog didn't close", keepNote: true}},
+		// The state is a poll old: the dialog it saw has already gone, so no
+		// Escape (a stray one at an empty prompt is not harmless) and /exit
+		// goes in on the clean screen.
+		{name: "state says dialog, screen shows none: no Escape", kind: StateAsking, screen: prompt,
+			wantCalls: []string{capture, clear, exit, enter}, wantMsg: teardownSentMsg{pane: "%1"}},
+		{name: "failed Escape sends nothing more", kind: StateAwaiting, screen: dialog, env: []string{"FAKE_FAIL_ESC"},
+			wantCalls: []string{capture, esc}, wantMsg: teardownSentMsg{note: "dialog didn't close", keepNote: true}},
 		{name: "dialog still on screen sends no keys", kind: StateAsking, screen: dialog,
-			wantCalls: []string{esc, capture}, wantMsg: teardownSentMsg{note: "a dialog is still open", keepNote: true}},
-		{name: "dialog opened since the poll sends no keys", kind: StateIdle, screen: dialog,
+			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "a dialog is still open", keepNote: true}},
+		{name: "dialog opened since the poll is not dismissed", kind: StateIdle, screen: dialog,
 			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: "a dialog is still open", keepNote: true}},
-		{name: "send failure", kind: StateIdle, screen: prompt, env: "FAKE_FAIL_SEND",
+		{name: "blank screen refuses", kind: StateAsking, screen: "",
+			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: "couldn't read the screen", keepNote: true}},
+		{name: "send failure", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_SEND"},
 			wantCalls: []string{capture, clear, exit}, wantMsg: teardownSentMsg{note: "couldn't type /exit", keepNote: true}},
-		{name: "no claude pane", kind: StateIdle, screen: prompt, env: "FAKE_NO_PANES",
+		{name: "Enter failure clears the typed /exit", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_ENTER"},
+			wantCalls: []string{capture, clear, exit, enter, clear}, wantMsg: teardownSentMsg{note: "couldn't submit /exit", keepNote: true}},
+		{name: "Enter and clear failure leaves /exit typed", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR"},
+			wantCalls: []string{capture, clear, exit, enter, clear}, wantMsg: teardownSentMsg{note: "/exit typed but not submitted", keepNote: true}},
+		{name: "no claude pane", kind: StateIdle, screen: prompt, env: []string{"FAKE_NO_PANES"},
 			wantCalls: nil, wantMsg: teardownSentMsg{note: "no claude pane", keepNote: true}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			log := fakeEndTmux(t, c.screen)
-			if c.env != "" {
-				t.Setenv(c.env, "1")
+			for _, env := range c.env {
+				t.Setenv(env, "1")
 			}
-			msg := remoteExitCmd("%0", t.TempDir(), c.kind)()
+			if c.afterEsc {
+				t.Setenv("FAKE_AFTER_ESC", promptFile)
+			}
+			msg := remoteExitCmd("%0", t.TempDir(), c.kind, new(atomic.Bool))()
 			if got, ok := msg.(teardownSentMsg); !ok || got != c.wantMsg {
 				t.Errorf("msg = %#v, want %#v", msg, c.wantMsg)
 			}
@@ -122,6 +154,87 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 				t.Errorf("tmux calls = %q, want %q", got, c.wantCalls)
 			}
 		})
+	}
+}
+
+// A remote commit aborted (esc at the pane, a rotation) while its send is
+// still settling types nothing: the send checks the commit's cancel signal
+// before the Escape and before /exit, and abortTeardown sets it.
+func TestRemoteExitCmdCancelled(t *testing.T) {
+	prompt := readFixture(t, "prompt_empty.txt")
+	dialog := readFixture(t, "dialog_permit_bash.txt")
+	for _, c := range []struct {
+		name   string
+		kind   StateKind
+		screen string
+	}{
+		{"before /exit", StateIdle, prompt},
+		{"before the Escape", StateAsking, dialog},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			log := fakeEndTmux(t, c.screen)
+			cancelled := new(atomic.Bool)
+			cancelled.Store(true)
+			msg := remoteExitCmd("%0", t.TempDir(), c.kind, cancelled)()
+			if got, ok := msg.(teardownSentMsg); !ok || got.note != remoteExitCancelledNote || got.pane != "" {
+				t.Errorf("msg = %#v, want the cancelled note", msg)
+			}
+			if got := tmuxCalls(t, log); !reflect.DeepEqual(got, []string{"capture-pane -p -J -t %1"}) {
+				t.Errorf("tmux calls = %q, want the capture only", got)
+			}
+		})
+	}
+
+	// The model side: an esc at the pane during a remote commit sets the
+	// signal the in-flight send holds.
+	m := endReqTestModel(teardownReady, StateIdle)
+	now := time.Now()
+	m.startedAt = now.Add(-time.Minute)
+	m, _ = m.handleEndRequest(endRequestValue(endVerbEnd, now), now)
+	sig := m.endExitCancel
+	if m.teardown != teardownExiting || sig == nil || sig.Load() {
+		t.Fatalf("phase=%v signal=%v, want a committed exit holding an unset signal", m.teardown, sig)
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if !sig.Load() || next.(model).endExitCancel != nil {
+		t.Errorf("signal set=%v held=%v after esc, want set and released", sig.Load(), next.(model).endExitCancel != nil)
+	}
+}
+
+// A send answer from an earlier commit (cancelled and replaced while it was
+// in flight) is dropped: the gen it carries is not the current commit's.
+func TestTeardownSentMsgStaleGenIgnored(t *testing.T) {
+	m := teardownTestModel()
+	m.teardown = teardownReady
+	m, _ = m.commitTeardownExit(time.Now())
+	stale := m.teardownGen
+	m = m.abortTeardown("", time.Now())
+	m.teardown = teardownReady
+	m, _ = m.commitTeardownExit(time.Now())
+	next, _ := m.Update(teardownSentMsg{note: "couldn't type /exit", keepNote: true, gen: stale})
+	if got := next.(model); got.teardown != teardownExiting {
+		t.Errorf("phase = %v, want the current commit untouched by the stale answer", got.teardown)
+	}
+	next, _ = m.Update(teardownSentMsg{pane: "%7", gen: stale})
+	if got := next.(model); got.teardownExitPane != "" {
+		t.Errorf("exit pane = %q, want a stale success ignored", got.teardownExitPane)
+	}
+	next, _ = m.Update(teardownSentMsg{pane: "%7", gen: m.teardownGen})
+	if got := next.(model); got.teardownExitPane != "%7" {
+		t.Errorf("exit pane = %q, want the current answer recorded", got.teardownExitPane)
+	}
+}
+
+// The commit's send is tagged with the commit's gen, so its answer is the
+// one the handler accepts.
+func TestCommitTagsSendWithGen(t *testing.T) {
+	send := func() tea.Msg { return teardownSentMsg{pane: "%3"} }
+	m := teardownTestModel()
+	m.teardown = teardownReady
+	m, cmd := m.commitTeardownExitWith(time.Now(), time.Time{}, nil, send)
+	got, ok := cmd().(teardownSentMsg)
+	if !ok || got.gen != m.teardownGen || got.gen == 0 {
+		t.Errorf("answer = %#v, want tagged with gen %d", got, m.teardownGen)
 	}
 }
 
@@ -209,6 +322,8 @@ func TestRemoteExitAbortPublishesFailed(t *testing.T) {
 			[]string{endResultValue(reqAt, endVerdictFailed, "a dialog is still open")}},
 		{"send failed", true, teardownSentMsg{note: "couldn't type /exit", keepNote: true},
 			[]string{endResultValue(reqAt, endVerdictFailed, "couldn't type /exit")}},
+		{"Enter failed", true, teardownSentMsg{note: "/exit typed but not submitted", keepNote: true},
+			[]string{endResultValue(reqAt, endVerdictFailed, "/exit typed but not submitted")}},
 		{"claude didn't exit", true, tickMsg(now.Add(teardownExitTimeout)),
 			[]string{endResultValue(reqAt, endVerdictFailed, "claude didn't exit")}},
 		{"esc at the pane", true, tea.KeyMsg{Type: tea.KeyEsc},
@@ -237,9 +352,21 @@ func TestCommitTeardownExitClearsRemoteStamp(t *testing.T) {
 	m := teardownTestModel()
 	m.teardown = teardownReady
 	m.endRemoteAt = time.Now()
+	m.endExitCancel = new(atomic.Bool)
 	got, _ := m.commitTeardownExit(time.Now())
-	if !got.endRemoteAt.IsZero() {
-		t.Errorf("endRemoteAt = %v after a keys commit, want zero", got.endRemoteAt)
+	if !got.endRemoteAt.IsZero() || got.endExitCancel != nil {
+		t.Errorf("endRemoteAt = %v cancel=%v after a keys commit, want zero and nil", got.endRemoteAt, got.endExitCancel)
+	}
+}
+
+// A remote commit records its stamp in the same step (no set-after-clear).
+func TestCommitRemoteExitRecordsStamp(t *testing.T) {
+	m := teardownTestModel()
+	m.teardown = teardownReady
+	at := time.Now().Add(-2 * time.Second)
+	got, _ := m.commitRemoteExit(time.Now(), at)
+	if !got.endRemoteAt.Equal(at) || got.endExitCancel == nil || got.teardown != teardownExiting {
+		t.Errorf("endRemoteAt=%v cancel=%v phase=%v, want %v, a signal, exiting", got.endRemoteAt, got.endExitCancel, got.teardown, at)
 	}
 }
 
@@ -278,6 +405,27 @@ func runCmds(cmd tea.Cmd) {
 	}
 }
 
+// runEndResultWrites runs the verdict writes Update's flush returned, and
+// nothing else. Update builds tea.Batch(stepCmd, write...); tea.Batch drops
+// nils and unwraps a lone cmd, so with stepCmd set the writes are the batch's
+// tail, and without it a single write is the cmd itself.
+func runEndResultWrites(cmd tea.Cmd, stepCmd bool) {
+	if cmd == nil {
+		return
+	}
+	msg := cmd() // runs the write itself when it is the lone cmd
+	batch, ok := msg.(tea.BatchMsg)
+	if !ok {
+		return
+	}
+	if stepCmd {
+		batch = batch[1:]
+	}
+	for _, c := range batch {
+		c()
+	}
+}
+
 // Update writes what a step queued: the refusal of a remote request, and the
 // abort of a remote-committed exit, both reach tmux as the session's
 // @claudemux_end_result, once.
@@ -309,5 +457,79 @@ func TestUpdateWritesEndResults(t *testing.T) {
 	got := next.(model)
 	if got.teardownNote != "remote end refused: not ready" || len(got.endResults) != 0 || cmd == nil {
 		t.Errorf("note=%q results=%q cmd=%v, want refused, flushed, cmds issued", got.teardownNote, got.endResults, cmd != nil)
+	}
+	// Only the writes run: the poll's own cmds would publish state and the like.
+	before := len(tmuxCalls(t, log))
+	runEndResultWrites(cmd, true)
+	refused := "set-option -t %1 " + endResultOption + " " + endResultValue(reqAt, endVerdictRefused, "not ready")
+	if calls := tmuxCalls(t, log)[before:]; !reflect.DeepEqual(calls, []string{refused}) {
+		t.Errorf("tmux calls = %q, want only the refusal %q", calls, refused)
+	}
+}
+
+func containsStr(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// An aborted remote commit is not committed again when the next poll reads
+// the same raw value (the unset landing late): endRequestSeen holds it.
+func TestAbortedRemoteCommitNotRecommitted(t *testing.T) {
+	now := time.Now()
+	m := endReqTestModel(teardownReady, StateIdle)
+	m.startedAt = now.Add(-time.Minute)
+	raw := endRequestValue(endVerbEnd, now.Add(-time.Second))
+	m, _ = m.handleEndRequest(raw, now)
+	if m.teardown != teardownExiting {
+		t.Fatalf("phase = %v, want committed", m.teardown)
+	}
+	m = m.abortTeardown("a dialog is still open", now)
+	m.teardown = teardownReady // the gate re-earned, as a fresh wrap-up would
+	m.endResults = nil
+	got, cmd := m.handleEndRequest(raw, now.Add(time.Second))
+	if got.teardown != teardownReady || cmd != nil || len(got.endResults) != 0 {
+		t.Errorf("phase=%v cmd=%v results=%q, want the same value ignored", got.teardown, cmd != nil, got.endResults)
+	}
+}
+
+// A rotation (a poll whose transcript moved, through switchSession) that
+// aborts a remote-committed exit writes the failed verdict to tmux through
+// Update's flush, and cancels the in-flight send.
+func TestRotationAbortOfRemoteExitWritesVerdict(t *testing.T) {
+	log := fakeEndTmux(t, "")
+	dir := t.TempDir()
+	newp := filepath.Join(dir, "sess-2.jsonl")
+	if err := os.WriteFile(newp, []byte(`{"type":"assistant","timestamp":"2026-08-13T14:50:00Z","message":{"model":"claude-new","content":[{"type":"text","text":"hi"}]}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	reqAt := now.Add(-2 * time.Second)
+	m := teardownTestModel()
+	m.jsonlPath = filepath.Join(dir, "sess-1.jsonl")
+	m.sessionID = "sess-1"
+	m.reader = newEventReader(m.jsonlPath)
+	m.teardown = teardownReady
+	m, _ = m.commitRemoteExit(now, reqAt)
+	sig := m.endExitCancel
+
+	next, cmd := m.Update(dataMsg{time: now, activeJSONL: newp, rateLimitErr: os.ErrNotExist})
+	got := next.(model)
+	if got.teardown != teardownIdle || got.teardownNote != "session rotated" || !sig.Load() {
+		t.Fatalf("phase=%v note=%q cancelled=%v, want a rotation abort with the send cancelled",
+			got.teardown, got.teardownNote, sig.Load())
+	}
+	if len(got.endResults) != 0 {
+		t.Errorf("results = %q after Update, want flushed", got.endResults)
+	}
+	// The rotation step itself returns no cmd, so Update's cmd is the write.
+	before := len(tmuxCalls(t, log))
+	runEndResultWrites(cmd, false)
+	want := "set-option -t %1 " + endResultOption + " " + endResultValue(reqAt, endVerdictFailed, "session rotated")
+	if calls := tmuxCalls(t, log)[before:]; !reflect.DeepEqual(calls, []string{want}) {
+		t.Errorf("tmux calls = %q, want %q", calls, want)
 	}
 }

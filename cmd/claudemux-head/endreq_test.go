@@ -100,22 +100,29 @@ func TestHandleEndRequest(t *testing.T) {
 		phase       teardownPhase
 		kind        StateKind
 		blocked     bool
+		submitted   bool // m.teardownSubmitted: the wrap-up's turn has started
 		noPane      bool
 		repeated    bool // m.endRequestSeen already holds raw
 		raw         string
 		wantPhase   teardownPhase
 		wantRefused string
+		wantNote    string // the chip note when nothing is refused
 		wantCommit  bool
 		wantSeen    bool // endRequestSeen == raw afterwards
 		wantCmd     bool
+		commitAt    time.Time // the committed stamp when raw is not fresh(...)
 	}{
 		{name: "empty value is nothing", phase: teardownReady, kind: StateIdle, raw: "", wantPhase: teardownReady, wantSeen: true},
 		{name: "end from ready exits", phase: teardownReady, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
 		{name: "end from idle refused", phase: teardownIdle, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownIdle, wantRefused: notReady, wantSeen: true, wantCmd: true},
-		{name: "end from blocked wrap-up refused", phase: teardownSent, kind: StateAsking, blocked: true, raw: fresh(endVerbEnd), wantPhase: teardownSent, wantRefused: notReady, wantSeen: true, wantCmd: true},
+		{name: "end from blocked wrap-up refused", phase: teardownSent, kind: StateAsking, blocked: true, submitted: true, raw: fresh(endVerbEnd), wantPhase: teardownSent, wantRefused: notReady, wantSeen: true, wantCmd: true},
 		{name: "end from direct refused", phase: teardownDirect, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownDirect, wantRefused: notReady, wantSeen: true, wantCmd: true},
 		{name: "force from idle exits", phase: teardownIdle, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
-		{name: "force from blocked wrap-up exits", phase: teardownSent, kind: StateAsking, blocked: true, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
+		{name: "force from blocked wrap-up exits", phase: teardownSent, kind: StateAsking, blocked: true, submitted: true, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
+		// The wrap-up's keys landed but its turn has not started: the idle
+		// state predates it, and /exit would land in the wrap-up.
+		{name: "force while the wrap-up is starting refused", phase: teardownSent, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownSent, wantRefused: "the wrap-up is starting", wantSeen: true, wantCmd: true},
+		{name: "force from a running wrap-up at rest exits", phase: teardownSent, kind: StateIdle, submitted: true, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
 		{name: "force from direct exits", phase: teardownDirect, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
 		{name: "force from ready exits", phase: teardownReady, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
 		{name: "force from permission prompt exits", phase: teardownIdle, kind: StateAwaiting, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
@@ -132,8 +139,11 @@ func TestHandleEndRequest(t *testing.T) {
 		{name: "force while tool refused", phase: teardownIdle, kind: StateTool, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantRefused: busy, wantSeen: true, wantCmd: true},
 		{name: "force while starting refused", phase: teardownIdle, kind: StateWaiting, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantRefused: starting, wantSeen: true, wantCmd: true},
 		{name: "force while compacting refused", phase: teardownSent, kind: StateCompacting, raw: fresh(endVerbForce), wantPhase: teardownSent, wantRefused: busy, wantSeen: true, wantCmd: true},
-		{name: "force while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
-		{name: "end while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
+		{name: "force while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantNote: "remote end ignored: already exiting", wantSeen: true, wantCmd: true},
+		{name: "end while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantNote: "remote end ignored: already exiting", wantSeen: true, wantCmd: true},
+		// The window's edges are inclusive, both ways.
+		{name: "request exactly endRequestMaxAge old accepted", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, now.Add(-endRequestMaxAge)), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true, commitAt: now.Add(-endRequestMaxAge)},
+		{name: "request exactly endRequestMaxAge ahead accepted", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, now.Add(endRequestMaxAge)), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true, commitAt: now.Add(endRequestMaxAge)},
 		{name: "stale request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbForce, now.Add(-endRequestMaxAge-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
 		{name: "far-future request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbForce, now.Add(endRequestMaxAge+time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
 		{name: "pre-start request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, start.Add(-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
@@ -146,6 +156,7 @@ func TestHandleEndRequest(t *testing.T) {
 			m := endReqTestModel(c.phase, c.kind)
 			m.startedAt = start
 			m.teardownBlocked = c.blocked
+			m.teardownSubmitted = c.submitted
 			if c.blocked {
 				m.teardownBlockReason = "unpushed"
 				m.teardownAuto = true
@@ -160,7 +171,7 @@ func TestHandleEndRequest(t *testing.T) {
 			if got.teardown != c.wantPhase {
 				t.Errorf("phase = %v, want %v", got.teardown, c.wantPhase)
 			}
-			wantNote := ""
+			wantNote := c.wantNote
 			var wantResults []string
 			if c.wantRefused != "" {
 				wantNote = "remote end refused: " + c.wantRefused
@@ -175,8 +186,12 @@ func TestHandleEndRequest(t *testing.T) {
 			if !reflect.DeepEqual(got.endResults, wantResults) {
 				t.Errorf("published results = %q, want %q", got.endResults, wantResults)
 			}
-			if c.wantCommit && !got.endRemoteAt.Equal(reqAt) {
-				t.Errorf("endRemoteAt = %v, want the request's stamp %v on a commit", got.endRemoteAt, reqAt)
+			wantAt := reqAt
+			if !c.commitAt.IsZero() {
+				wantAt = c.commitAt
+			}
+			if c.wantCommit && !got.endRemoteAt.Equal(wantAt) {
+				t.Errorf("endRemoteAt = %v, want the request's stamp %v on a commit", got.endRemoteAt, wantAt)
 			} else if !c.wantCommit && !got.endRemoteAt.IsZero() {
 				t.Errorf("endRemoteAt = %v, want zero without a commit", got.endRemoteAt)
 			}

@@ -2309,6 +2309,16 @@ const END_FOLLOWUP_MS = 25000;
 const END_EXITING_FOLLOWUP_MS = 40000;
 // A queue poll older than this means the page can't see what happened.
 const END_STALE_MS = 20000;
+// While the lobby isn't answering, the backstop keeps re-checking every
+// END_RECHECK_MS (saying "not answering" once), and gives up END_GIVEUP_MS
+// after the tap.
+const END_RECHECK_MS = 10000;
+const END_GIVEUP_MS = 120000;
+// When the POST's answer is lost, the page has no stamp and accepts any
+// verdict stamped at or after the tap. The stamp comes from the lobby's
+// clock and the tap from the phone's, usually different machines, so the
+// tap time is moved back this far to allow for skew.
+const END_CLOCK_SKEW_MS = 10000;
 $('endBtn').onclick = () => {
   const s = byName(S.current); if (!s) return;
   const mode = endMode(s);
@@ -2321,15 +2331,24 @@ $('endBtn').onclick = () => {
   }
   const name = s.name, force = mode === 'force';
   const go = async () => {
+    // The tap, in unix nanos on the lobby's scale (BigInt: nanos exceed
+    // 2^53), less the skew allowance: the floor for a verdict when the
+    // POST's own stamp never arrives.
+    const tapNs = BigInt(Date.now() - END_CLOCK_SKEW_MS) * 1000000n;
     try {
       const r = await api('/api/remote/end', { name, force });
       toast('Ending ' + name + '…', { duration: 2400 });
-      watchEnd(name, (r && r.at) || '');
+      watchEnd(name, (r && r.at) || '', tapNs);
       pollQueue();
     } catch (e) {
-      if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
-      else if (!handleWriteFailure(e, name)) {
-        // notready, busy, exiting (and nopane, tmux): the server's sentence
+      if (e.code === 'unconfirmed') {
+        // The request may have been written even though no answer came
+        // back: follow it up all the same, matching by the tap time.
+        toast(e.message, { err: true, duration: 8000 });
+        watchEnd(name, '', tapNs);
+        pollQueue();
+      } else if (!handleWriteFailure(e, name)) {
+        // notready, busy, exiting (and nohead, tmux): the server's sentence
         // says why; refresh so the button matches what it saw.
         toast(e.message, { err: true, duration: 5000 });
         pollQueue();
@@ -2347,30 +2366,61 @@ $('endBtn').onclick = () => {
 
 // One pending end per session, keyed by name: a second tap on another
 // session doesn't cancel the first one's follow-up; a newer request for the
-// same session replaces it. at is the request's stamp from the POST.
-function watchEnd(name, at) {
+// same session replaces it. at is the request's stamp from the POST ('' when
+// its answer was lost); since is the tap's floor in nanos (see
+// endVerdictMatches).
+function watchEnd(name, at, since) {
   const prev = S.endPending.get(name);
   if (prev) clearTimeout(prev.timer);
-  const p = { timer: 0, at, sawExiting: false };
+  const p = { timer: 0, at, since, startedAt: Date.now(), sawExiting: false, leftExitingAt: 0, warned: false };
   S.endPending.set(name, p);
   armEndFollowup(name, p, END_FOLLOWUP_MS);
 }
 
-// armEndFollowup (re)arms p's backstop: when it fires with the session still
-// listed, the head never said why (an old head ignores the request
-// silently), so point at its status pane without promising a reason. A stale
-// queue poll means the page can't tell, and says that instead.
+// endVerdictMatches says whether the head's verdict r answers p's request:
+// by the exact stamp when the POST returned one, otherwise by any verdict
+// stamped at or after the tap (less the clock-skew allowance), compared as
+// BigInt since the nanos exceed 2^53.
+function endVerdictMatches(p, r) {
+  if (!r || typeof r.at !== 'string') return false;
+  if (p.at) return r.at === p.at;
+  if (typeof p.since !== 'bigint') return false;
+  try { return BigInt(r.at) >= p.since; } catch (e) { return false; }
+}
+
+// armEndFollowup (re)arms p's backstop. When it fires:
+// - the lobby is not answering: say so once, and keep re-checking until
+//   END_GIVEUP_MS after the tap, since the queue may come back;
+// - the pre-exiting backstop finds the latest poll showing exiting: treat
+//   it as exiting and re-arm past the head's exit wait rather than report;
+// - the session is still listed: the head never said why (an old head
+//   ignores the request silently), so point at its status pane without
+//   promising a reason.
 function armEndFollowup(name, p, ms) {
   clearTimeout(p.timer);
   p.timer = setTimeout(() => {
     if (S.endPending.get(name) !== p) return;
-    S.endPending.delete(name);
     if (!S.online || Date.now() - S.queueAt > END_STALE_MS) {
-      toast("Couldn't confirm " + name + ' ended; the lobby is not answering.', { err: true, duration: 8000 });
+      if (!p.warned) {
+        p.warned = true;
+        toast("Couldn't confirm " + name + ' ended; the lobby is not answering.', { err: true, duration: 8000 });
+      }
+      if (Date.now() - p.startedAt < END_GIVEUP_MS) armEndFollowup(name, p, END_RECHECK_MS);
+      else S.endPending.delete(name);
       return;
     }
-    // Gone: it ended (sessionVanished spoke if it was on screen).
-    if (byName(name)) toast(name + ' did not end; check its status pane.', { err: true, duration: 8000 });
+    const s = byName(name);
+    // Gone: settleEndPending already said so on the poll that saw it go.
+    if (!s) { S.endPending.delete(name); return; }
+    // The pre-exiting backstop only: exiting already seen and still showing
+    // after END_EXITING_FOLLOWUP_MS is a head stuck past its own exit wait.
+    if (s.closing === 'exiting' && !p.sawExiting) {
+      p.sawExiting = true; p.leftExitingAt = 0;
+      armEndFollowup(name, p, END_EXITING_FOLLOWUP_MS);
+      return;
+    }
+    S.endPending.delete(name);
+    toast(name + ' did not end; check its status pane.', { err: true, duration: 8000 });
   }, ms);
 }
 
@@ -2380,20 +2430,29 @@ function endFailed(name, p, reason) {
   toast(name + ' did not end' + (reason ? ': ' + reason + '.' : '; check its status pane.'), { err: true, duration: 8000 });
 }
 
-// Each poll judges every pending end. Leaving the list is success. A
-// verdict stamped with this request's at says why it stayed. A session
-// that showed exiting and then shows anything else aborted its exit: say so
-// at once, with the verdict's reason if it has already landed. Seeing
-// exiting re-arms the backstop past the head's exit wait.
+// Each poll judges every pending end (pollQueue calls this on success, after
+// stamping S.queueAt). Leaving the list is success: said here unless the
+// session was on screen, where sessionVanished says it on the same poll. A
+// verdict matching this request (endVerdictMatches) says why it stayed.
+// Seeing exiting re-arms the backstop past the head's exit wait. A session
+// that showed exiting and then shows anything else aborted its exit; its
+// verdict is written in the same step, but may miss this poll, so the
+// generic message waits one more poll for it.
 function settleEndPending() {
   for (const [name, p] of [...S.endPending]) {
     const s = byName(name);
-    if (!s) { clearTimeout(p.timer); S.endPending.delete(name); continue; }
+    if (!s) {
+      clearTimeout(p.timer); S.endPending.delete(name);
+      if (name !== S.current && name !== S.pinned) toast(name + ' ended', { duration: 2400 });
+      continue;
+    }
     const r = s.end_result;
-    if (r && p.at && r.at === p.at) { endFailed(name, p, r.reason); continue; }
+    if (endVerdictMatches(p, r)) { endFailed(name, p, r.reason); continue; }
     if (s.closing === 'exiting') {
+      p.leftExitingAt = 0;
       if (!p.sawExiting) { p.sawExiting = true; armEndFollowup(name, p, END_EXITING_FOLLOWUP_MS); }
     } else if (p.sawExiting) {
+      if (!p.leftExitingAt) { p.leftExitingAt = Date.now(); continue; }
       endFailed(name, p, '');
     }
   }
