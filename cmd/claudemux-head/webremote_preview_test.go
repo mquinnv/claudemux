@@ -48,6 +48,10 @@ func TestRemotePreviewServer(t *testing.T) {
 	withPR(&old, 99, PRStatus{State: "MERGED"})
 	long := mk("crm-901-softphone-hold-call-waiting", "Idle", "%6")
 	withPR(&long, 1085, PRStatus{State: "CLOSED"})
+	// Projects, for the sidebar's group-by-project view; docs-pass has none.
+	api.Project, schema.Project, old.Project = "acme-app", "acme-app", "acme-app"
+	build.Project, long.Project = "phenix", "phenix"
+	build.Emoji, long.Emoji = "📞", "📞"
 
 	// What a real fleet looks like: one project description shared by every
 	// session in the repo, with the topic and summary telling them apart; and

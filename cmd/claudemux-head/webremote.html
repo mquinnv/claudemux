@@ -287,6 +287,12 @@ a.prchip:hover { text-decoration: underline; }
 .prchip .ck-pending { color: var(--pr-pending); }
 .prchip .ck-fail { color: var(--pr-closed); }
 .side-filter { display: none; }
+/* Group-by toggle (Status | Project), in the sidebar's filter bar and the
+   phone sheet's header. */
+.groupby { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+.groupby button { background: none; border: 0; color: var(--dim); font: inherit; font-size: 12px; font-weight: 600; padding: 4px 10px; cursor: pointer; }
+.groupby button[aria-pressed="true"] { background: var(--chip); color: var(--text); }
+.side-filter .groupby { margin-top: 8px; }
 .row.hit { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
 .help { padding: 18px 20px; }
 .help h2 { margin: 0 0 10px; font-size: 18px; }
@@ -516,7 +522,8 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 </header>
 
 <aside id="sidebar" class="hidden">
-  <div class="side-filter"><input id="sideFilter" type="search" placeholder="Search sessions  ⌘F" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+  <div class="side-filter"><input id="sideFilter" type="search" placeholder="Search sessions  ⌘F" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="groupby" role="group" aria-label="Group sessions by"><button type="button" data-group="status">Status</button><button type="button" data-group="project">Project</button></div></div>
   <div id="sideList"></div>
 </aside>
 
@@ -543,6 +550,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 <div class="sheet hidden" id="sheet">
   <div class="sheet-head">
     <span class="sheet-title">Sessions</span>
+    <div class="groupby" role="group" aria-label="Group sessions by"><button type="button" data-group="status">Status</button><button type="button" data-group="project">Project</button></div>
     <button class="hbtn" id="sheetClose">Done</button>
   </div>
   <div id="sheetList"></div>
@@ -1830,8 +1838,11 @@ function ago(iso) {
 }
 
 // ---------- list sheet ----------
-// The list's groups, shared by the sheet (phone) and the sidebar (wide).
-function sessionGroups() {
+// groupBy picks how the list is grouped: 'status' (waiting, closing,
+// working, deferred) or 'project'. Remembered per browser.
+const GROUP_KEY = 'claudemux.remote.groupBy';
+let groupBy = store.get(GROUP_KEY) === 'project' ? 'project' : 'status';
+function statusGroups() {
   return [
     ['Waiting', S.queue.map(byName).filter(Boolean)],
     ['Closing', S.sessions.filter(s => s.closing && !s.deferred && !s.queue)],
@@ -1839,6 +1850,43 @@ function sessionGroups() {
     ['Deferred', S.sessions.filter(s => s.deferred)],
   ];
 }
+// projectGroups: one group per project, alphabetical, sessions without a
+// known project last. Inside a group rows keep the status order (queue
+// first, then closing, working, deferred), so what needs you still leads.
+function projectGroups() {
+  const order = [], seen = new Set();
+  const take = s => { if (!seen.has(s.name)) { seen.add(s.name); order.push(s); } };
+  statusGroups().forEach(([, rows]) => rows.forEach(take));
+  S.sessions.forEach(take);
+  const by = new Map();
+  order.forEach(s => {
+    const k = s.project || '';
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(s);
+  });
+  const keys = [...by.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
+  return keys.map(k => {
+    const rows = by.get(k);
+    const badge = (rows.find(s => s.emoji) || {}).emoji;
+    const waiting = rows.filter(s => s.queue).length;
+    return [(badge ? badge + ' ' : '') + (k || 'Other'), rows, waiting ? waiting + ' waiting' : ''];
+  });
+}
+// The list's groups, shared by the sheet (phone) and the sidebar (wide):
+// [label, rows, note].
+function sessionGroups() { return groupBy === 'project' ? projectGroups() : statusGroups(); }
+function syncGroupBy() {
+  document.querySelectorAll('.groupby button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.group === groupBy)));
+}
+document.querySelectorAll('.groupby button').forEach(b => b.addEventListener('click', () => {
+  if (groupBy === b.dataset.group) return;
+  groupBy = b.dataset.group;
+  store.set(GROUP_KEY, groupBy);
+  syncGroupBy();
+  if (WIDE.matches) renderSidebar();
+  if (!$('sheet').classList.contains('hidden')) renderSheet();
+}));
+syncGroupBy();
 // familyOrder lays one list's rows out as trees: a row whose parent (the
 // server-validated handoff link) is in the same list sits under it, children
 // in launch order; every other row keeps its place. A child whose parent is
@@ -1879,17 +1927,17 @@ function familyOrder(rows) {
 let sideQuery = '';
 function matchesQuery(s, q) {
   if (!q) return true;
-  return [s.name, s.topic, s.summary, s.description, s.pr, s.defer_reason, s.prompt]
+  return [s.name, s.topic, s.summary, s.description, s.pr, s.defer_reason, s.prompt, s.project]
     .some(v => v && v.toLowerCase().includes(q));
 }
 function fillSessionList(list, q) {
   list.textContent = '';
   let shown = 0;
-  sessionGroups().forEach(([label, all]) => {
+  sessionGroups().forEach(([label, all, note]) => {
     const rows = all.filter(s => matchesQuery(s, q));
     shown += rows.length;
     if (!rows.length) return;
-    list.append(el('div', 'group-label', label + ' · ' + rows.length));
+    list.append(el('div', 'group-label', label + ' · ' + rows.length + (note ? ' · ' + note : '')));
     familyOrder(rows).forEach(([s, fam]) => list.append(sessionRow(s, fam)));
   });
   if (!S.sessions.length) list.append(el('div', 'note', 'No sessions.'));
@@ -1902,7 +1950,7 @@ function renderSheet() { fillSessionList($('sheetList')); }
 let sidebarSig = null;
 function renderSidebar() {
   const side = $('sidebar'), list = $('sideList');
-  const sig = JSON.stringify([S.current, sideQuery, S.sessions.length, sessionGroups().map(([label, rows]) => [label, rows.map(s =>
+  const sig = JSON.stringify([S.current, sideQuery, S.sessions.length, sessionGroups().map(([label, rows, note]) => [label, note, rows.map(s =>
     [s.name, s.emoji, s.color, stateText(s), stateClass(s), s.queue, !!s.deferred, s.defer_reason, s.summary, s.topic, s.prompt,
      s.pr, s.pr_state, s.pr_checks, s.parent, s.from, s.children])])]);
   if (sig === sidebarSig && list.childNodes.length) return;

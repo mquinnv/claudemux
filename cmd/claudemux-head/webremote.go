@@ -470,6 +470,9 @@ type remoteSession struct {
 	Parent   string   `json:"parent,omitempty"`
 	From     string   `json:"from,omitempty"`
 	Children []string `json:"children,omitempty"`
+	// Project is the session's project (swSession.Project), for the
+	// sidebar's group-by-project view; "" when unknown.
+	Project string `json:"project,omitempty"`
 }
 
 // remoteChildren maps each parent to its linked children, in the arranged
@@ -518,6 +521,7 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 		PRState:     prStateWord(s.PRStatus, s.PRStatusKnown && s.PRNumber > 0),
 		Parent:      s.ParentLink,
 		From:        s.From,
+		Project:     s.Project,
 	}
 	if swPRChecks(s) != "" {
 		rs.PRChecks = s.PRStatus.Checks
