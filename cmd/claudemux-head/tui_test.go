@@ -3500,6 +3500,21 @@ func TestTeardownSentMsgDuringExitingReportsExitReason(t *testing.T) {
 	}
 }
 
+// A remote /exit that refused on what the screen showed says so on the chip;
+// "claude didn't exit" would send the person looking for a hung claude.
+func TestTeardownSentMsgDuringExitingKeepsRemoteReason(t *testing.T) {
+	m := teardownTestModel()
+	m.teardown = teardownExiting
+	next, _ := m.Update(teardownSentMsg{note: "a dialog is still open", keepNote: true})
+	got := next.(model)
+	if got.teardown != teardownIdle {
+		t.Errorf("phase = %v, want teardownIdle", got.teardown)
+	}
+	if got.teardownNote != "a dialog is still open" {
+		t.Errorf("note = %q, want %q", got.teardownNote, "a dialog is still open")
+	}
+}
+
 // The one irreversible action in this feature must never fire off a stale
 // signal: a claudeGoneMsg that arrives after the user cancelled back to idle
 // must not kill the session.

@@ -581,7 +581,14 @@ const teardownTmuxTimeout = 2 * time.Second
 // empty on success and an abort reason otherwise — it is rendered verbatim in
 // the status chip. pane is the pane the text was typed into, set on success:
 // for the /exit send it is the pane the exit wait watches (see paneExited).
-type teardownSentMsg struct{ note, pane string }
+//
+// keepNote marks a note that already says why the exit failed (the remote
+// path refusing on what the screen showed); the Exiting handler shows it
+// as is instead of its generic "claude didn't exit".
+type teardownSentMsg struct {
+	note, pane string
+	keepNote   bool
+}
 
 // teardownProbeMsg carries one ready-gate observation. checkedClean records
 // which question this probe actually answered — worktree-goneness or git

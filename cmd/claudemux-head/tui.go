@@ -2075,11 +2075,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.note != "" {
 			note := msg.note
-			if m.teardown == teardownExiting {
+			if m.teardown == teardownExiting && !msg.keepNote {
 				// This send was the "/exit", not the wrap-up command — its
 				// failure note ("wrap-up didn't submit") would be a lie here.
 				// Reuse the exit-timeout wording instead of inventing a
-				// fourth abort reason.
+				// fourth abort reason. A remote refusal (keepNote) already
+				// names its reason ("a dialog is still open").
 				note = "claude didn't exit"
 			}
 			return m.abortTeardown(note, time.Now()), nil

@@ -260,6 +260,41 @@ func TestHandleEndRequestRefusesTrustDialog(t *testing.T) {
 	}
 }
 
+// Right before a remote /exit the head reads the claude pane: only a screen
+// with no dialog on it is typed into. A dialog still up (the Esc didn't close
+// it, or one opened after the state was read) and an unreadable pane both
+// refuse, since /exit's Enter would answer whatever is highlighted.
+func TestRemoteExitScreenNote(t *testing.T) {
+	cases := []struct {
+		name    string
+		capture string
+		err     error
+		want    string
+	}{
+		{"capture error", "", errors.New("tmux: no such pane"), "couldn't read the screen"},
+		{"blank capture", "\n\n  \n", nil, "couldn't read the screen"},
+		{"permission dialog", readFixture(t, "dialog_permit_bash.txt"), nil, "a dialog is still open"},
+		{"edit permission dialog", readFixture(t, "dialog_permit_edit.txt"), nil, "a dialog is still open"},
+		{"question", readFixture(t, "dialog_ask_single.txt"), nil, "a dialog is still open"},
+		{"multi-select question", readFixture(t, "dialog_ask_multi.txt"), nil, "a dialog is still open"},
+		{"plan approval", readFixture(t, "dialog_plan.txt"), nil, "a dialog is still open"},
+		{"unrecognised select dialog", "Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n\nEnter to confirm · Esc to cancel\n", nil, "a dialog is still open"},
+	}
+	for _, name := range []string{"prompt_empty.txt", "prompt_bare.txt", "prompt_normal.txt", "prompt_draft.txt", "prompt_suggestion.txt", "prompt_trydraft.txt", "prompt_agentpanel.txt"} {
+		cases = append(cases, struct {
+			name    string
+			capture string
+			err     error
+			want    string
+		}{name, readFixture(t, name), nil, ""})
+	}
+	for _, c := range cases {
+		if got := remoteExitScreenNote(c.capture, c.err); got != c.want {
+			t.Errorf("%s: remoteExitScreenNote = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // The pre-start guard needs a start stamp; a zero one would admit any
 // leftover request from before a head restart.
 func TestNewModelStampsStart(t *testing.T) {

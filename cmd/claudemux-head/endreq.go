@@ -122,32 +122,58 @@ func remoteExitDismissArgs(pane string, kind StateKind) [][]string {
 	return [][]string{{"send-keys", "-t", pane, "Escape"}}
 }
 
-// remoteExitCmd is the remote force path's /exit send: teardownSendCmd itself
-// when no dialog is open, otherwise the dialog is closed first and given
-// remoteEscapeSettle (the web remote's own pause after closing a dialog
-// before typing into the prompt it reveals) to go away. kind is the state the
-// commit was judged on. All of it runs inside the cmd, off the Update loop.
-func remoteExitCmd(selfPane, paneDir string, kind StateKind) tea.Cmd {
-	if !teardownAwaitingAnswer(kind) {
-		return teardownSendCmd(selfPane, paneDir, "/exit")
+// remoteExitScreenNote judges a plain capture of the claude pane (and the
+// capture's error) taken right before a remote /exit: "" when the screen
+// shows no dialog and /exit may be typed, otherwise why nothing is typed.
+// The state the commit was judged on is a poll old and the Esc may not have
+// closed what it was sent to, so the screen itself is the last check: /exit's
+// Enter into any dialog (a permission prompt, a question, a startup consent)
+// would confirm whatever option is highlighted, unseen from the phone. Every
+// doubt refuses: an unreadable or blank pane, and any dialog parsePaneDialog
+// or permissionDialogUp sees, recognised or not.
+func remoteExitScreenNote(capture string, err error) string {
+	if err != nil || strings.TrimSpace(capture) == "" {
+		return "couldn't read the screen"
 	}
+	if parsePaneDialog(capture).Kind != dialogNone || permissionDialogUp(capture) {
+		return "a dialog is still open"
+	}
+	return ""
+}
+
+// remoteExitCmd is the remote paths' (end and force) /exit send. When the
+// state says a dialog is open it is closed first and given
+// remoteEscapeSettle (the web remote's own pause after closing a dialog
+// before typing into the prompt it reveals) to go away. Then the pane is
+// captured the way the remote reads dialogs and judged by
+// remoteExitScreenNote; only a dialog-free screen gets sendPromptKeys' C-u,
+// "/exit", Enter. kind is the state the commit was judged on. All of it runs
+// inside the cmd, off the Update loop. A refusal's note is kept on the chip
+// (keepNote) rather than read as "claude didn't exit". The desk keys keep
+// teardownSendCmd: someone at the pane can see the screen.
+func remoteExitCmd(selfPane, paneDir string, kind StateKind) tea.Cmd {
 	return func() tea.Msg {
 		_, _, pane, ok := mappedTranscript(selfPane, paneDir)
 		if !ok || pane == "" {
 			return teardownSentMsg{note: "no claude pane"}
 		}
-		for _, args := range remoteExitDismissArgs(pane, kind) {
-			ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-			err := exec.CommandContext(ctx, "tmux", args...).Run()
-			cancel()
-			if err != nil {
-				// Typing /exit into a dialog that may still be open is the
-				// hazard this exists to avoid, so a failed dismiss sends
-				// nothing; the Exiting handler aborts the teardown on the note.
-				return teardownSentMsg{note: "dialog didn't close"}
+		if dismiss := remoteExitDismissArgs(pane, kind); len(dismiss) > 0 {
+			for _, args := range dismiss {
+				ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+				err := exec.CommandContext(ctx, "tmux", args...).Run()
+				cancel()
+				if err != nil {
+					// Typing /exit into a dialog that may still be open is the
+					// hazard this exists to avoid, so a failed dismiss sends
+					// nothing; the Exiting handler aborts the teardown on the note.
+					return teardownSentMsg{note: "dialog didn't close", keepNote: true}
+				}
 			}
+			time.Sleep(remoteEscapeSettle)
 		}
-		time.Sleep(remoteEscapeSettle)
+		if note := remoteExitScreenNote(execRemoteTmux{}.capture(pane, false, 0)); note != "" {
+			return teardownSentMsg{note: note, keepNote: true}
+		}
 		if err := sendPromptKeys(pane, "/exit"); err != nil {
 			return teardownSentMsg{note: "wrap-up didn't submit"}
 		}
@@ -208,8 +234,10 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		// that did not come through the keys must disarm it, or a later `c`
 		// would respawn claude mid-exit.
 		m.claudeRestartArmed = false
+		// remoteExitCmd, not the keys' send: it reads the screen before
+		// typing, since a dialog may have opened since the last poll.
 		var exit tea.Cmd
-		m, exit = m.commitTeardownExit(now)
+		m, exit = m.commitTeardownExitWith(now, remoteExitCmd(m.selfPane, m.paneDir, m.state.Kind))
 		return m, tea.Batch(consume, exit)
 	case endVerbForce:
 		// Mid-turn, /exit would be typed into a running turn; still starting,
@@ -234,7 +262,8 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		m.teardownNote = ""
 		m.claudeRestartArmed = false // see the end case
 		// A dialog open on the pane (the blocked wrap-up's question is the
-		// common case) is closed before /exit is typed; see remoteExitCmd.
+		// common case) is closed before /exit is typed, and the screen is
+		// checked before typing; see remoteExitCmd.
 		var exit tea.Cmd
 		m, exit = m.commitTeardownExitWith(now, remoteExitCmd(m.selfPane, m.paneDir, m.state.Kind))
 		return m, tea.Batch(consume, exit)
