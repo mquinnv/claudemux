@@ -34,8 +34,9 @@ func TestParsePaneDialogAskComplex(t *testing.T) {
 		"dialog_ask_multi.txt": {
 			{N: 1, Label: "[ ] Cheese", Desc: "Add cheese"},
 			{N: 2, Label: "[ ] Olives", Desc: "Add olives"},
-			// "Submit" sits under it, shallower than the option text: not a description.
-			{N: 3, Label: "[ ] Type something"},
+			// "Submit" sits under it, shallower than the option text: not a
+			// description. The checkbox doesn't hide that it's free text.
+			{N: 3, Label: "[ ] Type something", FreeText: true},
 			{N: 4, Label: "Chat about this", FreeText: true},
 		},
 		"dialog_ask_two_questions.txt": {

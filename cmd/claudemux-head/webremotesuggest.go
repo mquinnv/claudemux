@@ -71,14 +71,15 @@ const (
 	// parked session's screen does not change until a key or prompt reaches
 	// it (a dialog key pressed from the remote ends the back-off, see
 	// keyPressed), so a quick retry would most likely be another billed call
-	// with the same outcome.
+	// with the same outcome. The exception is a screen that did change: one
+	// retry per episode comes sooner (see suggestScreenRetry).
 	suggestNoRepliesRetry = 10 * time.Minute
 	suggestMaxInFlight    = 2
 	// suggestKeyHold is how long keyPressed waits before a new call, so the
 	// pane can redraw a dialog's next question before its screen is captured.
 	suggestKeyHold = 1500 * time.Millisecond
-	// suggestScreenRetry is how soon a "no usable replies" or "bad response"
-	// episode is retried once its screen has changed since the failed call
+	// suggestScreenRetry is the minimum age of a "no usable replies" or "bad
+	// response" failure before a changed screen (once per episode) retries it
 	// (see screenSig): the first call often catches a dialog mid-draw, and
 	// waiting out suggestNoRepliesRetry left "Nothing to suggest" up for ten
 	// minutes over a screen that had long since settled.
@@ -492,6 +493,10 @@ type remoteSuggestEntry struct {
 	// sig is screenSig of the screen the owning call drafted from, "" until
 	// the call has read it.
 	sig string
+	// screenRetried is set once the episode has used its one changed-screen
+	// retry (see screenRetryDue); after that only the full back-off applies,
+	// so a screen that keeps changing can't buy a billed call every 10s.
+	screenRetried bool
 }
 
 // screenSig fingerprints a screen for "has it changed since the last call":
@@ -582,12 +587,17 @@ func (c *remoteSuggestions) needsCallLocked(sess swSession, ep, sig string) bool
 	if e.status != suggestStatusError {
 		return false
 	}
-	age := c.now().Sub(e.at)
-	if sig != "" && e.sig != "" && sig != e.sig &&
-		(e.reason == suggestErrNoReplies || e.reason == suggestErrBadResp) && age >= suggestScreenRetry {
-		return true
-	}
-	return age >= suggestBackoff(e.reason)
+	return c.screenRetryDue(e, sig) || c.now().Sub(e.at) >= suggestBackoff(e.reason)
+}
+
+// screenRetryDue reports whether e, an entry in error, may use its one
+// changed-screen retry now: it failed with "no usable replies" or "bad
+// response" at least suggestScreenRetry ago, over a screen whose signature
+// differs from sig, and has not had that retry yet. c.mu must be held.
+func (c *remoteSuggestions) screenRetryDue(e *remoteSuggestEntry, sig string) bool {
+	return !e.screenRetried && sig != "" && e.sig != "" && sig != e.sig &&
+		(e.reason == suggestErrNoReplies || e.reason == suggestErrBadResp) &&
+		c.now().Sub(e.at) >= suggestScreenRetry
 }
 
 // keyPressed drops the chips of name's episode after the remote pressed a
@@ -629,7 +639,8 @@ func (c *remoteSuggestions) ensure(sess swSession, fixed []string, screen func()
 }
 
 // ensureScreen is ensure for a caller that already holds the screen: a
-// changed screen shortens a "no usable replies" back-off (see needsCallLocked).
+// changed screen shortens a "no usable replies" or "bad response" back-off,
+// once per episode (see screenRetryDue).
 func (c *remoteSuggestions) ensureScreen(sess swSession, fixed []string, screen string) {
 	c.ensureSig(sess, fixed, func() string { return screen }, screenSig(screen))
 }
@@ -645,10 +656,15 @@ func (c *remoteSuggestions) ensureSig(sess swSession, fixed []string, screen fun
 		return
 	}
 	// A fresh entry, so hold is zero and the normal pending/ready/error logic
-	// applies until the next keyPressed.
+	// applies until the next keyPressed. The one changed-screen retry carries
+	// over within the episode: once used (now or before), it is spent.
+	retried := false
+	if old, ok := c.entries[sess.Name]; ok && old.episode == ep && old.hold.IsZero() && old.status == suggestStatusError {
+		retried = old.screenRetried || c.screenRetryDue(old, sig)
+	}
 	c.calls++
 	call := c.calls
-	c.entries[sess.Name] = &remoteSuggestEntry{episode: ep, status: suggestStatusPending, at: c.now(), call: call}
+	c.entries[sess.Name] = &remoteSuggestEntry{episode: ep, status: suggestStatusPending, at: c.now(), call: call, screenRetried: retried}
 	c.mu.Unlock()
 
 	go func() {

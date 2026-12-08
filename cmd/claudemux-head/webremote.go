@@ -615,8 +615,8 @@ type remoteSessionView struct {
 type remoteFocus struct {
 	Kind string `json:"kind"` // ask | permit | plan | dialog | message
 	Text string `json:"text"`
-	// Header is an ask dialog's tab line, arrows trimmed: which question of
-	// several is showing and which are answered (☒).
+	// Header is an ask dialog's tab line, arrows trimmed: the questions of a
+	// multi-question (or multi-select) dialog and which are answered.
 	Header  string           `json:"header,omitempty"`
 	Options []remoteFocusRow `json:"options,omitempty"`
 }
@@ -630,9 +630,10 @@ type remoteFocusRow struct {
 // remoteFocusRunes caps Focus.Text; the screen below has the rest.
 const remoteFocusRunes = 700
 
-// buildRemoteFocus reads plain (escape-free) screen text for a dialog and
-// falls back to lastText, the transcript's last assistant message. Nil when
-// there is neither.
+// buildRemoteFocus reads plain (escape-free) screen text for a dialog; for a
+// dialog it can't read (dialogUnknown) it shows the dialog's text block
+// (dialogBlockText); otherwise it falls back to lastText, the transcript's
+// last assistant message. Nil when there is none of these.
 func buildRemoteFocus(plain, lastText string) *remoteFocus {
 	dlg := parsePaneDialog(plain)
 	if dlg.Kind != dialogNone {
@@ -662,7 +663,8 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 		// its text block, so you don't have to dig through the screen. No
 		// options: keys stay the bare digits.
 		if t := dialogBlockText(plain); t != "" {
-			return &remoteFocus{Kind: "dialog", Text: tailRunes(t, remoteFocusRunes)}
+			// Head, not tail: the title and question sit at the top.
+			return &remoteFocus{Kind: "dialog", Text: headRunes(t, remoteFocusRunes)}
 		}
 	}
 	if t := strings.TrimSpace(lastText); t != "" {
@@ -671,10 +673,12 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 	return nil
 }
 
-// dialogBlockText is the block of a plain capture above its last non-blank
-// line (the dialog footer, included), up to the nearest rule line with at
-// least three non-blank lines below it, capped at dialogBlockLines lines.
-// Rules inside the block are dropped. "" when the capture is blank.
+// dialogBlockText is the block of a plain capture ending at its last
+// non-blank line (the dialog footer) and reaching up to the nearest rule
+// line with at least three non-blank lines below it; with no such rule, the
+// last dialogBlockLines lines (blank ones count), which can include
+// scrollback. Rules inside the block are dropped. "" when the capture is
+// blank.
 func dialogBlockText(plain string) string {
 	lines := strings.Split(plain, "\n")
 	end := len(lines) - 1
@@ -840,8 +844,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			// Drafted from the unfiltered fleet on purpose: hide_private_orgs
 			// screens still go to the summary model, because the remote is
 			// token-gated and shows those sessions anyway.
-			screen := v.Screen
-			r.suggest.ensureScreen(s, r.replies, screen)
+			r.suggest.ensureScreen(s, r.replies, v.Screen)
 			// Conduction is a walk down the queue, so draft the next stop's
 			// replies while this one is being read.
 			if next, ok := remoteNextInQueue(queue, s.Name); ok {
@@ -861,13 +864,19 @@ func (r *webRemote) prefetch(next swSession) {
 	if !r.suggest.needsCall(next) {
 		return
 	}
-	raw, err := r.tmux.capture(next.ClaudePane, false, remoteScreenLines)
+	// Captured and trimmed exactly as handleSession does, so both paths
+	// draft from (and sign, see screenSig) the same text: a failed prefetch
+	// must not look like a changed screen the moment the session is opened.
+	raw, err := r.tmux.capture(next.ClaudePane, true, remoteScreenLines)
 	if err != nil {
 		teardownLogf("remote: prefetch capture %s (%s): %v", next.Name, next.ClaudePane, err)
 		return
 	}
 	screen := remoteScreenText(raw, remoteScreenLines)
-	r.suggest.ensure(next, r.replies, func() string { return screen })
+	if promptEmpty(raw, r.vimMode) {
+		screen = remoteTrimPromptBox(screen)
+	}
+	r.suggest.ensureScreen(next, r.replies, screen)
 }
 
 // remoteNextInQueue is the queued session after name (the head of the queue
@@ -1011,8 +1020,8 @@ type remoteAnswered struct {
 // remoteAnsweredHold is how long a send's episode stays "answered". A send
 // that never moves the session on (a local slash command such as /color
 // writes no turn, so the published state and its since stay put) must not
-// lock the session out of a second send, nor out of the page's conduction,
-// for good. The page uses the same hold (ANSWERED_HOLD_MS).
+// lock the session out of a second send for good. The page applies the same
+// hold to its conduction (ANSWERED_HOLD_MS).
 const remoteAnsweredHold = 45 * time.Second
 
 // markAnswered records that a send landed in name's episode.

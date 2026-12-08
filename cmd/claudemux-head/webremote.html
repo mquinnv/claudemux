@@ -1160,10 +1160,14 @@ function nextBar(m, cur) {
   const nx = nextWaiting();
   if (!nx) return;
   const bar = el('div', 'next-bar');
-  const more = S.queue.filter(n => n !== S.current).length - 1;
+  // The same sessions conduction would walk: not the one on screen, not held.
+  const more = S.queue.filter(n => { const q = byName(n); return n !== S.current && q && !isHeld(q); }).length - 1;
   bar.append(el('span', null, '⏳'), el('span', 'next-name', (nx.emoji ? nx.emoji + ' ' : '') + nx.name + ' is waiting' + (more > 0 ? ' (+' + more + ')' : '')));
   const go = el('button', null, 'Go →');
   go.onclick = () => {
+    // A draft stays in the composer and follows you: say so, so it can't
+    // reach the next session unnoticed.
+    if ($('input').value.trim() !== '') toast('Your draft is kept; it will now go to ' + nx.name, { err: true, duration: 5000 });
     if (S.conduct) { S.awaitNew = null; S.pinned = null; S.current = null; pollQueue(); }
     else openSession(nx.name);
   };
@@ -1237,7 +1241,7 @@ function makeScreenCard() {
   SCR.name = null; SCR.text = null;
 }
 
-const FOCUS_LABEL = { ask: 'Question', permit: 'Permission', plan: 'Plan ready', dialog: 'Dialog open', message: 'Claude said' };
+const FOCUS_LABEL = { ask: 'Question', permit: 'Permission', plan: 'Plan ready', dialog: 'Dialog open (not recognised; check the screen)', message: 'Claude said' };
 
 // The context excerpt (what happened since your last prompt) is kept across
 // polls like the screen card: rebuilt only when its payload changes, so a
@@ -1498,7 +1502,7 @@ function renderDetail() {
     } else if (sg.status === 'error' && sg.error === 'busy') {
       box.append(el('div', 'note', 'Suggestions are queued behind other drafts — retrying shortly.'));
     } else if (sg.status === 'error' && sg.error === 'bad response') {
-      box.append(el('div', 'note bad', 'Suggestions failed: the model’s answer was unusable (cut off or refused). Retrying in about 10 minutes, or after you press an answer key.'));
+      box.append(el('div', 'note bad', 'Suggestions failed: the model’s answer was unusable (cut off or refused). Retrying once the screen changes, in about 10 minutes, or after you press an answer key.'));
     } else if (sg.status === 'error' && sg.error !== 'no usable replies') {
       box.append(el('div', 'note bad', 'Suggestions failed (' + (sg.error || 'unknown') + ') — retrying shortly.'));
     } else if (sg.status === 'error' || !sg.items || !sg.items.length) {

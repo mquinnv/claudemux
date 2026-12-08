@@ -1,6 +1,8 @@
 package main
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,19 +23,69 @@ func TestRemoteSuggestionsRetryOnChangedScreen(t *testing.T) {
 			c.ensureScreen(s, nil, "half-drawn 10:01")
 			waitFor(t, "the failed call", func() bool { return c.get(s).Status == suggestStatusError })
 
+			// ensureScreen swaps in a pending entry synchronously when it
+			// starts a call, so "still error" proves no call was started
+			// (gen.count() alone would race the call's goroutine).
+			noCall := func(why string) {
+				t.Helper()
+				if st := c.get(s); st.Status != suggestStatusError {
+					t.Fatalf("%s: status %q, want error (no new call)", why, st.Status)
+				}
+			}
 			clock.advance(suggestScreenRetry - time.Second)
 			c.ensureScreen(s, nil, "the whole dialog")
-			if n := gen.count(); n != 1 {
-				t.Fatalf("calls = %d before suggestScreenRetry, want 1", n)
-			}
+			noCall("before suggestScreenRetry")
 			clock.advance(2 * time.Second)
 			c.ensureScreen(s, nil, "half-drawn 10:02")
-			if n := gen.count(); n != 1 {
-				t.Fatalf("calls = %d for a screen that changed only in digits, want 1", n)
-			}
+			noCall("a screen that changed only in digits")
 			c.ensureScreen(s, nil, "the whole dialog")
-			waitFor(t, "the retry", func() bool { return gen.count() == 2 })
+			waitFor(t, "the retry", func() bool { return gen.count() == 2 && c.get(s).Status == suggestStatusError })
+
+			// The retry is spent: another changed screen waits out the full
+			// back-off, so a drifting screen can't buy a call every 10s.
+			clock.advance(suggestScreenRetry + time.Second)
+			c.ensureScreen(s, nil, "yet another screen")
+			noCall("a second changed screen in the same episode")
+			clock.advance(suggestBackoff(reason))
+			c.ensureScreen(s, nil, "yet another screen")
+			waitFor(t, "the back-off retry", func() bool { return gen.count() == 3 })
 		})
+	}
+}
+
+// A key press starts a new question, so the changed-screen retry is
+// available again afterwards.
+func TestRemoteSuggestionsKeyPressRenewsScreenRetry(t *testing.T) {
+	clock := &fakeClock{t: rt0}
+	s := idleSession()
+	gen := &fakeSuggester{err: &suggestError{suggestErrNoReplies, "nope"}}
+	c := newRemoteSuggestions(gen)
+	c.now = clock.now
+	c.ensureScreen(s, nil, "q1 drawing")
+	waitFor(t, "the first call", func() bool { return c.get(s).Status == suggestStatusError })
+	clock.advance(suggestScreenRetry + time.Second)
+	c.ensureScreen(s, nil, "q1 drawn")
+	waitFor(t, "the screen retry", func() bool { return gen.count() == 2 && c.get(s).Status == suggestStatusError })
+
+	c.keyPressed(s.Name)
+	clock.advance(suggestKeyHold + time.Second)
+	c.ensureScreen(s, nil, "q2 drawing")
+	waitFor(t, "the call after the key", func() bool { return gen.count() == 3 && c.get(s).Status == suggestStatusError })
+	clock.advance(suggestScreenRetry + time.Second)
+	c.ensureScreen(s, nil, "q2 drawn")
+	waitFor(t, "q2's screen retry", func() bool { return gen.count() == 4 })
+}
+
+// The page and the lobby must hold an answered episode equally long: a
+// shorter lobby hold lets the page hide a session the lobby would accept, a
+// longer one lets the page send into a refusal.
+func TestAnsweredHoldMatchesPage(t *testing.T) {
+	m := regexp.MustCompile(`const ANSWERED_HOLD_MS = (\d+);`).FindStringSubmatch(string(webRemoteHTML))
+	if m == nil {
+		t.Fatal("ANSWERED_HOLD_MS not found in the page")
+	}
+	if want := strconv.FormatInt(remoteAnsweredHold.Milliseconds(), 10); m[1] != want {
+		t.Errorf("ANSWERED_HOLD_MS = %s, want %s (remoteAnsweredHold)", m[1], want)
 	}
 }
 
@@ -48,8 +100,8 @@ func TestRemoteSuggestionsChangedScreenKeepsOtherBackoffs(t *testing.T) {
 	waitFor(t, "the failed call", func() bool { return c.get(s).Status == suggestStatusError })
 	clock.advance(suggestScreenRetry + time.Second)
 	c.ensureScreen(s, nil, "two")
-	if n := gen.count(); n != 1 {
-		t.Fatalf("calls = %d, want 1: an auth failure waits out its back-off", n)
+	if st := c.get(s); st.Status != suggestStatusError {
+		t.Fatalf("status %q, want error: an auth failure waits out its back-off", st.Status)
 	}
 }
 

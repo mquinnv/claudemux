@@ -22,7 +22,7 @@ const (
 // dialogRow is one numbered choice.
 type dialogRow struct {
 	N        int    // the digit that selects it
-	Label    string // wrapped continuation lines joined with one space
+	Label    string // the first line; for a permit dialog, its wrapped continuation lines joined with one space
 	FreeText bool   // needs typing; never offered
 	// Desc is the option's description (the indented lines under it) when
 	// the label was built without joining wraps; "" otherwise.
@@ -40,8 +40,10 @@ type paneDialog struct {
 	// Essential is, for a permit dialog, the part of Prompt the wearer must
 	// see before a single-tap Yes: title, file name and command or diff.
 	Essential string
-	// Header is an ask dialog's header line: the question's tab ("☐ Size"),
-	// or for several questions the tab strip ("←  ☒ Size  ☐ Shape  ✔ Submit  →").
+	// Header is an ask dialog's header line: the question's tab ("☐ Colour"),
+	// or for several questions or a multi-select the tab strip
+	// ("←  ☐ Size  ☐ Shape  ✔ Submit  →"), which lists the questions and
+	// marks the answered ones (the one showing is Prompt).
 	Header string
 }
 
@@ -219,7 +221,8 @@ func parsePaneDialog(capture string) paneDialog {
 			} else if !joinWraps {
 				desc = strings.Join(r.descs, " ")
 			}
-			out[k] = dialogRow{N: r.n, Label: label, FreeText: freeTextLabel(label), Desc: desc}
+			// A multi-select row's checkbox ("[ ] ") is not part of its text.
+			out[k] = dialogRow{N: r.n, Label: label, FreeText: freeTextLabel(dialogBoxRe.ReplaceAllString(label, "")), Desc: desc}
 		}
 		return out
 	}
@@ -244,7 +247,8 @@ func parsePaneDialog(capture string) paneDialog {
 		if !strings.HasPrefix(header, "☐ ") || !strings.Contains(foot, "↑/↓ to navigate") {
 			return unknown
 		}
-		// Option descriptions sit where wraps would, so they are dropped.
+		// Option descriptions sit where wraps would, so they go to Desc and
+		// stay out of the label.
 		out := build(false)
 		if len(out) < 3 ||
 			!strings.HasPrefix(out[len(out)-2].Label, "Type something") ||
