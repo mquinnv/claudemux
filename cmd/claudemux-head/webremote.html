@@ -962,14 +962,15 @@ async function offerReplaceAfterDismiss(name, text, opts) {
 // AskUserQuestion keeps one episode across its questions, so holding it
 // would hide the next question. Conduction moves on by itself once the
 // session stops waiting; `advance` just re-reads the queue right away.
-// offer, when given, is { label, question }: the option text the page showed
-// for key and the question above it. The lobby refuses the key ("moved") if
-// the dialog no longer says that there, e.g. a multi-question dialog that
-// moved to its next question (same episode) before this page caught up.
-// The question matters because questions often share labels (Yes/No).
+// offer, when given, is { label, question } (either may be empty): the
+// option text at key and the question it answers. The lobby refuses the key
+// ("moved") if the dialog no longer says that there, e.g. a multi-question
+// dialog that moved to its next question (same episode) before this page
+// caught up. The question matters because questions often share labels
+// (Yes/No).
 async function doKey(name, episode, key, advance, okMsg, offer) {
   try {
-    await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer && offer.label && offer.question || undefined });
+    await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer && offer.question || undefined });
     if (okMsg) toast(okMsg, { duration: 1400 });
     if (advance) pollQueue();
     pollDetail();
@@ -1514,9 +1515,11 @@ function renderDetail() {
     } else if (sg.status === 'error' || !sg.items || !sg.items.length) {
       box.append(el('div', 'note', 'Nothing to suggest for this one.'));
     } else {
-      const chips = sg.items.map(it => suggestionChip(ds, it, fc)).filter(Boolean);
+      // A changed question redrafts on the lobby's next look (see
+      // needsCallLocked), so dropped chips are replaced within a poll or two.
+      const chips = sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
       if (chips.length) box.append(...chips);
-      else box.append(el('div', 'note', 'The suggestions were for an earlier question; new ones are on the way.'));
+      else box.append(el('div', 'note', 'These suggestions were for an earlier question; redrafting.'));
     }
     m.append(box);
   }
@@ -1546,7 +1549,7 @@ function renderDetail() {
     if (!rows.length) ['1', '2', '3', '4'].forEach(k => {
       const b = el('button', 'key', k);
       b.dataset.key = k;
-      b.onclick = () => sendWithUndo('Pressing ' + k + ' in ' + ds.name, () => doKey(ds.name, ds.episode, k, true));
+      b.onclick = () => sendWithUndo('Pressing ' + k + ' in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { question: dialogFocusQuestion(fc) }));
       keys.append(b);
     });
     [['↑', 'Up'], ['↓', 'Down'], ['⏎', 'Enter'], ['Esc', 'Escape']].forEach(([label, k]) => {
@@ -1618,19 +1621,30 @@ function renderDetail() {
   renderComposer(ds);
 }
 
-// A key chip carries the option the dialog showed at that digit, so the
-// lobby's "moved" guard covers it like an option button. When the dialog's
-// rows were read but none answers to the chip's digit (or it is a free-text
-// row), the chip belongs to some other question: it is dropped (null).
-function suggestionChip(s, it, fc) {
+// The question the page's focus shows for an open dialog ('' for none): the
+// same text the lobby's dialogQuestion reads.
+function dialogFocusQuestion(fc) {
+  return fc && fc.kind !== 'message' && fc.text || '';
+}
+
+// A key chip is shown only while the dialog asks the question it was
+// drafted for (question, from the suggestions), and carries that question
+// and the option at its digit, so the lobby's "moved" guard checks it
+// against what the chip was written for, not against the page. A chip for
+// an earlier question, or whose digit names no button row (or a free-text
+// row), is dropped (null).
+function suggestionChip(s, it, fc, question) {
   let offer;
   if (it.key) {
+    if ((question || '') !== dialogFocusQuestion(fc)) return null;
     const rows = fc && fc.options || [];
+    let label;
     if (rows.length) {
       const o = rows.find(o => String(o.n) === it.key);
       if (!o || o.free) return null;
-      offer = { label: o.label, question: fc.text };
+      label = o.label;
     }
+    if (label || question) offer = { label, question };
   }
   const wrap = el('div', 'sugg' + (it.key ? ' key-sugg' : ''));
   const send = el('button', 'sugg-send');

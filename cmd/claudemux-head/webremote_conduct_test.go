@@ -22,7 +22,7 @@ func TestRemoteSuggestionsRetryOnChangedScreen(t *testing.T) {
 			gen := &fakeSuggester{err: &suggestError{reason, "nope"}}
 			c := newRemoteSuggestions(gen)
 			c.now = clock.now
-			c.ensureScreen(s, nil, "half-drawn 10:01")
+			c.ensureScreen(s, nil, "half-drawn 10:01", "")
 			waitFor(t, "the failed call", func() bool { return c.get(s).Status == suggestStatusError })
 
 			// ensureScreen swaps in a pending entry synchronously when it
@@ -35,21 +35,21 @@ func TestRemoteSuggestionsRetryOnChangedScreen(t *testing.T) {
 				}
 			}
 			clock.advance(suggestScreenRetry - time.Second)
-			c.ensureScreen(s, nil, "the whole dialog")
+			c.ensureScreen(s, nil, "the whole dialog", "")
 			noCall("before suggestScreenRetry")
 			clock.advance(2 * time.Second)
-			c.ensureScreen(s, nil, "half-drawn 10:02")
+			c.ensureScreen(s, nil, "half-drawn 10:02", "")
 			noCall("a screen that changed only in digits")
-			c.ensureScreen(s, nil, "the whole dialog")
+			c.ensureScreen(s, nil, "the whole dialog", "")
 			waitFor(t, "the retry", func() bool { return gen.count() == 2 && c.get(s).Status == suggestStatusError })
 
 			// The retry is spent: another changed screen waits out the full
 			// back-off, so a drifting screen can't buy a call every 10s.
 			clock.advance(suggestScreenRetry + time.Second)
-			c.ensureScreen(s, nil, "yet another screen")
+			c.ensureScreen(s, nil, "yet another screen", "")
 			noCall("a second changed screen in the same episode")
 			clock.advance(suggestBackoff(reason))
-			c.ensureScreen(s, nil, "yet another screen")
+			c.ensureScreen(s, nil, "yet another screen", "")
 			waitFor(t, "the back-off retry", func() bool { return gen.count() == 3 })
 		})
 	}
@@ -64,21 +64,45 @@ func TestRemoteSuggestionsKeyPressKeepsScreenRetrySpent(t *testing.T) {
 	gen := &fakeSuggester{err: &suggestError{suggestErrNoReplies, "nope"}}
 	c := newRemoteSuggestions(gen)
 	c.now = clock.now
-	c.ensureScreen(s, nil, "[ ] Cheese drawing")
+	c.ensureScreen(s, nil, "[ ] Cheese drawing", "")
 	waitFor(t, "the first call", func() bool { return c.get(s).Status == suggestStatusError })
 	clock.advance(suggestScreenRetry + time.Second)
-	c.ensureScreen(s, nil, "[ ] Cheese drawn")
+	c.ensureScreen(s, nil, "[ ] Cheese drawn", "")
 	waitFor(t, "the screen retry", func() bool { return gen.count() == 2 && c.get(s).Status == suggestStatusError })
 
 	c.keyPressed(s.Name)
 	clock.advance(suggestKeyHold + time.Second)
-	c.ensureScreen(s, nil, "[x] Cheese")
+	c.ensureScreen(s, nil, "[x] Cheese", "")
 	waitFor(t, "the call after the key", func() bool { return gen.count() == 3 && c.get(s).Status == suggestStatusError })
 	clock.advance(suggestScreenRetry + time.Second)
-	c.ensureScreen(s, nil, "[x] Cheese [x] Olives")
+	c.ensureScreen(s, nil, "[x] Cheese [x] Olives", "")
 	if st := c.get(s); st.Status != suggestStatusError {
 		t.Fatalf("status %q: the episode's screen retry was renewed by a key press", st.Status)
 	}
+}
+
+// Ready chips record the question they were drafted for, and a different
+// question in the same episode (answered at the desk, say: no keyPressed)
+// redrafts at once; the same question, or a caller with none, does not.
+func TestRemoteSuggestionsRedraftOnNewQuestion(t *testing.T) {
+	s := idleSession()
+	gen := &fakeSuggester{out: []remoteSuggestion{{Label: "Large", Key: "2"}}}
+	c := newRemoteSuggestions(gen)
+	c.ensureScreen(s, nil, "screen one", "Which size?")
+	waitFor(t, "the first draft", func() bool { return c.get(s).Status == suggestStatusReady })
+	if q := c.get(s).Question; q != "Which size?" {
+		t.Fatalf("question = %q, want the one drafted for", q)
+	}
+	c.ensureScreen(s, nil, "screen one again", "Which size?")
+	c.ensureScreen(s, nil, "screen one again", "")
+	if n := gen.count(); n != 1 {
+		t.Fatalf("%d calls: the same (or no) question must not redraft", n)
+	}
+	c.ensureScreen(s, nil, "screen two", "Which shape?")
+	waitFor(t, "the redraft", func() bool {
+		st := c.get(s)
+		return gen.count() == 2 && st.Status == suggestStatusReady && st.Question == "Which shape?"
+	})
 }
 
 // The page and the lobby must hold an answered episode equally long: a
@@ -101,10 +125,10 @@ func TestRemoteSuggestionsChangedScreenKeepsOtherBackoffs(t *testing.T) {
 	gen := &fakeSuggester{err: &suggestError{suggestErrAuth, "401"}}
 	c := newRemoteSuggestions(gen)
 	c.now = clock.now
-	c.ensureScreen(s, nil, "one")
+	c.ensureScreen(s, nil, "one", "")
 	waitFor(t, "the failed call", func() bool { return c.get(s).Status == suggestStatusError })
 	clock.advance(suggestScreenRetry + time.Second)
-	c.ensureScreen(s, nil, "two")
+	c.ensureScreen(s, nil, "two", "")
 	if st := c.get(s); st.Status != suggestStatusError {
 		t.Fatalf("status %q, want error: an auth failure waits out its back-off", st.Status)
 	}
@@ -199,15 +223,22 @@ func TestRemoteKeyLabelGuard(t *testing.T) {
 		t.Errorf("an accepted key never reached the pane: %v", got)
 	}
 
-	for name, screen := range map[string]string{
-		"changed label":                 strings.Replace(q1, "2. Large", "2. Square", 1),
-		"same labels, changed question": strings.Replace(q1, q1Text, "Which size for the second one?", 1),
+	// A bare key (a chip over unread rows) still carries its question.
+	bare := remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Question: q1Text}
+	next := strings.Replace(q1, q1Text, "Which size for the second one?", 1)
+	for name, tc := range map[string]struct {
+		screen string
+		req    remoteKeyReq
+	}{
+		"changed label":                 {strings.Replace(q1, "2. Large", "2. Square", 1), ok},
+		"same labels, changed question": {next, ok},
+		"bare key, changed question":    {next, bare},
 	} {
 		ft.set(func(f *fakeRemoteTmux) {
-			f.screens["%1"] = screen
+			f.screens["%1"] = tc.screen
 			f.calls = nil
 		})
-		rec = remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, ok)
+		rec = remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, tc.req)
 		if rec.Code != http.StatusConflict || remoteCode(t, rec) != "moved" {
 			t.Fatalf("%s: got %d %s, want 409 moved", name, rec.Code, rec.Body)
 		}
@@ -242,12 +273,55 @@ func TestKeyOfferMismatch(t *testing.T) {
 		{"moved on, label only", q2, 2, "Large", "", false},
 		{"same labels, next question", q2same, 2, "Large", q1Text, false},
 		{"no such row", q1, 7, "Large", q1Text, false},
+		{"question only (bare key)", q1, 2, "", q1Text, true},
+		{"question only, next question", q2same, 2, "", q1Text, false},
+		{"free-text row", q1, 3, "Type something.", q1Text, false},
 		{"no dialog", "no dialog here\n", 1, "Large", "", false},
 	} {
 		why := keyOfferMismatch(tc.screen, tc.n, tc.label, tc.question)
 		if got := why == ""; got != tc.want {
 			t.Errorf("%s: mismatch %q, want match %v", tc.name, why, tc.want)
 		}
+	}
+}
+
+// What the page shows and what the lobby re-reads must agree, or every
+// labelled key is refused: for each recorded dialog (and an ask whose
+// question runs past remoteFocusRunes), every button the page would draw,
+// sent back with the focus text as its question, passes keyOfferMismatch, and
+// the question recorded with suggestions (dialogQuestion) is that same text.
+func TestKeyOfferRoundTrip(t *testing.T) {
+	screens := map[string]string{}
+	for _, name := range []string{"dialog_ask_single_ansi.txt", "dialog_ask_multi_ansi.txt", "dialog_ask_two_questions_ansi.txt",
+		"dialog_permit_bash_ansi.txt", "dialog_permit_edit_ansi.txt", "dialog_plan_ansi.txt"} {
+		screens[name] = readFixture(t, name)
+	}
+	screens["long question"] = strings.Replace(readFixture(t, "dialog_ask_single.txt"),
+		"Which colour do you choose?", strings.Repeat("Which colour, really, ", 50)+"do you choose?", 1)
+	for name, raw := range screens {
+		for _, vim := range []bool{false, true} {
+			full, _, _ := remoteScreenFrom(raw, vim)
+			f := buildRemoteFocus(full, "")
+			if f == nil || f.Kind == "message" || f.Text == "" {
+				t.Fatalf("%s: focus = %+v, want a dialog with a question", name, f)
+			}
+			if q := dialogQuestion(full); q != f.Text {
+				t.Errorf("%s: dialogQuestion %q differs from the focus text %q", name, q, f.Text)
+			}
+			plain := remoteScreenText(raw, remoteScreenLines)
+			for _, o := range f.Options {
+				if o.Free {
+					continue
+				}
+				if why := keyOfferMismatch(plain, o.N, o.Label, f.Text); why != "" {
+					t.Errorf("%s (vim %v): option %d %q refused: %s", name, vim, o.N, o.Label, why)
+				}
+			}
+		}
+	}
+	// The long question really was cut, so the round trip above covered it.
+	if n := len([]rune(dialogQuestion(screens["long question"]))); n > remoteFocusRunes || n < remoteFocusRunes-10 {
+		t.Errorf("long question: %d runes, want it cut at remoteFocusRunes (%d)", n, remoteFocusRunes)
 	}
 }
 

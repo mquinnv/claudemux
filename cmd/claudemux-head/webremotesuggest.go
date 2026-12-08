@@ -474,6 +474,12 @@ type remoteSuggestState struct {
 	Status suggestStatus      `json:"status"`
 	Items  []remoteSuggestion `json:"items,omitempty"`
 	Error  string             `json:"error,omitempty"`
+	// Question is the dialog question the items were drafted for
+	// (dialogQuestion of that screen; "" when no dialog was open). The page
+	// shows key chips only while it matches the question on screen, and
+	// sends it with them so the lobby refuses a chip from an earlier
+	// question of the same dialog.
+	Question string `json:"question,omitempty"`
 }
 
 type remoteSuggestEntry struct {
@@ -493,6 +499,9 @@ type remoteSuggestEntry struct {
 	// sig is screenSig of the screen the owning call drafted from, "" until
 	// the call has read it.
 	sig string
+	// question is the dialog question of the screen the entry was started
+	// for ("" when no dialog was open, or for a caller that had no screen).
+	question string
 	// screenRetried is set once the episode has used its one changed-screen
 	// retry (see screenRetryDue); after that only the full back-off applies,
 	// so a screen that keeps changing can't buy a billed call every 10s.
@@ -550,7 +559,7 @@ func (c *remoteSuggestions) get(sess swSession) remoteSuggestState {
 	if !ok || e.episode != webRemoteEpisode(sess) {
 		return remoteSuggestState{Status: suggestStatusPending}
 	}
-	st := remoteSuggestState{Status: e.status, Items: append([]remoteSuggestion(nil), e.items...)}
+	st := remoteSuggestState{Status: e.status, Items: append([]remoteSuggestion(nil), e.items...), Question: e.question}
 	if e.status == suggestStatusError {
 		st.Error = e.reason
 	}
@@ -565,11 +574,12 @@ func (c *remoteSuggestions) needsCall(sess swSession) bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.needsCallLocked(sess, webRemoteEpisode(sess), "")
+	return c.needsCallLocked(sess, webRemoteEpisode(sess), "", "")
 }
 
 // needsCallLocked is the decision ensure and needsCall share: a waiting
-// session needs a call unless its episode's entry is ready, pending with a
+// session needs a call unless its episode's entry is ready (for the same
+// question, below), pending with a
 // call in flight, failed less than its back-off ago (see suggestBackoff), or
 // held by keyPressed until a time not yet reached. c.mu must be held; the
 // caller has checked enabled and isWaiting.
@@ -578,13 +588,22 @@ func (c *remoteSuggestions) needsCall(sess swSession) bool {
 // that failed with "no usable replies" or "bad response" over a different
 // screen is due again after suggestScreenRetry instead of its full back-off,
 // once per episode (see screenRetryDue).
-func (c *remoteSuggestions) needsCallLocked(sess swSession, ep, sig string) bool {
+//
+// question, when not "", is dialogQuestion of that screen: a ready entry
+// drafted for a different question is due again at once. A multi-question
+// dialog keeps one episode across its questions, and a question answered
+// anywhere but the remote (the desk, the glasses) never calls keyPressed,
+// so without this the first question's chips would stay up for the rest.
+func (c *remoteSuggestions) needsCallLocked(sess swSession, ep, sig, question string) bool {
 	e, ok := c.entries[sess.Name]
 	if !ok || e.episode != ep {
 		return true
 	}
 	if !e.hold.IsZero() {
 		return !c.now().Before(e.hold)
+	}
+	if e.status == suggestStatusReady {
+		return question != "" && question != e.question
 	}
 	if e.status != suggestStatusError {
 		return false
@@ -637,23 +656,24 @@ func (c *remoteSuggestions) keyPressed(name string) {
 // screen is read only when a call actually starts, in the call's goroutine.
 // Never blocks.
 func (c *remoteSuggestions) ensure(sess swSession, fixed []string, screen func() string) {
-	c.ensureSig(sess, fixed, screen, "")
+	c.ensureSig(sess, fixed, screen, "", "")
 }
 
-// ensureScreen is ensure for a caller that already holds the screen: a
-// changed screen shortens a "no usable replies" or "bad response" back-off,
-// once per episode (see screenRetryDue).
-func (c *remoteSuggestions) ensureScreen(sess swSession, fixed []string, screen string) {
-	c.ensureSig(sess, fixed, func() string { return screen }, screenSig(screen))
+// ensureScreen is ensure for a caller that already holds the screen and its
+// dialog question (dialogQuestion of the unfiltered screen): a changed
+// screen shortens a "no usable replies" or "bad response" back-off, once per
+// episode (see screenRetryDue), and a changed question redrafts ready chips.
+func (c *remoteSuggestions) ensureScreen(sess swSession, fixed []string, screen, question string) {
+	c.ensureSig(sess, fixed, func() string { return screen }, screenSig(screen), question)
 }
 
-func (c *remoteSuggestions) ensureSig(sess swSession, fixed []string, screen func() string, sig string) {
+func (c *remoteSuggestions) ensureSig(sess swSession, fixed []string, screen func() string, sig, question string) {
 	if !c.enabled() || !isWaiting(sess.State) {
 		return
 	}
 	ep := webRemoteEpisode(sess)
 	c.mu.Lock()
-	if !c.needsCallLocked(sess, ep, sig) {
+	if !c.needsCallLocked(sess, ep, sig, question) {
 		c.mu.Unlock()
 		return
 	}
@@ -668,7 +688,7 @@ func (c *remoteSuggestions) ensureSig(sess swSession, fixed []string, screen fun
 	}
 	c.calls++
 	call := c.calls
-	c.entries[sess.Name] = &remoteSuggestEntry{episode: ep, status: suggestStatusPending, at: c.now(), call: call, screenRetried: retried}
+	c.entries[sess.Name] = &remoteSuggestEntry{episode: ep, status: suggestStatusPending, at: c.now(), call: call, question: question, screenRetried: retried}
 	c.mu.Unlock()
 
 	go func() {

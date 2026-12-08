@@ -813,6 +813,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	v := remoteSessionView{Session: toRemoteSession(s, pos)}
 	v.Session.Children = remoteChildren(all)[s.Name]
 	captured := false
+	question := "" // dialogQuestion of the captured screen
 	if s.ClaudePane != "" {
 		var tv remoteTranscriptView
 		if r.transcript != nil {
@@ -830,6 +831,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			var full string
 			full, v.Screen, v.PromptEmpty = remoteScreenFrom(raw, r.vimMode)
 			v.Focus = buildRemoteFocus(full, tv.LastText)
+			question = dialogQuestion(full)
 		}
 	}
 	waiting := isWaiting(s.State)
@@ -845,7 +847,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			// Drafted from the unfiltered fleet on purpose: hide_private_orgs
 			// screens still go to the summary model, because the remote is
 			// token-gated and shows those sessions anyway.
-			r.suggest.ensureScreen(s, r.replies, v.Screen)
+			r.suggest.ensureScreen(s, r.replies, v.Screen, question)
 			// Conduction is a walk down the queue, so draft the next stop's
 			// replies while this one is being read.
 			if next, ok := remoteNextInQueue(queue, s.Name); ok {
@@ -873,26 +875,50 @@ func (r *webRemote) prefetch(next swSession) {
 		teardownLogf("remote: prefetch capture %s (%s): %v", next.Name, next.ClaudePane, err)
 		return
 	}
-	_, screen, _ := remoteScreenFrom(raw, r.vimMode)
-	r.suggest.ensureScreen(next, r.replies, screen)
+	full, screen, _ := remoteScreenFrom(raw, r.vimMode)
+	r.suggest.ensureScreen(next, r.replies, screen, dialogQuestion(full))
+}
+
+// dialogQuestion is the question an open dialog on plain screen text asks,
+// exactly as buildRemoteFocus puts it in the page's focus text; "" when no
+// dialog is open. Suggestions record it (the question they were drafted
+// for) and keyOfferMismatch compares against it, so all three agree.
+func dialogQuestion(plain string) string {
+	if parsePaneDialog(plain).Kind == dialogNone {
+		return ""
+	}
+	if f := buildRemoteFocus(plain, ""); f != nil {
+		return f.Text
+	}
+	return ""
 }
 
 // keyOfferMismatch reports why the dialog on plain screen text no longer
-// offers label at row n under question, read the same way buildRemoteFocus
-// read it for the page; "" means it still does. An empty question skips the
-// question check (the page showed none). Questions of one dialog often share
-// labels (Yes/No on every tab), so the label alone can't tell them apart.
+// offers label at row n under question; "" means it still does. The
+// question is compared as dialogQuestion reads it (the page's focus text, or
+// the question a suggestion was drafted for). An empty question skips the
+// question check; an empty label skips the row check (a bare key, or a
+// suggestion chip over a dialog whose rows weren't read). Questions of one
+// dialog often share labels (Yes/No on every tab), so the label alone can't
+// tell them apart. A free-text row is refused: pressing it opens typing,
+// which no key from the page can finish.
 func keyOfferMismatch(plain string, n int, label, question string) string {
 	dlg := parsePaneDialog(plain)
 	if question != "" {
-		if now := headRunes(strings.TrimSpace(dlg.Prompt), remoteFocusRunes); now != question {
+		if now := dialogQuestion(plain); now != question {
 			return fmt.Sprintf("question is now %q (dialog kind %v)", now, dlg.Kind)
 		}
+	}
+	if label == "" {
+		return ""
 	}
 	for _, row := range dlg.Rows {
 		if row.N == n {
 			if row.Label != label {
 				return fmt.Sprintf("row %d is now %q", n, row.Label)
+			}
+			if row.FreeText {
+				return fmt.Sprintf("row %d is free text", n)
 			}
 			return ""
 		}
@@ -988,9 +1014,11 @@ type remoteKeyReq struct {
 	// from question 2's "2. Square": the lobby re-reads the dialog and
 	// refuses the key when row Key no longer says Label (see keyOfferMismatch).
 	Label string `json:"label,omitempty"`
-	// Question, sent with Label, is the question the page showed above that
-	// option. Questions of one dialog often share labels, so the lobby also
-	// refuses the key when the dialog's question has changed.
+	// Question, with a digit, is the question the key answers: the one the
+	// page showed above its option, or the one a suggestion chip was drafted
+	// for. Questions of one dialog often share labels, so the lobby also
+	// refuses the key when the dialog's question (dialogQuestion) differs.
+	// It is checked even without Label (a bare key over unread rows).
 	Question string `json:"question,omitempty"`
 }
 
@@ -1302,7 +1330,7 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	if body.Label != "" && len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9' {
+	if (body.Label != "" || body.Question != "") && len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9' {
 		raw, err := r.tmux.capture(s.ClaudePane, true, remoteScreenLines)
 		if err != nil {
 			teardownLogf("remote: key %s for %s: re-reading the dialog failed: %v", body.Key, s.Name, err)
