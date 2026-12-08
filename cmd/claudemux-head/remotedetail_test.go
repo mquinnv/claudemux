@@ -358,10 +358,10 @@ func TestRemoteDetailAmendedPermitIsDesk(t *testing.T) {
 // make No broad.
 func TestKeyOptionsUseRowNumbers(t *testing.T) {
 	dlg := paneDialog{Kind: dialogPermit, Prompt: "Edit file\nDo you want to make this edit?", Rows: []dialogRow{
-		{1, "Yes, and tell Claude what to do next", true},
-		{2, "Yes, and switch to accept edits", false},
-		{3, "No", false},
-		{4, "No, and tell Claude what to do differently", true},
+		{N: 1, Label: "Yes, and tell Claude what to do next", FreeText: true},
+		{N: 2, Label: "Yes, and switch to accept edits", FreeText: false},
+		{N: 3, Label: "No", FreeText: false},
+		{N: 4, Label: "No, and tell Claude what to do differently", FreeText: true},
 	}}
 	opts := keyOptions(dlg)
 	ids := make([]string, len(opts))

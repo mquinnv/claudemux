@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // dialogKind is what a plain pane capture shows at its bottom.
@@ -21,12 +22,17 @@ const (
 // dialogRow is one numbered choice.
 type dialogRow struct {
 	N        int    // the digit that selects it
-	Label    string // wrapped continuation lines joined with one space
+	Label    string // the first line; for a permit dialog, its wrapped continuation lines joined with one space
 	FreeText bool   // needs typing; never offered
+	// Desc is the option's description (the indented lines under it) when
+	// the label was built without joining wraps; "" otherwise.
+	Desc string
 }
 
 // paneDialog is a dialog read from a capture. Rows is empty unless Kind is
-// dialogAsk, dialogPermit or dialogPlan.
+// dialogAsk, dialogAskComplex, dialogPermit or dialogPlan. A complex ask's
+// rows are for display (the web remote labels its keys with them); the
+// glasses never offer them.
 type paneDialog struct {
 	Kind   dialogKind
 	Prompt string // the question; for a permit dialog title, command, description, question (see permitPrompt). Never trimmed.
@@ -34,9 +40,17 @@ type paneDialog struct {
 	// Essential is, for a permit dialog, the part of Prompt the wearer must
 	// see before a single-tap Yes: title, file name and command or diff.
 	Essential string
+	// Header is an ask dialog's header line: the question's tab ("☐ Colour"),
+	// or for several questions or a multi-select the tab strip
+	// ("←  ☐ Size  ☐ Shape  ✔ Submit  →"), which lists the questions and
+	// marks the answered ones (the one showing is Prompt).
+	Header string
 }
 
 var dialogRowRe = regexp.MustCompile(`^\s*(?:\x{276f}\s*)?(\d+)\.\s+(\S.*)$`)
+
+// dialogBoxRe matches a multi-select option's checkbox ("[ ] ", "[✔] ").
+var dialogBoxRe = regexp.MustCompile(`^\[[^\]]?\]\s+`)
 
 const (
 	dialogPlanFooter   = "ctrl+g to edit in Vim · "
@@ -124,9 +138,17 @@ func parsePaneDialog(capture string) paneDialog {
 		n     int
 		label string
 		conts []string
+		// descs are the continuation lines indented at least as far as the
+		// option's text (past a multi-select "[ ] " box): its description.
+		// A multi-select's "Submit" line sits shallower and is not one.
+		descs []string
+	}
+	type contLine struct {
+		text   string
+		indent int // in runes
 	}
 	var rev []rawRow
-	var pending []string // continuation lines seen, newest-first, not yet owned
+	var pending []contLine // continuation lines seen, newest-first, not yet owned
 	rowTop := -1
 	i := footer - 1
 	for i > opener && lines[i] == "" {
@@ -146,8 +168,15 @@ func parsePaneDialog(capture string) paneDialog {
 				return unknown
 			}
 			r := rawRow{n: n, label: strings.TrimSpace(m[2])}
+			textCol := utf8.RuneCountInString(l) - utf8.RuneCountInString(m[2])
+			if box := dialogBoxRe.FindString(m[2]); box != "" {
+				textCol += utf8.RuneCountInString(box)
+			}
 			for j := len(pending) - 1; j >= 0; j-- {
-				r.conts = append(r.conts, pending[j])
+				r.conts = append(r.conts, pending[j].text)
+				if pending[j].indent >= textCol {
+					r.descs = append(r.descs, pending[j].text)
+				}
 			}
 			pending = nil
 			rev = append(rev, r)
@@ -157,8 +186,8 @@ func parsePaneDialog(capture string) paneDialog {
 			}
 			continue
 		}
-		if len(l)-len(strings.TrimLeft(l, " ")) >= 4 {
-			pending = append(pending, strings.TrimSpace(l))
+		if ind := len(l) - len(strings.TrimLeft(l, " ")); ind >= 4 {
+			pending = append(pending, contLine{text: strings.TrimSpace(l), indent: ind})
 			continue
 		}
 		break
@@ -186,11 +215,14 @@ func parsePaneDialog(capture string) paneDialog {
 	build := func(joinWraps bool) []dialogRow {
 		out := make([]dialogRow, len(rows))
 		for k, r := range rows {
-			label := r.label
+			label, desc := r.label, ""
 			if joinWraps && len(r.conts) > 0 {
 				label += " " + strings.Join(r.conts, " ")
+			} else if !joinWraps {
+				desc = strings.Join(r.descs, " ")
 			}
-			out[k] = dialogRow{N: r.n, Label: label, FreeText: freeTextLabel(label)}
+			// A multi-select row's checkbox ("[ ] ") is not part of its text.
+			out[k] = dialogRow{N: r.n, Label: label, FreeText: freeTextLabel(dialogBoxRe.ReplaceAllString(label, "")), Desc: desc}
 		}
 		return out
 	}
@@ -210,19 +242,31 @@ func parsePaneDialog(capture string) paneDialog {
 		}
 		prompt := strings.Join(head[1:], " ")
 		if complex {
-			return paneDialog{Kind: dialogAskComplex, Prompt: prompt}
+			// Display rows only, and only for the layout recorded in the
+			// fixtures, as strictly as a single ask: options, then "Type
+			// something" (checkbox stripped), then "Chat about this". Anything
+			// else (the Submit tab, a redraw, a typed-into free row) keeps
+			// the prompt and no rows, so the page falls back to bare keys.
+			out := build(false)
+			if len(out) < 3 ||
+				!strings.HasPrefix(dialogBoxRe.ReplaceAllString(out[len(out)-2].Label, ""), "Type something") ||
+				!strings.HasPrefix(out[len(out)-1].Label, "Chat about this") {
+				out = nil
+			}
+			return paneDialog{Kind: dialogAskComplex, Prompt: prompt, Rows: out, Header: header}
 		}
 		if !strings.HasPrefix(header, "☐ ") || !strings.Contains(foot, "↑/↓ to navigate") {
 			return unknown
 		}
-		// Option descriptions sit where wraps would, so they are dropped.
+		// Option descriptions sit where wraps would, so they go to Desc and
+		// stay out of the label.
 		out := build(false)
 		if len(out) < 3 ||
 			!strings.HasPrefix(out[len(out)-2].Label, "Type something") ||
 			!strings.HasPrefix(out[len(out)-1].Label, "Chat about this") {
 			return unknown
 		}
-		return paneDialog{Kind: dialogAsk, Prompt: prompt, Rows: out}
+		return paneDialog{Kind: dialogAsk, Prompt: prompt, Rows: out, Header: header}
 
 	case dialogPermit:
 		// The opener must be followed directly by a known title; a rule line

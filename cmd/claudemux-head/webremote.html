@@ -112,7 +112,7 @@ main {
 .focus-text {
   font-size: 15px; line-height: 1.4; white-space: pre-wrap; word-break: break-word;
 }
-.focus.permit .focus-text, .focus.plan .focus-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.focus.permit .focus-text, .focus.plan .focus-text, .focus.dialog .focus-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 .opts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .opt {
   display: flex; align-items: center; gap: 10px; text-align: left;
@@ -120,6 +120,8 @@ main {
   font-weight: 600; font-size: 15px;
 }
 .opt .keynum { flex: none; }
+.opt-desc { display: block; font-weight: 400; font-size: 13px; color: var(--dim); margin-top: 2px; }
+.focus-header { font-size: 12px; color: var(--dim); margin-bottom: 4px; white-space: pre-wrap; }
 
 /* ---------- context excerpt (above the focus) ---------- */
 .context { margin: 0 14px 10px; }
@@ -205,6 +207,13 @@ main {
 @keyframes sh { to { background-position: -200% 0; } }
 .note { color: var(--faint); font-size: 13px; padding: 4px 2px; }
 .note.bad { color: var(--bad); }
+.next-bar {
+  display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 5;
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel2)); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  border-radius: 10px; padding: 8px 12px; margin: 0 0 12px; font-size: 14px;
+}
+.next-bar .next-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next-bar button { flex: none; font-weight: 700; padding: 6px 12px; border-radius: 8px; background: var(--accent); color: #000; border: 0; }
 .banner { background: var(--bad); color: #fff; border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; font-size: 14px; }
 .fixed-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .fixed {
@@ -574,7 +583,7 @@ const S = {
   current: null,      // name of the session on screen
   pinned: null,       // name opened from the list (conduct holds on it)
   skipped: new Map(), // name -> episode walked away from
-  answered: new Map(),// name -> episode we just answered
+  answered: new Map(),// name -> { ep, at }: the episode we just answered, and when
   detail: null,       // last /session payload for current
   detailError: '',    // why the last /session poll failed, if it did
   detailAt: 0,        // when S.detail was last loaded (ms)
@@ -633,7 +642,13 @@ async function api(path, body, timeoutMs) {
 
 // ---------- conduction ----------
 const byName = name => S.sessions.find(s => s.name === name);
-const isHeld = s => (S.skipped.get(s.name) === s.episode) || (S.answered.get(s.name) === s.episode);
+// An answer holds its episode for ANSWERED_HOLD_MS (the lobby's
+// remoteAnsweredHold): long enough for the session to publish its next
+// state, not so long that a send which never moved it on (a local slash
+// command writes no turn) hides a still-waiting session for good.
+const ANSWERED_HOLD_MS = 45000;
+const answeredHeld = s => { const a = S.answered.get(s.name); return !!a && a.ep === s.episode && Date.now() - a.at < ANSWERED_HOLD_MS; };
+const isHeld = s => (S.skipped.get(s.name) === s.episode) || answeredHeld(s);
 
 // The phone's conductor, a sibling of the lobby's: stay on the session
 // being answered while it still waits; once it is answered, skipped or
@@ -679,7 +694,7 @@ function pickCurrent() {
   if (S.queue.length && [...S.skipped.keys()].length) {
     for (const name of S.queue) {
       const s = byName(name);
-      if (s && S.answered.get(s.name) !== s.episode) { S.skipped.clear(); return name; }
+      if (s && !answeredHeld(s)) { S.skipped.clear(); return name; }
     }
   }
   return null;
@@ -715,7 +730,7 @@ function sessionVanished(name, droppedWrite) {
 
 function forgetStale() {
   for (const [name, ep] of [...S.skipped]) { const s = byName(name); if (!s || s.episode !== ep) S.skipped.delete(name); }
-  for (const [name, ep] of [...S.answered]) { const s = byName(name); if (!s || s.episode !== ep) S.answered.delete(name); }
+  for (const [name, a] of [...S.answered]) { const s = byName(name); if (!s || s.episode !== a.ep || Date.now() - a.at >= ANSWERED_HOLD_MS) S.answered.delete(name); }
 }
 
 // ---------- polling ----------
@@ -947,9 +962,15 @@ async function offerReplaceAfterDismiss(name, text, opts) {
 // AskUserQuestion keeps one episode across its questions, so holding it
 // would hide the next question. Conduction moves on by itself once the
 // session stops waiting; `advance` just re-reads the queue right away.
-async function doKey(name, episode, key, advance, okMsg) {
+// offer, when given, is { label, question } (either may be empty): the
+// option text at key and the question it answers. The lobby refuses the key
+// ("moved") if the dialog no longer says that there, e.g. a multi-question
+// dialog that moved to its next question (same episode) before this page
+// caught up. The question matters because questions often share labels
+// (Yes/No).
+async function doKey(name, episode, key, advance, okMsg, offer) {
   try {
-    await api('/api/remote/key', { name, episode, key });
+    await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer && offer.question || undefined });
     if (okMsg) toast(okMsg, { duration: 1400 });
     if (advance) pollQueue();
     pollDetail();
@@ -957,7 +978,7 @@ async function doKey(name, episode, key, advance, okMsg) {
     if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollDetail(); return; }
     if (handleWriteFailure(e, name)) return;
     toast(e.message, { err: true });
-    if (e.code === 'moved') pollQueue();
+    if (e.code === 'moved') { pollQueue(); pollDetail(); }
   }
 }
 
@@ -965,7 +986,7 @@ async function doKey(name, episode, key, advance, okMsg) {
 // episode: hold it so conduction moves on even before the session's state
 // catches up.
 function afterAnswer(name, episode) {
-  S.answered.set(name, episode);
+  S.answered.set(name, { ep: episode, at: Date.now() });
   pollQueue();
 }
 
@@ -1124,6 +1145,42 @@ function sessionRow(s, fam) {
   return r;
 }
 
+// nextWaiting is the session conduction would show next if the one on
+// screen let go: the first queued, not held, other than the current one.
+function nextWaiting() {
+  for (const name of S.queue) {
+    const q = byName(name);
+    if (q && name !== S.current && !isHeld(q)) return q;
+  }
+  return null;
+}
+
+// A session you opened yourself (pinned), one held by a draft, or one left
+// on screen while conduction is paused never yanks away; when it isn't the one waiting on you, a sticky
+// bar names who is and goes there on tap.
+function nextBar(m, cur) {
+  if (cur.waiting && !cur.deferred) return;
+  // Conducting with nothing holding the screen moves on by itself; a draft
+  // in the composer holds it, so say who is waiting then too.
+  if (!S.pinned && S.conduct && $('input').value.trim() === '') return;
+  const nx = nextWaiting();
+  if (!nx) return;
+  const bar = el('div', 'next-bar');
+  // The same sessions conduction would walk: not the one on screen, not held.
+  const more = S.queue.filter(n => { const q = byName(n); return n !== S.current && q && !isHeld(q); }).length - 1;
+  bar.append(el('span', null, '⏳'), el('span', 'next-name', (nx.emoji ? nx.emoji + ' ' : '') + nx.name + ' is waiting' + (more > 0 ? ' (+' + more + ')' : '')));
+  const go = el('button', null, 'Go →');
+  go.onclick = () => {
+    // A draft stays in the composer and follows you: say so, so it can't
+    // reach the next session unnoticed.
+    if ($('input').value.trim() !== '') toast('Your draft is kept; it will now go to ' + nx.name, { err: true, duration: 5000 });
+    if (S.conduct) { S.awaitNew = null; S.pinned = null; S.current = null; pollQueue(); }
+    else openSession(nx.name);
+  };
+  bar.append(go);
+  m.append(bar);
+}
+
 // familyLine is the detail header's handoff family: "↳ from parent" and a
 // chip per child, each opening that session. parent is server-validated, so
 // it is a link even before the list has caught up with it (openSession
@@ -1190,7 +1247,7 @@ function makeScreenCard() {
   SCR.name = null; SCR.text = null;
 }
 
-const FOCUS_LABEL = { ask: 'Question', permit: 'Permission', plan: 'Plan ready', dialog: 'Dialog open', message: 'Claude said' };
+const FOCUS_LABEL = { ask: 'Question', permit: 'Permission', plan: 'Plan ready', dialog: 'Dialog open (not recognised; check the screen)', message: 'Claude said' };
 
 // The context excerpt (what happened since your last prompt) is kept across
 // polls like the screen card: rebuilt only when its payload changes, so a
@@ -1359,6 +1416,7 @@ function renderDetail() {
     m.append(el('div', 'banner', 'Refresh failed: ' + S.detailError + (when ? ' — showing the screen from ' + when : ' — retrying')));
   }
   const detailErr = !d && !!S.detailError;
+  nextBar(m, s);
 
   const card = el('div', 'card');
   const head = el('div', 'sess-head');
@@ -1386,6 +1444,9 @@ function renderDetail() {
   if (fc && (fc.text || (fc.options && fc.options.length))) {
     const box = el('div', 'focus ' + fc.kind);
     box.append(el('div', 'focus-label', FOCUS_LABEL[fc.kind] || 'Now'));
+    // Several questions or a multi-select: the tab strip lists them and
+    // marks the answered ones (a single question's lone tab is skipped).
+    if (fc.header && /\s{2,}/.test(fc.header)) box.append(el('div', 'focus-header', fc.header));
     if (fc.text) box.append(el('div', 'focus-text', fc.text));
     card.append(box);
   }
@@ -1413,7 +1474,7 @@ function renderDetail() {
       m.append(el('div', 'kbd-hint', '1–9 choose · j/k next/prev · s skip · d defer · / reply · ⌘F search · ? help'));
     }
   };
-  if (!(ds.dialog && (fc && fc.options || []).some(o => o.n >= 1 && o.n <= 9))) appendKbdHint();
+  if (!(ds.dialog && (fc && fc.options || []).some(o => !o.free && o.n >= 1 && o.n <= 9))) appendKbdHint();
 
   // Summary-model suggestions.
   if (ds.waiting) {
@@ -1448,13 +1509,20 @@ function renderDetail() {
     } else if (sg.status === 'error' && sg.error === 'busy') {
       box.append(el('div', 'note', 'Suggestions are queued behind other drafts — retrying shortly.'));
     } else if (sg.status === 'error' && sg.error === 'bad response') {
-      box.append(el('div', 'note bad', 'Suggestions failed: the model’s answer was unusable (cut off or refused). Retrying in about 10 minutes, or after you press an answer key.'));
+      box.append(el('div', 'note bad', 'Suggestions failed: the model’s answer was unusable (cut off or refused). Retrying in about 10 minutes (once sooner if the screen changes), or after you press an answer key.'));
     } else if (sg.status === 'error' && sg.error !== 'no usable replies') {
       box.append(el('div', 'note bad', 'Suggestions failed (' + (sg.error || 'unknown') + ') — retrying shortly.'));
     } else if (sg.status === 'error' || !sg.items || !sg.items.length) {
       box.append(el('div', 'note', 'Nothing to suggest for this one.'));
     } else {
-      sg.items.forEach(it => box.append(suggestionChip(ds, it)));
+      // Drafted for another question of the same dialog (answered at the
+      // desk, say): none of them, text or key, fits this one. The lobby
+      // redrafts on its next look when the dialog still asks a question
+      // (see needsCallLocked).
+      const stale = (sg.question || '') !== dialogFocusQuestion(fc);
+      const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
+      if (chips.length) box.append(...chips);
+      else box.append(el('div', 'note', stale ? 'These suggestions were for an earlier question.' : 'Nothing to suggest for this one.'));
     }
     m.append(box);
   }
@@ -1464,15 +1532,17 @@ function renderDetail() {
     m.append(el('div', 'section-label', 'Answer'));
     // With the dialog's rows read, each choice is a labelled button that
     // presses its digit; otherwise the bare 1-4 keys.
-    const rows = (fc && fc.options || []).filter(o => o.n >= 1 && o.n <= 9);
+    const rows = (fc && fc.options || []).filter(o => !o.free && o.n >= 1 && o.n <= 9);
     if (rows.length) {
       const opts = el('div', 'opts');
       rows.forEach(o => {
         const k = String(o.n);
         const b = el('button', 'opt');
         b.dataset.key = k;
-        b.append(el('span', 'keynum', k), el('span', null, o.label));
-        b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true));
+        const lab = el('span', null, o.label);
+        if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
+        b.append(el('span', 'keynum', k), lab);
+        b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: fc.text }));
         opts.append(b);
       });
       m.append(opts);
@@ -1482,7 +1552,7 @@ function renderDetail() {
     if (!rows.length) ['1', '2', '3', '4'].forEach(k => {
       const b = el('button', 'key', k);
       b.dataset.key = k;
-      b.onclick = () => sendWithUndo('Pressing ' + k + ' in ' + ds.name, () => doKey(ds.name, ds.episode, k, true));
+      b.onclick = () => sendWithUndo('Pressing ' + k + ' in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { question: dialogFocusQuestion(fc) }));
       keys.append(b);
     });
     [['↑', 'Up'], ['↓', 'Down'], ['⏎', 'Enter'], ['Esc', 'Escape']].forEach(([label, k]) => {
@@ -1554,13 +1624,37 @@ function renderDetail() {
   renderComposer(ds);
 }
 
-function suggestionChip(s, it) {
+// The question the page's focus shows for an open dialog ('' for none): the
+// same text the lobby's dialogQuestion reads.
+function dialogFocusQuestion(fc) {
+  return fc && fc.kind !== 'message' && fc.kind !== 'dialog' && fc.text || '';
+}
+
+// A key chip is shown only while the dialog asks the question it was
+// drafted for (question, from the suggestions), and carries that question
+// and the option at its digit, so the lobby's "moved" guard checks it
+// against what the chip was written for, not against the page. A chip for
+// an earlier question, or whose digit names no button row (or a free-text
+// row), is dropped (null).
+function suggestionChip(s, it, fc, question) {
+  let offer;
+  if (it.key) {
+    if ((question || '') !== dialogFocusQuestion(fc)) return null;
+    const rows = fc && fc.options || [];
+    let label;
+    if (rows.length) {
+      const o = rows.find(o => String(o.n) === it.key);
+      if (!o || o.free) return null;
+      label = o.label;
+    }
+    if (label || question) offer = { label, question };
+  }
   const wrap = el('div', 'sugg' + (it.key ? ' key-sugg' : ''));
   const send = el('button', 'sugg-send');
   if (it.key) {
     send.dataset.key = it.key;
     send.append(el('span', 'keynum', it.key), el('span', 'sugg-label', it.label));
-    send.onclick = () => sendWithUndo('Choosing ' + it.key + ' · ' + it.label, () => doKey(s.name, s.episode, it.key, true));
+    send.onclick = () => sendWithUndo('Choosing ' + it.key + ' · ' + it.label, () => doKey(s.name, s.episode, it.key, true, undefined, offer));
     wrap.append(send);
   } else {
     send.append(el('div', 'sugg-label', it.label));
@@ -2208,7 +2302,9 @@ function onShortcut(e) {
   const k = e.key;
   let done = true;
   if (/^[1-9]$/.test(k)) {
-    const b = $('main').querySelector('[data-key="' + k + '"]');
+    // The dialog's own option button first (it names its row), then a
+    // suggestion chip or a bare key.
+    const b = $('main').querySelector('.opt[data-key="' + k + '"]') || $('main').querySelector('[data-key="' + k + '"]');
     if (b) b.click(); else done = false;
   } else if (k === 'j' || k === 'k') {
     const rows = Array.from($('sidebar').querySelectorAll('.row[data-name]'));

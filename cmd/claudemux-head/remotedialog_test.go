@@ -13,12 +13,13 @@ func TestParsePaneDialogAskSingle(t *testing.T) {
 	want := paneDialog{
 		Kind:   dialogAsk,
 		Prompt: "Which colour do you choose?",
+		Header: "☐ Colour",
 		Rows: []dialogRow{
-			{1, "Red", false},
-			{2, "Green", false},
-			{3, "Blue", false},
-			{4, "Type something.", true},
-			{5, "Chat about this", true},
+			{N: 1, Label: "Red", FreeText: false, Desc: "Choose red"},
+			{N: 2, Label: "Green", FreeText: false, Desc: "Choose green"},
+			{N: 3, Label: "Blue", FreeText: false, Desc: "Choose blue"},
+			{N: 4, Label: "Type something.", FreeText: true},
+			{N: 5, Label: "Chat about this", FreeText: true},
 		},
 	}
 	if !reflect.DeepEqual(d, want) {
@@ -26,15 +27,36 @@ func TestParsePaneDialogAskSingle(t *testing.T) {
 	}
 }
 
+// A complex ask still reads its rows, for display: the web remote labels
+// its keys with them. The glasses never offer them (remotedetail.go).
 func TestParsePaneDialogAskComplex(t *testing.T) {
-	for _, name := range []string{"dialog_ask_multi.txt", "dialog_ask_two_questions.txt"} {
+	cases := map[string][]dialogRow{
+		"dialog_ask_multi.txt": {
+			{N: 1, Label: "[ ] Cheese", Desc: "Add cheese"},
+			{N: 2, Label: "[ ] Olives", Desc: "Add olives"},
+			// "Submit" sits under it, shallower than the option text: not a
+			// description. The checkbox doesn't hide that it's free text.
+			{N: 3, Label: "[ ] Type something", FreeText: true},
+			{N: 4, Label: "Chat about this", FreeText: true},
+		},
+		"dialog_ask_two_questions.txt": {
+			{N: 1, Label: "Small", Desc: "Small size"},
+			{N: 2, Label: "Large", Desc: "Large size"},
+			{N: 3, Label: "Type something.", FreeText: true},
+			{N: 4, Label: "Chat about this", FreeText: true},
+		},
+	}
+	for name, want := range cases {
 		d := parsePaneDialog(readFixture(t, name))
 		if d.Kind != dialogAskComplex {
 			t.Errorf("%s: kind %v, want dialogAskComplex", name, d.Kind)
 		}
-		if len(d.Rows) != 0 {
-			t.Errorf("%s: complex dialogs must offer no rows, got %+v", name, d.Rows)
+		if !reflect.DeepEqual(d.Rows, want) {
+			t.Errorf("%s: rows %+v\nwant %+v", name, d.Rows, want)
 		}
+	}
+	if d := parsePaneDialog(readFixture(t, "dialog_ask_two_questions.txt")); d.Header != "←  ☐ Size  ☐ Shape  ✔ Submit  →" {
+		t.Errorf("header %q", d.Header)
 	}
 }
 
@@ -99,9 +121,9 @@ func TestParsePaneDialogPlan(t *testing.T) {
 		t.Fatalf("kind %v", d.Kind)
 	}
 	want := []dialogRow{
-		{1, "Yes, and use auto mode", false},
-		{2, "Yes, manually approve edits", false},
-		{3, "Tell Claude what to change", true},
+		{N: 1, Label: "Yes, and use auto mode", FreeText: false},
+		{N: 2, Label: "Yes, manually approve edits", FreeText: false},
+		{N: 3, Label: "Tell Claude what to change", FreeText: true, Desc: "shift+tab to approve with this feedback"},
 	}
 	if !reflect.DeepEqual(d.Rows, want) {
 		t.Errorf("rows %+v, want %+v", d.Rows, want)
@@ -231,7 +253,7 @@ func TestParsePaneDialogIgnoresScrollback(t *testing.T) {
 	scroll := "⏺ Here are the steps:\n  1. Do the first thing\n  2. Do the second thing\n  3. Do the third thing\n\n"
 	dialog := rule + "\n Edit file\n notes.txt\n Do you want to make this edit to notes.txt?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n"
 	d := parsePaneDialog(scroll + dialog)
-	want := []dialogRow{{1, "Yes", false}, {2, "No", false}}
+	want := []dialogRow{{N: 1, Label: "Yes", FreeText: false}, {N: 2, Label: "No", FreeText: false}}
 	if d.Kind != dialogPermit || !reflect.DeepEqual(d.Rows, want) {
 		t.Errorf("got %+v", d)
 	}
@@ -251,7 +273,7 @@ func TestParsePaneDialogCommandWithNumberedLines(t *testing.T) {
 	c := rule + "\n Bash command\n" + dash + "\n echo\n    1. fake\n    2. fake\n" + dash +
 		"\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n"
 	d := parsePaneDialog(c)
-	want := []dialogRow{{1, "Yes", false}, {2, "No", false}}
+	want := []dialogRow{{N: 1, Label: "Yes", FreeText: false}, {N: 2, Label: "No", FreeText: false}}
 	if d.Kind != dialogPermit || !reflect.DeepEqual(d.Rows, want) {
 		t.Errorf("got %+v", d)
 	}
