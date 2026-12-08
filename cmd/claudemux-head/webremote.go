@@ -382,6 +382,7 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 	api("POST /api/remote/send", r.handleSend)
 	api("POST /api/remote/key", r.handleKey)
 	api("POST /api/remote/defer", r.handleDefer)
+	api("POST /api/remote/end", r.handleEnd)
 	api("GET /api/remote/projects", r.handleProjects)
 	api("POST /api/remote/new", r.handleNew)
 }
@@ -1038,6 +1039,11 @@ type remoteDeferReq struct {
 	Reason string `json:"reason"`
 }
 
+type remoteEndReq struct {
+	Name  string `json:"name"`
+	Force bool   `json:"force"`
+}
+
 type remoteOK struct {
 	OK bool `json:"ok"`
 }
@@ -1368,6 +1374,79 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 		r.suggest.keyPressed(s.Name)
 	}
 	teardownLogf("remote: pressed %s in %s", body.Key, s.Name)
+	remoteJSON(w, remoteOK{OK: true})
+}
+
+// handleEnd asks a session to end by writing its end-request mark; the remote
+// never kills anything itself. The head owns the teardown and re-judges the
+// request when its poll delivers it, so the checks here are advisory: they
+// exist to give the phone a plain reason now instead of a silent no-op, and
+// mirror what the head will accept.
+//
+// end is the polite path and needs the wrap-up to have finished (closing
+// ready) with claude resting. force skips the wrap-up but not a running turn:
+// a session at a dialog counts as resting because the head dismisses the
+// dialog first, which is how a blocked wrap-up is overridden from the phone.
+func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
+	var body remoteEndReq
+	if !decodeRemote(w, req, &body) {
+		return
+	}
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
+	if err := req.Context().Err(); err != nil {
+		teardownLogf("remote: end(force=%v) for %s dropped, client gone: %v", body.Force, body.Name, err)
+		return
+	}
+	s, ok := r.lookup(body.Name)
+	if !ok {
+		remoteError(w, http.StatusNotFound, "gone", "no session named "+strconv.Quote(body.Name))
+		return
+	}
+	// A pane id resolves to the session for session-scoped options and, unlike
+	// a name, cannot prefix-match some other session.
+	target := s.HeadPane
+	if target == "" {
+		target = s.ClaudePane
+	}
+	if target == "" {
+		remoteError(w, http.StatusConflict, "nopane", s.Name+" has no pane to address")
+		return
+	}
+	if s.Closing == "exiting" {
+		remoteError(w, http.StatusConflict, "exiting", s.Name+" is already exiting")
+		return
+	}
+	// Resting is the queue view's own waiting notion: not mid-turn.
+	resting := isWaiting(s.State)
+	verb := endVerbEnd
+	if body.Force {
+		verb = endVerbForce
+		if !resting {
+			remoteError(w, http.StatusConflict, "busy", s.Name+" is busy; wait for it to finish its turn")
+			return
+		}
+	} else {
+		if s.Closing != "ready" {
+			remoteError(w, http.StatusConflict, "notready", s.Name+" has not finished its wrap-up")
+			return
+		}
+		if !resting || remoteDialog(s.State) {
+			remoteError(w, http.StatusConflict, "busy", s.Name+" is busy; wait for it to finish its turn")
+			return
+		}
+	}
+	args, ok := endRequestArgs(target, verb, time.Now())
+	if !ok {
+		remoteError(w, http.StatusConflict, "nopane", s.Name+" has no pane to address")
+		return
+	}
+	if err := r.tmux.run(args); err != nil {
+		teardownLogf("remote: end(force=%v) for %s failed: %v", body.Force, s.Name, err)
+		remoteError(w, http.StatusBadGateway, "tmux", "tmux: "+err.Error())
+		return
+	}
+	teardownLogf("remote: end(force=%v) for %s", body.Force, s.Name)
 	remoteJSON(w, remoteOK{OK: true})
 }
 

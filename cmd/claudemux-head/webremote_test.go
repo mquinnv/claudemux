@@ -373,6 +373,7 @@ func remoteRoutes(s swSession) []remoteRoute {
 		{"POST", "/api/remote/send", remoteSendReq{Name: "a", Episode: ep, Text: "hello"}},
 		{"POST", "/api/remote/key", remoteKeyReq{Name: "a", Episode: ep, Key: "1"}},
 		{"POST", "/api/remote/defer", remoteDeferReq{Name: "a", On: true, Reason: "x"}},
+		{"POST", "/api/remote/end", remoteEndReq{Name: "a", Force: true}},
 	}
 }
 
@@ -2744,5 +2745,96 @@ func TestRemoteSessionNoContext(t *testing.T) {
 	rec := remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"context"`) {
 		t.Fatalf("got %d %s", rec.Code, rec.Body)
+	}
+}
+
+// endCalls is the end-request writes the fake tmux saw, minus their trailing
+// timestamp, so a test compares the target and verb without a clock.
+func endCalls(ft *fakeRemoteTmux) []string {
+	var out []string
+	for _, c := range ft.log() {
+		f := strings.Fields(c)
+		if len(f) > 1 {
+			f = f[:len(f)-1]
+		}
+		out = append(out, strings.Join(f, " "))
+	}
+	return out
+}
+
+func TestRemoteEnd(t *testing.T) {
+	mk := func(name, state, closing string) swSession {
+		return swSession{Name: name, State: state, Since: rt0, Closing: closing, ClaudePane: "%1", HeadPane: "%0", Context: -1}
+	}
+	noHead := mk("nohead", "Idle", "ready")
+	noHead.HeadPane = ""
+	noPanes := swSession{Name: "bare", State: "Idle", Since: rt0, Closing: "ready", Context: -1}
+	fleet := testFleet(
+		mk("plain", "Idle", ""),
+		mk("blocked", "Idle", "blocked"),
+		mk("blockedask", "Asking", "blocked"),
+		mk("direct", "Idle", "direct"),
+		mk("ready", "Idle", "ready"),
+		mk("readybusy", "Thinking", "ready"),
+		mk("readyask", "Asking", "ready"),
+		mk("busy", "Thinking", ""),
+		mk("exiting", "Idle", "exiting"),
+		noHead, noPanes,
+	)
+	_, ft, h := newTestRemote(t, fleet, nil)
+	set := func(verb string) string {
+		return "run set-option -t %0 " + endRequestOption + " " + verb
+	}
+	cases := []struct {
+		name   string
+		force  bool
+		status int
+		code   string
+		call   string
+	}{
+		{"ghost", false, 404, "gone", ""},
+		{"bare", false, 409, "nopane", ""},
+		{"exiting", false, 409, "exiting", ""},
+		{"exiting", true, 409, "exiting", ""},
+		{"plain", false, 409, "notready", ""},
+		{"blocked", false, 409, "notready", ""},
+		{"direct", false, 409, "notready", ""},
+		{"readybusy", false, 409, "busy", ""},
+		{"readyask", false, 409, "busy", ""},
+		{"ready", false, 200, "", set("end")},
+		{"busy", true, 409, "busy", ""},
+		{"readybusy", true, 409, "busy", ""},
+		{"plain", true, 200, "", set("force")},
+		{"blocked", true, 200, "", set("force")},
+		{"blockedask", true, 200, "", set("force")},
+		{"direct", true, 200, "", set("force")},
+		{"ready", true, 200, "", set("force")},
+		{"nohead", false, 200, "", "run set-option -t %1 @claudemux_end_request end"},
+	}
+	for _, c := range cases {
+		before := len(ft.log())
+		rec := remoteDo(t, h, "POST", "/api/remote/end", testRemoteToken, remoteEndReq{Name: c.name, Force: c.force})
+		if rec.Code != c.status || (c.code != "" && remoteCode(t, rec) != c.code) {
+			t.Errorf("%s force=%v: got %d %s, want %d %s", c.name, c.force, rec.Code, rec.Body, c.status, c.code)
+			continue
+		}
+		got := endCalls(ft)[before:]
+		if c.call == "" && len(got) != 0 {
+			t.Errorf("%s force=%v: tmux calls %q, want none", c.name, c.force, got)
+		}
+		if c.call != "" && (len(got) != 1 || got[0] != c.call) {
+			t.Errorf("%s force=%v: calls %q, want %q", c.name, c.force, got, c.call)
+		}
+	}
+}
+
+func TestRemoteEndTmuxFailure(t *testing.T) {
+	s := idleSession()
+	s.Closing = "ready"
+	_, ft, h := newTestRemote(t, testFleet(s), nil)
+	ft.set(func(f *fakeRemoteTmux) { f.failRun = true })
+	rec := remoteDo(t, h, "POST", "/api/remote/end", testRemoteToken, remoteEndReq{Name: "a"})
+	if rec.Code != http.StatusBadGateway || remoteCode(t, rec) != "tmux" {
+		t.Fatalf("got %d %s, want 502 tmux", rec.Code, rec.Body)
 	}
 }
