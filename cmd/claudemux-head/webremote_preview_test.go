@@ -80,8 +80,9 @@ func TestRemotePreviewServer(t *testing.T) {
 		{Label: "Continue", Text: "Continue with the plan"},
 		{Label: "Hold", Text: "No, stop and wait for me"},
 	}})
-	ft.screens["%1"] = remoteScreenText(readFixture(t, "dialog_permit_bash_ansi.txt"), remoteScreenLines)
-	ft.screens["%2"] = remoteScreenText(readFixture(t, "dialog_ask_single_ansi.txt"), remoteScreenLines)
+	// Escapes kept, as capture -e gives them, so the page draws the colors.
+	ft.screens["%1"] = readFixture(t, "dialog_permit_bash_ansi.txt")
+	ft.screens["%2"] = readFixture(t, "dialog_ask_single_ansi.txt")
 	ft.screens["%3"] = docs
 	ft.screens["%4"] = "● Running the build...\n"
 	ft.screens["%5"] = idleScreen("")
