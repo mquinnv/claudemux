@@ -520,3 +520,17 @@ func TestRemoteRefusesToTypeIntoBlocked(t *testing.T) {
 		t.Error("replies would be drafted for a blocked session")
 	}
 }
+
+// paneBlank holds for a capture with no non-blank line, and for no other.
+func TestPaneBlank(t *testing.T) {
+	for _, capture := range []string{"", "\n", "   ", "\n  \t\n\n"} {
+		if !paneBlank(capture) {
+			t.Errorf("paneBlank(%q) = false, want true", capture)
+		}
+	}
+	for _, capture := range []string{"x", "\n\n ❯ \n", readFixture(t, "dialog_account.txt"), readFixture(t, "prompt_empty.txt")} {
+		if paneBlank(capture) {
+			t.Errorf("paneBlank(%q) = true, want false", capture)
+		}
+	}
+}

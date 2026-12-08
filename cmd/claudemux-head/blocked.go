@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -138,6 +139,19 @@ func accountDialogUp(capture string) bool {
 	}
 	return false
 }
+
+// paneBlank reports whether a capture of a pane has no non-blank line. Such a
+// capture shows neither the account dialog nor anything in its place (a pane
+// not drawn yet, or one that is being redrawn), so the account-dialog checks
+// treat it as a capture that failed, with errPaneBlank as the reason, and not
+// as a pane with no dialog on it. The capture must be plain text: escape
+// sequences count as non-blank.
+func paneBlank(capture string) bool {
+	return strings.TrimSpace(capture) == ""
+}
+
+// errPaneBlank is the capture error those checks report for a blank capture.
+var errPaneBlank = errors.New("the pane is blank")
 
 // accountChangedNotice is the informational record Claude Code writes when
 // Remote Control drops because the machine's login changed — written only with

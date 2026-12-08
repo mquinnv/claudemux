@@ -313,15 +313,175 @@ func TestRemoteEnterBeforeDetection(t *testing.T) {
 		t.Errorf("permission dialog: events = %q, want %q", got, want)
 	}
 
-	// Control: published as Blocked, Enter answers the dialog, unchecked.
+	// Control: published as Blocked with the dialog on the pane, Enter
+	// answers the dialog, after the read.
 	b := blockedSession()
 	_, ft, h = newTestRemote(t, testFleet(b), &fakeSuggester{})
+	ft.sgrCaptures = true // the check must read the pane without escapes
 	ft.screens["%1"] = readFixture(t, "dialog_account.txt")
 	if status, code := enter(b, ft, h); status != http.StatusOK {
 		t.Errorf("Blocked:account: got %d %s, want 200", status, code)
 	}
-	if got, want := ft.eventLog(), []string{"keys %1 Enter"}; !slices.Equal(got, want) {
+	if got, want := ft.eventLog(), []string{"capture %1", "keys %1 Enter"}; !slices.Equal(got, want) {
 		t.Errorf("Blocked:account: events = %q, want %q", got, want)
+	}
+}
+
+// Enter from the blocked card exists to answer the account dialog, so it is
+// confirmed on the pane: with the dialog answered at the desk (or never
+// there), the Enter would submit whatever is in the prompt. It answers
+// "moved", which the page takes as a stale view and re-reads. A pane that
+// cannot be read, or reads blank, gets no Enter either.
+func TestRemoteBlockedEnterConfirmsOnPane(t *testing.T) {
+	s := blockedSession()
+	enter := func(h http.Handler) (int, string) {
+		rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "Enter"})
+		return rec.Code, remoteCode(t, rec)
+	}
+
+	_, ft, h := newTestRemote(t, testFleet(s), &fakeSuggester{})
+	ft.screens["%1"] = idleScreen("a draft typed at the desk")
+	if status, code := enter(h); status != http.StatusConflict || code != "moved" {
+		t.Errorf("draft in the prompt: got %d %s, want 409 moved", status, code)
+	}
+	if got := ft.log(); len(got) != 0 {
+		t.Errorf("draft in the prompt: wrote %q, want nothing pressed", got)
+	}
+	if got, want := ft.captured(), []string{"%1"}; !slices.Equal(got, want) {
+		t.Errorf("draft in the prompt: captured %q, want %q", got, want)
+	}
+
+	_, ft, h = newTestRemote(t, testFleet(s), &fakeSuggester{})
+	ft.failCapture = true
+	if status, code := enter(h); status != http.StatusBadGateway || code != "tmux" {
+		t.Errorf("failed capture: got %d %s, want 502 tmux", status, code)
+	}
+	if got := ft.log(); len(got) != 0 {
+		t.Errorf("failed capture: wrote %q, want nothing pressed", got)
+	}
+
+	_, ft, h = newTestRemote(t, testFleet(s), &fakeSuggester{})
+	ft.screens["%1"] = "\n  \n\n"
+	if status, code := enter(h); status != http.StatusBadGateway || code != "tmux" {
+		t.Errorf("blank capture: got %d %s, want 502 tmux", status, code)
+	}
+	if got := ft.log(); len(got) != 0 {
+		t.Errorf("blank capture: wrote %q, want nothing pressed", got)
+	}
+
+	// The page re-reads on "moved".
+	if !strings.Contains(string(webRemoteHTML), "if (e.code === 'moved') { pollQueue(); pollDetail(); }") {
+		t.Error("webremote.html's doKey does not re-read on moved")
+	}
+}
+
+// The pane is asked about the account dialog only, so it overrules only
+// Blocked:account. Any other published reason stands: over an ordinary prompt
+// a send, Escape and Enter are all refused, unread, and nothing is pressed.
+// Like Blocked:account, it leaves the arrows alone.
+func TestRemoteBlockedOtherReasonStands(t *testing.T) {
+	s := blockedSession()
+	s.State = "Blocked:other"
+	ep := webRemoteEpisode(s)
+	_, ft, h := newTestRemote(t, testFleet(s), &fakeSuggester{})
+	ft.screens["%1"] = idleScreen("")
+
+	rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken, remoteSendReq{Name: "a", Episode: ep, Text: "continue"})
+	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "blocked" {
+		t.Errorf("send: got %d %s, want 409 blocked", rec.Code, rec.Body)
+	}
+	for _, req := range []remoteKeyReq{
+		{Name: "a", Key: "Escape"},
+		{Name: "a", Episode: ep, Key: "Escape"},
+		{Name: "a", Episode: ep, Key: "Enter"},
+	} {
+		rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, req)
+		if rec.Code != http.StatusConflict || remoteCode(t, rec) != "blocked" {
+			t.Errorf("%s (episode %q): got %d %s, want 409 blocked", req.Key, req.Episode, rec.Code, rec.Body)
+		}
+		var e remoteErrorBody
+		_ = json.Unmarshal(rec.Body.Bytes(), &e)
+		if !strings.Contains(e.Message, blockedWhy("other")) || strings.Contains(e.Message, "Claude Code") {
+			t.Errorf("%s: message %q, want %q and no claim about the account dialog", req.Key, e.Message, blockedWhy("other"))
+		}
+	}
+	if got, read := ft.log(), ft.captured(); len(got) != 0 || len(read) != 0 {
+		t.Errorf("wrote %q, captured %q, want neither", got, read)
+	}
+
+	rec = remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: ep, Key: "Down"})
+	if rec.Code != http.StatusOK {
+		t.Errorf("Down: got %d %s, want 200", rec.Code, rec.Body)
+	}
+	if got, want := ft.log(), []string{"keys %1 Down"}; !slices.Equal(got, want) {
+		t.Errorf("Down: writes = %q, want %q", got, want)
+	}
+}
+
+// A blank capture is not proof the account dialog is gone (or absent): each
+// check handles it as it handles a capture that failed.
+func TestRemoteBlankCaptureIsUnread(t *testing.T) {
+	const blank = "\n   \n\n"
+	b := blockedSession()
+
+	// Published Blocked: the send and the Escape stay refused.
+	_, ft, h := newTestRemote(t, testFleet(b), &fakeSuggester{})
+	ft.screens["%1"] = blank
+	rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken, remoteSendReq{Name: "a", Episode: webRemoteEpisode(b), Text: "continue"})
+	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "blocked" {
+		t.Errorf("send, Blocked: got %d %s, want 409 blocked", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), "can't be read now") {
+		t.Errorf("send, Blocked: body %s, want the unread-screen refusal", rec.Body)
+	}
+	rec = remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Key: "Escape"})
+	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "blocked" {
+		t.Errorf("Escape, Blocked: got %d %s, want 409 blocked", rec.Code, rec.Body)
+	}
+	if got := ft.log(); len(got) != 0 {
+		t.Errorf("Blocked: wrote %q, want nothing", got)
+	}
+
+	// An -e capture that is blank but for its escapes is blank too.
+	_, ft, h = newTestRemote(t, testFleet(b), &fakeSuggester{})
+	ft.sgrCaptures = true
+	ft.screens["%1"] = blank
+	rec = remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken, remoteSendReq{Name: "a", Episode: webRemoteEpisode(b), Text: "continue"})
+	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "blocked" {
+		t.Errorf("send, Blocked, coloured blank: got %d %s, want 409 blocked", rec.Code, rec.Body)
+	}
+
+	// "Dismiss and send" on a question: no Escape into a pane that reads blank.
+	q := idleSession()
+	q.State = "Asking"
+	_, ft, h = newTestRemote(t, testFleet(q), &fakeSuggester{})
+	ft.screens["%1"] = blank
+	rec = remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+		remoteSendReq{Name: "a", Episode: webRemoteEpisode(q), Text: "use postgres", Escape: true})
+	if rec.Code != http.StatusBadGateway || remoteCode(t, rec) != "tmux" {
+		t.Errorf("dismiss and send: got %d %s, want 502 tmux", rec.Code, rec.Body)
+	}
+	// Enter on a question: refused as an unread pane.
+	rec = remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: webRemoteEpisode(q), Key: "Enter"})
+	if rec.Code != http.StatusBadGateway || remoteCode(t, rec) != "tmux" {
+		t.Errorf("Enter, Asking: got %d %s, want 502 tmux", rec.Code, rec.Body)
+	}
+	if got := ft.log(); len(got) != 0 {
+		t.Errorf("Asking: wrote %q, want nothing", got)
+	}
+
+	// Escape on a session not published Blocked is still sent: the Interrupt
+	// survives a check that could not be made.
+	th := idleSession()
+	th.State = "Thinking"
+	_, ft, h = newTestRemote(t, testFleet(th), &fakeSuggester{})
+	ft.screens["%1"] = blank
+	rec = remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Key: "Escape"})
+	if rec.Code != http.StatusOK {
+		t.Errorf("Escape, Thinking: got %d %s, want it sent", rec.Code, rec.Body)
+	}
+	if got, want := ft.log(), []string{"keys %1 Escape"}; !slices.Equal(got, want) {
+		t.Errorf("Escape, Thinking: writes = %q, want %q", got, want)
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -338,17 +339,20 @@ func TestQuietWatchAccountDialogSurvivesTranscriptMove(t *testing.T) {
 	}
 }
 
-// tmuxOnPath puts a tmux on PATH that prints the named fixture for capture-pane
-// and fails any other command, or fails every command when fixture is "". PATH
-// holds nothing else.
+// tmuxOnPath puts a tmux on PATH that prints the named fixture (a testdata
+// name, or an absolute path) for capture-pane and fails any other command, or
+// fails every command when fixture is "". PATH holds nothing else.
 func tmuxOnPath(t *testing.T, fixture string) {
 	t.Helper()
 	dir := t.TempDir()
 	script := "#!/bin/sh\necho 'no server running' >&2\nexit 1\n"
 	if fixture != "" {
-		abs, err := filepath.Abs(filepath.Join("testdata", fixture))
-		if err != nil {
-			t.Fatal(err)
+		abs := fixture
+		if !filepath.IsAbs(abs) {
+			var err error
+			if abs, err = filepath.Abs(filepath.Join("testdata", fixture)); err != nil {
+				t.Fatal(err)
+			}
 		}
 		script = "#!/bin/sh\n[ \"$1\" = capture-pane ] || exit 1\nexec /bin/cat '" + abs + "'\n"
 	}
@@ -361,7 +365,7 @@ func tmuxOnPath(t *testing.T, fixture string) {
 
 // quietProbeCmd classifies what it captured with quietDialogOn, so the account
 // dialog and a permission dialog come back as themselves, and a capture that
-// fails comes back as ok=false with the reason.
+// fails, or succeeds blank, comes back as ok=false with the reason.
 func TestQuietProbeCmdClassifies(t *testing.T) {
 	anchor := time.Date(2026, 12, 2, 19, 59, 8, 0, time.UTC)
 	for fixture, want := range map[string]quietDialog{
@@ -387,6 +391,24 @@ func TestQuietProbeCmdClassifies(t *testing.T) {
 		msg := quietProbeCmd("%9", anchor)().(quietProbeMsg)
 		if msg.ok || msg.err == nil || msg.dialog != quietNoDialog || !msg.anchor.Equal(anchor) {
 			t.Errorf("msg = %+v, want ok=false with an error for anchor %v", msg, anchor)
+		}
+	})
+
+	t.Run("capture is blank", func(t *testing.T) {
+		blank := filepath.Join(t.TempDir(), "blank.txt")
+		if err := os.WriteFile(blank, []byte("\n   \n\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		tmuxOnPath(t, blank)
+		msg := quietProbeCmd("%9", anchor)().(quietProbeMsg)
+		if msg.ok || !errors.Is(msg.err, errPaneBlank) || msg.dialog != quietNoDialog || !msg.anchor.Equal(anchor) {
+			t.Errorf("msg = %+v, want ok=false with errPaneBlank for anchor %v", msg, anchor)
+		}
+		// So it counts toward quietProbeMaxFails and does not clear the dialog.
+		w, last, now := quietUp(t, quietAccountDialog)
+		w.observe(last, msg.dialog, msg.ok, now.Add(quietProbeWhileUp))
+		if !w.up || w.dialog != quietAccountDialog || w.fails != 1 {
+			t.Errorf("watch after one blank capture = %+v, want the dialog kept with one failure counted", w)
 		}
 	})
 }

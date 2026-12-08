@@ -1225,17 +1225,24 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	// A session published as Blocked is refused once the pane agrees or
-	// cannot be read (below, on the capture every send takes): a detection
-	// false positive must not lock the session out of every send. Blocked is not a
-	// remoteDialog state, so no Escape is pressed before that capture; the
-	// Escape of "dismiss and send" has its own pane read (below).
+	// A session published as Blocked on the account dialog is refused once
+	// the pane agrees or cannot be read (below, on the capture every send
+	// takes): a detection false positive must not lock the session out of
+	// every send. Blocked is not a remoteDialog state, so no Escape is pressed
+	// before that capture; the Escape of "dismiss and send" has its own pane
+	// read (below).
 	blockedReason, publishedAsBlocked := publishedBlocked(s.State)
 	refuseBlocked := func(reason, why string) {
 		// Not a dialog to dismiss: the account dialog's Esc exits Claude Code,
 		// and it refuses typed text.
 		teardownLogf("remote: send to %s refused: blocked (%s)", s.Name, why)
 		remoteError(w, http.StatusConflict, "blocked", s.Name+" is "+blockedWhy(reason)+": answer it on its screen. Nothing was typed")
+	}
+	if publishedAsBlocked && blockedReason != blockedAccount {
+		// The pane is asked about the account dialog only, so it cannot
+		// overrule any other reason: the published state stands.
+		refuseBlocked(blockedReason, blockedReason)
+		return
 	}
 	pane := s.ClaudePane
 	// done names what has already changed in the session, so a later failure
@@ -1258,6 +1265,9 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		// this Escape means to dismiss may have been replaced by the account
 		// dialog, whose Esc exits Claude Code. So the pane is read first.
 		before, err := r.tmux.capture(pane, false, 0)
+		if err == nil && paneBlank(before) {
+			err = errPaneBlank // a blank pane does not show the dialog is absent
+		}
 		if err != nil {
 			// Refused, unlike handleKey's bare Escape: that one is the only
 			// way to interrupt a runaway turn, while a send can simply be
@@ -1278,6 +1288,9 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		r.sleep(remoteEscapeSettle)
 	}
 	raw, err := r.tmux.capture(pane, true, 0)
+	if err == nil && publishedAsBlocked && paneBlank(ansi.Strip(raw)) {
+		err = errPaneBlank // a blank pane does not show the dialog is gone
+	}
 	if err != nil {
 		if publishedAsBlocked {
 			// The pane can't say otherwise, so the published state stands
@@ -1296,8 +1309,9 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 			refuseBlocked(blockedReason, blockedReason)
 			return
 		}
-		// Published as Blocked with no such dialog on the pane: a false
-		// positive, or a dialog answered a moment ago. The prompt checks
+		// Published as Blocked on the account dialog with no such dialog on
+		// the pane: a false positive, or a dialog answered a moment ago. The
+		// prompt checks
 		// below still decide whether anything is typed. (A dialog the head
 		// has not noticed yet needs no branch here: it has no input box, so
 		// those checks answer "unrecognized" and nothing is typed.)
@@ -1401,15 +1415,21 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 	}
 	if body.Key == "Escape" {
 		// On the account dialog Esc does not interrupt or dismiss: it exits
-		// Claude Code. So the pane is read first, whatever the published
-		// state says. That state lags the dialog (the quiet watch waits for
-		// the transcript to go still, and a failed probe leaves it unnoticed),
-		// and a Blocked that is a detection false positive must not take away
-		// the phone's only Interrupt.
+		// Claude Code. So the pane is read first, unless the session is
+		// published as Blocked for another reason: the pane is asked about
+		// the account dialog only, so that state stands unread. The published
+		// state lags the dialog (the quiet watch waits for the transcript to
+		// go still, and a failed probe leaves it unnoticed), and a
+		// Blocked:account that is a detection false positive must not take
+		// away the phone's only Interrupt. A blank capture is handled as a
+		// failed one.
 		if s, ok := r.lookup(body.Name); ok {
 			reason, blocked := publishedBlocked(s.State)
-			if s.ClaudePane != "" {
+			if s.ClaudePane != "" && (!blocked || reason == blockedAccount) {
 				raw, err := r.tmux.capture(s.ClaudePane, false, 0)
+				if err == nil && paneBlank(raw) {
+					err = errPaneBlank
+				}
 				switch {
 				case err != nil && blocked:
 					// The pane can't say otherwise, so the published state
@@ -1419,7 +1439,8 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 					// Deliberately not a refusal: Esc is the phone's only way
 					// to interrupt a runaway turn, the dialog is rare, and a
 					// tmux that cannot capture the pane will most likely fail
-					// the key press below as well.
+					// the key press below as well. (A blank capture gets here
+					// on the first two grounds.)
 					teardownLogf("remote: key Escape for %s: checking for the account dialog failed, sending anyway: %v", s.Name, err)
 				case accountDialogUp(raw):
 					if !blocked {
@@ -1431,7 +1452,11 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 				}
 			}
 			if blocked {
-				refuseBlocked(s.Name, reason, "Esc there exits Claude Code")
+				why := "Esc there exits Claude Code"
+				if reason != blockedAccount {
+					why = "what Esc does there is not known"
+				}
+				refuseBlocked(s.Name, reason, why)
 				return
 			}
 		}
@@ -1440,13 +1465,27 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	if _, blocked := publishedBlocked(s.State); body.Key == "Enter" && !blocked {
+	if body.Key == "Enter" {
 		// Enter on the account dialog confirms its selected row, by default
-		// "Exit Claude Code", and a session still published as Asking or
-		// Awaiting offers Enter while that dialog may have replaced its
-		// question. Published as Blocked, Enter is how the dialog is answered
-		// from the phone, so it is not checked.
+		// "Exit Claude Code", so the pane is read before the key. A session
+		// still published as Asking or Awaiting offers Enter while that
+		// dialog may have replaced its question: there Enter is refused.
+		// Published as Blocked on the account dialog, Enter is how the dialog
+		// is answered from the phone, and it is sent only while the dialog is
+		// on the pane: once it has been answered at the desk (or was a
+		// detection false positive), the Enter would land on whatever took
+		// its place, such as a draft in the prompt. Published as Blocked for
+		// any other reason, the pane cannot overrule the state, and Enter is
+		// refused unread.
+		reason, blocked := publishedBlocked(s.State)
+		if blocked && reason != blockedAccount {
+			refuseBlocked(s.Name, reason, "what Enter does there is not known")
+			return
+		}
 		raw, err := r.tmux.capture(s.ClaudePane, false, 0)
+		if err == nil && paneBlank(raw) {
+			err = errPaneBlank // a blank pane shows neither the dialog nor its absence
+		}
 		if err != nil {
 			// Refused, unlike Escape above: Enter interrupts nothing, so one
 			// nobody could check is not worth pressing.
@@ -1454,8 +1493,13 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 			remoteError(w, http.StatusBadGateway, "tmux", "couldn't read "+s.Name+"'s screen before Enter, so nothing was pressed: "+err.Error())
 			return
 		}
-		if accountDialogUp(raw) {
+		switch up := accountDialogUp(raw); {
+		case up && !blocked:
 			refuseBlocked(s.Name, blockedAccount, "Enter there confirms the selected option, which may be Exit Claude Code")
+			return
+		case !up && blocked:
+			teardownLogf("remote: key Enter for %s refused: published %s but no such dialog is on the pane", s.Name, s.State)
+			remoteError(w, http.StatusConflict, "moved", "the account dialog is no longer on "+s.Name+"'s screen; nothing was pressed")
 			return
 		}
 	}

@@ -664,8 +664,9 @@ func sendPromptKeys(pane, text string) error {
 }
 
 // wrapUpUnreadNote is the status-line reason for a wrap-up that was not typed
-// because the claude pane could not be captured. It differs from the note for
-// a send that failed ("wrap-up didn't submit"): here no key was sent at all.
+// because the claude pane could not be captured, or came back blank. It
+// differs from the note for a send that failed ("wrap-up didn't submit"):
+// here no key was sent at all.
 const wrapUpUnreadNote = "can't read claude's screen; wrap-up not sent"
 
 // teardownBlockedNote is the status-line reason for refusing to type the
@@ -681,10 +682,11 @@ func teardownBlockedNote(reason string) string {
 // that state lags the screen by up to a poll (and by the quiet watch's own
 // delay). sendPromptKeys ends in an Enter, and on the account dialog Enter
 // confirms the selected row, by default "Exit Claude Code". A capture that
-// failed refuses too, with a note of its own (wrapUpUnreadNote): nothing is
-// typed into a pane that could not be read.
+// failed refuses too, and so does a blank one (paneBlank), with a note of
+// their own (wrapUpUnreadNote): nothing is typed into a pane that could not be
+// read.
 func wrapUpRefusal(capture string, captureOK bool) string {
-	if !captureOK {
+	if !captureOK || paneBlank(capture) {
 		return wrapUpUnreadNote
 	}
 	if accountDialogUp(capture) {
@@ -732,7 +734,8 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 
 // teardownWrapUpCmd is teardownSendCmd for the wrap-up command, which is
 // stricter (see wrapUpRefusal): it is never typed onto the account dialog,
-// whatever row is selected, nor into a pane whose capture failed.
+// whatever row is selected, nor into a pane whose capture failed or came back
+// blank.
 func teardownWrapUpCmd(selfPane, paneDir, text string) tea.Cmd {
 	return teardownSend(selfPane, paneDir, text, true)
 }
@@ -747,6 +750,9 @@ func teardownSend(selfPane, paneDir, text string, mustRead bool) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 		out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
 		cancel()
+		if err == nil && paneBlank(out) {
+			err = errPaneBlank // a blank pane is an unread one
+		}
 		if err != nil {
 			teardownLogf("teardown: capture pane=%s failed: %v", pane, err)
 		}
@@ -756,8 +762,8 @@ func teardownSend(selfPane, paneDir, text string, mustRead bool) tea.Cmd {
 				return teardownSentMsg{note: note, blocked: err == nil}
 			}
 		case err != nil:
-			// An unread pane does not stop the "/exit": it is typed as it
-			// was before this check, and the exit wait aborts if claude stays.
+			// An unread pane does not stop the "/exit": it is typed without
+			// the check, and the exit wait aborts if claude stays.
 		case accountDialogUp(out) && !accountExitSelected(out):
 			return teardownSentMsg{note: exitBlockedNote, blocked: true}
 		}

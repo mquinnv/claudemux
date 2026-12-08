@@ -249,3 +249,33 @@ func TestWatchDeferNoNudgeWhileBlocked(t *testing.T) {
 		t.Errorf("cmd = %v release = %v, want a clear without a nudge", cmd != nil, m.deferRelease)
 	}
 }
+
+// A blocker that was seen working and is now on the account dialog keeps its
+// dependent deferred: nothing is released and no chip says it finished. A
+// grace period that an Idle poll started does not carry across the dialog.
+func TestWatchDeferHoldsWhileBlockerBlocked(t *testing.T) {
+	m := watchedModel(linkedMark(true))
+	m.fleet, m.fleetOK = blockerFleet("Idle"), true
+	if cmd := m.watchDefer(t0, true); cmd != nil {
+		t.Fatal("first poll returned a cmd; the grace period must run first")
+	}
+	m.fleet = blockerFleet("Blocked:account")
+	for _, after := range []time.Duration{5 * time.Second, 21 * time.Second, time.Hour} {
+		if cmd := m.watchDefer(t0.Add(after), true); cmd != nil {
+			t.Fatalf("poll at +%v returned a cmd; a blocked blocker must hold", after)
+		}
+		if m.deferRelease != watchNone || m.deferDoneNote != "" {
+			t.Fatalf("poll at +%v: release = %v note = %q, want nothing released", after, m.deferRelease, m.deferDoneNote)
+		}
+	}
+	// The dialog is answered and the blocker comes to rest: a fresh grace
+	// period runs before the release.
+	m.fleet = blockerFleet("Idle")
+	at := t0.Add(2 * time.Hour)
+	if cmd := m.watchDefer(at, true); cmd != nil {
+		t.Fatal("the poll after the dialog returned a cmd; the grace period must start over")
+	}
+	if cmd := m.watchDefer(at.Add(21*time.Second), true); cmd == nil || m.deferRelease != watchClearNudge {
+		t.Errorf("cmd = %v release = %v, want a clear with a nudge", cmd != nil, m.deferRelease)
+	}
+}

@@ -14,26 +14,31 @@ var remoteBlockedFixtures = []string{"dialog_account.txt", "dialog_account_org.t
 
 // The glasses have no Blocked guard of their own. They are safe because the
 // dialog parser reads the account dialog as no dialog, and "Blocked:account"
-// is a waiting state: desk, with nothing to press.
+// is a waiting state: desk, with nothing to press. Asking and Awaiting are
+// waiting states too, and the quiet watch never changes either to Blocked
+// (quietOverride), so a session published as one of them with the account
+// dialog on its pane gets the same detail.
 func TestRemoteBlockedDetailIsDeskWithNoOptions(t *testing.T) {
 	for _, name := range remoteBlockedFixtures {
 		screen := readFixture(t, name)
 		if k := parsePaneDialog(screen).Kind; k != dialogNone {
 			t.Errorf("%s: parsePaneDialog kind = %v, want dialogNone", name, k)
 		}
-		d := buildRemoteDetail(remoteInputs{
-			Sess:      swSession{Name: "a", State: "Blocked:account", Since: rt0, ClaudePane: "%1"},
-			Capture:   screen,
-			CaptureE:  screen,
-			LastText:  "Both agents are running.",
-			Suggested: []string{"continue"},
-			Replies:   []string{"yes", "no"},
-		})
-		if d.Kind != "desk" || d.Note != noteAtDesk {
-			t.Errorf("%s: kind %q note %q, want desk / %q", name, d.Kind, d.Note, noteAtDesk)
-		}
-		if len(d.Options) != 0 {
-			t.Errorf("%s: the glasses were offered %+v over the account dialog", name, d.Options)
+		for _, state := range []string{"Blocked:account", "Asking", "Awaiting"} {
+			d := buildRemoteDetail(remoteInputs{
+				Sess:      swSession{Name: "a", State: state, Since: rt0, ClaudePane: "%1"},
+				Capture:   screen,
+				CaptureE:  screen,
+				LastText:  "Both agents are running.",
+				Suggested: []string{"continue"},
+				Replies:   []string{"yes", "no"},
+			})
+			if d.Kind != "desk" || d.Note != noteAtDesk {
+				t.Errorf("%s %s: kind %q note %q, want desk / %q", name, state, d.Kind, d.Note, noteAtDesk)
+			}
+			if len(d.Options) != 0 {
+				t.Errorf("%s %s: the glasses were offered %+v over the account dialog", name, state, d.Options)
+			}
 		}
 	}
 }

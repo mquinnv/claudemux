@@ -24,6 +24,12 @@ func TestWrapUpRefusal(t *testing.T) {
 	if got := wrapUpRefusal("", false); got != wrapUpUnreadNote || got == "wrap-up didn't submit" {
 		t.Errorf("failed capture: note = %q, want %q, distinct from a failed send", got, wrapUpUnreadNote)
 	}
+	// A capture that succeeded but is blank does not show the dialog is absent.
+	for _, blank := range []string{"", "\n  \n\n"} {
+		if got := wrapUpRefusal(blank, true); got != wrapUpUnreadNote {
+			t.Errorf("blank capture %q: note = %q, want %q", blank, got, wrapUpUnreadNote)
+		}
+	}
 }
 
 // With no pane to resolve, the wrap-up send reports "no claude pane" and types
@@ -143,8 +149,52 @@ func TestTeardownWrapUpCmdRefusesUnreadablePane(t *testing.T) {
 	}
 }
 
+// blankCapture writes a capture of blank lines only and returns its path.
+func blankCapture(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "blank.txt")
+	if err := os.WriteFile(path, []byte("\n   \n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A capture that succeeds but is blank is an unread pane too: the wrap-up is
+// not typed, and the note is the unread one, not marked as a dialog.
+func TestTeardownWrapUpCmdRefusesBlankPane(t *testing.T) {
+	calls := fakeWrapUpTmux(t, blankCapture(t))
+
+	msg := teardownWrapUpCmd("%1", t.TempDir(), "/done")()
+
+	if sent, ok := msg.(teardownSentMsg); !ok || sent.note != wrapUpUnreadNote || sent.pane != "" || sent.blocked {
+		t.Errorf("msg = %#v, want teardownSentMsg with note %q, no pane, not blocked", msg, wrapUpUnreadNote)
+	}
+	log := calls()
+	if !strings.Contains(log, "capture-pane -p -t %2") {
+		t.Errorf("no capture of the claude pane; tmux calls:\n%s", log)
+	}
+	if strings.Contains(log, "send-keys") {
+		t.Errorf("keys were sent into a blank pane; tmux calls:\n%s", log)
+	}
+}
+
+// The "/exit" treats a blank pane as it treats one that could not be
+// captured: it is still typed.
+func TestTeardownSendCmdExitSendsBlankPane(t *testing.T) {
+	calls := fakeWrapUpTmux(t, blankCapture(t))
+
+	msg := teardownSendCmd("%1", t.TempDir(), "/exit")()
+
+	if sent, ok := msg.(teardownSentMsg); !ok || sent.note != "" || sent.pane != "%2" {
+		t.Errorf("msg = %#v, want teardownSentMsg for pane %%2 with no note", msg)
+	}
+	if log := calls(); !strings.Contains(log, "send-keys") {
+		t.Errorf("the \"/exit\" was not typed; tmux calls:\n%s", log)
+	}
+}
+
 // Control: on an ordinary prompt the same send does type the wrap-up, so the
-// two refusals above are the check's doing and not the fake's.
+// refusals above are the check's doing and not the fake's.
 func TestTeardownWrapUpCmdSendsAtBarePrompt(t *testing.T) {
 	calls := fakeWrapUpTmux(t, "prompt_bare.txt")
 

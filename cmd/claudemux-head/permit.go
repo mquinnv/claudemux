@@ -238,7 +238,8 @@ const (
 const quietProbeWhileUp = 3 * time.Second
 
 // quietProbeMaxFails is the number of consecutive failed captures, while a
-// dialog is up, at which the watch stops asserting it. A capture that fails
+// dialog is up, at which the watch stops asserting it. A blank capture counts
+// as a failed one (see quietProbeCmd). A capture that fails
 // says nothing, and one blip must not flicker the state; but a pane that stays
 // unreadable (the human picked "Exit Claude Code" and it died) is not showing
 // a dialog to anyone.
@@ -449,12 +450,17 @@ func (l *quietProbeLog) succeeded() {
 // quietCaptureLog is the head's one quiet watch's log limiter.
 var quietCaptureLog quietProbeLog
 
-// quietProbeCmd captures the claude pane for the quiet watch.
+// quietProbeCmd captures the claude pane for the quiet watch. A blank capture
+// (paneBlank) is reported as a failed one, with errPaneBlank: it does not show
+// that a dialog has gone.
 func quietProbeCmd(pane string, anchor time.Time) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
+		if err == nil && paneBlank(out) {
+			err = errPaneBlank
+		}
 		if err != nil {
 			if log, skipped := quietCaptureLog.failed(time.Now()); log {
 				teardownLogf("quiet watch: capture pane=%s failed (%d more since the last line): %v", pane, skipped, err)
