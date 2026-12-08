@@ -625,6 +625,9 @@ type remoteFocusRow struct {
 	N     int    `json:"n"`
 	Label string `json:"label"`
 	Desc  string `json:"desc,omitempty"`
+	// Free marks a row that means typing ("Type something", "Chat about
+	// this"): the page shows no button for it.
+	Free bool `json:"free,omitempty"`
 }
 
 // remoteFocusRunes caps Focus.Text; the screen below has the rest.
@@ -652,7 +655,7 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 			f.Kind = "dialog"
 		}
 		for _, row := range dlg.Rows {
-			f.Options = append(f.Options, remoteFocusRow{N: row.N, Label: row.Label, Desc: row.Desc})
+			f.Options = append(f.Options, remoteFocusRow{N: row.N, Label: row.Label, Desc: row.Desc, Free: row.FreeText})
 		}
 		if f.Text != "" || len(f.Options) > 0 {
 			return f
@@ -675,10 +678,11 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 
 // dialogBlockText is the block of a plain capture ending at its last
 // non-blank line (the dialog footer) and reaching up to the nearest rule
-// line with at least three non-blank lines below it; with no such rule, the
-// last dialogBlockLines lines (blank ones count), which can include
-// scrollback. Rules inside the block are dropped. "" when the capture is
-// blank.
+// line with at least three non-blank lines below it, always capped at
+// dialogBlockLines lines (blank ones count, skipped rules don't): with no
+// such rule in reach, that is the last dialogBlockLines lines, which can
+// include scrollback. Rules inside the block are dropped. "" when the
+// capture is blank.
 func dialogBlockText(plain string) string {
 	lines := strings.Split(plain, "\n")
 	end := len(lines) - 1
@@ -823,12 +827,9 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			teardownLogf("remote: capture %s (%s): %v", s.Name, s.ClaudePane, err)
 		} else {
 			captured = true
-			v.PromptEmpty = promptEmpty(raw, r.vimMode)
-			v.Screen = remoteScreenText(raw, remoteScreenLines)
-			v.Focus = buildRemoteFocus(v.Screen, tv.LastText)
-			if v.PromptEmpty {
-				v.Screen = remoteTrimPromptBox(v.Screen)
-			}
+			var full string
+			full, v.Screen, v.PromptEmpty = remoteScreenFrom(raw, r.vimMode)
+			v.Focus = buildRemoteFocus(full, tv.LastText)
 		}
 	}
 	waiting := isWaiting(s.State)
@@ -872,11 +873,23 @@ func (r *webRemote) prefetch(next swSession) {
 		teardownLogf("remote: prefetch capture %s (%s): %v", next.Name, next.ClaudePane, err)
 		return
 	}
-	screen := remoteScreenText(raw, remoteScreenLines)
-	if promptEmpty(raw, r.vimMode) {
-		screen = remoteTrimPromptBox(screen)
-	}
+	_, screen, _ := remoteScreenFrom(raw, r.vimMode)
 	r.suggest.ensureScreen(next, r.replies, screen)
+}
+
+// remoteScreenFrom turns a capture taken with escapes into the plain screen
+// (full, which buildRemoteFocus reads) and the screen the page shows and the
+// summary model drafts from (shown: full with an empty input box trimmed
+// off). handleSession and prefetch both go through it, so they draft from
+// and sign (screenSig) the same text.
+func remoteScreenFrom(raw string, vim bool) (full, shown string, empty bool) {
+	empty = promptEmpty(raw, vim)
+	full = remoteScreenText(raw, remoteScreenLines)
+	shown = full
+	if empty {
+		shown = remoteTrimPromptBox(full)
+	}
+	return full, shown, empty
 }
 
 // remoteNextInQueue is the queued session after name (the head of the queue

@@ -500,8 +500,9 @@ type remoteSuggestEntry struct {
 }
 
 // screenSig fingerprints a screen for "has it changed since the last call":
-// digits and whitespace are dropped, so a clock, a counter or a timer in the
-// status line doesn't count as a change.
+// ASCII digits and whitespace are dropped, so a clock or a counter doesn't
+// count as a change (a duration crossing a unit, "59s" to "1m", still does;
+// the retry it allows is once per episode, so that costs one call at most).
 func screenSig(screen string) string {
 	var b strings.Builder
 	for _, r := range screen {
@@ -575,7 +576,8 @@ func (c *remoteSuggestions) needsCall(sess swSession) bool {
 //
 // sig, when not "", is screenSig of the screen on hand right now: an episode
 // that failed with "no usable replies" or "bad response" over a different
-// screen is due again after suggestScreenRetry instead of its full back-off.
+// screen is due again after suggestScreenRetry instead of its full back-off,
+// once per episode (see screenRetryDue).
 func (c *remoteSuggestions) needsCallLocked(sess swSession, ep, sig string) bool {
 	e, ok := c.entries[sess.Name]
 	if !ok || e.episode != ep {
@@ -656,11 +658,13 @@ func (c *remoteSuggestions) ensureSig(sess swSession, fixed []string, screen fun
 		return
 	}
 	// A fresh entry, so hold is zero and the normal pending/ready/error logic
-	// applies until the next keyPressed. The one changed-screen retry carries
-	// over within the episode: once used (now or before), it is spent.
+	// applies until the next keyPressed. The one changed-screen retry is per
+	// episode, key presses included: a multi-select toggle is an advancing
+	// key that also changes the screen, and must not renew it.
 	retried := false
-	if old, ok := c.entries[sess.Name]; ok && old.episode == ep && old.hold.IsZero() && old.status == suggestStatusError {
-		retried = old.screenRetried || c.screenRetryDue(old, sig)
+	if old, ok := c.entries[sess.Name]; ok && old.episode == ep {
+		retried = old.screenRetried ||
+			(old.hold.IsZero() && old.status == suggestStatusError && c.screenRetryDue(old, sig))
 	}
 	c.calls++
 	call := c.calls

@@ -1438,7 +1438,8 @@ function renderDetail() {
   if (fc && (fc.text || (fc.options && fc.options.length))) {
     const box = el('div', 'focus ' + fc.kind);
     box.append(el('div', 'focus-label', FOCUS_LABEL[fc.kind] || 'Now'));
-    // Several questions: the tab strip says which one this is (☒ answered).
+    // Several questions or a multi-select: the tab strip lists them and
+    // marks the answered ones (a single question's lone tab is skipped).
     if (fc.header && /\s{2,}/.test(fc.header)) box.append(el('div', 'focus-header', fc.header));
     if (fc.text) box.append(el('div', 'focus-text', fc.text));
     card.append(box);
@@ -1467,7 +1468,7 @@ function renderDetail() {
       m.append(el('div', 'kbd-hint', '1–9 choose · j/k next/prev · s skip · d defer · / reply · ⌘F search · ? help'));
     }
   };
-  if (!(ds.dialog && (fc && fc.options || []).some(o => o.n >= 1 && o.n <= 9))) appendKbdHint();
+  if (!(ds.dialog && (fc && fc.options || []).some(o => !o.free && o.n >= 1 && o.n <= 9))) appendKbdHint();
 
   // Summary-model suggestions.
   if (ds.waiting) {
@@ -1518,7 +1519,7 @@ function renderDetail() {
     m.append(el('div', 'section-label', 'Answer'));
     // With the dialog's rows read, each choice is a labelled button that
     // presses its digit; otherwise the bare 1-4 keys.
-    const rows = (fc && fc.options || []).filter(o => o.n >= 1 && o.n <= 9);
+    const rows = (fc && fc.options || []).filter(o => !o.free && o.n >= 1 && o.n <= 9);
     if (rows.length) {
       const opts = el('div', 'opts');
       rows.forEach(o => {

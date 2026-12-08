@@ -242,7 +242,15 @@ func parsePaneDialog(capture string) paneDialog {
 		}
 		prompt := strings.Join(head[1:], " ")
 		if complex {
-			return paneDialog{Kind: dialogAskComplex, Prompt: prompt, Rows: build(false), Header: header}
+			// Display rows only, and only for the layout recorded in the
+			// fixtures: numbered options ending in the "Chat about this" row.
+			// Anything else (the Submit tab, a redraw) keeps the prompt and no
+			// rows, so the page falls back to bare keys.
+			out := build(false)
+			if len(out) < 2 || !strings.HasPrefix(out[len(out)-1].Label, "Chat about this") {
+				out = nil
+			}
+			return paneDialog{Kind: dialogAskComplex, Prompt: prompt, Rows: out, Header: header}
 		}
 		if !strings.HasPrefix(header, "☐ ") || !strings.Contains(foot, "↑/↓ to navigate") {
 			return unknown
