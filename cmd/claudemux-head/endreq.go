@@ -35,8 +35,10 @@ const (
 // endRequestMaxAge bounds how long a written request stays live. The head
 // polls about once a second, so anything older is a request nobody is waiting
 // on — most importantly a leftover from before a head restart, which must never
-// end a session the user has since resumed.
-const endRequestMaxAge = 60 * time.Second
+// end a session the user has since resumed. It stays under the page's 25s
+// "did not end" follow-up (END_FOLLOWUP_MS), so no commit can start after
+// the page has already said the session stayed up.
+const endRequestMaxAge = 20 * time.Second
 
 // endRequestValue is "<verb> <unix-nanos>". Nanoseconds because the value is
 // also the head's already-handled marker: two taps inside one second must not

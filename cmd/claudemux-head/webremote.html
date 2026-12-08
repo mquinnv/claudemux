@@ -2329,7 +2329,7 @@ $('endBtn').onclick = () => {
   };
   if (force) {
     confirmSheet('Force end ' + name + '?',
-      'Skips the wrap-up check: exits claude and closes the tmux session as it stands. Uncommitted or unpushed work in its worktree stays on disk.',
+      'Skips the wrap-up check: exits claude and closes the tmux session as it stands. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.',
       'Force end', go);
   } else {
     confirmSheet('End ' + name + '?', 'The wrap-up finished. Exits claude and closes the tmux session.', 'End session', go);
@@ -2345,7 +2345,9 @@ function watchEnd(name) {
     // Gone (sessionVanished already spoke, or it was off screen) or exiting:
     // nothing to say.
     const s = byName(name);
-    if (s && s.closing !== 'exiting') toast(name + ' did not end. Its status pane says why.', { err: true, duration: 8000 });
+    // An old head ignores the request and says nothing, so the status
+    // pane may not say why: point at it without promising a reason.
+    if (s && s.closing !== 'exiting') toast(name + ' did not end; check its status pane.', { err: true, duration: 8000 });
   }, END_FOLLOWUP_MS);
   S.endPending = { name, timer };
 }

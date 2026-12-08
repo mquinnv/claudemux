@@ -559,10 +559,11 @@ is accepted per busy spell. **Conduct** pauses and resumes the walk.
 The remote can also end a session. **End session** shows once a session's `/done`
 wrap-up has finished and it is `closing · ready` at its prompt; after a confirm it does
 what the second `x` does in the status pane. **Force end…** shows for any session that
-isn't mid-turn (stuck at `closing · blocked`, errored, or with a dialog open) and skips the
-wrap-up check, like `X X`; uncommitted or unpushed work stays on disk. Neither kills
-anything itself: the remote leaves a request on the session, and its own head picks it up
-within about a second, presses Esc first if a dialog is open, sends `/exit`, and kills the tmux
+isn't mid-turn (stuck at `closing · blocked`, errored, or with a question open) and skips the
+wrap-up check, like `X X`; uncommitted or unpushed work stays on disk. A session still
+starting can't be force-ended. Neither kills anything itself: the remote leaves a request
+on the session, and its own head picks it up within about a second, presses Esc first if a
+question is open, checks the screen shows no dialog, sends `/exit`, and kills the tmux
 session once claude quits. If claude hasn't exited after 15 seconds the session is left
 alive and the page says it did not end. Stale requests are refused. Both need `web.control`.
 

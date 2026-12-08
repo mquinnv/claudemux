@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -2520,6 +2521,20 @@ func TestRemotePageAndServerAgreeOnCodes(t *testing.T) {
 func TestRemotePageEndButton(t *testing.T) {
 	page := string(webRemoteHTML)
 	for _, want := range []string{`id="endBtn"`, "api('/api/remote/end', { name, force })", "'Force end…'", "'End session'"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
+		}
+	}
+	// The head drops a request older than endRequestMaxAge; the page's
+	// "did not end" follow-up must come after the last moment one can commit.
+	fu := regexp.MustCompile(`const END_FOLLOWUP_MS = (\d+);`).FindStringSubmatch(page)
+	if fu == nil {
+		t.Fatal("END_FOLLOWUP_MS not found in the page")
+	}
+	if ms, _ := strconv.Atoi(fu[1]); time.Duration(ms)*time.Millisecond <= endRequestMaxAge {
+		t.Errorf("END_FOLLOWUP_MS = %sms, want more than endRequestMaxAge (%v)", fu[1], endRequestMaxAge)
+	}
+	for _, want := range []string{"' did not end; check its status pane.'", "Background agents and shells it is running stop too."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
 		}

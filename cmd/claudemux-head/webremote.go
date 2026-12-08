@@ -1449,6 +1449,9 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusConflict, "nopane", s.Name+" has no pane to address")
 		return
 	}
+	// Grouped sessions: tmux resolves the pane to one session, so a grouped
+	// twin's head may never see the request. That fails safe (no end), and
+	// the head's age and startedAt checks bound any late reading of it.
 	if err := r.tmux.run(args); err != nil {
 		teardownLogf("remote: end(force=%v) for %s failed: %v", body.Force, s.Name, err)
 		remoteError(w, http.StatusBadGateway, "tmux", "tmux: "+err.Error())
