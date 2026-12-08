@@ -104,6 +104,10 @@ func TestHandleEndRequest(t *testing.T) {
 		{name: "force from blocked wrap-up exits", phase: teardownSent, kind: StateAsking, blocked: true, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
 		{name: "force from direct exits", phase: teardownDirect, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
 		{name: "force from ready exits", phase: teardownReady, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
+		{name: "force from permission prompt exits", phase: teardownIdle, kind: StateAwaiting, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
+		{name: "end from ready while thinking refused", phase: teardownReady, kind: StateThinking, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
+		{name: "end from ready on a question refused", phase: teardownReady, kind: StateAsking, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
+		{name: "end from ready on a permission prompt refused", phase: teardownReady, kind: StateAwaiting, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
 		{name: "force while thinking refused", phase: teardownIdle, kind: StateThinking, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
 		{name: "force while tool refused", phase: teardownIdle, kind: StateTool, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
 		{name: "force while compacting refused", phase: teardownSent, kind: StateCompacting, raw: fresh(endVerbForce), wantPhase: teardownSent, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
@@ -189,6 +193,31 @@ func TestHandleEndRequestDisarmsRestart(t *testing.T) {
 	got, _ := m.handleEndRequest(endRequestValue(endVerbForce, now), now)
 	if got.teardown != teardownExiting || got.claudeRestartArmed {
 		t.Errorf("phase=%v restartArmed=%v, want exiting and disarmed", got.teardown, got.claudeRestartArmed)
+	}
+}
+
+// A remote force into an open dialog must close it before typing /exit: the
+// Enter that submits /exit would otherwise confirm whatever option the dialog
+// has highlighted. With no dialog open nothing is sent ahead of /exit, since a
+// second Esc at an empty prompt opens claude's rewind menu.
+func TestRemoteExitDismissArgs(t *testing.T) {
+	esc := [][]string{{"send-keys", "-t", "%3", "Escape"}}
+	for _, c := range []struct {
+		kind StateKind
+		want [][]string
+	}{
+		{StateAsking, esc},
+		{StateAwaiting, esc},
+		{StateIdle, nil},
+		{StateBackground, nil},
+		{StateUnsure, nil},
+	} {
+		if got := remoteExitDismissArgs("%3", c.kind); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("remoteExitDismissArgs(%v) = %v, want %v", c.kind, got, c.want)
+		}
+	}
+	if got := remoteExitDismissArgs("", StateAsking); got != nil {
+		t.Errorf("remoteExitDismissArgs with no pane = %v, want nil", got)
 	}
 }
 

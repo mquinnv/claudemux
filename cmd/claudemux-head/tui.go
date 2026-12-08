@@ -3341,10 +3341,18 @@ func (m model) teardownKey() (model, tea.Cmd) {
 // One place, so the keys and the remote end request cannot drift apart on
 // what "committed" means.
 func (m model) commitTeardownExit(now time.Time) (model, tea.Cmd) {
+	return m.commitTeardownExitWith(now, teardownSendCmd(m.selfPane, m.paneDir, "/exit"))
+}
+
+// commitTeardownExitWith is commitTeardownExit with the caller's own /exit
+// send: the remote force path must close an open dialog first (see
+// remoteExitCmd), which the keys never do. send must report through a
+// teardownSentMsg like teardownSendCmd, since the exit wait keys on it.
+func (m model) commitTeardownExitWith(now time.Time, send tea.Cmd) (model, tea.Cmd) {
 	m.teardown = teardownExiting
 	m.teardownExitPane = ""
 	m.teardownAt = now
-	return m, teardownSendCmd(m.selfPane, m.paneDir, "/exit")
+	return m, send
 }
 
 // teardownDirectKey advances the direct teardown ladder one press of `X`.

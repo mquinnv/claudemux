@@ -96,6 +96,54 @@ func endRequestClearCmd(pane string) tea.Cmd {
 	}
 }
 
+// remoteExitDismissArgs is what must reach pane before a remote force types
+// /exit: one Escape when claude is stopped on a dialog (a permission prompt
+// or a question), nothing otherwise. teardownSendCmd's C-u, "/exit", Enter
+// typed into an open dialog would have the Enter confirm whatever option is
+// highlighted (approving a tool call, picking "discard"), unseen by the
+// person on the phone. With no dialog open an Escape is not harmless: a
+// second one at an empty prompt opens claude's rewind menu, so it is sent
+// only when the state says a dialog is up.
+func remoteExitDismissArgs(pane string, kind StateKind) [][]string {
+	if pane == "" || !teardownAwaitingAnswer(kind) {
+		return nil
+	}
+	return [][]string{{"send-keys", "-t", pane, "Escape"}}
+}
+
+// remoteExitCmd is the remote force path's /exit send: teardownSendCmd itself
+// when no dialog is open, otherwise the dialog is closed first and given
+// remoteEscapeSettle (the web remote's own pause after closing a dialog
+// before typing into the prompt it reveals) to go away. kind is the state the
+// commit was judged on. All of it runs inside the cmd, off the Update loop.
+func remoteExitCmd(selfPane, paneDir string, kind StateKind) tea.Cmd {
+	if !teardownAwaitingAnswer(kind) {
+		return teardownSendCmd(selfPane, paneDir, "/exit")
+	}
+	return func() tea.Msg {
+		_, _, pane, ok := mappedTranscript(selfPane, paneDir)
+		if !ok || pane == "" {
+			return teardownSentMsg{note: "no claude pane"}
+		}
+		for _, args := range remoteExitDismissArgs(pane, kind) {
+			ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+			err := exec.CommandContext(ctx, "tmux", args...).Run()
+			cancel()
+			if err != nil {
+				// Typing /exit into a dialog that may still be open is the
+				// hazard this exists to avoid, so a failed dismiss sends
+				// nothing; the Exiting handler aborts the teardown on the note.
+				return teardownSentMsg{note: "dialog didn't close"}
+			}
+		}
+		time.Sleep(remoteEscapeSettle)
+		if err := sendPromptKeys(pane, "/exit"); err != nil {
+			return teardownSentMsg{note: "wrap-up didn't submit"}
+		}
+		return teardownSentMsg{pane: pane}
+	}
+}
+
 // handleEndRequest judges one poll's end request (raw, "" when none) and
 // returns the cmds it needs: the unset that consumes it and, when it is acted
 // on, the /exit. It only ever commits to the same exit the keys commit to
@@ -138,12 +186,19 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		if m.teardown != teardownReady {
 			return m.refuseEndRequest("remote end refused: not ready", raw, now), consume
 		}
+		// Stricter than the key: someone at the pane can see a dialog that
+		// opened after the gate did; the phone cannot, and /exit's Enter
+		// would answer it. Only a session genuinely at rest takes `end`.
+		if !teardownTurnEnded(m.state.Kind) || teardownAwaitingAnswer(m.state.Kind) {
+			return m.refuseEndRequest("remote end refused: claude is busy", raw, now), consume
+		}
 		teardownLogf("remote end: commit from ready jsonl=%s", m.jsonlPath)
 		// The `c` ladder never crosses a teardown (claudeRestartKey); a commit
 		// that did not come through the keys must disarm it, or a later `c`
 		// would respawn claude mid-exit.
 		m.claudeRestartArmed = false
-		m, exit := m.commitTeardownExit(now)
+		var exit tea.Cmd
+		m, exit = m.commitTeardownExit(now)
 		return m, tea.Batch(consume, exit)
 	case endVerbForce:
 		// Mid-turn, /exit would be typed into a running turn. A resting
@@ -161,7 +216,10 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		m.teardownAuto = false
 		m.teardownNote = ""
 		m.claudeRestartArmed = false // see the end case
-		m, exit := m.commitTeardownExit(now)
+		// A dialog open on the pane (the blocked wrap-up's question is the
+		// common case) is closed before /exit is typed; see remoteExitCmd.
+		var exit tea.Cmd
+		m, exit = m.commitTeardownExitWith(now, remoteExitCmd(m.selfPane, m.paneDir, m.state.Kind))
 		return m, tea.Batch(consume, exit)
 	}
 	return m, consume
