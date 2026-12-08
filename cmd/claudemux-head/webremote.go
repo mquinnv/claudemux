@@ -1420,12 +1420,17 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 	verb := endVerbEnd
 	if body.Force {
 		verb = endVerbForce
-		// Same mid-turn test as the head's own force gate, not isWaiting: a
+		// The head's own force gate (remoteForceAllowed), not isWaiting: a
 		// stuck Error, Background or Unsure session is exactly what force is
 		// for. A state the head would not publish is refused rather than
-		// guessed at.
+		// guessed at, and so is Starting, whose screen may be a startup
+		// dialog that /exit's Enter would answer.
 		kind, known := publishedStateKind(s.State)
-		if !known || !teardownTurnEnded(kind) {
+		if known && kind == StateWaiting {
+			remoteError(w, http.StatusConflict, "busy", s.Name+" is still starting; wait for it to finish")
+			return
+		}
+		if !known || !remoteForceAllowed(kind) {
 			remoteError(w, http.StatusConflict, "busy", s.Name+" is busy; wait for it to finish its turn")
 			return
 		}

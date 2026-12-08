@@ -683,11 +683,12 @@ const byName = name => S.sessions.find(s => s.name === name);
 // endMode is which end the server would take for s right now: 'end' once
 // the wrap-up finished and claude rests at its prompt, 'force' for any
 // other session not mid-turn, '' for none. Force mirrors the head's own
-// gate (publishedStateKind + teardownTurnEnded): a stuck Error, Background
+// gate (publishedStateKind + remoteForceAllowed): a stuck Error, Background
 // or Unsure session is what force is for, a dialog is dismissed first, and
 // a state the head would not publish ("unknown") is refused as busy, so the
-// button stays hidden rather than offer a sure refusal.
-const FORCE_RESTING = new Set(['Idle', 'Awaiting', 'Error', 'Asking', 'Tool:AskUserQuestion', 'Starting']);
+// button stays hidden rather than offer a sure refusal. Starting is not
+// resting: its screen may be a startup dialog /exit's Enter would answer.
+const FORCE_RESTING = new Set(['Idle', 'Awaiting', 'Error', 'Asking', 'Tool:AskUserQuestion']);
 const forceRests = st => FORCE_RESTING.has(st) || st.startsWith('Background:') || st.startsWith('Unsure:');
 function endMode(s) {
   if (s.closing === 'exiting') return '';
@@ -2303,7 +2304,9 @@ $('endBtn').onclick = () => {
   const s = byName(S.current); if (!s) return;
   const mode = endMode(s);
   if (!mode) {
-    toast(s.name + (s.closing === 'exiting' ? ' is already exiting.' : ' is busy; wait for it to finish its turn.'), { err: true, duration: 5000 });
+    toast(s.name + (s.closing === 'exiting' ? ' is already exiting.'
+      : s.state === 'Starting' ? ' is still starting; wait for it to finish.'
+      : ' is busy; wait for it to finish its turn.'), { err: true, duration: 5000 });
     pollQueue();
     return;
   }

@@ -2551,7 +2551,7 @@ func TestRemotePageEndButton(t *testing.T) {
 	for _, st := range []string{"Idle", "Thinking", "Awaiting", "Error", "Compacting", "Asking", "Tool:AskUserQuestion",
 		"Starting", "Tool:Bash", "Background:2", "Unsure:1", webStateWord(""), "Weird"} {
 		kind, known := publishedStateKind(st)
-		server := known && teardownTurnEnded(kind)
+		server := known && remoteForceAllowed(kind)
 		if got := pageForce(st); got != server {
 			t.Errorf("state %q: page offers force = %v, server accepts force = %v", st, got, server)
 		}
@@ -2828,6 +2828,7 @@ func TestRemoteEnd(t *testing.T) {
 		mk("unsure", "Unsure:1", ""),
 		mk("compacting", "Compacting", ""),
 		mk("tooling", "Tool:Bash", ""),
+		mk("starting", "Starting", ""),
 		mk("exiting", "Idle", "exiting"),
 		noHead, noPanes,
 	)
@@ -2859,6 +2860,7 @@ func TestRemoteEnd(t *testing.T) {
 		{"unsure", true, 200, "", set("force")},
 		{"compacting", true, 409, "busy", ""},
 		{"tooling", true, 409, "busy", ""},
+		{"starting", true, 409, "busy", ""},
 		{"plain", true, 200, "", set("force")},
 		{"blocked", true, 200, "", set("force")},
 		{"blockedask", true, 200, "", set("force")},

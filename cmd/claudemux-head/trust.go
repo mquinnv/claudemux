@@ -73,6 +73,10 @@ func (w *trustWatch) observe(up, ok bool, now time.Time) {
 	}
 }
 
+// trustToolName marks trustOverride's Awaiting: the remote's force path
+// refuses it as still starting (see handleEndRequest).
+const trustToolName = "trust folder"
+
 // trustOverride upgrades Starting to Awaiting while the trust dialog is on
 // screen, so the switchboard lists the session as waiting on the human
 // (isWaiting) instead of as one that is merely booting. Only Starting is
@@ -81,7 +85,7 @@ func trustOverride(s State, w trustWatch) State {
 	if s.Kind != StateWaiting || !w.up {
 		return s
 	}
-	return State{Kind: StateAwaiting, ToolName: "trust folder", Since: w.since, Anchored: true}
+	return State{Kind: StateAwaiting, ToolName: trustToolName, Since: w.since, Anchored: true}
 }
 
 // trustProbeMsg is one capture's verdict.

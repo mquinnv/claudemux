@@ -110,6 +110,7 @@ func TestHandleEndRequest(t *testing.T) {
 		{name: "end from ready on a permission prompt refused", phase: teardownReady, kind: StateAwaiting, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
 		{name: "force while thinking refused", phase: teardownIdle, kind: StateThinking, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
 		{name: "force while tool refused", phase: teardownIdle, kind: StateTool, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
+		{name: "force while starting refused", phase: teardownIdle, kind: StateWaiting, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantNote: "remote end refused: claude is still starting", wantSeen: true, wantCmd: true},
 		{name: "force while compacting refused", phase: teardownSent, kind: StateCompacting, raw: fresh(endVerbForce), wantPhase: teardownSent, wantNote: "remote end refused: claude is busy", wantSeen: true, wantCmd: true},
 		{name: "force while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
 		{name: "end while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantSeen: true, wantCmd: true},
@@ -218,6 +219,44 @@ func TestRemoteExitDismissArgs(t *testing.T) {
 	}
 	if got := remoteExitDismissArgs("", StateAsking); got != nil {
 		t.Errorf("remoteExitDismissArgs with no pane = %v, want nil", got)
+	}
+}
+
+// The one force predicate the head, the server and the page all share:
+// mid-turn is busy, and so is a session still starting, whose screen may be
+// one of claude's startup dialogs (folder trust, .mcp.json approval) where
+// /exit's Enter would confirm the highlighted consent.
+func TestRemoteForceAllowed(t *testing.T) {
+	for _, c := range []struct {
+		kind StateKind
+		want bool
+	}{
+		{StateIdle, true},
+		{StateAwaiting, true},
+		{StateAsking, true},
+		{StateError, true},
+		{StateBackground, true},
+		{StateUnsure, true},
+		{StateThinking, false},
+		{StateTool, false},
+		{StateCompacting, false},
+		{StateWaiting, false},
+	} {
+		if got := remoteForceAllowed(c.kind); got != c.want {
+			t.Errorf("remoteForceAllowed(%v) = %v, want %v", c.kind, got, c.want)
+		}
+	}
+}
+
+// The folder-trust dialog is published as Awaiting (trustOverride), so the
+// server lets force through; the head knows it is still starting and refuses.
+func TestHandleEndRequestRefusesTrustDialog(t *testing.T) {
+	now := time.Unix(1754700000, 0).Add(10 * time.Minute)
+	m := endReqTestModel(teardownIdle, StateWaiting)
+	m.state = trustOverride(m.state, trustWatch{up: true, since: now})
+	got, _ := m.handleEndRequest(endRequestValue(endVerbForce, now), now)
+	if got.teardown != teardownIdle || got.teardownNote != "remote end refused: claude is still starting" {
+		t.Errorf("phase=%v note=%q, want refused as still starting", got.teardown, got.teardownNote)
 	}
 }
 

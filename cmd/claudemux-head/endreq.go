@@ -96,6 +96,17 @@ func endRequestClearCmd(pane string) tea.Cmd {
 	}
 }
 
+// remoteForceAllowed is the one force gate the head (handleEndRequest), the
+// server (handleEnd, over publishedStateKind) and the page (FORCE_RESTING,
+// pinned by TestRemotePageEndButton) all apply. Mid-turn is refused because
+// /exit would be typed into a running turn. Starting (StateWaiting: no
+// transcript yet) is refused too: claude's startup dialogs (folder trust,
+// .mcp.json server approval) sit on that screen, and /exit's Enter would
+// confirm the highlighted consent.
+func remoteForceAllowed(kind StateKind) bool {
+	return teardownTurnEnded(kind) && kind != StateWaiting
+}
+
 // remoteExitDismissArgs is what must reach pane before a remote force types
 // /exit: one Escape when claude is stopped on a dialog (a permission prompt
 // or a question), nothing otherwise. teardownSendCmd's C-u, "/exit", Enter
@@ -201,10 +212,16 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		m, exit = m.commitTeardownExit(now)
 		return m, tea.Batch(consume, exit)
 	case endVerbForce:
-		// Mid-turn, /exit would be typed into a running turn. A resting
+		// Mid-turn, /exit would be typed into a running turn; still starting,
+		// it would answer a startup dialog (see remoteForceAllowed). A resting
 		// session (idle, or stopped on a question such as a blocked wrap-up
 		// asking about unpushed work) is exactly what force exists for.
-		if !teardownTurnEnded(m.state.Kind) {
+		// trustOverride publishes the folder-trust dialog as Awaiting, which
+		// the server lets through; the head knows it is still starting.
+		if m.state.Kind == StateWaiting || (m.state.Kind == StateAwaiting && m.state.ToolName == trustToolName) {
+			return m.refuseEndRequest("remote end refused: claude is still starting", raw, now), consume
+		}
+		if !remoteForceAllowed(m.state.Kind) {
 			return m.refuseEndRequest("remote end refused: claude is busy", raw, now), consume
 		}
 		teardownLogf("direct-commit (remote) phase=%v jsonl=%s", m.teardown, m.jsonlPath)
