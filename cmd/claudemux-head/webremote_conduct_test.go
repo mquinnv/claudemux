@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -183,47 +184,69 @@ func TestRemoteKeyLabelGuard(t *testing.T) {
 	q1 := readFixture(t, "dialog_ask_two_questions.txt")
 	ft.screens["%1"] = q1
 
-	rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Label: "Large"})
+	calls := func() []string {
+		ft.mu.Lock()
+		defer ft.mu.Unlock()
+		return append([]string(nil), ft.calls...)
+	}
+	const q1Text = "Which size do you want?"
+	ok := remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Label: "Large", Question: q1Text}
+	rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, ok)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("matching label: got %d %s, want 200", rec.Code, rec.Body)
 	}
-
-	ft.set(func(f *fakeRemoteTmux) {
-		f.screens["%1"] = strings.Replace(q1, "2. Large", "2. Square", 1)
-		f.calls = nil
-	})
-	rec = remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Label: "Large"})
-	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "moved" {
-		t.Fatalf("changed label: got %d %s, want 409 moved", rec.Code, rec.Body)
+	if got := calls(); !slices.Contains(got, "keys %1 2") {
+		t.Errorf("an accepted key never reached the pane: %v", got)
 	}
-	ft.mu.Lock()
-	calls := append([]string(nil), ft.calls...)
-	ft.mu.Unlock()
-	if len(calls) != 0 {
-		t.Errorf("a refused key reached the pane: %v", calls)
+
+	for name, screen := range map[string]string{
+		"changed label":                 strings.Replace(q1, "2. Large", "2. Square", 1),
+		"same labels, changed question": strings.Replace(q1, q1Text, "Which size for the second one?", 1),
+	} {
+		ft.set(func(f *fakeRemoteTmux) {
+			f.screens["%1"] = screen
+			f.calls = nil
+		})
+		rec = remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, ok)
+		if rec.Code != http.StatusConflict || remoteCode(t, rec) != "moved" {
+			t.Fatalf("%s: got %d %s, want 409 moved", name, rec.Code, rec.Body)
+		}
+		if c := calls(); len(c) != 0 {
+			t.Errorf("%s: a refused key reached the pane: %v", name, c)
+		}
 	}
 }
 
-// keyLabelMatches is what stops a labelled button for question 1 from
-// pressing its digit into question 2 of the same dialog (same episode).
-func TestKeyLabelMatches(t *testing.T) {
+// keyOfferMismatch is what stops a labelled button for question 1 from
+// pressing its digit into question 2 of the same dialog (same episode),
+// including when both questions offer the same labels.
+func TestKeyOfferMismatch(t *testing.T) {
+	const q1Text = "Which size do you want?"
 	q1 := readFixture(t, "dialog_ask_two_questions.txt")
-	q2 := strings.NewReplacer("Which size do you want?", "Which shape do you want?",
+	q2 := strings.NewReplacer(q1Text, "Which shape do you want?",
 		"1. Small", "1. Round", "Small size", "Round shape",
 		"2. Large", "2. Square", "Large size", "Square shape").Replace(q1)
+	// The next question offers the very same labels.
+	q2same := strings.Replace(q1, q1Text, "Which size for the second one?", 1)
 	for _, tc := range []struct {
-		screen string
-		n      int
-		label  string
-		want   bool
+		name     string
+		screen   string
+		n        int
+		label    string
+		question string
+		want     bool
 	}{
-		{q1, 2, "Large", true},
-		{q2, 2, "Large", false}, // the dialog moved on
-		{q1, 7, "Large", false}, // no such row
-		{"no dialog here\n", 1, "Large", false},
+		{"same question and row", q1, 2, "Large", q1Text, true},
+		{"label only", q1, 2, "Large", "", true},
+		{"moved on", q2, 2, "Large", q1Text, false},
+		{"moved on, label only", q2, 2, "Large", "", false},
+		{"same labels, next question", q2same, 2, "Large", q1Text, false},
+		{"no such row", q1, 7, "Large", q1Text, false},
+		{"no dialog", "no dialog here\n", 1, "Large", "", false},
 	} {
-		if got := keyLabelMatches(tc.screen, tc.n, tc.label); got != tc.want {
-			t.Errorf("keyLabelMatches(row %d, %q) = %v, want %v", tc.n, tc.label, got, tc.want)
+		why := keyOfferMismatch(tc.screen, tc.n, tc.label, tc.question)
+		if got := why == ""; got != tc.want {
+			t.Errorf("%s: mismatch %q, want match %v", tc.name, why, tc.want)
 		}
 	}
 }

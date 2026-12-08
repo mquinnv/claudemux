@@ -877,16 +877,27 @@ func (r *webRemote) prefetch(next swSession) {
 	r.suggest.ensureScreen(next, r.replies, screen)
 }
 
-// keyLabelMatches reports whether the dialog on plain screen text still
-// offers label at row n, read the same way buildRemoteFocus read it for the
-// page.
-func keyLabelMatches(plain string, n int, label string) bool {
-	for _, row := range parsePaneDialog(plain).Rows {
-		if row.N == n {
-			return row.Label == label
+// keyOfferMismatch reports why the dialog on plain screen text no longer
+// offers label at row n under question, read the same way buildRemoteFocus
+// read it for the page; "" means it still does. An empty question skips the
+// question check (the page showed none). Questions of one dialog often share
+// labels (Yes/No on every tab), so the label alone can't tell them apart.
+func keyOfferMismatch(plain string, n int, label, question string) string {
+	dlg := parsePaneDialog(plain)
+	if question != "" {
+		if now := headRunes(strings.TrimSpace(dlg.Prompt), remoteFocusRunes); now != question {
+			return fmt.Sprintf("question is now %q (dialog kind %v)", now, dlg.Kind)
 		}
 	}
-	return false
+	for _, row := range dlg.Rows {
+		if row.N == n {
+			if row.Label != label {
+				return fmt.Sprintf("row %d is now %q", n, row.Label)
+			}
+			return ""
+		}
+	}
+	return fmt.Sprintf("no row %d (dialog kind %v, %d rows)", n, dlg.Kind, len(dlg.Rows))
 }
 
 // remoteScreenFrom turns a capture taken with escapes into the plain screen
@@ -975,8 +986,12 @@ type remoteKeyReq struct {
 	// digit. A multi-question dialog keeps one episode across its
 	// questions, so the episode alone can't tell question 1's "2. Large"
 	// from question 2's "2. Square": the lobby re-reads the dialog and
-	// refuses the key when row Key no longer says Label (see keyLabelMatches).
+	// refuses the key when row Key no longer says Label (see keyOfferMismatch).
 	Label string `json:"label,omitempty"`
+	// Question, sent with Label, is the question the page showed above that
+	// option. Questions of one dialog often share labels, so the lobby also
+	// refuses the key when the dialog's question has changed.
+	Question string `json:"question,omitempty"`
 }
 
 type remoteDeferReq struct {
@@ -1294,8 +1309,8 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 			remoteError(w, http.StatusBadGateway, "tmux", "couldn't re-read the question: "+err.Error())
 			return
 		}
-		if !keyLabelMatches(remoteScreenText(raw, remoteScreenLines), int(body.Key[0]-'0'), body.Label) {
-			teardownLogf("remote: key %s for %s refused: option is no longer %q", body.Key, s.Name, body.Label)
+		if why := keyOfferMismatch(remoteScreenText(raw, remoteScreenLines), int(body.Key[0]-'0'), body.Label, body.Question); why != "" {
+			teardownLogf("remote: key %s (%q) for %s refused: %s", body.Key, body.Label, s.Name, why)
 			remoteError(w, http.StatusConflict, "moved", "the question in "+s.Name+" changed; nothing was pressed. Check the options again")
 			return
 		}
