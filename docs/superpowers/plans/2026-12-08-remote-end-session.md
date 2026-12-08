@@ -1,0 +1,76 @@
+# Remote End Session Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task.
+
+**Goal:** Let the phone remote (`/remote`) end a finished session: an **End session** tap once a wrap-up is `ready` (the second `x`), and a **Force end…** (the `X X` ladder) for any session resting at its prompt, including one stuck at `closing · blocked`.
+
+**Architecture:** The lobby never kills anything. The remote writes a session-scoped request mark `@claudemux_end_request` = `"<verb> <unix-nanos>"` (`verb` ∈ `end`, `force`) on the session. The shared tmux snapshot poll (`tmuxsnap.go`) already reads each head's own pane row every ~1s; it gains this field. The head acts on a *new* request (edge on the value, younger than 60s, newer than the head's own start), unsets the mark, and enters its existing `teardownExiting` path (`/exit`, wait, kill-session; abort-and-stay-alive on timeout). All the head's safety behaviour is reused unchanged.
+
+**Tech Stack:** Go (bubbletea head, net/http remote), vanilla JS in `cmd/claudemux-head/webremote.html`.
+
+All paths below are relative to `cmd/claudemux-head/` unless stated. Run tests with `go test ./cmd/claudemux-head/...` from the repo root; `go vet` must stay clean.
+
+---
+
+## Semantics (shared by all tasks)
+
+- Option name: `@claudemux_end_request` (constant `endRequestOption`), **session-scoped** (`set-option -t <pane>` like the defer mark; never `-g`).
+- Value: `"<verb> <unix-nanos>"`, same shape as `conductRequestValue` in `conductpub.go`. Parser returns `(verb string, at time.Time, ok bool)`; anything else is `ok=false`.
+- Head acceptance rules, evaluated on the poll that delivers the value:
+  1. Value non-empty, parses, and differs from the last value this head handled (`m.endRequestSeen`).
+  2. `at` is within 60s of now (`endRequestMaxAge`) and not before the head process started (`m.startedAt` or equivalent; add a field if none exists) — a leftover mark from before a restart must never kill.
+  3. Regardless of whether it is acted on, record it in `m.endRequestSeen` and unset the option (`set-option -u -t <selfPane> @claudemux_end_request`) so it is consumed exactly once.
+  4. `m.selfPane != ""` and `m.teardown != teardownExiting`.
+  5. `end`: only from `teardownReady`. Behaves exactly as the `teardownReady` branch of `teardownKey` (`tui.go` ~3311).
+  6. `force`: only when `teardownTurnEnded(m.state.Kind)` (Thinking/Tool/Compacting refuse; a session resting on a question — e.g. a blocked wrap-up asking about unpushed work — is allowed, that is the main use case). From any phase other than Exiting: clear the teardown fields the way `teardownDirectKey`'s idle arm does, then do its commit (`teardownExiting`, `/exit`). Log `direct-commit (remote)`.
+  7. A refused request sets `m.teardownNote` to a short reason (`"remote end refused: not ready"`, `"remote end refused: claude is busy"`) with the usual TTL and logs via `teardownLogf`.
+- Remote: `POST /api/remote/end` body `{name, force bool}` → `200 {ok:true}` after writing the mark; `404 gone` unknown session; `409 nopane`; `409 exiting` when the session's `closing` is `exiting`; `409 notready` when `!force` and closing != `ready`; `409 busy` when `force` and the session is not resting (use the same `waiting`/state notion the queue view already computes for the session). `502 tmux` on write failure. Same token/tailnet guard, `writeMu`, and client-gone check as `handleDefer` (`webremote.go` ~1372).
+
+---
+
+### Task 1: Request value + snapshot field
+
+**Files:** new `endreq.go`, new `endreq_test.go`; modify `tmuxsnap.go`, `tmuxsnap_test.go`.
+
+- [ ] Write failing tests in `endreq_test.go`: `endRequestValue("force", t)` round-trips through `parseEndRequest`; garbage (`""`, `"force"`, `"kill 123"`, `"end abc"`) → `ok=false`; `endRequestArgs(pane, verb, t)` = `["set-option","-t",pane,"@claudemux_end_request","<verb> <nanos>"]`; `endRequestClearArgs(pane)` = `["set-option","-t",pane,"-u","@claudemux_end_request"]`; both refuse empty pane (return `nil,false` like `closingArgs`).
+- [ ] Implement in `endreq.go` (`endRequestOption`, verbs `endVerbEnd`/`endVerbForce`, `endRequestMaxAge = 60*time.Second`, value/parse/args funcs). Doc comments in the repo's style: say why, not what.
+- [ ] Add the field to `snapPaneFormat()` **before** `#{pane_current_path}` (path must stay last), update the `SplitN` count (12 → 13) and the row comment, store as `snapPane.endReq string`, bump `snapshotFormatVersion` to `"3"`. Update `tmuxsnap_test.go` fixtures; add a case asserting `endReq` parses and a path containing tabs still survives.
+- [ ] Thread it into the head's poll: where `tui.go` ~1292 sets `msg.deferMark` from `hp.mark`, also set `msg.endRequest = hp.endReq` (add field to the poll result struct ~1309, valid only when the self row was found, like `deferMarkOK`).
+- [ ] `go test ./cmd/claudemux-head/... && go vet ./cmd/claudemux-head/...`; commit `feat(head): read a session end request from the shared poll`.
+
+### Task 2: Head acts on the request
+
+**Files:** modify `tui.go` (model fields, dataMsg handling), new tests in `teardown_test.go` (or `endreq_test.go`).
+
+- [ ] Failing table tests driving `model.handleEndRequest(raw string, now time.Time) (model, tea.Cmd)` (pure-ish; returns the cmds to run): covers every rule 1–7 above — stale (>60s), pre-start, repeated value ignored, `end` from ready → `teardownExiting`, `end` from idle → refused note, `force` from idle/sent+blocked/direct/ready → `teardownExiting`, `force` while `StateThinking`/`StateTool` → refused, `force` while exiting → no-op, empty selfPane → no-op, and that every non-empty new value yields the clear cmd. Check `m.teardown`, `m.teardownNote`, `m.endRequestSeen`; assert a cmd is returned when expected (the repo tests cmds by non-nil / by inspecting arg builders — follow existing `teardown_test.go` patterns).
+- [ ] Implement `handleEndRequest`; call it from the `dataMsg` case after `deferMark` is applied (only when the self row was found), batching its cmds with the tick's others. Reuse `teardownSendCmd(m.selfPane, m.paneDir, "/exit")` and the existing exiting bookkeeping (`teardownExitPane=""`, `teardownAt=now`). Add the clear-option cmd using the existing tmux write helper used by `closingpub.go`/`deferpub.go` (bounded by `teardownTmuxTimeout`).
+- [ ] Make sure `closingPublishValue` naturally publishes `exiting` afterwards (no change expected) so the page sees it.
+- [ ] Tests + vet; commit `feat(head): end or force-end a session on a remote request`.
+
+### Task 3: `POST /api/remote/end`
+
+**Files:** modify `webremote.go` (route list ~380, handler next to `handleDefer`); tests in `webremote_test.go` (follow existing handleDefer tests and the fake `remoteTmux`).
+
+- [ ] Failing tests: unknown name → 404 `gone`; no pane → 409 `nopane`; closing `exiting` → 409; `end` with closing `""`/`blocked` → 409 `notready`; `end` with `ready` → 200 and fake tmux got `endRequestArgs(headPane,"end",…)` (target HeadPane, falling back to ClaudePane, like defer); `force` with a busy session → 409 `busy`; `force` resting (idle prompt, or `blocked`) → 200 with verb `force`; control characters/unknown JSON fields handled as `decodeRemote` already does; tmux error → 502.
+- [ ] Implement `remoteEndReq{Name string; Force bool}` and `handleEnd`; log `remote: end(force=%v) for %s` via `teardownLogf`. The time comes from an injectable clock if the struct has one; otherwise `time.Now()`.
+- [ ] Tests + vet; commit `feat(remote): POST /api/remote/end`.
+
+### Task 4: Page button
+
+**Files:** modify `webremote.html`; extend whatever HTML/JS assertions exist in `webremote_test.go` / `webremote_preview_test.go` (e.g. element ids present).
+
+- [ ] Add `<button class="act hidden" id="endBtn">` after `doneBtn` in `#actions`. Visibility in the same render spot as `doneBtn` (~1700): hidden when `s.closing === 'exiting'`; label **End session** when `s.closing === 'ready'`; label **Force end…** when the session is resting (`s.waiting && !s.dialog`, or `s.closing === 'blocked'` / `'direct'`); hidden otherwise. Style the force variant with `--close`/`--bad` colour so it reads as destructive.
+- [ ] Click: `confirmSheet`. End: title `End <name>?`, body `The wrap-up finished. Exits claude and closes the tmux session.`, go label `End session`. Force: title `Force end <name>?`, body `Skips the wrap-up check: exits claude and closes the tmux session as it stands. Uncommitted or unpushed work in its worktree stays on disk.`, go label `Force end`. On go: `api('/api/remote/end', {name, force})`, toast `Ending <name>…`, `pollQueue()`. Errors: map `notready`/`busy`/`exiting` codes to a plain toast with the server message; reuse `isGlobalFailure` handling like the defer button.
+- [ ] Not-gone follow-up: remember `{name, at}`; if after 25s the session is still in the queue and its `closing` is not `exiting`, toast `<name> did not end. Its status pane says why.` (err). The existing `sessionVanished` path already handles success.
+- [ ] Keyboard: if the page has a shortcut map (`helpBtn` / `?`), do NOT add a single-key binding for this (destructive).
+- [ ] Tests + vet; commit `feat(remote): End session and Force end buttons`.
+
+### Task 5: Docs
+
+- [ ] README: in the remote section and near the closing-sessions paragraph (~287), document the two buttons and that the head performs the exit/kill (abort leaves the session alive). One short paragraph; match the README's voice.
+- [ ] Commit `docs: remote end session`.
+
+### Final
+
+- [ ] Full `go test ./... && go vet ./...` from repo root.
+- [ ] Whole-branch review, then push and open a **draft** PR.
