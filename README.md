@@ -297,7 +297,8 @@ front of the conductor's queue — `READY` and direct teardowns first, then a wr
 waiting on an answer (`CONFIRM`), then everyone else oldest first — since each is a row
 off the list; snooze and defer still keep it out. Cancelling
 the teardown (`esc`) puts the row back in the fleet. A session that is both closing
-and deferred is listed as closing.
+and deferred is listed as closing. The phone remote can finish a closing session too (see
+**Answering from your phone**).
 
 The lobby is a dispatch point: whenever you're parked there and something waits,
 you get carried to it. To sit and watch the fleet instead, press `Space` — it
@@ -554,6 +555,16 @@ doing now. Tap
 session's state changes often, so if it changes before your send lands, the
 send is refused and your text stays in the box to resend; only one follow-up
 is accepted per busy spell. **Conduct** pauses and resumes the walk.
+
+The remote can also end a session. **End session** shows once a session's `/done`
+wrap-up has finished and it is `closing · ready` at its prompt; after a confirm it does
+what the second `x` does in the status pane. **Force end…** shows for any session that
+isn't mid-turn (stuck at `closing · blocked`, errored, or with a dialog open) and skips the
+wrap-up check, like `X X`; uncommitted or unpushed work stays on disk. Neither kills
+anything itself: the remote leaves a request on the session, and its own head picks it up
+within about a second, presses Esc first if a dialog is open, sends `/exit`, and kills the tmux
+session once claude quits. If claude hasn't exited after 15 seconds the session is left
+alive and the page says it did not end. Stale requests are refused. Both need `web.control`.
 
 Because it types into your sessions, the remote is off unless you turn it on,
 and every API request also needs a token (the page itself loads without one),
