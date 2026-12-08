@@ -548,6 +548,11 @@ type remoteQueueView struct {
 	// DoneCommand is the session wrap-up command the page's /done button
 	// sends (teardown.command); empty hides the button.
 	DoneCommand string `json:"done_command,omitempty"`
+	// Budget and Accounts are the header's meters, the same facts and shape
+	// as GET /api/fleet: the default account's budget, and with several
+	// accounts a row per account.
+	Budget   *webBudget       `json:"budget,omitempty"`
+	Accounts []webAccountView `json:"accounts,omitempty"`
 }
 
 // conductQueue is the lobby's own order (waitingQueue) with no snoozes: the
@@ -562,6 +567,7 @@ func (r *webRemote) queueView() remoteQueueView {
 	q := conductQueue(all)
 	pos := map[string]int{}
 	v := remoteQueueView{Sessions: []remoteSession{}, Queue: []string{}, Replies: r.replies, Suggest: r.suggest.enabled(), DoneCommand: r.doneCommand}
+	v.Budget, v.Accounts = r.fleet.budgetView()
 	for i, s := range q {
 		pos[s.Name] = i + 1
 		v.Queue = append(v.Queue, s.Name)
