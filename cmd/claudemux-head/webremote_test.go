@@ -2513,6 +2513,51 @@ func TestRemotePageAndServerAgreeOnCodes(t *testing.T) {
 	}
 }
 
+// The page's End/Force end button posts to /api/remote/end, and its
+// Force end offer agrees with the server's force gate state by state: a
+// button the server would refuse as busy (or one hidden where force would
+// work) is a page that lies about what it can do.
+func TestRemotePageEndButton(t *testing.T) {
+	page := string(webRemoteHTML)
+	for _, want := range []string{`id="endBtn"`, "api('/api/remote/end', { name, force })", "'Force end…'", "'End session'"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
+		}
+	}
+	m := regexp.MustCompile(`const FORCE_RESTING = new Set\(\[([^\]]*)\]\)`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("FORCE_RESTING not found in the page")
+	}
+	resting := map[string]bool{}
+	for _, q := range regexp.MustCompile(`'([^']*)'`).FindAllStringSubmatch(m[1], -1) {
+		resting[q[1]] = true
+	}
+	pm := regexp.MustCompile(`const forceRests = st => .*`).FindString(page)
+	var prefixes []string
+	for _, q := range regexp.MustCompile(`startsWith\('([^']*)'\)`).FindAllStringSubmatch(pm, -1) {
+		prefixes = append(prefixes, q[1])
+	}
+	pageForce := func(st string) bool {
+		if resting[st] {
+			return true
+		}
+		for _, p := range prefixes {
+			if strings.HasPrefix(st, p) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, st := range []string{"Idle", "Thinking", "Awaiting", "Error", "Compacting", "Asking", "Tool:AskUserQuestion",
+		"Starting", "Tool:Bash", "Background:2", "Unsure:1", webStateWord(""), "Weird"} {
+		kind, known := publishedStateKind(st)
+		server := known && teardownTurnEnded(kind)
+		if got := pageForce(st); got != server {
+			t.Errorf("state %q: page offers force = %v, server accepts force = %v", st, got, server)
+		}
+	}
+}
+
 // A tab goes in through the paste path, not send-keys -l (where tmux would
 // read it as a key): it arrives as a literal tab inside the paste brackets.
 func TestExecRemoteTmuxTypeTextTab(t *testing.T) {

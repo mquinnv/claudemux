@@ -331,6 +331,8 @@ body.kb-open .composer { padding-bottom: 8px; }
   background: var(--chip); border: 1px solid var(--chip-line); color: var(--dim);
 }
 .act.primary { color: var(--text); }
+/* Force end skips the wrap-up check: it reads as destructive. */
+.act.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--chip-line)); }
 .inputrow { display: flex; gap: 8px; align-items: flex-end; }
 textarea {
   flex: 1; resize: none; min-height: 44px; max-height: 160px;
@@ -528,6 +530,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
       <button class="act primary" id="skipBtn">Skip ⏭</button>
       <button class="act" id="deferBtn">Defer</button>
       <button class="act hidden" id="doneBtn" title="Wrap up: run the wrap-up command in this session">/done</button>
+      <button class="act hidden" id="endBtn">End session</button>
       <button class="act" id="escBtn">Esc</button>
       <button class="act hidden" id="queueBtn">Back to queue</button>
       <button class="act kbd-only" id="helpBtn" title="Keyboard shortcuts (?)">?</button>
@@ -626,6 +629,7 @@ const S = {
   setupError: hashTokenError,
   screenTall: false,
   contextOpen: { name: null, open: false }, // phone: the Context row's state, per session on screen
+  endPending: null,   // { name, timer }: an end request sent, awaiting the session's exit
 };
 
 // ---------- API ----------
@@ -675,6 +679,21 @@ async function api(path, body, timeoutMs) {
 
 // ---------- conduction ----------
 const byName = name => S.sessions.find(s => s.name === name);
+
+// endMode is which end the server would take for s right now: 'end' once
+// the wrap-up finished and claude rests at its prompt, 'force' for any
+// other session not mid-turn, '' for none. Force mirrors the head's own
+// gate (publishedStateKind + teardownTurnEnded): a stuck Error, Background
+// or Unsure session is what force is for, a dialog is dismissed first, and
+// a state the head would not publish ("unknown") is refused as busy, so the
+// button stays hidden rather than offer a sure refusal.
+const FORCE_RESTING = new Set(['Idle', 'Awaiting', 'Error', 'Asking', 'Tool:AskUserQuestion', 'Starting']);
+const forceRests = st => FORCE_RESTING.has(st) || st.startsWith('Background:') || st.startsWith('Unsure:');
+function endMode(s) {
+  if (s.closing === 'exiting') return '';
+  if (s.closing === 'ready' && s.waiting && !s.dialog) return 'end';
+  return forceRests(s.state || '') ? 'force' : '';
+}
 // An answer holds its episode for ANSWERED_HOLD_MS (the lobby's
 // remoteAnsweredHold): long enough for the session to publish its next
 // state, not so long that a send which never moved it on (a local slash
@@ -814,6 +833,7 @@ async function pollQueue() {
   try {
     S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest;
     S.doneCommand = q.done_command || '';
+    settleEndPending();
     renderMeters(q);
     S.online = true; S.setupError = ''; S.apiError = '';
     forgetStale();
@@ -1749,6 +1769,14 @@ function renderComposer(s) {
     $('doneBtn').textContent = S.doneCommand;
     $('doneBtn').title = 'Wrap up: run ' + S.doneCommand + ' in this session';
   }
+  // End session only once the wrap-up says ready; Force end for anything
+  // else not mid-turn. Never both, and nothing once the head is exiting.
+  const mode = endMode(s);
+  const endBtn = $('endBtn');
+  endBtn.classList.toggle('hidden', !mode);
+  endBtn.classList.toggle('danger', mode === 'force');
+  endBtn.textContent = mode === 'force' ? 'Force end…' : 'End session';
+  endBtn.title = mode === 'force' ? 'Exit claude and close the tmux session, skipping the wrap-up check' : 'Exit claude and close the tmux session';
   $('escBtn').classList.toggle('hidden', s.waiting && !s.dialog);
   $('escBtn').textContent = s.waiting ? 'Esc' : 'Interrupt';
   setComposerHeight();
@@ -2265,6 +2293,68 @@ $('doneBtn').onclick = () => {
     'Types ' + cmd + ' into ' + name + ' to wrap the session up. It runs whatever that command does in this project.',
     'Send ' + cmd, () => sendWithUndo('Sending ' + cmd + ' to ' + name, () => doSend(name, episode, cmd, { noEscape: true })));
 };
+// endBtn asks the session's head to end it (POST /api/remote/end): the head
+// exits claude and closes the tmux session; the page never kills anything.
+// The mode is re-read at the tap, so the sheet names what will be sent.
+// A request the head then declines (its own gate re-judges it) leaves the
+// session listed: the 25s follow-up says so instead of leaving silence.
+const END_FOLLOWUP_MS = 25000;
+$('endBtn').onclick = () => {
+  const s = byName(S.current); if (!s) return;
+  const mode = endMode(s);
+  if (!mode) {
+    toast(s.name + (s.closing === 'exiting' ? ' is already exiting.' : ' is busy; wait for it to finish its turn.'), { err: true, duration: 5000 });
+    pollQueue();
+    return;
+  }
+  const name = s.name, force = mode === 'force';
+  const go = async () => {
+    try {
+      await api('/api/remote/end', { name, force });
+      toast('Ending ' + name + '…', { duration: 2400 });
+      watchEnd(name);
+      pollQueue();
+    } catch (e) {
+      if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
+      else if (!handleWriteFailure(e, name)) {
+        // notready, busy, exiting (and nopane, tmux): the server's sentence
+        // says why; refresh so the button matches what it saw.
+        toast(e.message, { err: true, duration: 5000 });
+        pollQueue();
+      }
+    }
+  };
+  if (force) {
+    confirmSheet('Force end ' + name + '?',
+      'Skips the wrap-up check: exits claude and closes the tmux session as it stands. Uncommitted or unpushed work in its worktree stays on disk.',
+      'Force end', go);
+  } else {
+    confirmSheet('End ' + name + '?', 'The wrap-up finished. Exits claude and closes the tmux session.', 'End session', go);
+  }
+};
+
+// One pending end at a time: a newer request replaces the older follow-up.
+function watchEnd(name) {
+  if (S.endPending) clearTimeout(S.endPending.timer);
+  const timer = setTimeout(() => {
+    if (!S.endPending || S.endPending.timer !== timer) return;
+    S.endPending = null;
+    // Gone (sessionVanished already spoke, or it was off screen) or exiting:
+    // nothing to say.
+    const s = byName(name);
+    if (s && s.closing !== 'exiting') toast(name + ' did not end. Its status pane says why.', { err: true, duration: 8000 });
+  }, END_FOLLOWUP_MS);
+  S.endPending = { name, timer };
+}
+
+// A pending end is settled once the session leaves the list or reaches
+// exiting: the follow-up would only repeat what the page already shows.
+function settleEndPending() {
+  const p = S.endPending; if (!p) return;
+  const s = byName(p.name);
+  if (!s || s.closing === 'exiting') { clearTimeout(p.timer); S.endPending = null; }
+}
+
 $('deferBtn').onclick = async () => {
   const s = byName(S.current); if (!s) return;
   if (s.deferred) {
