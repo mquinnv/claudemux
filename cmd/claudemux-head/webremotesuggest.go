@@ -566,7 +566,7 @@ func (c *remoteSuggestions) get(sess swSession) remoteSuggestState {
 	return st
 }
 
-// needsCall reports whether ensure(sess, ...) would start a new call right
+// needsCall reports whether ensureScreen(sess, ...) would start a new call right
 // now. Callers use it to skip capturing a screen nobody will read.
 func (c *remoteSuggestions) needsCall(sess swSession) bool {
 	if !c.enabled() || !isWaiting(sess.State) {
@@ -577,7 +577,7 @@ func (c *remoteSuggestions) needsCall(sess swSession) bool {
 	return c.needsCallLocked(sess, webRemoteEpisode(sess), "", "")
 }
 
-// needsCallLocked is the decision ensure and needsCall share: a waiting
+// needsCallLocked is the decision ensureScreen and needsCall share: a waiting
 // session needs a call unless its episode's entry is ready (for the same
 // question, below), pending with a
 // call in flight, failed less than its back-off ago (see suggestBackoff), or
@@ -594,6 +594,11 @@ func (c *remoteSuggestions) needsCall(sess swSession) bool {
 // dialog keeps one episode across its questions, and a question answered
 // anywhere but the remote (the desk, the glasses) never calls keyPressed,
 // so without this the first question's chips would stay up for the rest.
+// The same goes for an entry in error (question 1 had no usable replies;
+// question 2 deserves its own draft), except one whose back-off a new
+// question can't shorten (see keepsBackoff). The redraft records the new
+// question, so a change costs one call however often the page polls, and a
+// dialog flipping A/B/A costs one call per flip, never one per poll.
 func (c *remoteSuggestions) needsCallLocked(sess swSession, ep, sig, question string) bool {
 	e, ok := c.entries[sess.Name]
 	if !ok || e.episode != ep {
@@ -602,13 +607,25 @@ func (c *remoteSuggestions) needsCallLocked(sess swSession, ep, sig, question st
 	if !e.hold.IsZero() {
 		return !c.now().Before(e.hold)
 	}
+	newQuestion := question != "" && question != e.question
 	if e.status == suggestStatusReady {
-		return question != "" && question != e.question
+		return newQuestion
 	}
 	if e.status != suggestStatusError {
 		return false
 	}
+	if newQuestion && !keepsBackoff(e.reason) {
+		return true
+	}
 	return c.screenRetryDue(e, sig) || c.now().Sub(e.at) >= suggestBackoff(e.reason)
+}
+
+// keepsBackoff reports whether a failure's back-off holds even when the
+// screen moves on (a key press, a new question): an auth failure, a rate
+// limit or another "api error 4xx" comes from the API key, the account or
+// the model setting, which nothing on screen can fix.
+func keepsBackoff(reason string) bool {
+	return reason == suggestErrAuth || reason == suggestErrRateLimit || strings.HasPrefix(reason, suggestErrAPI+" 4")
 }
 
 // screenRetryDue reports whether e, an entry in error, may use its one
@@ -627,7 +644,7 @@ func (c *remoteSuggestions) screenRetryDue(e *remoteSuggestEntry, sig string) bo
 // questions, so the chips drafted for one question would otherwise stay up
 // for the next. The entry goes pending and is held for suggestKeyHold, so
 // the pane can redraw before a new screen is captured; once the hold has
-// passed, the next ensure starts a call. The episode is unchanged. A call in
+// passed, the next ensureScreen starts a call. The episode is unchanged. A call in
 // flight from before the key press is discarded when it finishes (see
 // finishCall). An entry in error for an auth failure, a rate limit or
 // another "api error 4xx" is left alone: a key press can't fix a bad API key
@@ -643,7 +660,7 @@ func (c *remoteSuggestions) keyPressed(name string) {
 	if !ok {
 		return
 	}
-	if e.status == suggestStatusError && (e.reason == suggestErrAuth || e.reason == suggestErrRateLimit || strings.HasPrefix(e.reason, suggestErrAPI+" 4")) {
+	if e.status == suggestStatusError && keepsBackoff(e.reason) {
 		return
 	}
 	e.status = suggestStatusPending
@@ -652,17 +669,12 @@ func (c *remoteSuggestions) keyPressed(name string) {
 	e.hold = c.now().Add(suggestKeyHold)
 }
 
-// ensure starts a call for sess's episode when needsCall says one is due.
-// screen is read only when a call actually starts, in the call's goroutine.
-// Never blocks.
-func (c *remoteSuggestions) ensure(sess swSession, fixed []string, screen func() string) {
-	c.ensureSig(sess, fixed, screen, "", "")
-}
-
-// ensureScreen is ensure for a caller that already holds the screen and its
+// ensureScreen starts a call for sess's episode, drafting from screen, when
+// needsCallLocked says one is due. Never blocks. question is the screen's
 // dialog question (dialogQuestion of the unfiltered screen): a changed
 // screen shortens a "no usable replies" or "bad response" back-off, once per
-// episode (see screenRetryDue), and a changed question redrafts ready chips.
+// episode (see screenRetryDue), and a changed question redrafts ready chips
+// and most failed ones.
 func (c *remoteSuggestions) ensureScreen(sess swSession, fixed []string, screen, question string) {
 	c.ensureSig(sess, fixed, func() string { return screen }, screenSig(screen), question)
 }

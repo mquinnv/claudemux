@@ -403,7 +403,7 @@ func TestRemoteSuggestionsKeyPressedHold(t *testing.T) {
 		t.Fatalf("keyPressed on an unknown session made %d entries", n)
 	}
 
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the draft", func() bool { return c.get(s).Status == suggestStatusReady })
 
 	c.keyPressed(s.Name)
@@ -413,7 +413,7 @@ func TestRemoteSuggestionsKeyPressedHold(t *testing.T) {
 	if c.needsCall(s) {
 		t.Error("needsCall during the key hold")
 	}
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	if n := gen.count(); n != 1 {
 		t.Fatalf("ensure during the key hold made a call: %d calls", n)
 	}
@@ -425,7 +425,7 @@ func TestRemoteSuggestionsKeyPressedHold(t *testing.T) {
 	if !c.needsCall(s) {
 		t.Fatal("needsCall false once the key hold has passed")
 	}
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the redraft", func() bool { return c.get(s).Status == suggestStatusReady })
 	if n := gen.count(); n != 2 {
 		t.Fatalf("calls = %d, want 2", n)
@@ -443,7 +443,7 @@ func TestRemoteSuggestionsKeyPressedDiscardsInFlight(t *testing.T) {
 	gen := &gatedSuggester{gates: map[time.Time]chan struct{}{}}
 	c := newRemoteSuggestions(gen)
 	c.now = clock.now
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the call to start", func() bool { return gen.begun() == 1 })
 	c.keyPressed(s.Name)
 	close(gen.gate(s.Since))
@@ -513,11 +513,11 @@ func TestRemoteSuggestionsSupersededCallDiscarded(t *testing.T) {
 	c := newRemoteSuggestions(gen)
 	c.now = clock.now
 
-	c.ensure(s, nil, func() string { return "screen A" })
+	c.ensureScreen(s, nil, "screen A", "")
 	waitFor(t, "call A to start", func() bool { n, _ := gen.counts(); return n == 1 })
 	c.keyPressed(s.Name)
 	clock.advance(suggestKeyHold)
-	c.ensure(s, nil, func() string { return "screen B" })
+	c.ensureScreen(s, nil, "screen B", "")
 	waitFor(t, "call B to start", func() bool { n, _ := gen.counts(); return n == 2 })
 	time.Sleep(10 * time.Millisecond)
 	if n, _ := gen.counts(); n != 2 {
@@ -560,7 +560,7 @@ func TestRemoteSuggestionsKeyPressedKeepsConfigBackoff(t *testing.T) {
 			gen := &fakeSuggester{err: &suggestError{tc.reason, "nope"}}
 			c := newRemoteSuggestions(gen)
 			c.now = clock.now
-			c.ensure(s, nil, func() string { return "screen" })
+			c.ensureScreen(s, nil, "screen", "")
 			waitFor(t, "the failed call", func() bool { return c.get(s).Status == suggestStatusError })
 			if st := c.get(s); st.Error != tc.reason {
 				t.Fatalf("reason = %q, want %q", st.Error, tc.reason)
@@ -578,7 +578,7 @@ func TestRemoteSuggestionsKeyPressedKeepsConfigBackoff(t *testing.T) {
 			if c.needsCall(s) {
 				t.Error("needsCall just before the back-off ends")
 			}
-			c.ensure(s, nil, func() string { return "screen" })
+			c.ensureScreen(s, nil, "screen", "")
 			if n := gen.count(); n != 1 {
 				t.Fatalf("calls = %d inside the back-off, want 1", n)
 			}
@@ -601,7 +601,7 @@ func TestRemoteSuggestionsKeyPressedEndsOrdinaryBackoff(t *testing.T) {
 			gen := &fakeSuggester{err: &suggestError{reason, "nope"}}
 			c := newRemoteSuggestions(gen)
 			c.now = clock.now
-			c.ensure(s, nil, func() string { return "screen" })
+			c.ensureScreen(s, nil, "screen", "")
 			waitFor(t, "the failed call", func() bool { return c.get(s).Status == suggestStatusError })
 			if st := c.get(s); st.Error != reason {
 				t.Fatalf("reason = %q, want %q", st.Error, reason)
@@ -636,13 +636,13 @@ func TestRemoteSuggestionsPendingNeedsNoCall(t *testing.T) {
 	c := newRemoteSuggestions(gen)
 	c.now = clock.now
 	defer close(gate)
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the call to start", func() bool { return gen.begun() == 1 })
 	clock.advance(31 * time.Second)
 	if c.needsCall(s) {
 		t.Error("needsCall for a pending entry with a call in flight")
 	}
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	time.Sleep(10 * time.Millisecond)
 	if n := gen.begun(); n != 1 {
 		t.Errorf("calls started = %d, want 1", n)
@@ -657,7 +657,7 @@ func TestRemoteSuggestionsAuthBackoff(t *testing.T) {
 	gen := &fakeSuggester{err: &suggestError{suggestErrAuth, "401"}}
 	c := newRemoteSuggestions(gen)
 	c.now = clock.now
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the failed call", func() bool { return c.get(s).Status == suggestStatusError })
 	if st := c.get(s); st.Error != suggestErrAuth {
 		t.Fatalf("reason = %q, want %q", st.Error, suggestErrAuth)
@@ -666,7 +666,7 @@ func TestRemoteSuggestionsAuthBackoff(t *testing.T) {
 	if c.needsCall(s) {
 		t.Error("needsCall past the ordinary back-off for an auth failure")
 	}
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	if st := c.get(s).Status; st != suggestStatusError || gen.count() != 1 {
 		t.Fatalf("retried an auth failure after %v: status %q, calls %d", suggestRetryAfter+time.Second, st, gen.count())
 	}
@@ -674,7 +674,7 @@ func TestRemoteSuggestionsAuthBackoff(t *testing.T) {
 	if !c.needsCall(s) {
 		t.Error("needsCall false past suggestAuthRetry")
 	}
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the retry", func() bool { return gen.count() == 2 && c.get(s).Status == suggestStatusError })
 }
 
@@ -694,7 +694,7 @@ func TestRemoteSuggestionsNeedsCall(t *testing.T) {
 	if !c.needsCall(s) {
 		t.Fatal("needsCall false with no entry")
 	}
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	if c.needsCall(s) {
 		t.Error("needsCall while a call is pending")
 	}
@@ -723,10 +723,10 @@ func TestRemoteSuggestionsInFlightCap(t *testing.T) {
 		s := swSession{Name: name, State: "Idle", Since: rt0.Add(time.Duration(i) * time.Minute), ClaudePane: "%1", Context: -1}
 		sess = append(sess, s)
 	}
-	c.ensure(sess[0], nil, func() string { return "screen" })
-	c.ensure(sess[1], nil, func() string { return "screen" })
+	c.ensureScreen(sess[0], nil, "screen", "")
+	c.ensureScreen(sess[1], nil, "screen", "")
 	waitFor(t, "two calls in flight", func() bool { return gen.begun() == 2 })
-	c.ensure(sess[2], nil, func() string { return "screen" })
+	c.ensureScreen(sess[2], nil, "screen", "")
 	if st := c.get(sess[2]).Status; st != suggestStatusPending {
 		t.Fatalf("third session status = %q, want pending", st)
 	}
@@ -756,7 +756,7 @@ func (panicSuggester) SuggestWebReplies(context.Context, swSession, string, []st
 func TestRemoteSuggestionsPanicIsAnError(t *testing.T) {
 	c := newRemoteSuggestions(panicSuggester{})
 	s := idleSession()
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the panicked call", func() bool { return c.get(s).Status == suggestStatusError })
 	if st := c.get(s); st.Error != suggestErrInternal {
 		t.Fatalf("reason = %q, want %q", st.Error, suggestErrInternal)
@@ -925,7 +925,7 @@ func TestRemoteSuggestionsNoRepliesBackoff(t *testing.T) {
 	gen := &fakeSuggester{err: &suggestError{suggestErrNoReplies, "all dropped"}}
 	c := newRemoteSuggestions(gen)
 	c.now = clock.now
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the failed call", func() bool { return c.get(s).Status == suggestStatusError })
 	if st := c.get(s); st.Error != suggestErrNoReplies {
 		t.Fatalf("reason = %q, want %q", st.Error, suggestErrNoReplies)
@@ -934,7 +934,7 @@ func TestRemoteSuggestionsNoRepliesBackoff(t *testing.T) {
 	if c.needsCall(s) {
 		t.Error("needsCall past the ordinary back-off for no usable replies")
 	}
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	if st := c.get(s).Status; st != suggestStatusError || gen.count() != 1 {
 		t.Fatalf("retried after %v: status %q, calls %d", suggestRetryAfter+time.Second, st, gen.count())
 	}
@@ -942,8 +942,69 @@ func TestRemoteSuggestionsNoRepliesBackoff(t *testing.T) {
 	if !c.needsCall(s) {
 		t.Error("needsCall false past suggestNoRepliesRetry")
 	}
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the retry", func() bool { return gen.count() == 2 && c.get(s).Status == suggestStatusError })
+}
+
+// A failed draft for one question of a dialog doesn't leave the next
+// question with "Nothing to suggest" for the whole back-off: a different
+// recognised question is due at once, one call per change however often the
+// page polls (A/B/A costs one per flip). The same question, or no recognised
+// question at all, waits the back-off out, and so does a failure no screen
+// can fix (auth, rate limit, api error 4xx).
+func TestRemoteSuggestionsErrorRedraftsOnNewQuestion(t *testing.T) {
+	clock := &fakeClock{t: rt0}
+	s := waitingSession("Asking")
+	gen := &fakeSuggester{err: &suggestError{suggestErrNoReplies, "all dropped"}}
+	c := newRemoteSuggestions(gen)
+	c.now = clock.now
+	failed := func(what string, calls int) {
+		t.Helper()
+		waitFor(t, what, func() bool { return gen.count() == calls && c.get(s).Status == suggestStatusError })
+	}
+	c.ensureScreen(s, nil, "screen A", "Question A?")
+	failed("the draft for A", 1)
+	for range 3 {
+		c.ensureScreen(s, nil, "screen A", "Question A?")
+		c.ensureScreen(s, nil, "screen ?", "")
+	}
+	if n := gen.count(); n != 1 {
+		t.Fatalf("same question or none redrafted: %d calls, want 1", n)
+	}
+	c.ensureScreen(s, nil, "screen B", "Question B?")
+	failed("the draft for B", 2)
+	if q := c.get(s).Question; q != "Question B?" {
+		t.Errorf("entry question = %q, want B's", q)
+	}
+	for range 3 {
+		c.ensureScreen(s, nil, "screen B", "Question B?")
+	}
+	c.ensureScreen(s, nil, "screen A", "Question A?")
+	failed("the draft for A again", 3)
+	for range 3 {
+		c.ensureScreen(s, nil, "screen A", "Question A?")
+	}
+	if n := gen.count(); n != 3 {
+		t.Fatalf("A/B/A: %d calls, want 3 (one per question shown)", n)
+	}
+
+	for _, err := range []*suggestError{
+		{suggestErrAuth, "bad key"},
+		{suggestErrRateLimit, "slow down"},
+		{suggestErrAPI + " 400", "bad model"},
+	} {
+		t.Run(err.msg, func(t *testing.T) {
+			gen := &fakeSuggester{err: err}
+			c := newRemoteSuggestions(gen)
+			c.now = clock.now
+			c.ensureScreen(s, nil, "screen A", "Question A?")
+			waitFor(t, "the failed call", func() bool { return c.get(s).Status == suggestStatusError })
+			c.ensureScreen(s, nil, "screen B", "Question B?")
+			if n := gen.count(); n != 1 || c.get(s).Status != suggestStatusError {
+				t.Errorf("%s: a new question cut the back-off: %d calls, status %q", err.msg, n, c.get(s).Status)
+			}
+		})
+	}
 }
 
 // TestSuggestWebRepliesPRLoop pins where SuggestWebReplies applies the

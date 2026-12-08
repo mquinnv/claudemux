@@ -1111,13 +1111,13 @@ func TestRemoteSuggestionsNewEpisodeRedrafts(t *testing.T) {
 	gen := &fakeSuggester{out: []remoteSuggestion{{Label: "x", Text: "x"}}}
 	c := newRemoteSuggestions(gen)
 	s := idleSession()
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "first draft", func() bool { return c.get(s).Status == suggestStatusReady })
 	s.Since = s.Since.Add(time.Minute)
 	if st := c.get(s).Status; st != suggestStatusPending {
 		t.Fatalf("new episode status = %q, want pending", st)
 	}
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "second draft", func() bool { return c.get(s).Status == suggestStatusReady })
 	if gen.count() != 2 {
 		t.Fatalf("calls = %d, want 2", gen.count())
@@ -1133,8 +1133,8 @@ func TestRemoteSuggestionsDiscardStaleResult(t *testing.T) {
 	ep2 := ep1
 	ep2.Since = ep1.Since.Add(time.Minute)
 
-	c.ensure(ep1, nil, func() string { return "screen 1" })
-	c.ensure(ep2, nil, func() string { return "screen 2" })
+	c.ensureScreen(ep1, nil, "screen 1", "")
+	c.ensureScreen(ep2, nil, "screen 2", "")
 	// Both calls hold a slot of the in-flight semaphore, and a call gives its
 	// slot back only after finish has stored (or discarded) its result.
 	waitFor(t, "both calls in flight", func() bool { return len(c.sem) == 2 })
@@ -1159,7 +1159,7 @@ func TestRemoteSuggestionsRetryBackoff(t *testing.T) {
 	failing := &fakeSuggester{err: errors.New("boom")}
 	c := newRemoteSuggestions(failing)
 	c.now = clock.now
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the failed call", func() bool { return c.get(s).Status == suggestStatusError })
 	if failing.count() != 1 {
 		t.Fatalf("calls = %d, want 1", failing.count())
@@ -1170,23 +1170,23 @@ func TestRemoteSuggestionsRetryBackoff(t *testing.T) {
 	// Inside the back-off a poll does not retry (a retry would flip the entry
 	// to pending synchronously).
 	clock.advance(suggestRetryAfter - time.Second)
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	if st := c.get(s).Status; st != suggestStatusError || failing.count() != 1 {
 		t.Fatalf("retried inside the back-off: status %q, calls %d", st, failing.count())
 	}
 	// Past it, the next poll retries.
 	clock.advance(2 * time.Second)
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the retry", func() bool { return failing.count() == 2 && c.get(s).Status == suggestStatusError })
 
 	// A ready answer is kept for the whole episode, however long it lasts.
 	ok := &fakeSuggester{out: []remoteSuggestion{{Label: "x", Text: "x"}}}
 	c = newRemoteSuggestions(ok)
 	c.now = clock.now
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	waitFor(t, "the draft", func() bool { return c.get(s).Status == suggestStatusReady })
 	clock.advance(time.Hour)
-	c.ensure(s, nil, func() string { return "screen" })
+	c.ensureScreen(s, nil, "screen", "")
 	if st := c.get(s).Status; st != suggestStatusReady || ok.count() != 1 {
 		t.Fatalf("ready refetched: status %q, calls %d", st, ok.count())
 	}
@@ -1589,8 +1589,8 @@ func TestRemoteQueuePrunesGoneSessions(t *testing.T) {
 	fleet := testFleet(a, b)
 	gen := &fakeSuggester{out: []remoteSuggestion{{Label: "x", Text: "x"}}}
 	r, _, h := newTestRemote(t, fleet, gen)
-	r.suggest.ensure(a, nil, func() string { return "screen" })
-	r.suggest.ensure(b, nil, func() string { return "screen" })
+	r.suggest.ensureScreen(a, nil, "screen", "")
+	r.suggest.ensureScreen(b, nil, "screen", "")
 	waitFor(t, "both drafts", func() bool {
 		return r.suggest.get(a).Status == suggestStatusReady && r.suggest.get(b).Status == suggestStatusReady
 	})

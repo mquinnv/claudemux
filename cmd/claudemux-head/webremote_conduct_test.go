@@ -214,7 +214,7 @@ func TestRemoteKeyLabelGuard(t *testing.T) {
 		return append([]string(nil), ft.calls...)
 	}
 	const q1Text = "Which size do you want?"
-	ok := remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Label: "Large", Question: q1Text}
+	ok := remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Label: "Large", Question: new(q1Text)}
 	rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, ok)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("matching label: got %d %s, want 200", rec.Code, rec.Body)
@@ -224,7 +224,7 @@ func TestRemoteKeyLabelGuard(t *testing.T) {
 	}
 
 	// A bare key (a chip over unread rows) still carries its question.
-	bare := remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Question: q1Text}
+	bare := remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Question: new(q1Text)}
 	next := strings.Replace(q1, q1Text, "Which size for the second one?", 1)
 	for name, tc := range map[string]struct {
 		screen string
@@ -248,6 +248,64 @@ func TestRemoteKeyLabelGuard(t *testing.T) {
 	}
 }
 
+// unknownDialogScreen is a dialog parsePaneDialog doesn't recognise, its
+// cursor on row cursor (0-2): the focus text is the whole block, so it moves
+// with the cursor.
+func unknownDialogScreen(cursor int) string {
+	rows := []string{"  1. Opus", "  2. Sonnet", "  3. Haiku"}
+	rows[cursor] = "❯" + rows[cursor][1:]
+	return "scrollback\n" + strings.Repeat("─", 40) + "\n Pick a model\n\n" + strings.Join(rows, "\n") + "\n\nEnter to select · Esc to cancel\n"
+}
+
+// A digit tapped from an unrecognised dialog carries question "" (not none):
+// it is pressed while the screen still shows no recognised question, cursor
+// moves included, and refused once a recognised question has replaced it,
+// since that question was never on the page. A key with no question at all
+// (an old page) still skips the re-read.
+func TestRemoteKeyFromUnknownDialog(t *testing.T) {
+	s := idleSession()
+	s.State = "Awaiting"
+	_, ft, h := newTestRemote(t, testFleet(s), nil)
+	calls := func() []string {
+		ft.mu.Lock()
+		defer ft.mu.Unlock()
+		return append([]string(nil), ft.calls...)
+	}
+	fromUnknown := remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Question: new("")}
+	noQuestion := remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2"}
+	for _, tc := range []struct {
+		name   string
+		screen string
+		req    remoteKeyReq
+		want   int
+	}{
+		{"unrecognised, cursor moved", unknownDialogScreen(2), fromUnknown, http.StatusOK},
+		{"unrecognised, now a question", readFixture(t, "dialog_ask_two_questions.txt"), fromUnknown, http.StatusConflict},
+		{"no question sent", readFixture(t, "dialog_ask_two_questions.txt"), noQuestion, http.StatusOK},
+	} {
+		ft.set(func(f *fakeRemoteTmux) {
+			f.screens["%1"] = tc.screen
+			f.calls = nil
+		})
+		rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, tc.req)
+		if rec.Code != tc.want {
+			t.Fatalf("%s: got %d %s, want %d", tc.name, rec.Code, rec.Body, tc.want)
+		}
+		pressed := slices.Contains(calls(), "keys %1 2")
+		if tc.want == http.StatusOK && !pressed {
+			t.Errorf("%s: an accepted key never reached the pane: %v", tc.name, calls())
+		}
+		if tc.want == http.StatusConflict {
+			if remoteCode(t, rec) != "moved" {
+				t.Errorf("%s: code %q, want moved", tc.name, remoteCode(t, rec))
+			}
+			if pressed {
+				t.Errorf("%s: a refused key reached the pane", tc.name)
+			}
+		}
+	}
+}
+
 // keyOfferMismatch is what stops a labelled button for question 1 from
 // pressing its digit into question 2 of the same dialog (same episode),
 // including when both questions offer the same labels.
@@ -264,19 +322,24 @@ func TestKeyOfferMismatch(t *testing.T) {
 		screen   string
 		n        int
 		label    string
-		question string
+		question *string
 		want     bool
 	}{
-		{"same question and row", q1, 2, "Large", q1Text, true},
-		{"label only", q1, 2, "Large", "", true},
-		{"moved on", q2, 2, "Large", q1Text, false},
-		{"moved on, label only", q2, 2, "Large", "", false},
-		{"same labels, next question", q2same, 2, "Large", q1Text, false},
-		{"no such row", q1, 7, "Large", q1Text, false},
-		{"question only (bare key)", q1, 2, "", q1Text, true},
-		{"question only, next question", q2same, 2, "", q1Text, false},
-		{"free-text row", q1, 3, "Type something.", q1Text, false},
-		{"no dialog", "no dialog here\n", 1, "Large", "", false},
+		{"same question and row", q1, 2, "Large", new(q1Text), true},
+		{"label only", q1, 2, "Large", nil, true},
+		{"moved on", q2, 2, "Large", new(q1Text), false},
+		{"moved on, label only", q2, 2, "Large", nil, false},
+		{"same labels, next question", q2same, 2, "Large", new(q1Text), false},
+		{"no such row", q1, 7, "Large", new(q1Text), false},
+		{"question only (bare key)", q1, 2, "", new(q1Text), true},
+		{"question only, next question", q2same, 2, "", new(q1Text), false},
+		{"free-text row", q1, 3, "Type something.", new(q1Text), false},
+		{"no dialog", "no dialog here\n", 1, "Large", nil, false},
+		// "" is what the page sends from an unrecognised dialog: it still
+		// passes over one (the cursor moved, or nothing changed), but not
+		// once the screen asks a recognised question it never showed.
+		{"unrecognised, still unrecognised", unknownDialogScreen(1), 2, "", new(""), true},
+		{"unrecognised, now a question", q1, 2, "", new(""), false},
 	} {
 		why := keyOfferMismatch(tc.screen, tc.n, tc.label, tc.question)
 		if got := why == ""; got != tc.want {
@@ -313,7 +376,7 @@ func TestKeyOfferRoundTrip(t *testing.T) {
 				if o.Free {
 					continue
 				}
-				if why := keyOfferMismatch(plain, o.N, o.Label, f.Text); why != "" {
+				if why := keyOfferMismatch(plain, o.N, o.Label, &f.Text); why != "" {
 					t.Errorf("%s (vim %v): option %d %q refused: %s", name, vim, o.N, o.Label, why)
 				}
 			}
@@ -328,11 +391,7 @@ func TestKeyOfferRoundTrip(t *testing.T) {
 // An unrecognised dialog has no question: its block moves with the cursor,
 // which must neither redraft suggestions nor refuse a bare digit.
 func TestUnknownDialogHasNoQuestion(t *testing.T) {
-	at := func(cursor int) string {
-		rows := []string{"  1. Opus", "  2. Sonnet", "  3. Haiku"}
-		rows[cursor] = "❯" + rows[cursor][1:]
-		return "scrollback\n" + strings.Repeat("─", 40) + "\n Pick a model\n\n" + strings.Join(rows, "\n") + "\n\nEnter to select · Esc to cancel\n"
-	}
+	at := unknownDialogScreen
 	for i := range 3 {
 		screen := at(i)
 		if f := buildRemoteFocus(screen, ""); f == nil || f.Kind != "dialog" {
@@ -341,7 +400,7 @@ func TestUnknownDialogHasNoQuestion(t *testing.T) {
 		if q := dialogQuestion(screen); q != "" {
 			t.Errorf("cursor %d: dialogQuestion = %q, want none", i, q)
 		}
-		if why := keyOfferMismatch(screen, 2, "", dialogQuestion(at(0))); why != "" {
+		if why := keyOfferMismatch(screen, 2, "", new(dialogQuestion(at(0)))); why != "" {
 			t.Errorf("cursor %d: bare key refused: %s", i, why)
 		}
 	}

@@ -967,10 +967,13 @@ async function offerReplaceAfterDismiss(name, text, opts) {
 // ("moved") if the dialog no longer says that there, e.g. a multi-question
 // dialog that moved to its next question (same episode) before this page
 // caught up. The question matters because questions often share labels
-// (Yes/No).
+// (Yes/No). It is sent even when empty: '' says the page saw no recognised
+// question (an unrecognised dialog), so the lobby refuses the digit if one
+// has appeared since. Keys sent without an offer (arrows, Enter, Esc) skip
+// the check.
 async function doKey(name, episode, key, advance, okMsg, offer) {
   try {
-    await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer && offer.question || undefined });
+    await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer ? offer.question || '' : undefined });
     if (okMsg) toast(okMsg, { duration: 1400 });
     if (advance) pollQueue();
     pollDetail();
@@ -1518,11 +1521,18 @@ function renderDetail() {
       // Drafted for another question of the same dialog (answered at the
       // desk, say): none of them, text or key, fits this one. The lobby
       // redrafts on its next look when the dialog still asks a question
-      // (see needsCallLocked).
-      const stale = (sg.question || '') !== dialogFocusQuestion(fc);
+      // (see needsCallLocked). Only a recognised question on screen can make
+      // them stale: when it stops parsing (typing into the free-text row at
+      // the desk reads as an unrecognised dialog), the text chips still fit
+      // and only the key chips go, since their question can't be checked
+      // (suggestionChip drops them).
+      const now = dialogFocusQuestion(fc), asked = sg.question || '';
+      const stale = now !== '' && asked !== now;
+      const unread = now === '' && asked !== '';
       const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
       if (chips.length) box.append(...chips);
-      else box.append(el('div', 'note', stale ? 'These suggestions were for an earlier question.' : 'Nothing to suggest for this one.'));
+      if (unread && sg.items.some(it => it.key)) box.append(el('div', 'note', 'Can’t read the question right now; key picks hidden.'));
+      else if (!chips.length) box.append(el('div', 'note', stale ? 'These suggestions were for an earlier question.' : 'Nothing to suggest for this one.'));
     }
     m.append(box);
   }
@@ -1542,7 +1552,7 @@ function renderDetail() {
         const lab = el('span', null, o.label);
         if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
         b.append(el('span', 'keynum', k), lab);
-        b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: fc.text }));
+        b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: dialogFocusQuestion(fc) }));
         opts.append(b);
       });
       m.append(opts);
@@ -1647,7 +1657,7 @@ function suggestionChip(s, it, fc, question) {
       if (!o || o.free) return null;
       label = o.label;
     }
-    if (label || question) offer = { label, question };
+    offer = { label, question: question || '' };
   }
   const wrap = el('div', 'sugg' + (it.key ? ' key-sugg' : ''));
   const send = el('button', 'sugg-send');
