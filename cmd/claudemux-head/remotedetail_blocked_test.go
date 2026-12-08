@@ -6,8 +6,10 @@ import (
 )
 
 // The account dialog's default row exits Claude Code on Enter, and its Esc
-// does the same. Neither remote has a row for it: these tests pin the screen
-// readers that keep both from offering a key or typing into it.
+// does the same. Neither remote's dialog parser has a row for it: these tests
+// pin the screen readers that keep both from offering a numbered option or
+// typing text into it. (The web remote's blocked card offers Up/Down/Enter on
+// purpose; see webremote.html.)
 var remoteBlockedFixtures = []string{"dialog_account.txt", "dialog_account_org.txt", "dialog_account_using.txt"}
 
 // The glasses have no Blocked guard of their own. They are safe because the

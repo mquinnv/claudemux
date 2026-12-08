@@ -13,3 +13,18 @@ func TestBlockedPublishPrefixRoundTrip(t *testing.T) {
 		t.Errorf("publishedBlocked(%q) = %q, %v; want account", value, reason, ok)
 	}
 }
+
+// A quietDialog prints as its name, so a log line or a test failure says
+// which dialog it means.
+func TestQuietDialogString(t *testing.T) {
+	for d, want := range map[quietDialog]string{
+		quietNoDialog:         "none",
+		quietPermissionDialog: "permission",
+		quietAccountDialog:    "account",
+		quietDialog(9):        "quietDialog(9)",
+	} {
+		if got := d.String(); got != want {
+			t.Errorf("quietDialog(%d).String() = %q, want %q", int(d), got, want)
+		}
+	}
+}

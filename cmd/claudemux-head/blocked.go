@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 )
 
@@ -41,6 +42,19 @@ const (
 	quietAccountDialog
 )
 
+// String names the dialog for logs and test failures.
+func (d quietDialog) String() string {
+	switch d {
+	case quietNoDialog:
+		return "none"
+	case quietPermissionDialog:
+		return "permission"
+	case quietAccountDialog:
+		return "account"
+	}
+	return fmt.Sprintf("quietDialog(%d)", int(d))
+}
+
 // quietDialogOn classifies a capture of the claude pane for the quiet watch.
 func quietDialogOn(capture string) quietDialog {
 	switch {
@@ -54,8 +68,10 @@ func quietDialogOn(capture string) quietDialog {
 
 // accountFooterSlackLines is how many non-blank lines may sit under the
 // dialog's footer. The dialog takes the place of the prompt box, so on the
-// captured panes the footer is the last line; the slack is for one border
-// and a statusline of up to four rows, should a build draw them.
+// panes really captured — testdata/dialog_account.txt and live sessions; the
+// organization and "Using" fixtures are reconstructions — the footer is the
+// last line; the slack is for one border and a statusline of up to four
+// rows, should a build draw them.
 const accountFooterSlackLines = 5
 
 // accountDialogBodyLines is how many non-blank lines above the footer are
@@ -176,7 +192,7 @@ func accountSuspect(events []Event) bool {
 // publishedBlocked reports whether a published state (statePublishValue) is
 // StateBlocked, and why.
 func publishedBlocked(state string) (reason string, ok bool) {
-	return strings.CutPrefix(state, "Blocked:")
+	return strings.CutPrefix(state, blockedPublishPrefix)
 }
 
 // suggestWaiting reports whether the web remote should draft replies for a

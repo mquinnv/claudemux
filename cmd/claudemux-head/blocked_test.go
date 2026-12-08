@@ -39,8 +39,8 @@ func TestAccountDialogUpNegatives(t *testing.T) {
 		t.Errorf("quietDialogOn(permit) = %v, want permission", got)
 	}
 
-	// The dialog quoted in the conversation, with a prompt under it: the
-	// footer is not at the bottom.
+	// The dialog quoted in the conversation, with a prompt under it:
+	// rejected by the prompt row under it.
 	quoted := readFixture(t, "dialog_account.txt") + "\n⏺ That is the account dialog.\n" +
 		strings.Repeat("filler line\n", 12) + "────────────\n❯ \n────────────\n"
 	if accountDialogUp(quoted) {
@@ -387,8 +387,71 @@ func TestModelAccountDialogIdlePath(t *testing.T) {
 		Event{Type: "queue-operation", QueueOp: "dequeue", Timestamp: now.Format(time.RFC3339)},
 		Event{Type: "user", Timestamp: now.Format(time.RFC3339), UserText: "<task-notification>x</task-notification>"})
 	m.recomputeFromEvents(now)
+	// The transcript moving does not clear the account dialog by itself (a
+	// bookkeeping record would do the same): the next tick captures the pane
+	// at once, and that capture is what says the dialog has gone.
+	if m.state.Kind != StateBlocked {
+		t.Fatalf("state before the pane was read again = %v, want Blocked", m.state.Kind)
+	}
+	next, cmd = m.Update(tickMsg(now))
+	m = next.(model)
+	if !m.quiet.probing || cmd == nil {
+		t.Fatal("the pane was not captured at once after the transcript moved")
+	}
+	next, _ = m.Update(quietProbeMsg{anchor: m.quiet.anchor, dialog: quietNoDialog, ok: true})
+	m = next.(model)
+	m.recomputeFromEvents(now)
 	if m.state.Kind != StateThinking {
 		t.Errorf("state after the dialog was answered = %v, want Thinking", m.state.Kind)
+	}
+}
+
+// A task notification enqueued while the account dialog is up moves the
+// transcript without the dialog having gone anywhere: the session stays
+// Blocked with the same Since, and one capture confirms it.
+func TestModelAccountDialogSurvivesEnqueue(t *testing.T) {
+	now := time.Now()
+	m := teardownTestModel()
+	m.claudePane = "%9"
+	m.polling = true
+	m.allEvents = []Event{
+		{Type: "assistant", Timestamp: now.Add(-2 * time.Hour).Format(time.RFC3339), UserText: "All done."},
+		{Type: "queue-operation", QueueOp: "enqueue", Timestamp: now.Add(-time.Hour).Format(time.RFC3339),
+			QueueText: "<task-notification>x</task-notification>"},
+	}
+	m.recomputeFromEvents(now)
+	next, _ := m.Update(tickMsg(now))
+	m = next.(model)
+	next, _ = m.Update(quietProbeMsg{anchor: m.quiet.anchor, dialog: quietAccountDialog, ok: true})
+	m = next.(model)
+	m.recomputeFromEvents(now)
+	if m.state.Kind != StateBlocked {
+		t.Fatalf("state with the dialog up = %+v, want Blocked", m.state)
+	}
+	since, first := m.state.Since, m.quiet.anchor
+
+	m.allEvents = append(m.allEvents, Event{Type: "queue-operation", QueueOp: "enqueue",
+		Timestamp: now.Add(-time.Second).Format(time.RFC3339), QueueText: "<task-notification>y</task-notification>"})
+	m.recomputeFromEvents(now)
+	if m.quiet.anchor.Equal(first) {
+		t.Fatal("the enqueue did not move the anchor: the test proves nothing")
+	}
+	if m.state.Kind != StateBlocked || !m.state.Since.Equal(since) {
+		t.Fatalf("state after an enqueue under the dialog = %+v, want Blocked since %v", m.state, since)
+	}
+	next, cmd := m.Update(tickMsg(now))
+	m = next.(model)
+	if !m.quiet.probing || cmd == nil {
+		t.Fatal("the pane was not captured at once after the enqueue")
+	}
+	next, _ = m.Update(quietProbeMsg{anchor: m.quiet.anchor, dialog: quietAccountDialog, ok: true})
+	m = next.(model)
+	m.recomputeFromEvents(now)
+	if m.state.Kind != StateBlocked || !m.state.Since.Equal(since) {
+		t.Errorf("state after the capture = %+v, want Blocked since %v", m.state, since)
+	}
+	if m.quiet.interval != quietProbeWhileUp {
+		t.Errorf("interval = %v, want %v", m.quiet.interval, quietProbeWhileUp)
 	}
 }
 

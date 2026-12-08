@@ -218,10 +218,9 @@ func permitProbeCmd(pane string, at time.Time) tea.Cmd {
 //
 // What every such session has in common is a transcript that has stopped
 // moving while the state says work is happening. quietWatch probes the pane
-// only then (and, since the account dialog, an Idle session that accountSuspect
-// flags — see quietArmed), backing off while nothing is found, so a session
-// that is busy and writing costs nothing, and a quiet one costs one capture
-// every few minutes.
+// only then (and an Idle session that accountSuspect flags — see quietArmed),
+// backing off while nothing is found, so a session that is busy and writing
+// costs nothing, and a quiet one costs one capture every few minutes.
 
 // quietAfter is how long the transcript must be still before the pane is
 // looked at. Long enough that a session streaming a reply is never probed.
@@ -248,9 +247,11 @@ const quietProbeMaxFails = 3
 // quietWatch remembers what the pane has shown since the transcript last
 // moved. anchor is the newest transcript timestamp; when it changes the watch
 // starts over, since a moving transcript means the session is not blocked.
+// The account dialog is the exception (see rebind): bookkeeping records land
+// under it, so there a moved anchor only brings the next capture forward.
 type quietWatch struct {
 	anchor   time.Time
-	nextAt   time.Time
+	nextAt   time.Time // when the next capture is due; zero with an anchor set means at once
 	interval time.Duration
 	up       bool        // a dialog was on screen at the last capture
 	dialog   quietDialog // which one, while up
@@ -281,14 +282,28 @@ func quietArmed(s State, events []Event) bool {
 
 // rebind restarts the watch when the session stopped being armed or the
 // transcript moved.
+//
+// With the account dialog up, a moved transcript does not restart it. Nothing
+// in the conversation moves under that dialog, but bookkeeping records still
+// land (a task notification's enqueue, say), and starting over on each would
+// drop Blocked for quietAfter and then flag it again as a new sighting. The
+// watch keeps the dialog and when it was first seen, adopts the new anchor and
+// makes the next capture due at once: if the record was a turn resuming, that
+// capture finds no dialog and clears it. A capture already in flight carries
+// the old anchor and is discarded by observe; the next tick sends another.
 func (w *quietWatch) rebind(armed bool, last time.Time) {
 	if !armed || last.IsZero() {
 		*w = quietWatch{probing: w.probing}
 		return
 	}
-	if !w.anchor.Equal(last) {
-		*w = quietWatch{anchor: last, nextAt: last.Add(quietAfter), probing: w.probing}
+	if w.anchor.Equal(last) {
+		return
 	}
+	if w.up && w.dialog == quietAccountDialog {
+		w.anchor, w.nextAt = last, time.Time{}
+		return
+	}
+	*w = quietWatch{anchor: last, nextAt: last.Add(quietAfter), probing: w.probing}
 }
 
 // probeDue reports whether the pane should be captured now.
@@ -316,7 +331,7 @@ func (w *quietWatch) observe(anchor time.Time, dialog quietDialog, ok bool, now 
 			break
 		}
 		if w.fails++; w.fails >= quietProbeMaxFails {
-			teardownLogf("quiet watch: dropping dialog=%d seen since %s: %d captures failed in a row",
+			teardownLogf("quiet watch: dropping dialog=%s seen since %s: %d captures failed in a row",
 				w.dialog, w.upSince.Format(time.RFC3339), w.fails)
 			w.up, w.dialog, w.upSince, w.fails = false, quietNoDialog, time.Time{}, 0
 			w.interval = quietProbeFirst
@@ -377,7 +392,8 @@ func lastEventTime(events []Event) time.Time {
 }
 
 // quietProbeMsg is one quiet-watch capture, tagged with the anchor it was
-// taken for. err is why the capture failed, when ok is false.
+// taken for. err is why the capture failed, when ok is false; it is carried
+// for tests and diagnostics only. Update reads ok and never err.
 type quietProbeMsg struct {
 	anchor time.Time
 	dialog quietDialog

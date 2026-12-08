@@ -720,8 +720,10 @@ func TestRemoteSendIntoDialog(t *testing.T) {
 	}
 	// The pauses sit where they matter: after the Esc (so the capture sees
 	// the prompt, not the closing dialog) and between typing and Enter.
-	// The refused first send captured nothing, so the log starts at the Esc.
+	// The refused first send captured nothing, so the log starts at the
+	// read that checks for the account dialog before the Esc.
 	order := []string{
+		"capture %1",
 		"keys %1 Escape",
 		"sleep " + remoteEscapeSettle.String(),
 		"capture %1",
@@ -790,10 +792,12 @@ func TestRemoteSendTmuxFailures(t *testing.T) {
 			code:   "partial", calls: []string{"keys %1 Escape"},
 		},
 		{
-			what: "capture fails after the dialog was dismissed", state: "Asking", screen: dialogScreen(),
+			// The read before the Esc fails, so nothing is pressed. The
+			// failure after the Esc is TestRemoteSendCaptureFailsAfterDismiss.
+			what: "capture fails before the dialog is dismissed", state: "Asking", screen: dialogScreen(),
 			req:    remoteSendReq{Text: "go", Escape: true},
 			break_: func(f *fakeRemoteTmux) { f.failCapture = true },
-			code:   "partial", calls: []string{"keys %1 Escape"},
+			code:   "tmux", calls: nil,
 		},
 	} {
 		s := idleSession()

@@ -1225,7 +1225,8 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	// A session published as Blocked is refused only once the pane agrees
 	// (below, on the capture every send takes): a detection false positive
 	// must not lock the session out of every send. Blocked is not a
-	// remoteDialog state, so no Escape is pressed before that capture.
+	// remoteDialog state, so no Escape is pressed before that capture; the
+	// Escape of "dismiss and send" has its own pane read (below).
 	blockedReason, publishedAsBlocked := publishedBlocked(s.State)
 	refuseBlocked := func(reason, why string) {
 		// Not a dialog to dismiss: the account dialog's Esc exits Claude Code,
@@ -1250,6 +1251,22 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 			remoteError(w, http.StatusConflict, "dialog", "a question is open: pick an option, or dismiss it and send this as a prompt")
 			return
 		}
+		// The published state lags the pane (see handleKey): the question
+		// this Escape means to dismiss may have been replaced by the account
+		// dialog, whose Esc exits Claude Code. So the pane is read first.
+		before, err := r.tmux.capture(pane, false, 0)
+		if err != nil {
+			// Refused, unlike handleKey's bare Escape: that one is the only
+			// way to interrupt a runaway turn, while a send can simply be
+			// retried, so an Escape nobody could check is not worth pressing.
+			teardownLogf("remote: send to %s refused: checking for the account dialog before Escape failed: %v", s.Name, err)
+			remoteError(w, http.StatusBadGateway, "tmux", "couldn't read "+s.Name+"'s screen before dismissing the question, so nothing was pressed or typed: "+err.Error())
+			return
+		}
+		if accountDialogUp(before) {
+			refuseBlocked(blockedAccount, blockedAccount+", found on the pane before Escape; published "+s.State)
+			return
+		}
 		if err := r.tmux.keys(pane, "Escape"); err != nil {
 			fail("escape", err)
 			return
@@ -1260,8 +1277,12 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	raw, err := r.tmux.capture(pane, true, 0)
 	if err != nil {
 		if publishedAsBlocked {
-			// The pane can't say otherwise, so the published state stands.
-			refuseBlocked(blockedReason, blockedReason+", capture failed: "+err.Error())
+			// The pane can't say otherwise, so the published state stands
+			// and the send is refused as blocked. The likeliest cause is
+			// that the pane is gone, so the message does not send the user
+			// to answer a dialog that may no longer be there.
+			teardownLogf("remote: send to %s refused: blocked (%s, capture failed: %v)", s.Name, blockedReason, err)
+			remoteError(w, http.StatusConflict, "blocked", s.Name+" was "+blockedWhy(blockedReason)+" and its screen can't be read now; nothing was typed")
 			return
 		}
 		fail("capture", err)

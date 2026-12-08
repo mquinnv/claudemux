@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -79,7 +80,8 @@ func TestRemotePageHandlesBlocked(t *testing.T) {
 	}
 }
 
-// ensureSig's guard is what stops the billed model call: viewing a Blocked
+// handleSession's suggestWaiting gate and ensureSig's guard both stop the
+// billed call; the direct calls below exercise the second. Viewing a Blocked
 // session, screen and all, must never start one.
 func TestRemoteBlockedSessionViewDraftsNothing(t *testing.T) {
 	s := blockedSession()
@@ -98,8 +100,9 @@ func TestRemoteBlockedSessionViewDraftsNothing(t *testing.T) {
 			t.Errorf("suggestions = %+v, want off", v.Suggestions)
 		}
 	}
-	// The same calls the view makes, directly: a call would start in a
-	// goroutine, so give one the chance to land before counting.
+	// Past handleSession's gate, straight at ensureSig's guard (the view
+	// itself calls only ensureScreen): a call would start in a goroutine, so
+	// give one the chance to land before counting.
 	r.suggest.ensureScreen(s, r.replies, "screen", "")
 	r.suggest.ensure(s, r.replies, func() string { return "screen" })
 	time.Sleep(50 * time.Millisecond)
@@ -163,6 +166,20 @@ func TestRemoteBlockedKeys(t *testing.T) {
 	if got := ft.log(); len(got) != 0 {
 		t.Fatalf("Escape reached a blocked session: %q", got)
 	}
+	// With no pane to read, the published state alone refuses it: "blocked",
+	// not target's "nopane", and no capture is attempted.
+	noPane := blockedSession()
+	noPane.ClaudePane = ""
+	_, nft, nh := newTestRemote(t, testFleet(noPane), &fakeSuggester{})
+	for _, episode := range []string{webRemoteEpisode(noPane), ""} {
+		rec := remoteDo(t, nh, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: episode, Key: "Escape"})
+		if rec.Code != http.StatusConflict || remoteCode(t, rec) != "blocked" {
+			t.Errorf("Escape, no pane (episode %q): got %d %s, want 409 blocked", episode, rec.Code, rec.Body)
+		}
+	}
+	if got, read := nft.log(), nft.captured(); len(got) != 0 || len(read) != 0 {
+		t.Errorf("Escape, no pane: wrote %q, captured %q, want neither", got, read)
+	}
 	for _, key := range []string{"Up", "Down", "Enter"} {
 		rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: ep, Key: key})
 		if rec.Code != http.StatusOK {
@@ -174,10 +191,12 @@ func TestRemoteBlockedKeys(t *testing.T) {
 	}
 }
 
-// Before the head notices the dialog the session still publishes Thinking or
-// Idle. An Esc then would exit Claude Code, so the pane is read first.
+// Before the head notices the dialog the session still publishes whatever it
+// last saw: Thinking, Idle, a tool call, or a question the account dialog has
+// since replaced (Asking, Awaiting). An Esc then would exit Claude Code, so
+// the pane is read first, whatever the state says.
 func TestRemoteEscapeRefusedBeforeDetection(t *testing.T) {
-	for _, state := range []string{"Thinking", "Idle"} {
+	for _, state := range []string{"Thinking", "Idle", "Asking", "Awaiting", "Tool:Bash"} {
 		for _, name := range []string{"dialog_account.txt", "dialog_account_org.txt", "dialog_account_using.txt"} {
 			s := idleSession()
 			s.State = state
@@ -269,13 +288,108 @@ func TestRemoteBlockedSendConfirmsOnPane(t *testing.T) {
 		t.Errorf("coloured dialog: wrote %q", got)
 	}
 
+	// A failed read keeps the refusal, but does not send the user to answer a
+	// dialog that may be gone with its pane.
 	_, ft, h = newTestRemote(t, testFleet(s), &fakeSuggester{})
 	ft.failCapture = true
 	rec = remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken, remoteSendReq{Name: "a", Episode: ep, Text: "continue"})
 	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "blocked" {
 		t.Errorf("failed capture: got %d %s, want 409 blocked", rec.Code, rec.Body)
 	}
+	var e remoteErrorBody
+	_ = json.Unmarshal(rec.Body.Bytes(), &e)
+	if !strings.Contains(e.Message, "can't be read now; nothing was typed") || strings.Contains(e.Message, "answer it") {
+		t.Errorf("failed capture: message %q, want it to say the screen can't be read and not to answer the dialog", e.Message)
+	}
 	if got := ft.log(); len(got) != 0 {
 		t.Errorf("failed capture: wrote %q", got)
+	}
+}
+
+// "Dismiss and send" presses Escape on the published state's word, and that
+// word lags the pane: a question replaced by the account dialog still reads
+// Asking or Awaiting, and the Escape would exit Claude Code. The pane is read
+// before the key.
+func TestRemoteSendEscapeRefusedOverAccountDialog(t *testing.T) {
+	for _, state := range []string{"Asking", "Awaiting"} {
+		for _, name := range []string{"dialog_account.txt", "dialog_account_org.txt", "dialog_account_using.txt"} {
+			s := idleSession()
+			s.State = state
+			_, ft, h := newTestRemote(t, testFleet(s), &fakeSuggester{})
+			ft.screens["%1"] = readFixture(t, name)
+			rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+				remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "use postgres", Escape: true})
+			if rec.Code != http.StatusConflict || remoteCode(t, rec) != "blocked" {
+				t.Errorf("%s over %s: got %d %s, want 409 blocked", state, name, rec.Code, rec.Body)
+			}
+			if got := ft.log(); len(got) != 0 {
+				t.Errorf("%s over %s: wrote %q, want nothing pressed or typed", state, name, got)
+			}
+		}
+
+		// Control: an ordinary permission dialog still gets its Escape, after
+		// the read.
+		s := idleSession()
+		s.State = state
+		_, ft, h := newTestRemote(t, testFleet(s), &fakeSuggester{})
+		ft.screens["%1"] = readFixture(t, "dialog_permit_bash.txt")
+		rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+			remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "use postgres", Escape: true})
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s over a permission dialog: got %d %s, want 200", state, rec.Code, rec.Body)
+		}
+		if got, want := ft.log(), []string{"keys %1 Escape", "type %1 use postgres", "keys %1 Enter"}; !slices.Equal(got, want) {
+			t.Errorf("%s over a permission dialog: writes = %q, want %q", state, got, want)
+		}
+		if got := ft.eventLog(); len(got) < 2 || got[0] != "capture %1" || got[1] != "keys %1 Escape" {
+			t.Errorf("%s over a permission dialog: events = %q, want the pane read before the Escape", state, got)
+		}
+
+		// A read that fails presses nothing: a send can be retried, an exit
+		// cannot be undone.
+		_, ft, h = newTestRemote(t, testFleet(s), &fakeSuggester{})
+		ft.failCapture = true
+		rec = remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+			remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "use postgres", Escape: true})
+		if rec.Code != http.StatusBadGateway || remoteCode(t, rec) != "tmux" {
+			t.Errorf("%s, failed read: got %d %s, want 502 tmux", state, rec.Code, rec.Body)
+		}
+		if got := ft.log(); len(got) != 0 {
+			t.Errorf("%s, failed read: wrote %q, want nothing", state, got)
+		}
+	}
+}
+
+// failingAfter is the fake tmux with every capture after the first ok ones
+// failing: the read before the Escape works, the one after it does not.
+type failingAfter struct {
+	*fakeRemoteTmux
+	ok int
+}
+
+func (f *failingAfter) capture(pane string, escapes bool, scrollback int) (string, error) {
+	raw, err := f.fakeRemoteTmux.capture(pane, escapes, scrollback)
+	if f.ok <= 0 {
+		return "", errors.New("tmux down")
+	}
+	f.ok--
+	return raw, err
+}
+
+// The read before the Escape does not hide what the Escape did: a capture
+// that fails once the dialog is dismissed still answers "partial".
+func TestRemoteSendCaptureFailsAfterDismiss(t *testing.T) {
+	s := idleSession()
+	s.State = "Asking"
+	r, ft, h := newTestRemote(t, testFleet(s), nil)
+	ft.screens["%1"] = dialogScreen()
+	r.tmux = &failingAfter{fakeRemoteTmux: ft, ok: 1}
+	rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+		remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "go", Escape: true})
+	if rec.Code != http.StatusBadGateway || remoteCode(t, rec) != "partial" {
+		t.Errorf("got %d %s, want 502 partial", rec.Code, rec.Body)
+	}
+	if got, want := ft.log(), []string{"keys %1 Escape"}; !slices.Equal(got, want) {
+		t.Errorf("writes = %q, want %q (never typed after a failure)", got, want)
 	}
 }

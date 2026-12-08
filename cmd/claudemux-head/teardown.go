@@ -658,6 +658,11 @@ func sendPromptKeys(pane, text string) error {
 	return run(enter)
 }
 
+// wrapUpUnreadNote is the status-line reason for a wrap-up that was not typed
+// because the claude pane could not be captured. It differs from the note for
+// a send that failed ("wrap-up didn't submit"): here no key was sent at all.
+const wrapUpUnreadNote = "can't read claude's screen; wrap-up not sent"
+
 // teardownBlockedNote is the status-line reason for refusing to type the
 // wrap-up into a session stopped on a blocking dialog.
 func teardownBlockedNote(reason string) string {
@@ -667,14 +672,15 @@ func teardownBlockedNote(reason string) string {
 // wrapUpRefusal decides, from a fresh capture of the claude pane, whether the
 // wrap-up may be typed into it: "" to go ahead, otherwise the abort note.
 //
-// teardownKey already refuses a session whose published state is Blocked, but
+// teardownKey already refuses a session whose state is Blocked, but
 // that state lags the screen by up to a poll (and by the quiet watch's own
 // delay). sendPromptKeys ends in an Enter, and on the account dialog Enter
 // confirms the selected row, by default "Exit Claude Code". A capture that
-// failed refuses too: nothing is typed into a pane that could not be read.
+// failed refuses too, with a note of its own (wrapUpUnreadNote): nothing is
+// typed into a pane that could not be read.
 func wrapUpRefusal(capture string, captureOK bool) string {
 	if !captureOK {
-		return "wrap-up didn't submit"
+		return wrapUpUnreadNote
 	}
 	if accountDialogUp(capture) {
 		return teardownBlockedNote(blockedAccount)
@@ -695,8 +701,9 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 
 // teardownWrapUpCmd is teardownSendCmd for the wrap-up command: it captures
 // the pane first and types nothing when wrapUpRefusal objects. The "/exit"
-// send skips the check: its Enter on the account dialog exits claude, which is
-// what that send is for.
+// send skips the check: on the account dialog its Enter confirms the selected
+// row, which by default is "Exit Claude Code", the outcome that send wants; a
+// row the human moved the selection to would be confirmed instead.
 func teardownWrapUpCmd(selfPane, paneDir, text string) tea.Cmd {
 	return teardownSend(selfPane, paneDir, text, true)
 }
@@ -712,6 +719,9 @@ func teardownSend(selfPane, paneDir, text string, checkScreen bool) tea.Cmd {
 			ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 			out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
 			cancel()
+			if err != nil {
+				teardownLogf("teardown: wrap-up capture pane=%s failed: %v", pane, err)
+			}
 			if note := wrapUpRefusal(out, err == nil); note != "" {
 				return teardownSentMsg{note: note}
 			}

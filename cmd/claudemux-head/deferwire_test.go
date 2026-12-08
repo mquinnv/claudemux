@@ -223,7 +223,7 @@ func TestDeferOwnState(t *testing.T) {
 		{State{Kind: StateBackground, BgCount: 1}, false, false},
 		{State{Kind: StateUnsure, BgCount: 1}, false, false},
 		// The nudge types text and Enter, and Enter on the account dialog
-		// exits Claude Code.
+		// confirms the selected row (by default, Exit Claude Code).
 		{State{Kind: StateBlocked, ToolName: blockedAccount}, false, false},
 	}
 	for _, c := range cases {

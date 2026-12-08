@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -220,7 +222,8 @@ func TestQuietWatchFailedCaptureNoDialog(t *testing.T) {
 		t.Errorf("interval/nextAt = %v/%v", w.interval, w.nextAt)
 	}
 
-	// Two misses, then failures: the doubled interval is kept, however many.
+	// Two misses, then failures: the interval the misses backed off to (doubled
+	// twice by then) is kept, however many.
 	w.observe(last, quietNoDialog, true, now)
 	w.observe(last, quietNoDialog, true, now)
 	want := w.interval
@@ -256,4 +259,111 @@ func TestQuietProbeLogRateLimit(t *testing.T) {
 	if log, skipped := l.failed(now.Add(quietProbeLogEvery + 2*time.Second)); !log || skipped != 0 {
 		t.Errorf("first failure after a success: log=%v skipped=%d, want true/0", log, skipped)
 	}
+}
+
+// With the account dialog up, a transcript that moves keeps the dialog and its
+// first sighting, adopts the new anchor and makes a capture due at once. That
+// capture decides: the dialog still there keeps upSince, no dialog clears it.
+func TestQuietWatchAccountDialogSurvivesTranscriptMove(t *testing.T) {
+	w, last, now := quietUp(t, quietAccountDialog)
+	since := w.upSince
+
+	moved := now.Add(time.Second)
+	w.probing = true // a capture for the old anchor is in flight
+	w.rebind(true, moved)
+	if !w.up || w.dialog != quietAccountDialog || !w.upSince.Equal(since) {
+		t.Fatalf("watch after the transcript moved = %+v, want the dialog kept since %v", w, since)
+	}
+	if !w.anchor.Equal(moved) {
+		t.Errorf("anchor = %v, want the new one %v", w.anchor, moved)
+	}
+	if got := quietOverride(State{Kind: StateIdle}, w); got.Kind != StateBlocked || !got.Since.Equal(since) {
+		t.Errorf("override = %+v, want Blocked since %v", got, since)
+	}
+
+	// The capture in flight was taken for the old anchor and says nothing.
+	w.observe(last, quietNoDialog, true, moved)
+	if !w.up || w.probing {
+		t.Fatalf("stale capture: up=%v probing=%v, want true/false", w.up, w.probing)
+	}
+	if !w.probeDue(true, moved, "%1", moved) {
+		t.Fatal("no capture due at once after the transcript moved")
+	}
+
+	// Still there: same sighting, back on the while-up interval.
+	still := w
+	still.probing = true
+	still.observe(moved, quietAccountDialog, true, moved)
+	if !still.up || !still.upSince.Equal(since) || !still.nextAt.Equal(moved.Add(quietProbeWhileUp)) {
+		t.Errorf("watch after a confirming capture = %+v, want up since %v", still, since)
+	}
+
+	// Gone: the watch lets go and backs off.
+	w.probing = true
+	w.observe(moved, quietNoDialog, true, moved)
+	if w.up || w.dialog != quietNoDialog {
+		t.Errorf("up/dialog = %v/%v after a capture with no dialog", w.up, w.dialog)
+	}
+	if w.interval != quietProbeFirst || !w.nextAt.Equal(moved.Add(quietProbeFirst)) {
+		t.Errorf("interval/nextAt = %v/%v, want the slow interval", w.interval, w.nextAt)
+	}
+
+	// A permission dialog still starts over when the transcript moves.
+	p, _, pnow := quietUp(t, quietPermissionDialog)
+	p.rebind(true, pnow.Add(time.Second))
+	if p.up {
+		t.Error("a permission dialog survived the transcript moving")
+	}
+}
+
+// tmuxOnPath puts a tmux on PATH that prints the named fixture for any command,
+// or fails when fixture is "". PATH holds nothing else.
+func tmuxOnPath(t *testing.T, fixture string) {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho 'no server running' >&2\nexit 1\n"
+	if fixture != "" {
+		abs, err := filepath.Abs(filepath.Join("testdata", fixture))
+		if err != nil {
+			t.Fatal(err)
+		}
+		script = "#!/bin/sh\n[ \"$1\" = capture-pane ] || exit 1\nexec /bin/cat '" + abs + "'\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Cleanup(quietCaptureLog.succeeded) // a failed capture must not leave its run open for other tests
+}
+
+// quietProbeCmd classifies what it captured with quietDialogOn, so the account
+// dialog and a permission dialog come back as themselves, and a capture that
+// fails comes back as ok=false with the reason.
+func TestQuietProbeCmdClassifies(t *testing.T) {
+	anchor := time.Date(2026, 12, 2, 19, 59, 8, 0, time.UTC)
+	for fixture, want := range map[string]quietDialog{
+		"dialog_account.txt":         quietAccountDialog,
+		"dialog_permit_bash.txt":     quietPermissionDialog,
+		"dialog_permit_subagent.txt": quietPermissionDialog,
+		"prompt_empty.txt":           quietNoDialog,
+	} {
+		t.Run(fixture, func(t *testing.T) {
+			tmuxOnPath(t, fixture)
+			msg, isProbe := quietProbeCmd("%9", anchor)().(quietProbeMsg)
+			if !isProbe {
+				t.Fatal("quietProbeCmd did not return a quietProbeMsg")
+			}
+			if !msg.ok || msg.err != nil || msg.dialog != want || !msg.anchor.Equal(anchor) {
+				t.Errorf("msg = %+v, want dialog %v, ok, for anchor %v", msg, want, anchor)
+			}
+		})
+	}
+
+	t.Run("capture fails", func(t *testing.T) {
+		tmuxOnPath(t, "")
+		msg := quietProbeCmd("%9", anchor)().(quietProbeMsg)
+		if msg.ok || msg.err == nil || msg.dialog != quietNoDialog || !msg.anchor.Equal(anchor) {
+			t.Errorf("msg = %+v, want ok=false with an error for anchor %v", msg, anchor)
+		}
+	})
 }
