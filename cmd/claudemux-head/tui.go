@@ -1327,6 +1327,10 @@ type dataMsg struct {
 // fires a spurious extra call by itself, while Thinking/Tool ending the turn
 // as either Idle OR Background still does. Unsure is a turn-ended verdict
 // too — Idle with doubt attached — so it sits on the same side.
+//
+// Blocked is on the other side, with Asking and Awaiting, so Idle → Blocked →
+// Idle fires one call with nothing new to summarize. That is acceptable: the
+// account dialog is rare, and canSummarize bounds the call like any other.
 func turnEndedByIdle(kind StateKind) bool {
 	return kind == StateIdle || kind == StateBackground || kind == StateUnsure
 }
@@ -2055,11 +2059,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.note != "" {
 			note := msg.note
-			if m.teardown == teardownExiting {
+			if m.teardown == teardownExiting && !msg.blocked {
 				// This send was the "/exit", not the wrap-up command — its
 				// failure note ("wrap-up didn't submit") would be a lie here.
 				// Reuse the exit-timeout wording instead of inventing a
-				// fourth abort reason.
+				// fourth abort reason. A blocked note is kept: it names the
+				// dialog the human has to answer (see exitBlockedNote).
 				note = "claude didn't exit"
 			}
 			return m.abortTeardown(note, time.Now()), nil

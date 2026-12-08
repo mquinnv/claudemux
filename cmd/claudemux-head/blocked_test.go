@@ -54,6 +54,29 @@ func TestAccountDialogUpNegatives(t *testing.T) {
 	}
 }
 
+// quietDialogOn asks accountDialogUp first. The first capture is one both
+// detectors accept, so the order decides it; the second is the account dialog
+// in the scrollback of a live permission dialog.
+func TestQuietDialogOnPrecedence(t *testing.T) {
+	both := readFixture(t, "dialog_account.txt") + "  press Esc to cancel\n"
+	if !accountDialogUp(both) || !permissionDialogUp(both) {
+		t.Fatal("the capture is not one both detectors accept: the test proves nothing")
+	}
+	if got := quietDialogOn(both); got != quietAccountDialog {
+		t.Errorf("quietDialogOn = %v, want account", got)
+	}
+
+	above := "⏺ press Esc to cancel\n\n" + readFixture(t, "dialog_account.txt")
+	if got := quietDialogOn(above); got != quietAccountDialog {
+		t.Errorf("Esc to cancel above the dialog: quietDialogOn = %v, want account", got)
+	}
+
+	under := readFixture(t, "dialog_account.txt") + "\n" + readFixture(t, "dialog_permit_bash.txt")
+	if got := quietDialogOn(under); got != quietPermissionDialog {
+		t.Errorf("account dialog above a permission dialog: quietDialogOn = %v, want permission", got)
+	}
+}
+
 // What sits under the footer decides between the live dialog and one quoted in
 // the conversation: the real dialog replaces the prompt box, so the footer is
 // the pane's last line (remix and ag-admin panes captured 2026-12-08), with

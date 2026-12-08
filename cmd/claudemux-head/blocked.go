@@ -18,11 +18,12 @@ import (
 //	Enter to confirm · Esc to exit
 //
 // No hook fires for it and no transcript record announces the dialog itself,
-// so the head went on reading the turn that was about to start: Thinking (for
-// hours) when a user record was the newest turn, Idle when a queued prompt or
-// task notification was still waiting in the queue. Either way the session is
-// blocked on the human, and the dialog refuses typed text — and its Esc exits
-// Claude Code — so nothing may type into it on the human's behalf.
+// so the transcript alone still reads as the turn that was about to start:
+// Thinking (for hours) when a user record is the newest turn, Idle when a
+// queued prompt or task notification is still waiting in the queue. Either way
+// the session is blocked on the human, and the dialog refuses typed text — and
+// its Esc exits Claude Code — so nothing may type into it on the human's
+// behalf.
 //
 // The pane is the only place the dialog shows, so the quiet watch reads it
 // (permit.go). A busy session is already probed once its transcript goes
@@ -84,10 +85,11 @@ const accountDialogBodyLines = 12
 
 // accountDialogUp reports whether a capture of the claude pane ends in the
 // account-mismatch dialog. Its footer reads "Esc to exit" (not the "Esc to
-// cancel" every permission dialog closes with), the title starts "This session
-// belongs to another" (followed by "account" or "organization"), and a
-// "Started as" row or the "Change login" choice sits between them — the title
-// alone could be someone quoting it in the conversation.
+// cancel" that Bash, Edit and MCP permission dialogs close with), the title
+// starts "This session belongs to another" (followed by "account" or
+// "organization"), and a "Started as" row or the "Change login" choice sits
+// between them — the title alone could be someone quoting it in the
+// conversation.
 //
 // The dialog replaces the prompt box, so a footer with a prompt row ("❯ …")
 // or a pair of box borders under it is the dialog quoted in the conversation

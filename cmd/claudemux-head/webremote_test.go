@@ -49,6 +49,10 @@ type fakeRemoteTmux struct {
 	// the empty prompt). Set it to a draft to model a C-u that cleared
 	// nothing (a multi-line draft, a mode the remote misread).
 	clearScreen string
+	// sgrCaptures, when set, makes a capture taken with escapes come back
+	// with colour around every row, as tmux's -e does: a check that needs
+	// plain text and asks for escapes then misses its dialog.
+	sgrCaptures bool
 	// events is every capture, write and settle sleep, in order ("capture
 	// %1", "keys %1 Escape", "sleep 400ms", ...): calls stays writes only so
 	// its many assertions are unaffected, and events checks the interleaving.
@@ -74,7 +78,7 @@ func (f *fakeRemoteTmux) captured() []string {
 	return append([]string(nil), f.captures...)
 }
 
-func (f *fakeRemoteTmux) capture(pane string, _ bool, _ int) (string, error) {
+func (f *fakeRemoteTmux) capture(pane string, escapes bool, _ int) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.captures = append(f.captures, pane)
@@ -86,7 +90,19 @@ func (f *fakeRemoteTmux) capture(pane string, _ bool, _ int) (string, error) {
 	if !ok {
 		return "", errors.New("no such pane")
 	}
+	if escapes && f.sgrCaptures {
+		s = sgrRows(s)
+	}
 	return s, nil
+}
+
+// sgrRows wraps every row of screen in a colour, like a tmux -e capture.
+func sgrRows(screen string) string {
+	rows := strings.Split(screen, "\n")
+	for i, row := range rows {
+		rows[i] = "\x1b[38;5;246m" + row + "\x1b[0m"
+	}
+	return strings.Join(rows, "\n")
 }
 
 func (f *fakeRemoteTmux) typeText(pane, text string) error {

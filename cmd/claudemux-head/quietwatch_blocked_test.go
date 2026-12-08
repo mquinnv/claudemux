@@ -264,6 +264,8 @@ func TestQuietProbeLogRateLimit(t *testing.T) {
 // With the account dialog up, a transcript that moves keeps the dialog and its
 // first sighting, adopts the new anchor and makes a capture due at once. That
 // capture decides: the dialog still there keeps upSince, no dialog clears it.
+// A capture still in flight for the old anchor counts only if it found no
+// dialog.
 func TestQuietWatchAccountDialogSurvivesTranscriptMove(t *testing.T) {
 	w, last, now := quietUp(t, quietAccountDialog)
 	since := w.upSince
@@ -281,10 +283,30 @@ func TestQuietWatchAccountDialogSurvivesTranscriptMove(t *testing.T) {
 		t.Errorf("override = %+v, want Blocked since %v", got, since)
 	}
 
-	// The capture in flight was taken for the old anchor and says nothing.
-	w.observe(last, quietNoDialog, true, moved)
-	if !w.up || w.probing {
-		t.Fatalf("stale capture: up=%v probing=%v, want true/false", w.up, w.probing)
+	// The capture in flight was taken for the old anchor. One that found no
+	// dialog clears it, and the watch backs off on the new anchor.
+	stale := w
+	stale.observe(last, quietNoDialog, true, moved)
+	if stale.up || stale.dialog != quietNoDialog || stale.probing {
+		t.Errorf("stale capture with no dialog: watch = %+v, want the dialog cleared", stale)
+	}
+	if !stale.anchor.Equal(moved) || stale.interval != quietProbeFirst || !stale.nextAt.Equal(moved.Add(quietProbeFirst)) {
+		t.Errorf("stale capture with no dialog: anchor/interval/nextAt = %v/%v/%v, want the slow interval on the new anchor",
+			stale.anchor, stale.interval, stale.nextAt)
+	}
+
+	// One that still shows the dialog, or failed, changes nothing but probing.
+	for i := 0; i < quietProbeMaxFails; i++ {
+		w.probing = true
+		w.observe(last, quietNoDialog, false, moved)
+	}
+	if !w.up || w.fails != 0 || w.probing {
+		t.Fatalf("stale failed captures: up=%v fails=%d probing=%v, want true/0/false", w.up, w.fails, w.probing)
+	}
+	w.probing = true
+	w.observe(last, quietAccountDialog, true, moved)
+	if !w.up || !w.upSince.Equal(since) || !w.nextAt.IsZero() || w.probing {
+		t.Fatalf("stale capture showing the dialog: watch = %+v, want it unchanged with a capture still due", w)
 	}
 	if !w.probeDue(true, moved, "%1", moved) {
 		t.Fatal("no capture due at once after the transcript moved")
@@ -316,8 +338,9 @@ func TestQuietWatchAccountDialogSurvivesTranscriptMove(t *testing.T) {
 	}
 }
 
-// tmuxOnPath puts a tmux on PATH that prints the named fixture for any command,
-// or fails when fixture is "". PATH holds nothing else.
+// tmuxOnPath puts a tmux on PATH that prints the named fixture for capture-pane
+// and fails any other command, or fails every command when fixture is "". PATH
+// holds nothing else.
 func tmuxOnPath(t *testing.T, fixture string) {
 	t.Helper()
 	dir := t.TempDir()

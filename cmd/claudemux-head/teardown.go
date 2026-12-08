@@ -582,7 +582,12 @@ const teardownTmuxTimeout = 2 * time.Second
 // empty on success and an abort reason otherwise — it is rendered verbatim in
 // the status chip. pane is the pane the text was typed into, set on success:
 // for the /exit send it is the pane the exit wait watches (see paneExited).
-type teardownSentMsg struct{ note, pane string }
+// blocked marks a note that reports the account dialog: nothing was typed,
+// and the note is shown as it is for the /exit send too.
+type teardownSentMsg struct {
+	note, pane string
+	blocked    bool
+}
 
 // teardownProbeMsg carries one ready-gate observation. checkedClean records
 // which question this probe actually answered — worktree-goneness or git
@@ -688,9 +693,35 @@ func wrapUpRefusal(capture string, captureOK bool) string {
 	return ""
 }
 
-// teardownSendCmd types text into the session's claude pane and submits it,
-// with no look at the screen first. It is the "/exit" send; the wrap-up goes
-// through teardownWrapUpCmd.
+// exitBlockedNote is the status-line reason for not typing "/exit" onto an
+// account dialog whose selection is not known to be "Exit Claude Code".
+const exitBlockedNote = `can't exit: the account dialog isn't on "Exit Claude Code"`
+
+// accountExitSelected reports whether a capture for which accountDialogUp
+// holds has its one selection marker ("❯") on the "Exit Claude Code" row. No
+// marker under the title, or more than one, is false.
+func accountExitSelected(capture string) bool {
+	lines := strings.Split(capture, "\n")
+	marked, exit := 0, false
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "This session belongs to another") {
+			break
+		}
+		if row, ok := strings.CutPrefix(line, "❯"); ok {
+			marked++
+			exit = strings.TrimSpace(row) == "Exit Claude Code"
+		}
+	}
+	return marked == 1 && exit
+}
+
+// teardownSendCmd types text into the session's claude pane and submits it.
+// It is the "/exit" send; the wrap-up goes through teardownWrapUpCmd. Both
+// capture the pane first. On the account dialog the Enter confirms the
+// selected row, so the "/exit" is typed there only while that row is "Exit
+// Claude Code" (accountExitSelected) and is otherwise refused with
+// exitBlockedNote.
 //
 // The pane is resolved here rather than cached on the model so it is always
 // the pane whose transcript the head currently follows, even if the session
@@ -699,32 +730,36 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 	return teardownSend(selfPane, paneDir, text, false)
 }
 
-// teardownWrapUpCmd is teardownSendCmd for the wrap-up command: it captures
-// the pane first and types nothing when wrapUpRefusal objects. The "/exit"
-// send skips the check: on the account dialog its Enter confirms the selected
-// row, which by default is "Exit Claude Code", the outcome that send wants; a
-// row the human moved the selection to would be confirmed instead.
+// teardownWrapUpCmd is teardownSendCmd for the wrap-up command, which is
+// stricter (see wrapUpRefusal): it is never typed onto the account dialog,
+// whatever row is selected, nor into a pane whose capture failed.
 func teardownWrapUpCmd(selfPane, paneDir, text string) tea.Cmd {
 	return teardownSend(selfPane, paneDir, text, true)
 }
 
-func teardownSend(selfPane, paneDir, text string, checkScreen bool) tea.Cmd {
+func teardownSend(selfPane, paneDir, text string, mustRead bool) tea.Cmd {
 	return func() tea.Msg {
 		_, _, pane, ok := mappedTranscript(selfPane, paneDir)
 		if !ok || pane == "" {
 			return teardownSentMsg{note: "no claude pane"}
 		}
-		if checkScreen {
-			// Its own deadline, like every tmux call here (see sendPromptKeys).
-			ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-			out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
-			cancel()
-			if err != nil {
-				teardownLogf("teardown: wrap-up capture pane=%s failed: %v", pane, err)
-			}
+		// Its own deadline, like every tmux call here (see sendPromptKeys).
+		ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+		out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
+		cancel()
+		if err != nil {
+			teardownLogf("teardown: capture pane=%s failed: %v", pane, err)
+		}
+		switch {
+		case mustRead:
 			if note := wrapUpRefusal(out, err == nil); note != "" {
-				return teardownSentMsg{note: note}
+				return teardownSentMsg{note: note, blocked: err == nil}
 			}
+		case err != nil:
+			// An unread pane does not stop the "/exit": it is typed as it
+			// was before this check, and the exit wait aborts if claude stays.
+		case accountDialogUp(out) && !accountExitSelected(out):
+			return teardownSentMsg{note: exitBlockedNote, blocked: true}
 		}
 		if err := sendPromptKeys(pane, text); err != nil {
 			return teardownSentMsg{note: "wrap-up didn't submit"}

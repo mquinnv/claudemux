@@ -66,7 +66,8 @@ func TestTeardownGatesWhileBlocked(t *testing.T) {
 
 // fakeWrapUpTmux puts a `tmux` first on PATH that resolves %2 as the claude
 // pane beside the head's own %1, answers capture-pane with the named fixture
-// (or exits 1 when fixture is ""), and appends every argv to a log. It returns
+// (a testdata name or an absolute path; exits 1 when fixture is ""), and
+// appends every argv to a log. It returns
 // a reader for that log. No real tmux server is ever reached.
 func fakeWrapUpTmux(t *testing.T, fixture string) func() string {
 	t.Helper()
@@ -74,9 +75,12 @@ func fakeWrapUpTmux(t *testing.T, fixture string) func() string {
 	log := filepath.Join(dir, "argv.log")
 	capture := "exit 1"
 	if fixture != "" {
-		abs, err := filepath.Abs(filepath.Join("testdata", fixture))
-		if err != nil {
-			t.Fatal(err)
+		abs := fixture
+		if !filepath.IsAbs(abs) {
+			var err error
+			if abs, err = filepath.Abs(filepath.Join("testdata", fixture)); err != nil {
+				t.Fatal(err)
+			}
 		}
 		capture = `cat "` + abs + `"`
 	}
@@ -168,10 +172,126 @@ func TestTeardownKeyWrapUpChecksScreen(t *testing.T) {
 		t.Fatalf("phase = %v, cmd nil = %v; want teardownSent with a send", got.teardown, cmd == nil)
 	}
 	want := teardownBlockedNote(blockedAccount)
-	if sent, ok := cmd().(teardownSentMsg); !ok || sent.note != want {
+	sent, ok := cmd().(teardownSentMsg)
+	if !ok || sent.note != want {
 		t.Errorf("send result = %#v, want teardownSentMsg with note %q", sent, want)
 	}
 	if log := calls(); strings.Contains(log, "send-keys") {
 		t.Errorf("`x` typed into the account dialog; tmux calls:\n%s", log)
+	}
+	next, _ := got.Update(sent)
+	if after := next.(model); after.teardown != teardownIdle || after.teardownNote != want {
+		t.Errorf("after the refusal: phase = %v, note = %q; want teardownIdle with note %q",
+			after.teardown, after.teardownNote, want)
+	}
+}
+
+// accountDialogOn returns the dialog_account.txt capture with the selection
+// marker moved from "Exit Claude Code" to the row starting with choice, or
+// removed when choice is "".
+func accountDialogOn(t *testing.T, choice string) string {
+	t.Helper()
+	s := strings.Replace(readFixture(t, "dialog_account.txt"), "❯ Exit Claude Code", "  Exit Claude Code", 1)
+	if choice == "" {
+		return s
+	}
+	moved := strings.Replace(s, "  "+choice, "❯ "+choice, 1)
+	if moved == s {
+		t.Fatalf("no %q row in dialog_account.txt", choice)
+	}
+	return moved
+}
+
+func TestAccountExitSelected(t *testing.T) {
+	for _, name := range []string{"dialog_account.txt", "dialog_account_org.txt", "dialog_account_using.txt"} {
+		if !accountExitSelected(readFixture(t, name)) {
+			t.Errorf("%s: false, want true: the default row is selected", name)
+		}
+	}
+	both := strings.Replace(readFixture(t, "dialog_account.txt"), "  Change login", "❯ Change login", 1)
+	for _, tt := range []struct{ name, capture string }{
+		{"change login selected", accountDialogOn(t, "Change login")},
+		{"don't ask again selected", accountDialogOn(t, "Continue, and don't ask again")},
+		{"no marker", accountDialogOn(t, "")},
+		{"two markers", both},
+	} {
+		if !accountDialogUp(tt.capture) {
+			t.Fatalf("%s: the capture no longer reads as the account dialog", tt.name)
+		}
+		if accountExitSelected(tt.capture) {
+			t.Errorf("%s: true, want false", tt.name)
+		}
+	}
+}
+
+// The "/exit" send reads the pane too. On the account dialog's default row
+// its Enter exits Claude Code, so it is typed.
+func TestTeardownSendCmdExitSendsOnAccountDialogDefaultRow(t *testing.T) {
+	calls := fakeWrapUpTmux(t, "dialog_account.txt")
+
+	msg := teardownSendCmd("%1", t.TempDir(), "/exit")()
+
+	if sent, ok := msg.(teardownSentMsg); !ok || sent.note != "" || sent.pane != "%2" {
+		t.Errorf("msg = %#v, want teardownSentMsg for pane %%2 with no note", msg)
+	}
+	if log := calls(); !strings.Contains(log, "send-keys") {
+		t.Errorf("the \"/exit\" was not typed; tmux calls:\n%s", log)
+	}
+}
+
+// With another row selected the Enter would confirm that row: no key is sent,
+// and the abort shows exitBlockedNote rather than "claude didn't exit".
+func TestTeardownSendCmdExitRefusesOtherAccountDialogRow(t *testing.T) {
+	fixture := filepath.Join(t.TempDir(), "dialog.txt")
+	if err := os.WriteFile(fixture, []byte(accountDialogOn(t, "Continue, and don't ask again")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls := fakeWrapUpTmux(t, fixture)
+
+	msg := teardownSendCmd("%1", t.TempDir(), "/exit")()
+
+	sent, ok := msg.(teardownSentMsg)
+	if !ok || sent.note != exitBlockedNote || sent.pane != "" {
+		t.Fatalf("msg = %#v, want teardownSentMsg with note %q and no pane", msg, exitBlockedNote)
+	}
+	if log := calls(); strings.Contains(log, "send-keys") {
+		t.Errorf("keys were sent into the account dialog; tmux calls:\n%s", log)
+	}
+	m := teardownTestModel()
+	m.teardown = teardownExiting
+	next, _ := m.Update(sent)
+	if after := next.(model); after.teardown != teardownIdle || after.teardownNote != exitBlockedNote {
+		t.Errorf("after the refusal: phase = %v, note = %q; want teardownIdle with note %q",
+			after.teardown, after.teardownNote, exitBlockedNote)
+	}
+}
+
+// Control: at an ordinary prompt the "/exit" is typed.
+func TestTeardownSendCmdExitSendsAtBarePrompt(t *testing.T) {
+	calls := fakeWrapUpTmux(t, "prompt_bare.txt")
+
+	msg := teardownSendCmd("%1", t.TempDir(), "/exit")()
+
+	if sent, ok := msg.(teardownSentMsg); !ok || sent.note != "" || sent.pane != "%2" {
+		t.Errorf("msg = %#v, want teardownSentMsg for pane %%2 with no note", msg)
+	}
+	log := calls()
+	if !strings.Contains(log, "send-keys") || !strings.Contains(log, "/exit") {
+		t.Errorf("the \"/exit\" was not typed; tmux calls:\n%s", log)
+	}
+}
+
+// A pane that could not be captured stops only the wrap-up: the "/exit" is
+// still typed.
+func TestTeardownSendCmdExitSendsUnreadPane(t *testing.T) {
+	calls := fakeWrapUpTmux(t, "")
+
+	msg := teardownSendCmd("%1", t.TempDir(), "/exit")()
+
+	if sent, ok := msg.(teardownSentMsg); !ok || sent.note != "" || sent.pane != "%2" {
+		t.Errorf("msg = %#v, want teardownSentMsg for pane %%2 with no note", msg)
+	}
+	if log := calls(); !strings.Contains(log, "send-keys") {
+		t.Errorf("the \"/exit\" was not typed; tmux calls:\n%s", log)
 	}
 }

@@ -98,7 +98,9 @@ func selectLost(recs []loadedRecord, cutoff int64, liveNames, liveIDs map[string
 
 // interruptedState reports whether a published state value (see
 // statePublishValue) means claude was working when the record was written.
-// An open AskUserQuestion is waiting on the user, not working.
+// An open AskUserQuestion is waiting on the user, not working. Nor is
+// "Blocked:…": it falls through to false, though the dialog may have been
+// holding a prompt that never started. The flag is only a hint in the picker.
 func interruptedState(state string) bool {
 	switch {
 	case state == "Thinking", state == "Compacting":

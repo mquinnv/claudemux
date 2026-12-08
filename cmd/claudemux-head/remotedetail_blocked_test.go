@@ -78,9 +78,10 @@ func TestRemoteBlockedPromptReadersRefuseAccountDialog(t *testing.T) {
 	}
 }
 
-// The web remote's Blocked refusal keys on the published state. In the window
-// before the head publishes it, a send (even one allowed to replace a draft)
-// must stop at the unrecognised screen without touching the pane.
+// A send looks for the account dialog only on a session published as Blocked.
+// In the window before the head publishes it, a send (even one allowed to
+// replace a draft) must stop at the unrecognised screen without touching the
+// pane.
 func TestRemoteBlockedSendBeforeDetectionTypesNothing(t *testing.T) {
 	for _, name := range remoteBlockedFixtures {
 		s := idleSession()

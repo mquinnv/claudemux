@@ -119,6 +119,23 @@ func TestRemoteBlockedSessionViewDraftsNothing(t *testing.T) {
 	waitFor(t, "the idle control to draft", func() bool { return gen2.count() == 1 })
 }
 
+// Being Blocked stops this session's drafting, not the walk down the queue:
+// the next stop's replies are still drafted while this one is read.
+func TestRemoteBlockedSessionViewPrefetchesNext(t *testing.T) {
+	a := blockedSession()
+	b := idleSession()
+	b.Name, b.ClaudePane = "b", "%2"
+	gen := &fakeSuggester{out: []remoteSuggestion{{Label: "x", Text: "do x"}}}
+	r, ft, h := newTestRemote(t, testFleet(a, b), gen)
+	ft.screens["%1"] = readFixture(t, "dialog_account.txt")
+	ft.screens["%2"] = idleScreen("")
+	remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil)
+	waitFor(t, "b's prefetched draft", func() bool { return r.suggest.get(b).Status == suggestStatusReady })
+	if n := gen.count(); n != 1 {
+		t.Errorf("the suggester was called %d times, want once (for b)", n)
+	}
+}
+
 // A Blocked session that cannot be read is still one that is never drafted
 // for: "off", not an error about replies that were never coming.
 func TestRemoteBlockedUnreadableSuggestionsAreOff(t *testing.T) {
@@ -155,6 +172,7 @@ func TestRemoteBlockedUnreadableSuggestionsAreOff(t *testing.T) {
 func TestRemoteBlockedKeys(t *testing.T) {
 	s := blockedSession()
 	_, ft, h := newTestRemote(t, testFleet(s), &fakeSuggester{})
+	ft.sgrCaptures = true // the checks must read the pane without escapes
 	ft.screens["%1"] = readFixture(t, "dialog_account.txt")
 	ep := webRemoteEpisode(s)
 	for _, episode := range []string{ep, ""} {
@@ -191,6 +209,33 @@ func TestRemoteBlockedKeys(t *testing.T) {
 	}
 }
 
+// The Escape refusal is confirmed on the pane, like the send refusal: a
+// session published as Blocked whose pane shows no such dialog (a detection
+// false positive) keeps its Interrupt, and one whose pane cannot be read
+// stays refused.
+func TestRemoteBlockedEscapeConfirmsOnPane(t *testing.T) {
+	s := blockedSession()
+	_, ft, h := newTestRemote(t, testFleet(s), &fakeSuggester{})
+	ft.screens["%1"] = idleScreen("")
+	rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Key: "Escape"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("false positive: got %d %s, want the Escape sent", rec.Code, rec.Body)
+	}
+	if got, want := ft.eventLog(), []string{"capture %1", "keys %1 Escape"}; !slices.Equal(got, want) {
+		t.Errorf("false positive: events = %q, want %q", got, want)
+	}
+
+	_, ft, h = newTestRemote(t, testFleet(s), &fakeSuggester{})
+	ft.failCapture = true
+	rec = remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Key: "Escape"})
+	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "blocked" {
+		t.Errorf("failed capture: got %d %s, want 409 blocked", rec.Code, rec.Body)
+	}
+	if got := ft.log(); len(got) != 0 {
+		t.Errorf("failed capture: wrote %q", got)
+	}
+}
+
 // Before the head notices the dialog the session still publishes whatever it
 // last saw: Thinking, Idle, a tool call, or a question the account dialog has
 // since replaced (Asking, Awaiting). An Esc then would exit Claude Code, so
@@ -201,6 +246,7 @@ func TestRemoteEscapeRefusedBeforeDetection(t *testing.T) {
 			s := idleSession()
 			s.State = state
 			_, ft, h := newTestRemote(t, testFleet(s), &fakeSuggester{})
+			ft.sgrCaptures = true // the check must read the pane without escapes
 			ft.screens["%1"] = readFixture(t, name)
 			for _, episode := range []string{"", webRemoteEpisode(s)} {
 				rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: episode, Key: "Escape"})
@@ -212,6 +258,70 @@ func TestRemoteEscapeRefusedBeforeDetection(t *testing.T) {
 				t.Errorf("%s over %s: Escape was sent: %q", state, name, got)
 			}
 		}
+	}
+}
+
+// The Answer card of a session still published as Asking or Awaiting offers
+// Enter, and on the account dialog that has replaced its question Enter
+// confirms the selected row, by default "Exit Claude Code". The pane is read
+// before the key.
+func TestRemoteEnterBeforeDetection(t *testing.T) {
+	enter := func(s swSession, ft *fakeRemoteTmux, h http.Handler) (int, string) {
+		rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "Enter"})
+		code := ""
+		if rec.Code != http.StatusOK {
+			code = remoteCode(t, rec)
+		}
+		return rec.Code, code
+	}
+	for _, state := range []string{"Asking", "Awaiting"} {
+		s := idleSession()
+		s.State = state
+		for _, name := range []string{"dialog_account.txt", "dialog_account_org.txt", "dialog_account_using.txt"} {
+			_, ft, h := newTestRemote(t, testFleet(s), &fakeSuggester{})
+			ft.sgrCaptures = true // the check must read the pane without escapes
+			ft.screens["%1"] = readFixture(t, name)
+			if status, code := enter(s, ft, h); status != http.StatusConflict || code != "blocked" {
+				t.Errorf("%s over %s: got %d %s, want 409 blocked", state, name, status, code)
+			}
+			if got := ft.log(); len(got) != 0 {
+				t.Errorf("%s over %s: Enter was sent: %q", state, name, got)
+			}
+		}
+
+		// A read that fails presses nothing: Enter interrupts nothing.
+		_, ft, h := newTestRemote(t, testFleet(s), &fakeSuggester{})
+		ft.failCapture = true
+		if status, code := enter(s, ft, h); status != http.StatusBadGateway || code != "tmux" {
+			t.Errorf("%s, failed read: got %d %s, want 502 tmux", state, status, code)
+		}
+		if got := ft.log(); len(got) != 0 {
+			t.Errorf("%s, failed read: wrote %q, want nothing", state, got)
+		}
+	}
+
+	// Control: Enter on an ordinary permission dialog still lands, after the
+	// read.
+	s := idleSession()
+	s.State = "Awaiting"
+	_, ft, h := newTestRemote(t, testFleet(s), &fakeSuggester{})
+	ft.screens["%1"] = readFixture(t, "dialog_permit_bash.txt")
+	if status, code := enter(s, ft, h); status != http.StatusOK {
+		t.Errorf("permission dialog: got %d %s, want 200", status, code)
+	}
+	if got, want := ft.eventLog(), []string{"capture %1", "keys %1 Enter"}; !slices.Equal(got, want) {
+		t.Errorf("permission dialog: events = %q, want %q", got, want)
+	}
+
+	// Control: published as Blocked, Enter answers the dialog, unchecked.
+	b := blockedSession()
+	_, ft, h = newTestRemote(t, testFleet(b), &fakeSuggester{})
+	ft.screens["%1"] = readFixture(t, "dialog_account.txt")
+	if status, code := enter(b, ft, h); status != http.StatusOK {
+		t.Errorf("Blocked:account: got %d %s, want 200", status, code)
+	}
+	if got, want := ft.eventLog(), []string{"keys %1 Enter"}; !slices.Equal(got, want) {
+		t.Errorf("Blocked:account: events = %q, want %q", got, want)
 	}
 }
 
@@ -244,7 +354,7 @@ func TestRemoteEscapeStillInterrupts(t *testing.T) {
 		t.Errorf("keys sent = %q, want %q", got, want)
 	}
 
-	// Only Escape pays for the extra read.
+	// Only Escape and Enter pay for the extra read.
 	_, ft, h = newTestRemote(t, testFleet(s), &fakeSuggester{})
 	ft.screens["%1"] = idleScreen("")
 	rec = remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "Down"})
@@ -275,11 +385,7 @@ func TestRemoteBlockedSendConfirmsOnPane(t *testing.T) {
 
 	// The dialog in an -e capture (colour around every row) is still seen.
 	_, ft, h = newTestRemote(t, testFleet(s), &fakeSuggester{})
-	var ansiScreen []string
-	for _, line := range strings.Split(readFixture(t, "dialog_account.txt"), "\n") {
-		ansiScreen = append(ansiScreen, "\x1b[38;5;246m"+line+"\x1b[0m")
-	}
-	ft.screens["%1"] = strings.Join(ansiScreen, "\n")
+	ft.screens["%1"] = sgrRows(readFixture(t, "dialog_account.txt"))
 	rec = remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken, remoteSendReq{Name: "a", Episode: ep, Text: "continue"})
 	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "blocked" {
 		t.Errorf("coloured dialog: got %d %s, want 409 blocked", rec.Code, rec.Body)
@@ -298,8 +404,8 @@ func TestRemoteBlockedSendConfirmsOnPane(t *testing.T) {
 	}
 	var e remoteErrorBody
 	_ = json.Unmarshal(rec.Body.Bytes(), &e)
-	if !strings.Contains(e.Message, "can't be read now; nothing was typed") || strings.Contains(e.Message, "answer it") {
-		t.Errorf("failed capture: message %q, want it to say the screen can't be read and not to answer the dialog", e.Message)
+	if !strings.Contains(e.Message, "can't be read now; nothing was typed: tmux down") || strings.Contains(e.Message, "answer it") {
+		t.Errorf("failed capture: message %q, want it to say the screen can't be read and why, and not to answer the dialog", e.Message)
 	}
 	if got := ft.log(); len(got) != 0 {
 		t.Errorf("failed capture: wrote %q", got)
@@ -316,6 +422,7 @@ func TestRemoteSendEscapeRefusedOverAccountDialog(t *testing.T) {
 			s := idleSession()
 			s.State = state
 			_, ft, h := newTestRemote(t, testFleet(s), &fakeSuggester{})
+			ft.sgrCaptures = true // the check must read the pane without escapes
 			ft.screens["%1"] = readFixture(t, name)
 			rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
 				remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "use postgres", Escape: true})

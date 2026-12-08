@@ -237,8 +237,8 @@ const (
 // is noticed quickly.
 const quietProbeWhileUp = 3 * time.Second
 
-// quietProbeMaxFails is how many captures in a row may fail while a dialog is
-// up before the watch stops asserting it. A capture that fails says nothing,
+// quietProbeMaxFails is the number of consecutive failed captures, while a
+// dialog is up, at which the watch stops asserting it. A capture that fails says nothing,
 // and one blip must not flicker the state; but a pane that stays unreadable
 // (the human picked "Exit Claude Code" and it died) is not showing a dialog
 // to anyone.
@@ -290,7 +290,8 @@ func quietArmed(s State, events []Event) bool {
 // watch keeps the dialog and when it was first seen, adopts the new anchor and
 // makes the next capture due at once: if the record was a turn resuming, that
 // capture finds no dialog and clears it. A capture already in flight carries
-// the old anchor and is discarded by observe; the next tick sends another.
+// the old anchor: observe takes from it only that the dialog has gone, and
+// otherwise the next tick sends another.
 func (w *quietWatch) rebind(armed bool, last time.Time) {
 	if !armed || last.IsZero() {
 		*w = quietWatch{probing: w.probing}
@@ -316,14 +317,21 @@ func (w *quietWatch) probeDue(armed bool, last time.Time, pane string, now time.
 }
 
 // observe records one capture taken for anchor. A capture for an anchor the
-// watch has since moved past says nothing about the present. A failed capture
-// keeps the current interval and, for the first few, a dialog that was up;
-// quietProbeMaxFails of them in a row drop the dialog and return the watch to
-// its slow interval, to be found again if the pane comes back with it.
+// watch has since moved past is discarded, with one exception: while the
+// account dialog is up, one that found no dialog clears it. It was taken after
+// the dialog was last seen, and a resumed turn moves the anchor on every
+// record, so a capture for the current anchor might not arrive until the turn
+// ends. A failed capture keeps the current interval (quietProbeFirst when
+// there is none yet) and a dialog that was up, until quietProbeMaxFails in a
+// row drop the dialog and return the watch to its slow interval, to be found
+// again if the pane comes back with it.
 func (w *quietWatch) observe(anchor time.Time, dialog quietDialog, ok bool, now time.Time) {
 	w.probing = false
 	if !w.anchor.Equal(anchor) {
-		return
+		gone := ok && dialog == quietNoDialog
+		if !gone || !w.up || w.dialog != quietAccountDialog {
+			return
+		}
 	}
 	switch {
 	case !ok:
@@ -401,9 +409,10 @@ type quietProbeMsg struct {
 	err    error
 }
 
-// quietProbeLogEvery is the least time between two logged capture failures.
-// While a dialog is up the pane is captured every quietProbeWhileUp, and a
-// dead pane would otherwise write a line for each.
+// quietProbeLogEvery is the least time between two logged capture failures
+// in one run of failures. A dead pane fails every capture (one per
+// quietProbeWhileUp while a dialog is up, one per quietProbeFirst once the
+// watch has dropped it) and would otherwise write a line for each.
 const quietProbeLogEvery = time.Minute
 
 // quietProbeLog rate-limits the quiet watch's capture-failure log: the first

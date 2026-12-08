@@ -1486,10 +1486,11 @@ function renderDetail() {
   if (!(ds.dialog && (fc && fc.options || []).some(o => !o.free && o.n >= 1 && o.n <= 9))) appendKbdHint();
 
   // Blocked on a dialog nothing may type into (the account dialog): say
-  // so, and offer only the keys the lobby still passes on. No Esc (there it
-  // exits Claude Code), no suggestions, quick replies or composer: the
-  // lobby refuses every one of them with "blocked".
-  if (ds.blocked) {
+  // so, and offer only the keys that answer it. No Esc (there it exits
+  // Claude Code), no suggestions, quick replies or composer: while the
+  // dialog is on the pane the lobby refuses each of them with "blocked".
+  // The keys need the screen, which shows the row Enter would confirm.
+  if (ds.blocked && d && d.screen) {
     m.append(el('div', 'section-label', 'Blocked'));
     m.append(el('div', 'note bad', ds.name + ' is ' + ds.blocked + '. Nothing can be typed into it: choose an option with the arrows and Enter (check the screen below for which one is selected), or answer it at the desk. Esc is not offered, because there it exits Claude Code.'));
     const keys = el('div', 'keys');
@@ -1499,6 +1500,12 @@ function renderDetail() {
       keys.append(b);
     });
     m.append(keys);
+  } else if (ds.blocked) {
+    m.append(el('div', 'section-label', 'Blocked'));
+    // No detail and no error yet: the first poll is still out.
+    m.append(el('div', 'note bad', ds.name + ' is ' + ds.blocked + (d || detailErr
+      ? ', and its screen can’t be read from here, so no keys are offered: answer it at the desk.'
+      : '. Loading its screen…')));
   }
 
   // Summary-model suggestions.
