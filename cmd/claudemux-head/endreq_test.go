@@ -27,7 +27,7 @@ func TestEndRequestRoundTrip(t *testing.T) {
 }
 
 func TestParseEndRequestRejectsGarbage(t *testing.T) {
-	for _, v := range []string{"", "force", "kill 123", "end abc", "end 1 2", "end"} {
+	for _, v := range []string{"", "force", "kill 123", "end abc", "end 1 2", "end", "end 0", "force -1"} {
 		if _, _, ok := parseEndRequest(v); ok {
 			t.Errorf("parseEndRequest(%q) ok, want rejected", v)
 		}
@@ -161,6 +161,12 @@ func TestEndRequestClearArgs(t *testing.T) {
 		if got, ok := endRequestClearArgs("%7", garbage); !ok || !reflect.DeepEqual(got, plain) {
 			t.Errorf("endRequestClearArgs(%q) = %q, %v; want the plain unset %q", garbage, got, ok, plain)
 		}
+	}
+	// A pane id a format or the command parser would read specially gets
+	// the plain unset too, even for a safe raw.
+	unsafePlain := []string{"set-option", "-t", "%7#{x}", "-u", "@claudemux_end_request"}
+	if got, ok := endRequestClearArgs("%7#{x}", raw); !ok || !reflect.DeepEqual(got, unsafePlain) {
+		t.Errorf("endRequestClearArgs with an unsafe pane = %q, %v; want the plain unset %q", got, ok, unsafePlain)
 	}
 	if a, ok := endRequestClearArgs("", raw); ok || a != nil {
 		t.Errorf("endRequestClearArgs with no pane = %v, %v; want nil, false", a, ok)

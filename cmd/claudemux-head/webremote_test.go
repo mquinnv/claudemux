@@ -3041,6 +3041,13 @@ func TestRemoteEnd(t *testing.T) {
 	if want := "unknown's state isn't recognised; end it from its status pane"; e.Message != want {
 		t.Errorf("unknown state message = %q, want %q", e.Message, want)
 	}
+	// Force on a session still starting says why, not just "busy".
+	rec = remoteDo(t, h, "POST", "/api/remote/end", testRemoteToken, remoteEndReq{Name: "starting", Force: true})
+	e = remoteErrorBody{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &e)
+	if want := "starting is still starting; wait for it to finish"; e.Message != want {
+		t.Errorf("force while starting message = %q, want %q", e.Message, want)
+	}
 }
 
 // A successful end returns the request's stamp, which is the very nanos

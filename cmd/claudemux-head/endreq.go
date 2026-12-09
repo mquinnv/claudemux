@@ -69,9 +69,11 @@ func endRequestStamp(t time.Time) string {
 	return strconv.FormatInt(t.UnixNano(), 10)
 }
 
-// parseEndRequest decodes a published value. ok=false for absent, malformed or
-// an unknown verb: a request this head cannot name must not be guessed at, and
-// this one ends sessions, so an unknown verb is dropped rather than acted on.
+// parseEndRequest decodes a published value. ok=false for absent, malformed,
+// an unknown verb, or a stamp of zero or less (as parseEndResult: a request's
+// unix nanos, so it names no request anyone sent): a request this head cannot
+// name must not be guessed at, and this one ends sessions, so an unknown verb
+// is dropped rather than acted on.
 func parseEndRequest(v string) (verb endVerb, at time.Time, ok bool) {
 	fields := strings.Fields(v)
 	if len(fields) != 2 {
@@ -82,7 +84,7 @@ func parseEndRequest(v string) (verb endVerb, at time.Time, ok bool) {
 		return "", time.Time{}, false
 	}
 	ns, err := strconv.ParseInt(fields[1], 10, 64)
-	if err != nil {
+	if err != nil || ns <= 0 {
 		return "", time.Time{}, false
 	}
 	return verb, time.Unix(0, ns), true
@@ -682,13 +684,18 @@ func stripLines(raw string) string {
 //     (clearCheckEmpty): anything left in it, a box spanning several rows
 //     included, is taken to mean it was left typed. A failed Enter is first
 //     checked against the box (exitSubmittedDespiteEnterError): one that
-//     reads empty within the settle reads, or a pane claude has left, means
-//     a timed-out send-keys delivered the Enter after all, so nothing is
-//     cleared and the send answers as a success, with a warning logged; the
-//     exit wait then decides as for any submitted /exit.
+//     reads empty within the settle reads, a pane claude has left, or a
+//     screen that shows no box but never /exit still in one, means a
+//     timed-out send-keys may have delivered the Enter after all, so nothing
+//     is cleared and the send answers as a success, with a warning logged;
+//     the exit wait then decides as for any submitted /exit.
 //
 // From step 2's Escape on, a refusal or a cancel says the dialog was closed
-// and is flagged dialogClosed (see afterEscape inside).
+// and is flagged dialogClosed (see afterEscape inside). An Escape whose
+// send-keys fails types nothing more: the screen is read again, and one
+// showing no dialog answers remoteExitEscapeErrNote, flagged dialogClosed
+// (the Escape may have been sent), anything else "dialog didn't close". The
+// tmux error goes to the warning log either way.
 //
 // A current commit's failure keeps its note on the chip (keepNote) rather
 // than reading as "claude didn't exit", and reaches the phone as the abort's
@@ -739,8 +746,16 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 				if err := (execRemoteTmux{}).run(args); err != nil {
 					// Typing /exit into a dialog that may still be open is the
 					// hazard this exists to avoid, so a failed dismiss sends
-					// nothing; the Exiting handler aborts the teardown on the note.
-					teardownLogf("remote end: dismissing the dialog on %s failed: %v", pane, err)
+					// nothing; the Exiting handler aborts the teardown on the
+					// note. A send-keys that failed (timed out, say) may still
+					// have delivered the Escape, though: a screen read again
+					// that shows no dialog says it did, and the answer then
+					// says the dialog closed (dialogClosed, so the chip shows
+					// it even after a cancel). Nothing more is typed either way.
+					warnLogf("remote end: dismissing the dialog on %s failed: %v", pane, err)
+					if remoteEscapeLanded(pane) {
+						return teardownSentMsg{note: remoteExitEscapeErrNote, keepNote: true, dialogClosed: true}
+					}
 					return teardownSentMsg{note: "dialog didn't close", keepNote: true}
 				}
 			}
@@ -843,18 +858,27 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 			return afterEscape(remoteExitCancelledNote, false)
 		}
 		if err != nil {
-			teardownLogf("remote end: typing /exit into %s failed: %v", pane, err)
-			switch promptKeysFailedAt(err) {
+			stage := promptKeysFailedAt(err)
+			// The tmux error goes to the warning log once: as "may have been
+			// submitted" below when the Enter landed anyway, otherwise here.
+			if stage != promptStageEnter {
+				warnLogf("remote end: typing /exit into %s failed: %v", pane, err)
+			}
+			switch stage {
 			case promptStageEnter:
 				// A send-keys that timed out may still have delivered the
 				// Enter: a box that now reads empty (it held exactly /exit
-				// just before) says claude took it. Then nothing is cleared,
-				// and the exit wait decides: claude exits, or the wait times
-				// out as "claude didn't exit".
+				// just before), or claude has left the pane, says claude
+				// took it, and so does a screen that shows no box at all
+				// while never showing /exit still in one (claude may be
+				// mid-shutdown). Then nothing is cleared, and the exit wait
+				// decides: claude exits, or the wait times out as "claude
+				// didn't exit".
 				if exitSubmittedDespiteEnterError(selfPane, pane) {
 					warnLogf("remote end: /exit may have been submitted (Enter timed out) on %s: %v", pane, err)
 					return teardownSentMsg{pane: pane, sent: exitCommandText}
 				}
+				warnLogf("remote end: submitting /exit on %s failed: %v", pane, err)
 				// "/exit" is in the prompt, unsubmitted: the next Enter anyone
 				// presses would end the session after the phone was told it
 				// stayed up. Clear it, check it went, and say on the chip if
@@ -888,6 +912,26 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 // remoteExitLeftTypedNote is remoteExitSend's left-typed answer: /exit may
 // still sit typed, unsubmitted, in claude's prompt.
 const remoteExitLeftTypedNote = "/exit may be left typed in prompt"
+
+// remoteExitEscapeErrNote is remoteExitSend's answer when the dismiss
+// Escape's send-keys failed but the screen read again shows no dialog: the
+// Escape may have been sent, and nothing was typed after it.
+const remoteExitEscapeErrNote = "Escape may have been sent: dialog closed, /exit not typed"
+
+// remoteEscapeLanded reads pane again after a failed dismiss Escape, once
+// remoteEscapeSettle has passed: true only for a screen that was read, is not
+// blank, and shows no dialog (remoteDialogUp). A failed or blank capture is
+// not taken as closed.
+func remoteEscapeLanded(pane string) bool {
+	time.Sleep(remoteEscapeSettle)
+	raw, err := execRemoteTmux{}.capture(pane, true, 0)
+	capture := stripLines(raw)
+	if err != nil || strings.TrimSpace(capture) == "" {
+		teardownLogf("remote end: reading %s after the failed Escape failed (err=%v)", pane, err)
+		return false
+	}
+	return !remoteDialogUp(capture)
+}
 
 // exitLeftAfterClear is textLeftAfterClear for a whole /exit.
 func exitLeftAfterClear(pane string) string {
@@ -940,15 +984,28 @@ func textLeftAfterClear(pane, text string, check clearCheck) string {
 // teardownTmuxTimeout after delivering the key, say). claude redraws
 // asynchronously, so, as textLeftAfterClear does, it reads the box only
 // after teardownKeyDelay and then up to exitClearReads times,
-// exitClearRetryDelay apart (all through exitClearSleep): the first read
-// whose box is empty answers true. So does a read that finds no box when
-// claude has also left the pane (paneExited over selfPane's listPanes, the
-// exit wait's own probe): /exit has already run. A capture that fails, or a
-// box that cannot be read as one line, while the pane still lists (or the
-// listing cannot be had) is not taken as submitted: nothing was verified,
-// and after the last read the caller clears and reports as for any failed
-// Enter. Failed captures go to teardownLogf. The desk's send (teardownSend)
-// does not ask, since it never read the box before its Enter; someone at the
+// exitClearRetryDelay apart (all through exitClearSleep). Each read is one
+// of:
+//
+//   - a box that reads empty: true at once;
+//   - a box holding anything (/exit still, other text, or several rows):
+//     /exit was seen unsubmitted;
+//   - no box found, or a failed capture: only then is the pane checked, and
+//     a pane claude has left (paneExited over selfPane's listPanes, the exit
+//     wait's own probe) answers true at once, since /exit has already run.
+//
+// After the last read the answer is false if any read saw a box holding
+// something, or if no capture succeeded at all (nothing was seen): the
+// caller then clears and reports as for any failed Enter. Otherwise (at
+// least one read found no box, none found one holding text) it is true:
+// claude unmounts the prompt as /exit starts and may still be shutting down
+// while its pane lists, so the exit wait (claudeGone, bounded by
+// teardownExitTimeout) decides. A screen with no box for another reason (a
+// dialog drawn over the prompt, say) costs no more than a wait: the Enter
+// has already been sent either way, and a claude that does not exit within
+// teardownExitTimeout aborts as "claude didn't exit", killing nothing.
+// Failed captures go to teardownLogf. The desk's send (teardownSend) does
+// not ask, since it never read the box before its Enter; someone at the
 // pane sees what happened.
 func exitSubmittedDespiteEnterError(selfPane, pane string) bool {
 	return exitSubmittedDespiteEnterErrorWith(pane, func() (string, error) {
@@ -961,6 +1018,8 @@ func exitSubmittedDespiteEnterError(selfPane, pane string) bool {
 // exitSubmittedDespiteEnterErrorWith is exitSubmittedDespiteEnterError over
 // capture and gone (whether claude has left the pane), pausing with sleep.
 func exitSubmittedDespiteEnterErrorWith(pane string, capture func() (string, error), gone func() bool, sleep func(time.Duration)) bool {
+	sawText := false  // a read found a box holding something
+	sawNoBox := false // a capture succeeded and found no box
 	for i := 0; i < exitClearReads; i++ {
 		if i == 0 {
 			sleep(teardownKeyDelay)
@@ -968,28 +1027,41 @@ func exitSubmittedDespiteEnterErrorWith(pane string, capture func() (string, err
 			sleep(exitClearRetryDelay)
 		}
 		raw, err := capture()
-		if err != nil {
+		switch {
+		case err != nil:
 			teardownLogf("remote end: reading %s's prompt after the failed Enter failed: %v", pane, err)
-		} else if text, ok := promptBoxText(raw); ok && text == "" {
-			return true
+		case promptBoxRows(raw) == nil:
+			sawNoBox = true
+		default:
+			if text, ok := promptBoxText(raw); ok && text == "" {
+				return true
+			}
+			sawText = true
+			continue
 		}
-		if (err != nil || promptBoxRows(raw) == nil) && gone() {
+		if gone() {
 			teardownLogf("remote end: claude has left %s after the failed Enter", pane)
 			return true
 		}
 	}
+	if sawNoBox && !sawText {
+		teardownLogf("remote end: no prompt box on %s after the failed Enter and none holding /exit; leaving it to the exit wait", pane)
+		return true
+	}
 	return false
 }
 
-// exitClearReads and exitClearRetryDelay bound textLeftAfterClear's
-// re-reads: three reads, the last about half a second after the C-u.
+// exitClearReads and exitClearRetryDelay bound the re-reads of both
+// textLeftAfterClear (after a C-u) and exitSubmittedDespiteEnterError (after
+// a failed Enter): three reads, the last about half a second after the key.
 const (
 	exitClearReads      = 3
 	exitClearRetryDelay = 125 * time.Millisecond
 )
 
-// exitClearSleep is textLeftAfterClear's pause before each read: a var so
-// tests record the delays instead of waiting them out.
+// exitClearSleep is the pause before each read of textLeftAfterClear and
+// exitSubmittedDespiteEnterError: a var so tests record the delays instead
+// of waiting them out.
 var exitClearSleep = time.Sleep
 
 // textLeftAfterClearWith is textLeftAfterClear over capture, pausing with
@@ -1004,17 +1076,28 @@ func textLeftAfterClearWith(text string, check clearCheck, capture func() (strin
 			sleep(exitClearRetryDelay)
 		}
 		raw, err := capture()
-		switch {
-		case err != nil:
+		if err != nil {
 			why = fmt.Sprintf("reading the prompt after the clear failed: %v", err)
-		case promptBoxRows(raw) == nil:
+			continue
+		}
+		if promptBoxRows(raw) == nil {
 			why = "no prompt box found after the clear"
-		case check == clearCheckText && promptBoxHolds(raw, text):
+			continue
+		}
+		switch check {
+		case clearCheckText:
+			if !promptBoxHolds(raw, text) {
+				return ""
+			}
 			why = text + " still in the prompt after the clear"
-		case check == clearCheckEmpty && !promptBoxEmpty(raw):
+		case clearCheckEmpty:
+			if promptBoxEmpty(raw) {
+				return ""
+			}
 			why = "the prompt isn't empty after the clear (part of " + text + " may be in it)"
 		default:
-			return ""
+			// Nothing to judge the box by: never taken as cleared.
+			why = fmt.Sprintf("unknown clear check %d", check)
 		}
 	}
 	return why

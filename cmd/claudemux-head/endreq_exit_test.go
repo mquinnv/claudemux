@@ -17,7 +17,8 @@ import (
 // call, and answers just enough for remoteExitCmd: a pane listing with a
 // head (%0) and a claude pane (%1) in one window, the screen fixture for
 // capture-pane, and success for every send. Env vars make single steps fail:
-// FAKE_NO_PANES (empty listing), FAKE_FAIL_ESC (the Escape send),
+// FAKE_NO_PANES (empty listing), FAKE_FAIL_ESC (the Escape send;
+// FAKE_FAIL_ESC_LANDS fails it after it took effect, applying FAKE_AFTER_ESC),
 // FAKE_FAIL_SEND (the literal /exit send), FAKE_FAIL_ENTER (the Enter),
 // FAKE_FAIL_RECLEAR (a C-u sent after the literal or the Enter failed),
 // FAKE_FAIL_CLEAR (a C-u sent after the literal landed, such as the clear
@@ -103,6 +104,9 @@ capture-pane)
 send-keys)
 	case "$*" in *Escape*)
 		[ -n "$FAKE_FAIL_ESC" ] && { echo "fake: escape refused" >&2; exit 1; }
+		[ -n "$FAKE_FAIL_ESC_LANDS" ] && {
+			[ -n "$FAKE_AFTER_ESC" ] && cp "$FAKE_AFTER_ESC" "` + screenFile + `"
+			echo "fake: escape timed out" >&2; exit 1; }
 		[ -n "$FAKE_AFTER_ESC" ] && cp "$FAKE_AFTER_ESC" "` + screenFile + `"
 		[ -n "$FAKE_ESC_MARK" ] && : > "$FAKE_ESC_MARK"
 		exit 0 ;;
@@ -153,7 +157,7 @@ exit 0
 	pinExitClearSleep(t)
 	// The kill paths write session records through this fake.
 	resetRecordWriteHealth(t)
-	for _, env := range []string{"FAKE_AFTER_TEXT", "FAKE_AFTER_CLEAR", "FAKE_FAIL_CAPTURE_AFTER_TEXT", "FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_ESC_MARK", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR", "FAKE_FAIL_LOOKUP", "FAKE_EMPTY_LOOKUP", "FAKE_KILL_SURVIVES", "FAKE_FAIL_OPTIONS", "FAKE_FAIL_FIRST_CAPTURE_AFTER_TEXT", "FAKE_ENTER_LANDS", "FAKE_HAS_SESSION_ERR", "FAKE_ENTER_LANDS_LATE", "FAKE_CLAUDE_EXITS_ON_ENTER", "FAKE_FAIL_CAPTURE_AFTER_ENTER"} {
+	for _, env := range []string{"FAKE_AFTER_TEXT", "FAKE_AFTER_CLEAR", "FAKE_FAIL_CAPTURE_AFTER_TEXT", "FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_ESC_MARK", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR", "FAKE_FAIL_LOOKUP", "FAKE_EMPTY_LOOKUP", "FAKE_KILL_SURVIVES", "FAKE_FAIL_OPTIONS", "FAKE_FAIL_FIRST_CAPTURE_AFTER_TEXT", "FAKE_ENTER_LANDS", "FAKE_HAS_SESSION_ERR", "FAKE_ENTER_LANDS_LATE", "FAKE_CLAUDE_EXITS_ON_ENTER", "FAKE_FAIL_CAPTURE_AFTER_ENTER", "FAKE_FAIL_ESC_LANDS"} {
 		t.Setenv(env, "")
 	}
 	return log
@@ -258,8 +262,16 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		// goes in on the clean screen.
 		{name: "state says dialog, screen shows none: no Escape", kind: StateAsking, screen: prompt,
 			wantCalls: []string{capture, clear, exit, capture, enter}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit"}},
+		// The screen is read again after the failure: the dialog is still
+		// there, so the Escape did nothing.
 		{name: "failed Escape sends nothing more", kind: StateAwaiting, screen: dialog, env: []string{"FAKE_FAIL_ESC"},
-			wantCalls: []string{capture, esc}, wantMsg: teardownSentMsg{note: "dialog didn't close", keepNote: true}},
+			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "dialog didn't close", keepNote: true}},
+		// The Escape's send-keys failed but the dialog went anyway: the
+		// answer says the Escape may have been sent, still types nothing, and
+		// is flagged dialogClosed. TestRemoteExitCmdEscapeErrorWarns pins its
+		// warning.
+		{name: "failed Escape that closed the dialog", kind: StateAwaiting, screen: dialog, afterEsc: prompt, env: []string{"FAKE_FAIL_ESC_LANDS"},
+			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: remoteExitEscapeErrNote, keepNote: true, dialogClosed: true}},
 		// The Escape closed the dialog but claude went straight back to work:
 		// nothing is typed into the running turn.
 		{name: "Escape reveals a running turn: no keys", kind: StateAsking, screen: dialog, afterEsc: working,
@@ -1994,7 +2006,12 @@ func TestHasSessionGone(t *testing.T) {
 		{"tmux has-session: exit status 1: can't find session: $0", true},
 		{"tmux has-session: exit status 1: no server running on /tmp/tmux-501/default", true},
 		{"tmux has-session: exit status 1: error connecting to /private/tmp/tmux-501/x (No such file or directory)", true},
-		{"tmux has-session: exit status 1: error connecting to /private/tmp/tmux-501/x (Connection refused)", true},
+		{"tmux has-session: exit status 1: ERROR CONNECTING TO /private/tmp/tmux-501/x (NO SUCH FILE OR DIRECTORY)", true},
+		// tmux reports a refused connection as "no server running" (above);
+		// any other connect error says nothing about the server.
+		{"tmux has-session: exit status 1: error connecting to /private/tmp/tmux-501/x (Connection refused)", false},
+		{"tmux has-session: exit status 1: error connecting to /private/tmp/tmux-501/x (Permission denied)", false},
+		{"tmux has-session: exit status 1: error connecting to /private/tmp/tmux-501/x (Too many open files)", false},
 		{"tmux has-session: signal: killed", false},
 		{"tmux has-session: context deadline exceeded", false},
 		{"tmux has-session: exit status 1: lost server", false},
@@ -2389,8 +2406,10 @@ func TestTickProbeFromBeforeReArmIgnored(t *testing.T) {
 
 // exitSubmittedDespiteEnterErrorWith settles and re-reads as
 // textLeftAfterClear does: the first empty box is submitted, and so is a read
-// with no box once claude has left the pane. A screen that cannot be read
-// while the pane still lists is not.
+// with no box once claude has left the pane. Reads that never find a box
+// holding text, with at least one finding no box at all, are submitted too
+// (claude may be mid-shutdown: the exit wait decides). A box seen holding
+// /exit on any read, or a screen never read at all, is not.
 func TestExitSubmittedDespiteEnterErrorWith(t *testing.T) {
 	empty := readFixture(t, "prompt_empty.txt")
 	typed := readFixture(t, "prompt_exit_typed.txt")
@@ -2413,7 +2432,13 @@ func TestExitSubmittedDespiteEnterErrorWith(t *testing.T) {
 			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
 		{"capture fails, claude gone", []string{""}, true, true, []time.Duration{teardownKeyDelay}},
 		{"no box, claude gone", []string{"out\n"}, true, true, []time.Duration{teardownKeyDelay}},
-		{"no box, pane still there", []string{"out\n", "out\n", "out\n"}, false, false,
+		{"no box every read, pane still there", []string{"out\n", "out\n", "out\n"}, false, true,
+			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
+		{"capture fails, then no box", []string{"", "out\n", "out\n"}, false, true,
+			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
+		{"/exit, then no box", []string{typed, "out\n", "out\n"}, false, false,
+			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
+		{"no box, then /exit", []string{"out\n", typed, typed}, false, false,
 			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -2440,6 +2465,32 @@ func TestExitSubmittedDespiteEnterErrorWith(t *testing.T) {
 			}
 			if !reflect.DeepEqual(delays, c.wantDelays) {
 				t.Errorf("delays = %v, want %v", delays, c.wantDelays)
+			}
+		})
+	}
+}
+
+// A failed dismiss Escape writes its tmux error to the warning log, whether
+// or not the screen read again shows the dialog gone.
+func TestRemoteExitCmdEscapeErrorWarns(t *testing.T) {
+	dialog := readFixture(t, "dialog_permit_bash.txt")
+	prompt := readFixture(t, "prompt_empty.txt")
+	for _, env := range []string{"FAKE_FAIL_ESC", "FAKE_FAIL_ESC_LANDS"} {
+		t.Run(env, func(t *testing.T) {
+			fakeEndTmux(t, dialog)
+			warnDir := t.TempDir()
+			t.Setenv(warnLogDirEnv, warnDir)
+			t.Setenv(env, "1")
+			f := filepath.Join(t.TempDir(), "after-esc.txt")
+			if err := os.WriteFile(f, []byte(prompt), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("FAKE_AFTER_ESC", f)
+			remoteExitCmd("%0", t.TempDir(), StateAwaiting, new(atomic.Bool))()
+			w, err := os.ReadFile(filepath.Join(warnDir, warnLogName))
+			lines := strings.Split(strings.TrimSpace(string(w)), "\n")
+			if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "dismissing the dialog on %1 failed") {
+				t.Errorf("warning log = %q (err %v), want one line saying the dismiss failed", w, err)
 			}
 		})
 	}

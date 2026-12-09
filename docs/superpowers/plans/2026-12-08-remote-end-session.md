@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task.
 
-> **Note (as shipped):** the shipped values differ from this plan in places. A request's max age is 20s (`endRequestMaxAge`), not 60s. Force is refused while the session is still starting (including the folder-trust prompt). Both verbs go through a screen-checked `/exit` send (`remoteExitCmd`), and `end` is allowed only from Idle (`remoteEndAllowed`). The page's force offer uses `FORCE_RESTING`. The head publishes its verdict back on `@claudemux_end_result` (refused, or failed after a commit), and the page reports it by the request stamp `POST /api/remote/end` returns. Also:
+> **Note (as shipped):** the shipped values differ from this plan in places. A request's max age is 20s (`endRequestMaxAge`), not 60s. Force is refused while the session is still starting (including the folder-trust prompt). Both verbs go through a screen-checked `/exit` send (`remoteExitCmd`), and `end` is allowed only from Idle (`remoteEndAllowed`). The page's force offer uses `forceRests`: a state in `FORCE_RESTING`, or one starting `Background:` or `Unsure:`. The head publishes its verdict back on `@claudemux_end_result` (refused, or failed after a commit), and the page reports it by the request stamp `POST /api/remote/end` returns. Also:
 >
 > - The no-pane refusal is `409 nohead`, not `nopane`. There is also a `409 unknownstate` for a state the head would not publish.
 > - There is no ClaudePane fallback. A session with no head pane is refused, because nothing would read the request.

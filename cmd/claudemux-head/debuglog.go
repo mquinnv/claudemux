@@ -113,8 +113,10 @@ var warnLogFlatten = strings.NewReplacer("\r\n", " | ", "\n", " | ", "\r", " | "
 // Embedded line breaks in the message (\n, \r\n or \r) are flattened to
 // " | ", so every warning stays one line. With no home dir to find the state
 // dir in (and no warnLogDirEnv), the log goes to os.TempDir() instead
-// (warnLogFallbackName), and the first warning a process writes there is
-// preceded by a line saying why. What it does when the file misbehaves:
+// (warnLogFallbackName), and a line saying why is written once per process,
+// ahead of the first warning after which the note is written (a note whose
+// write fails is tried again with the next warning). What it does when the
+// file misbehaves:
 //
 //   - A log over the cap that it cannot rotate (the rename fails) is
 //     truncated instead, and the first line after any fallback note in the
@@ -145,8 +147,9 @@ func warnLogf(format string, args ...any) {
 	// across processes. A rename that fails for any other reason (a
 	// warnings.log.1 that is a directory, say) truncates the log instead, so
 	// it still stays near the cap, and the first line after any fallback
-	// note in the truncated file says why. If the truncate fails too, the log is left as it is and both
-	// failures go to teardownLogf (off unless CLAUDEMUX_TEARDOWN_LOG is set).
+	// note in the truncated file says why. If the truncate fails too, the
+	// log is left as it is and both failures go to teardownLogf (off unless
+	// CLAUDEMUX_TEARDOWN_LOG is set).
 	rotation := ""
 	if info, err := os.Stat(path); err == nil && info.Size() > warnLogMaxBytes {
 		if err := os.Rename(path, path+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {

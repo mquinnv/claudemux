@@ -62,8 +62,9 @@ func TestReadSessionRecordsSkipsJunk(t *testing.T) {
 }
 
 // Concurrent writes of one session's record (the heartbeat and a teardown's
-// rewrite, in one process) each use their own temp file, so every rename
-// publishes a whole record and no temp file is left behind.
+// rewrite, in one process) all succeed, and afterwards the dir holds exactly
+// one record, which parses, and no temp file. (It reads the record only once
+// the writes are done; it does not catch a torn record mid-race.)
 func TestWriteSessionRecordConcurrent(t *testing.T) {
 	dir := t.TempDir()
 	var wg sync.WaitGroup

@@ -1068,9 +1068,10 @@ func rescueSwitches(client string) [][]string {
 // the old behavior.
 //
 // nil when there is no pane to resolve a session from, so callers can append
-// it unconditionally — the same contract as renameTabCmd. Every failure is
-// written to the always-on warning log (warnLogf) as well as returned; a
-// failed client rescue only goes to the debug log (teardownLogf).
+// it unconditionally — the same contract as renameTabCmd. Every failure it
+// returns, and a re-check it cannot settle, is written to the always-on
+// warning log (warnLogf); a failed client rescue only goes to the debug log
+// (teardownLogf).
 func killSessionCmd(selfPane string) tea.Cmd {
 	if selfPane == "" {
 		return nil
@@ -1158,14 +1159,19 @@ func killSessionStillThere(session string) (standing bool, err error) {
 
 // hasSessionGone reports whether errText, a failed has-session's error
 // (tmux's stderr included, see tmuxError), says the session is gone: tmux's
-// "can't find session", "no server running", or "error connecting to" (the
-// server's socket is missing or refuses connections: no server, so no
-// session). Anything else (a timeout, an unexpected message) is not.
+// "can't find session", "no server running" (which is also how tmux reports
+// a socket that refuses connections), or "error connecting to" together with
+// "No such file or directory" (the server's socket is missing: no server, so
+// no session), all matched case-insensitively. Any other "error connecting
+// to" (Permission denied, too many open files, a resource temporarily
+// unavailable) says nothing about the server, so it is not gone; nor is
+// anything else (a timeout, an unexpected message).
 func hasSessionGone(errText string) bool {
 	msg := strings.ToLower(errText)
 	return strings.Contains(msg, "can't find session") ||
 		strings.Contains(msg, "no server running") ||
-		strings.Contains(msg, "error connecting to")
+		(strings.Contains(msg, "error connecting to") &&
+			strings.Contains(msg, "no such file or directory"))
 }
 
 // teardownTmuxOutput runs one tmux query under its own teardownTmuxTimeout and

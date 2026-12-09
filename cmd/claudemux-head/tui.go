@@ -2267,10 +2267,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// opened on the transcript's evidence: nothing was cancelled, so
 			// it is not reported as a late send. A success shows its C-u ran,
 			// clearing any left-typed warning as the success path below
-			// does. A failure is only logged: the gate already proved the
-			// wrap-up ran, and a left-typed note is on the chip (above),
-			// its warning already logged by teardownSendCmd. Any other
-			// failure goes to the warning log, since nothing else records
+			// does. A failure is logged but changes nothing, since the gate
+			// already proved the wrap-up ran: a left-typed one is already on
+			// the chip (above) and in the warning log (teardownSendCmd); any
+			// other goes to the warning log here, since nothing else records
 			// that this send failed.
 			teardownLogf("late wrap-up answer in ready gen=%d note=%q pane=%q", msg.gen, msg.note, msg.pane)
 			if msg.note != "" && !msg.leftTyped {
@@ -3673,10 +3673,14 @@ func (m model) teardownKey() (model, tea.Cmd) {
 // and the Enter is not sent.
 //
 // A cancelled send then clears its typed /exit (a C-u) from its own
-// goroutine, up to teardownKeyDelay plus up to four tmux calls (three on
-// the desk's send) after the esc (each bounded by teardownTmuxTimeout, milliseconds in practice). In
-// theory a re-commit (esc, then X X, or a remote request) inside that window
-// could have its own C-u, /exit and Enter interleave with that stray C-u. In
+// goroutine and reads the box back. After the esc that takes up to
+// teardownKeyDelay, then the C-u, then up to exitClearReads read-back
+// captures (teardownKeyDelay before the first, exitClearRetryDelay between
+// the rest): up to four tmux calls on the desk's send, and five on the
+// remote's, which also captures the box once before its Enter. Each call is
+// bounded by teardownTmuxTimeout, milliseconds in practice. In theory a
+// re-commit (esc, then X X, or a remote request) inside that window could
+// have its own C-u, /exit and Enter interleave with that stray C-u. In
 // practice it does not: a re-commit takes a fresh arm and commit (two key
 // presses after the esc, or a remote tap the head reads only on its next
 // poll, within ~1s), which is slower than the window. And if it ever did,
@@ -3685,6 +3689,12 @@ func (m model) teardownKey() (model, tea.Cmd) {
 // the exit times out; the remote send reads the box before its Enter and
 // refuses an empty one), or after the Enter (an empty prompt, or no
 // claude): a failed exit at worst, never a submitted draft.
+//
+// The read-back captures can likewise see the /exit a quick re-commit has
+// just typed, and so report the cancelled send's /exit as left typed when
+// it was in fact cleared. That answer is from a superseded generation, so
+// the handler drops it (gen): at most a stale "left typed" note on the chip
+// and a line in the warning log, never a changed teardown.
 func (m model) commitTeardownExit(now time.Time) (model, tea.Cmd) {
 	cancel := new(atomic.Bool)
 	return m.commitTeardownExitWith(now, time.Time{}, cancel, teardownSendCmd(m.selfPane, m.paneDir, exitCommandText, cancel))
@@ -4078,7 +4088,8 @@ func (m model) abortKillFailed(now time.Time, deadline bool) (model, tea.Cmd) {
 //
 // An exit committed by a remote end request (endRemoteAt set) that aborts is
 // also published back to the phone as a failed verdict with this note as its
-// reason; the phone otherwise only sees the session stay listed. Its send's
+// reason, and written to the warning log; the phone otherwise only sees the
+// session stay listed. Its send's
 // cancel signal is set too, so a remote /exit still settling types nothing.
 func (m model) abortTeardown(note string, now time.Time) model {
 	teardownLogf("abort phase=%v note=%q submitted=%v blocked=%v jsonl=%s",
@@ -4093,6 +4104,7 @@ func (m model) abortTeardown(note string, now time.Time) model {
 		if reason == "" {
 			reason = "cancelled at the status pane" // esc at the pane
 		}
+		warnLogf("remote end: exit aborted reason=%q", reason)
 		m = m.publishEndResult(m.endRemoteAt, endVerdictFailed, reason)
 	}
 	m.endRemoteAt = time.Time{}

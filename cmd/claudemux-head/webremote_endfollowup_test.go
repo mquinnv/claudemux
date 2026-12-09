@@ -27,6 +27,7 @@ func jsFunction(t *testing.T, page, name string) string {
 		t.Fatalf("function %s has no body", name)
 	}
 	depth := 0
+scan:
 	for i := start + open; i < len(page); i++ {
 		switch c := page[i]; c {
 		case '\'', '"', '`':
@@ -36,10 +37,20 @@ func jsFunction(t *testing.T, page, name string) string {
 				}
 			}
 		case '/':
+			// A comment with no end (a "//" on the page's last line, an
+			// unterminated "/*") ends the scan: the function never closes.
 			if i+1 < len(page) && page[i+1] == '/' {
-				i += strings.IndexByte(page[i:], '\n')
+				n := strings.IndexByte(page[i:], '\n')
+				if n < 0 {
+					break scan
+				}
+				i += n
 			} else if i+1 < len(page) && page[i+1] == '*' {
-				i += strings.Index(page[i:], "*/") + 1
+				n := strings.Index(page[i+2:], "*/")
+				if n < 0 {
+					break scan
+				}
+				i += n + 3
 			}
 		case '{':
 			depth++
@@ -181,7 +192,9 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 			"body":  "Skips the wrap-up check: exits claude and closes the tmux session as it stands. A one-line draft in the prompt at the desk is erased first; a longer draft, or one that cannot be cleared, stops the force end with nothing submitted. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.",
 			"label": "Force end"}}, "bodies": []any{map[string]any{"name": "t2", "force": true}}, "pending": true},
 		"tap.busy": map[string]any{"sheets": list(), "toasts": list("! t3 is busy; wait for it to finish its turn."), "polled": true},
-		// (g) A stale queue warns once and gives up END_GIVEUP_MS after the tap.
+		// (g) A stale queue warns once and gives up at the first recheck at
+		// or after END_GIVEUP_MS from the tap: not before it, and within
+		// END_RECHECK_MS of it (rechecks run every END_RECHECK_MS).
 		"g": []any{
 			list("! Couldn't confirm g ended; the lobby is not answering."),
 			list(),
@@ -439,7 +452,9 @@ const endHarnessScenarios = `
     return { hidden: b.cls.has('hidden'), danger: b.cls.has('danger'), text: b.textContent, title: b.title };
   });
 
-  // (g) No poll ever comes back after the tap.
+  // (g) No poll ever comes back after the tap. Nothing more is said up to
+  // END_GIVEUP_MS - 1; the give-up comes at the next recheck, within
+  // END_RECHECK_MS after END_GIVEUP_MS.
   reset();
   watchEnd('g', '1', 0n, '');
   const g = [];
