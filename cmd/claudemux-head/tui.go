@@ -339,6 +339,8 @@ type model struct {
 	// and must never be read as the blocker being gone.
 	fleet   []fleetRow
 	fleetOK bool
+	// asleep is the last poll's sleep records: a sleeping blocker holds.
+	asleep sleepingSet
 	// deferWatch is the grace-period machine for a linked defer (deferwatch.go).
 	deferWatch deferWatch
 	// deferAutoNudge is defer.auto_nudge: whether a release also types a
@@ -1277,6 +1279,7 @@ func (m model) pollData() tea.Cmd {
 			rateLimitErr: rlErr,
 			claudePane:   claudePane,
 			unmapped:     claudeUnmapped,
+			asleep:       sleepingSetOf(readSleepRecords(sleepRecordDir())),
 		}
 		applyHeadPoll(hp, &msg)
 		return msg
@@ -1315,15 +1318,16 @@ type dataMsg struct {
 	// future producer that does not read tmux) still means "conductRaw is
 	// what was read".
 	conductMissed bool
-	deferMark     deferMark  // this session's defer, valid when deferMarkOK
-	deferMarkOK   bool       // the mark read succeeded; false keeps the last mark
-	fleet         []fleetRow // every session, for judging a defer's blocker
-	fleetOK       bool       // the listing succeeded; false is never "blocker gone"
-	claudePane    string     // the claude pane this poll bound to, "" when none was seen
-	unmapped      bool       // a claude pane was seen, and the hook has written no map for it
-	sessionName   string     // this head's tmux session, valid when lineageOK
-	lineage       []crumb    // handoff ancestors, root first, valid when lineageOK
-	lineageOK     bool       // the lineage read succeeded; false keeps the last chain
+	deferMark     deferMark   // this session's defer, valid when deferMarkOK
+	deferMarkOK   bool        // the mark read succeeded; false keeps the last mark
+	fleet         []fleetRow  // every session, for judging a defer's blocker
+	fleetOK       bool        // the listing succeeded; false is never "blocker gone"
+	asleep        sleepingSet // sleep records read in the same poll
+	claudePane    string      // the claude pane this poll bound to, "" when none was seen
+	unmapped      bool        // a claude pane was seen, and the hook has written no map for it
+	sessionName   string      // this head's tmux session, valid when lineageOK
+	lineage       []crumb     // handoff ancestors, root first, valid when lineageOK
+	lineageOK     bool        // the lineage read succeeded; false keeps the last chain
 }
 
 // turnEndedByIdle reports whether kind reads as "the main thread's turn
@@ -1881,6 +1885,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.deferMark = msg.deferMark
 		}
 		m.fleet, m.fleetOK = msg.fleet, msg.fleetOK
+		m.asleep = msg.asleep
 		if msg.claudePane != "" {
 			m.claudePane = msg.claudePane
 		}
@@ -3343,7 +3348,7 @@ func (m *model) watchDefer(now time.Time, markOK bool) tea.Cmd {
 	if m.deferRelease == watchNone {
 		verdict := blockerHold
 		if m.deferMark.Link.set() {
-			verdict = judgeBlocker(m.deferMark.Link, m.deferMark.Seen, m.fleet, m.fleetOK)
+			verdict = judgeBlocker(m.deferMark.Link, m.deferMark.Seen, m.fleet, m.fleetOK, m.asleep)
 		}
 		act, gone = m.deferWatch.step(deferWatchInput{
 			Now: now, Mark: m.deferMark, MarkOK: markOK, Verdict: verdict,
