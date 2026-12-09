@@ -951,7 +951,8 @@ func TestRemoteSuggestionsNoRepliesBackoff(t *testing.T) {
 // recognised question is due at once, one call per change however often the
 // page polls (A/B/A costs one per flip). The same question, or no recognised
 // question at all, waits the back-off out, and so does a failure no screen
-// can fix (auth, rate limit, api error 4xx).
+// can fix (auth, rate limit, api error 4xx) or "busy" (every call slot was
+// taken; a new question must not queue another call behind them).
 func TestRemoteSuggestionsErrorRedraftsOnNewQuestion(t *testing.T) {
 	clock := &fakeClock{t: rt0}
 	s := waitingSession("Asking")
@@ -992,6 +993,7 @@ func TestRemoteSuggestionsErrorRedraftsOnNewQuestion(t *testing.T) {
 		{suggestErrAuth, "bad key"},
 		{suggestErrRateLimit, "slow down"},
 		{suggestErrAPI + " 400", "bad model"},
+		{suggestErrBusy, "waiting for a call slot"},
 	} {
 		t.Run(err.msg, func(t *testing.T) {
 			gen := &fakeSuggester{err: err}
@@ -1031,8 +1033,34 @@ func TestRemoteSuggestionsErrorRedraftsOnNewQuestion(t *testing.T) {
 	}
 }
 
-// TestKeepsBackoff pins which failure reasons survive a new question: only
-// auth, rate limit and the "api error 4xx" family, not 5xx or other reasons.
+// An entry that failed before the dialog's question was readable (no
+// recognised question) redrafts at once when a recognised question appears in
+// the same episode: that is a new question, not the same one.
+func TestRemoteSuggestionsErrorWithoutQuestionRedraftsOnQuestion(t *testing.T) {
+	clock := &fakeClock{t: rt0}
+	s := waitingSession("Asking")
+	gen := &fakeSuggester{err: &suggestError{suggestErrNoReplies, "all dropped"}}
+	c := newRemoteSuggestions(gen)
+	c.now = clock.now
+	c.ensureScreen(s, nil, "screen", "")
+	waitFor(t, "the failed call", func() bool { return gen.count() == 1 && c.get(s).Status == suggestStatusError })
+	c.ensureScreen(s, nil, "screen Q", "Q?")
+	waitFor(t, "the redraft for Q", func() bool { return gen.count() == 2 && c.get(s).Status == suggestStatusError })
+	for range 3 {
+		c.ensureScreen(s, nil, "screen Q", "Q?")
+	}
+	if n := gen.count(); n != 2 {
+		t.Fatalf("calls = %d, want exactly one redraft (2)", n)
+	}
+	if q := c.get(s).Question; q != "Q?" {
+		t.Errorf("entry question = %q, want %q", q, "Q?")
+	}
+}
+
+// TestKeepsBackoff pins which failure reasons survive a new question or a
+// key press: only auth, rate limit and the "api error 4xx" family, not 5xx or
+// other reasons. ("busy" survives a new question but not a key press; that
+// check lives in needsCallLocked, not here.)
 func TestKeepsBackoff(t *testing.T) {
 	for _, tc := range []struct {
 		reason string
