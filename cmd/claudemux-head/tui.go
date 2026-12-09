@@ -529,6 +529,12 @@ type model struct {
 	// The chip then says so and offers `c`. A poll whose read failed leaves
 	// it as it was.
 	claudeGone bool
+	// claudeGoneQuietUntil: a restart just started claude in a pane, and a
+	// poll launched before that (on the shared snapshot, with the old
+	// claudePane) may still report claudeGone. Until then, or until a poll
+	// lists a live claude pane, a gone report is ignored rather than flashing
+	// "no claude pane" over a claude that is starting.
+	claudeGoneQuietUntil time.Time
 	// launchRec is the launch record kept on the head's own pane (command,
 	// cwd, session), read at startup and refreshed by the poll while it
 	// follows a live claude with a transcript; it is what `c` relaunches from
@@ -542,8 +548,12 @@ type model struct {
 	// (launchLayoutOf); launchShellSize its shell size, "" for the layout's
 	// default — of the two, only the shell size has a project override. A
 	// recreated claude pane goes back where the layout had it.
-	launchLayout    string
+	launchLayout    launchLayout
 	launchShellSize string
+	// headRows is the head's configured height (HeadConfig.Rows, the same
+	// value the launcher sized its pane to); a recreate gives the head back
+	// these rows. 0 when unknown (a model not built by newModel).
+	headRows int
 
 	// workDir is the head process's OWN launch directory with symlinks
 	// resolved — which is NOT necessarily where the session is working (see
@@ -677,6 +687,7 @@ func newModel(cfg Config, jsonlPath, sessionID string, followActive bool) model 
 		shellSplitSize:     shellSplitSize("", cfg.Launch.ShellSize),
 		launchLayout:       launchLayoutOf(cfg.Launch.Layout),
 		launchShellSize:    declaredShellSize("", cfg.Launch.ShellSize),
+		headRows:           cfg.Head.Rows(),
 		// Init fires the seed summarize call when summarizer != nil and a
 		// session is actually bound (see Init below); this flag must already
 		// be held at that point, for the same reason polling starts true
@@ -1274,9 +1285,6 @@ func (m model) pollData() tea.Cmd {
 		// Follow session rotation: if a newer .jsonl has appeared in the
 		// project dir, surface it so Update can re-bind. Empty when not
 		// following or nothing newer exists.
-		activeJSONL := ""
-		claudePane := ""
-		claudeUnmapped := false
 		// One shared read answers every tmux question this poll asks; see
 		// tmuxsnap.go for why it is not six execs of our own.
 		var hp headPoll
@@ -1285,40 +1293,93 @@ func (m model) pollData() tea.Cmd {
 			hp = sharedPoll(cctx, selfPane)
 			ccancel()
 		}
-		claudeGone := claudeGoneFrom(hp, selfPane, lastPane, launchRec)
-		rec := launchRec
-		if follow {
-			mapped, cwd, pane, ok := mappedTranscriptFrom(hp.listing, selfPane, paneDir)
-			claudePane = pane
-			claudeUnmapped = ok && mapped == ""
-			if next, via := followTarget(mapped, ok, claudeGone, jsonlPath, waitingSince, superseded, projectsDir); next != "" {
-				teardownLogf("rotate via=%s pane=%s cwd=%s from=%s to=%s", via, pane, cwd, jsonlPath, next)
-				activeJSONL = next
-			}
-			// Keep the head pane's launch record current while there is a
-			// live claude to copy it from; see clauderecreate.go.
-			if ok && mapped != "" && !isWaitingTranscript(mapped) {
-				rec, cmdMissPane = mirrorLaunchRecord(selfPane, pane, cwd, transcriptSessionID(mapped), launchRec, cmdMissPane)
-			}
-		}
+		cs := pollClaude(hp, claudePollIn{
+			follow:       follow,
+			selfPane:     selfPane,
+			paneDir:      paneDir,
+			lastPane:     lastPane,
+			jsonlPath:    jsonlPath,
+			projectsDir:  projectsDir,
+			waitingSince: waitingSince,
+			superseded:   superseded,
+			launchRec:    launchRec,
+			cmdMissPane:  cmdMissPane,
+		}, mirrorLaunchRecord)
 		newEvents, _ := reader.Tail()
 		rl, rlErr := readRateLimits(rlPath)
 		msg := dataMsg{
 			time:         time.Now(),
-			activeJSONL:  activeJSONL,
+			activeJSONL:  cs.activeJSONL,
 			newEvents:    newEvents,
 			rateLimits:   rl,
 			rateLimitErr: rlErr,
-			claudePane:   claudePane,
-			unmapped:     claudeUnmapped,
-			claudeGone:   claudeGone,
-			claudeGoneOK: hp.ok,
-			launchRec:    rec,
-			cmdMissPane:  cmdMissPane,
+			claudePane:   cs.claudePane,
+			unmapped:     cs.unmapped,
+			claudeGone:   cs.claudeGone,
+			claudeGoneOK: cs.claudeGoneOK,
+			launchRec:    cs.launchRec,
+			cmdMissPane:  cs.cmdMissPane,
 		}
 		applyHeadPoll(hp, &msg)
 		return msg
 	}
+}
+
+// claudePollIn is what pollClaude needs from the model, copied before the
+// poll's goroutine starts.
+type claudePollIn struct {
+	follow            bool
+	selfPane, paneDir string
+	lastPane          string // the claude pane the model last saw
+	jsonlPath         string
+	projectsDir       string
+	waitingSince      time.Time
+	superseded        map[string]string
+	launchRec         launchRecord
+	cmdMissPane       string
+}
+
+// claudePollOut is pollClaude's answer, the claude half of a dataMsg.
+type claudePollOut struct {
+	activeJSONL  string // a transcript to rotate to, "" to keep the binding
+	claudePane   string // the live claude pane bound to, "" when none was seen
+	unmapped     bool
+	claudeGone   bool
+	claudeGoneOK bool // the tmux read behind claudeGone succeeded
+	launchRec    launchRecord
+	cmdMissPane  string
+}
+
+// mirrorFunc is mirrorLaunchRecord's shape, injected so a test can see
+// whether the poll mirrored.
+type mirrorFunc func(selfPane, claudePane, cwd, session string, have launchRecord, cmdMissPane string) (launchRecord, string)
+
+// pollClaude is the part of a poll that reads the shared tmux snapshot for
+// claude: which pane and transcript to follow, whether claude is gone, and
+// keeping the head pane's launch record current (mirror) while there is a
+// live claude with a real transcript to copy it from — never for a waiting
+// placeholder, whose session has not started.
+func pollClaude(hp headPoll, in claudePollIn, mirror mirrorFunc) claudePollOut {
+	out := claudePollOut{
+		claudeGone:   claudeGoneFrom(hp, in.selfPane, in.lastPane, in.launchRec),
+		claudeGoneOK: hp.ok,
+		launchRec:    in.launchRec,
+		cmdMissPane:  in.cmdMissPane,
+	}
+	if !in.follow {
+		return out
+	}
+	mapped, cwd, pane, ok := mappedTranscriptFrom(hp.listing, in.selfPane, in.paneDir)
+	out.claudePane = pane
+	out.unmapped = ok && mapped == ""
+	if next, via := followTarget(mapped, ok, out.claudeGone, in.jsonlPath, in.waitingSince, in.superseded, in.projectsDir); next != "" {
+		teardownLogf("rotate via=%s pane=%s cwd=%s from=%s to=%s", via, pane, cwd, in.jsonlPath, next)
+		out.activeJSONL = next
+	}
+	if ok && mapped != "" && !isWaitingTranscript(mapped) {
+		out.launchRec, out.cmdMissPane = mirror(in.selfPane, pane, cwd, transcriptSessionID(mapped), in.launchRec, in.cmdMissPane)
+	}
+	return out
 }
 
 // applyHeadPoll copies the shared tmux read into msg: the lobby's conduct
@@ -1900,7 +1961,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.claudePane = msg.claudePane
 		}
 		m.claudeUnmapped = msg.unmapped
-		if msg.claudeGoneOK {
+		if msg.claudePane != "" {
+			// A live claude pane is listed: the restart's quiet window has
+			// done its job.
+			m.claudeGoneQuietUntil = time.Time{}
+		}
+		if msg.claudeGoneOK && !(msg.claudeGone && time.Now().Before(m.claudeGoneQuietUntil)) {
 			m.claudeGone = msg.claudeGone
 		}
 		// Defensive: the poll's record already starts from m.launchRec, but a
@@ -2112,6 +2178,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// claudeRestartMsg). The next `c` then respawns it in place.
 		if msg.pane != "" {
 			m.claudePane = msg.pane
+			// claude is starting there; a poll already in flight may still
+			// say it is gone (see claudeGoneQuietUntil).
+			m.claudeGone = false
+			m.claudeGoneQuietUntil = time.Now().Add(claudeGoneQuiet)
 		}
 
 	case shellSplitMsg:
@@ -2548,7 +2618,7 @@ func (m model) statusChip(now time.Time) string {
 	if td := m.teardownChipText(now); td != "" {
 		return td
 	}
-	if rc := claudeRestartChip(m.claudeRestartArmed, m.resumableSession() != "", m.claudeRestartNote, m.claudeRestartNoteAt, now); rc != "" {
+	if rc := claudeRestartChip(m.claudeRestartArmed, m.claudeRestartBusy, m.resumableSession() != "", m.claudeRestartNote, m.claudeRestartNoteAt, now); rc != "" {
 		return rc
 	}
 	if m.claudeGone {
@@ -3508,29 +3578,42 @@ func (m model) resumableSession() string {
 	return ""
 }
 
-// fireClaudeRestart disarms and respawns the claude pane, resuming resumeID
-// when it is non-empty.
+// fireClaudeRestart disarms, marks a restart in flight (claudeRestartBusy,
+// with "restarting…" on the chip until the outcome lands), and respawns or
+// recreates the claude pane, resuming resumeID when it is non-empty.
 func (m model) fireClaudeRestart(resumeID string) (model, tea.Cmd) {
 	m.claudeRestartArmed = false
 	m.claudeRestartBusy = true
-	rec := m.launchRec
-	if m.sessionCwd != "" && rec.cwd == "" {
-		rec.cwd = m.sessionCwd
+	m.claudeRestartNote, m.claudeRestartNoteAt = "restarting…", time.Now()
+	// Where a recreated claude starts (a respawn keeps its pane's): the
+	// launch record's cwd, else the followed session's. Passed on its own
+	// rather than written into the record, whose cwd belongs to its session
+	// (mergeLaunchRecord).
+	cwd := m.launchRec.cwd
+	if cwd == "" {
+		cwd = m.sessionCwd
 	}
-	// Resuming the followed session: start where `claude --resume` finds its
-	// transcript, which is not always the pane's last cwd (resumeDirFor).
-	// Only a recreate uses the dir; a respawn keeps its pane's.
-	if resumeID != "" && resumeID == m.sessionID {
-		rec.cwd = resumeDirFor(m.sessionCwd, rec.cwd, m.workDir, m.jsonlPath)
+	// Resuming: start where `claude --resume` finds the transcript, which is
+	// not always the pane's last cwd (resumeDirFor). The followed session's
+	// transcript is in hand; the launch record's (a head re-executed after
+	// its claude went) is looked up by id.
+	if resumeID != "" {
+		transcript := ""
+		if resumeID == m.sessionID {
+			transcript = m.jsonlPath
+		} else if path, ok := transcriptForSession(claudeProjectsPath(), resumeID); ok {
+			transcript = path
+		}
+		cwd = resumeDirFor(m.sessionCwd, cwd, m.workDir, transcript)
 	}
 	shape := headShape{
-		rows:      HeadConfig{ShowLast: m.showLast, ShowFirst: m.showFirst}.Rows(),
+		rows:      m.headRows,
 		layout:    m.launchLayout,
 		shellSize: m.launchShellSize,
 	}
 	// m.workDir, the head's own launch dir, is where a recreated claude starts
-	// when its last cwd is gone; m.paneDir is only the pane-map dir.
-	return m, restartClaudeCmd(m.selfPane, m.paneDir, m.workDir, m.claudePane, resumeID, rec, shape)
+	// when its cwd is gone; m.paneDir is only the pane-map dir.
+	return m, restartClaudeCmd(m.selfPane, m.paneDir, m.workDir, cwd, m.claudePane, resumeID, m.launchRec, shape)
 }
 
 // autoArmTeardown arms the teardown watch when the user ran the wrap-up

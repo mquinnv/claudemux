@@ -102,6 +102,7 @@ func TestClaudeRestartChip(t *testing.T) {
 	tests := []struct {
 		name      string
 		armed     bool
+		busy      bool
 		canResume bool
 		note      string
 		noteAt    time.Time
@@ -113,10 +114,12 @@ func TestClaudeRestartChip(t *testing.T) {
 		{name: "fresh note", note: "restarting claude…", noteAt: now.Add(-time.Second), want: "↻ restarting claude…"},
 		{name: "expired note", note: "restarting claude…", noteAt: now.Add(-2 * teardownNoteTTL), want: ""},
 		{name: "armed outranks a note", armed: true, note: "no claude pane", noteAt: now, want: "↻ restart claude? n new"},
+		{name: "busy: the in-flight note outlives its TTL", busy: true, note: "restarting…", noteAt: now.Add(-2 * teardownNoteTTL), want: "↻ restarting…"},
+		{name: "armed outranks busy", armed: true, busy: true, note: "restarting…", noteAt: now, want: "↻ restart claude? n new"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := claudeRestartChip(tt.armed, tt.canResume, tt.note, tt.noteAt, now); got != tt.want {
+			if got := claudeRestartChip(tt.armed, tt.busy, tt.canResume, tt.note, tt.noteAt, now); got != tt.want {
 				t.Errorf("claudeRestartChip() = %q, want %q", got, tt.want)
 			}
 		})
@@ -267,7 +270,7 @@ func TestClaudePaneIsSticky(t *testing.T) {
 
 // Outside tmux the command reports the failure rather than shelling out.
 func TestRestartClaudeCmdNoPane(t *testing.T) {
-	msg := restartClaudeCmd("", "/nonexistent", "/launch", "", "", launchRecord{}, headShape{})()
+	msg := restartClaudeCmd("", "/nonexistent", "/launch", "", "", "", launchRecord{}, headShape{})()
 	got, ok := msg.(claudeRestartMsg)
 	if !ok {
 		t.Fatalf("got %T, want claudeRestartMsg", msg)
@@ -345,7 +348,7 @@ func TestRestartClaudeCmdRespawnsLiveMappedPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := liveClaudeTmux(t)
-	msg := restartClaudeCmd("%1", paneDir, "/launch", "%2", "sess-1", launchRecord{}, headShape{rows: 5})()
+	msg := restartClaudeCmd("%1", paneDir, "/launch", "", "%2", "sess-1", launchRecord{}, headShape{rows: 5})()
 	if got, _ := msg.(claudeRestartMsg); got.note != "resuming claude…" || got.pane != "%2" {
 		t.Fatalf("msg = %#v", msg)
 	}
@@ -364,7 +367,7 @@ func TestRestartClaudeCmdRespawnsLiveMappedPane(t *testing.T) {
 func TestRestartClaudeCmdRespawnsLiveUnmappedPane(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	log := liveClaudeTmux(t)
-	msg := restartClaudeCmd("%1", t.TempDir(), "/launch", "", "", launchRecord{cmd: "claude", session: "s1"}, headShape{rows: 5})()
+	msg := restartClaudeCmd("%1", t.TempDir(), "/launch", "", "", "", launchRecord{cmd: "claude", session: "s1"}, headShape{rows: 5})()
 	if got, _ := msg.(claudeRestartMsg); got.note != "restarting claude…" || got.pane != "%2" {
 		t.Fatalf("msg = %#v", msg)
 	}

@@ -212,8 +212,15 @@ var legalShellSize = regexp.MustCompile(`^[1-9][0-9]*%?$`)
 
 // legalLayouts are the pane arrangements bin/claudemux knows how to build.
 // Kept as a slice (not a map) because validate() also uses it to render the
-// list of legal values in its error message.
-var legalLayouts = []string{"shell-right", "no-shell", "shell-bottom", "head-bottom"}
+// list of legal values in its error message. Built from the launchLayout
+// constants (clauderecreate.go) so the recreate's layout switch and this list
+// cannot drift apart; the order is onboard.go's 1-4 numbering.
+var legalLayouts = []string{
+	string(layoutShellRight),
+	string(layoutNoShell),
+	string(layoutShellBottom),
+	string(layoutHeadBottom),
+}
 
 // TeardownConfig configures the `x` key in the status pane, which wraps a
 // session up and kills its tmux session.

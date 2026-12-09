@@ -1468,17 +1468,18 @@ pane held on screen with the error) is restarted in place the same way.
 
 Whenever a `claude` that was running has no live pane any more — it crashed and
 its dead pane is still on screen, or it exited cleanly and tmux closed the pane
-(tmux keeps only panes whose program failed) — a status pane that follows its
-session (the default, not one pinned with `--session`) says
-`no claude pane — c to restart`. It never says this while `claude` is still
+(claudemux has tmux keep only panes whose program failed) — the status pane
+says `no claude pane — c to restart`. It never says this while `claude` is still
 starting up. `c` respawns a dead pane in place; if tmux removed the pane, it
 puts a new `claude` pane back where the old one was (beside the shell, or above
 or below the status pane, as the layout had it). The new `claude` starts in the
-directory it was last working in: its worktree while that still exists,
-otherwise the directory `claudemux` was launched from. It resumes the session
-the status pane follows, or the session recorded when the status pane follows
-none. The status pane keeps a copy of the launch command on its own pane, and
-adds that directory and the session id once it has seen a live `claude` with a
+directory it was last working in (when resuming, the one whose project holds
+the session's transcript) while that still exists, otherwise the directory
+`claudemux` was launched from. It resumes the session the status pane follows,
+or the session recorded when the status pane follows none. The status pane
+keeps a copy of the launch command on its own pane, and a status pane that
+follows its session (the default, not one pinned with `--session`) adds that
+directory and the session id once it has seen a live `claude` with a
 transcript, so this works even after the status pane itself was restarted. If
 tmux does not answer when `c` is pressed, nothing is recreated and the status
 pane says `tmux not answering`. While it has no `claude` pane, the status pane

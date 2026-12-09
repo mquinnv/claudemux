@@ -198,11 +198,14 @@ func followTarget(mapped string, haveClaudePane, claudeGone bool, jsonlPath stri
 		// No claude pane seen, and not claudeGone: reached when tmux failed
 		// to answer (a wedged or slow tmux; listPanes has a 2s deadline),
 		// before any claude has run here (a shell or the boot holder in its
-		// pane), outside tmux, or when a claude ran and went unseen in a
-		// session whose head pane has no launch record (one launched before
-		// the record existed). This fallback then adopts whichever
-		// transcript in the dir was touched last (while waiting, only one
-		// touched since the wait began — see followFallback).
+		// pane), while the head's last claude pane is still listed but not
+		// yet running claude (a respawn or recreate starting), outside tmux,
+		// or when a claude ran and went unseen and the head pane's record
+		// names no session (the launcher records only the command; the
+		// session is added once a head has followed a mapped transcript).
+		// This fallback then adopts whichever transcript in the dir was
+		// touched last (while waiting, only one touched since the wait began
+		// — see followFallback).
 		return mra, "mru-fallback"
 	}
 	// The current binding itself may have been continued elsewhere with no
