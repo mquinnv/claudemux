@@ -1280,7 +1280,7 @@ func (m model) pollData() tea.Cmd {
 			rateLimitErr: rlErr,
 			claudePane:   claudePane,
 			unmapped:     claudeUnmapped,
-			asleep:       sleepingSetOf(readSleepRecords(sleepRecordDir())),
+			asleep:       sleepingSetOf(readSleepRecords(sleepDirFn())),
 		}
 		applyHeadPoll(hp, &msg)
 		return msg

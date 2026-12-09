@@ -135,7 +135,7 @@ func swRestoreScanCmd(sessions []swSession) tea.Cmd {
 		if !ok {
 			return swRestoreScanMsg{}
 		}
-		lost, cluster, newest := selectLost(recs, cutoff, liveNames, liveSessionIDs(paneMapDir(), panes, cutoff), sleepingNames(readSleepRecords(sleepRecordDir())))
+		lost, cluster, newest := selectLost(recs, cutoff, liveNames, liveSessionIDs(paneMapDir(), panes, cutoff), sleepingNames(readSleepRecords(sleepDirFn())))
 		if len(lost) == 0 {
 			return swRestoreScanMsg{}
 		}
