@@ -234,7 +234,7 @@ func TestStaleReconcileRelinksWaitersThenDeletes(t *testing.T) {
 		}
 	}
 	s.listing = strings.Join([]string{
-		wakeListingLine("nap", "900", "", "", ""),
+		wakeListingLine("nap", "900", "1", "", ""), // already deferred: no mark write
 		wakeListingLine("live", "5", "1", "nap", "100"),
 	}, "\n") + "\n"
 	msg := staleReconcileCmd(stale)().(swStaleReconciledMsg)
@@ -282,7 +282,7 @@ func TestStaleReconcileSameStampDoesNotUnsee(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.listing = strings.Join([]string{
-		wakeListingLine("nap", "100", "", "", ""),
+		wakeListingLine("nap", "100", "1", "", ""), // already deferred: no mark write
 		wakeListingLine("live", "5", "1", "nap", "100"),
 	}, "\n") + "\n"
 	staleReconcileCmd(stale)()

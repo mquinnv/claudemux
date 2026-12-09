@@ -106,6 +106,30 @@ func removeSleepRecord(dir, name string) {
 	_ = os.Remove(sessionRecordFile(dir, name))
 }
 
+// readSleepRecord loads name's record from dir. ok is false when it is
+// missing or unreadable.
+func readSleepRecord(dir, name string) (r sleepRecord, ok bool) {
+	if dir == "" || name == "" {
+		return r, false
+	}
+	data, err := os.ReadFile(sessionRecordFile(dir, name))
+	if err != nil || json.Unmarshal(data, &r) != nil || r.SessionName == "" {
+		return sleepRecord{}, false
+	}
+	return r, true
+}
+
+// removeSleepRecordIfSame deletes r's record only while the file on disk is
+// still that sleep (same session id and SleptAt): a new sleep of the name
+// written since is kept.
+func removeSleepRecordIfSame(dir string, r sleepRecord) {
+	cur, ok := readSleepRecord(dir, r.SessionName)
+	if !ok || cur.SessionID != r.SessionID || cur.SleptAt != r.SleptAt {
+		return
+	}
+	removeSleepRecord(dir, r.SessionName)
+}
+
 // sleepingNames is the set of session names that are asleep.
 func sleepingNames(recs []sleepRecord) map[string]bool {
 	out := make(map[string]bool, len(recs))

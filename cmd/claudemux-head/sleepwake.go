@@ -187,6 +187,25 @@ func wakeMarkArgs(target, value, reason string, link deferLink, seen bool) []str
 	return args
 }
 
+// recordMarkArgs is the defer mark a sleep record puts back on its live
+// session (name:). The link is kept only while rows show the blocker with
+// the recorded stamp; otherwise (gone, or an unreadable listing) it is
+// dropped and the defer comes back plain. wakeMarkArgs adds the seen flag
+// only to a kept link.
+func recordMarkArgs(r sleepRecord, rows []fleetRow) []string {
+	link := deferLink{}
+	for _, row := range rows {
+		if row.Name == r.DeferOn && row.Created == r.DeferOnCreated {
+			link = deferLink{On: r.DeferOn, Created: r.DeferOnCreated}
+		}
+	}
+	value := deferOnValue
+	if r.DeferWait {
+		value = deferWaitValue
+	}
+	return wakeMarkArgs(r.SessionName+":", value, r.DeferReason, link, r.DeferOnSeen)
+}
+
 // wakeListing reads wakeListFormat and the woken session's new stamp,
 // retrying once when the listing fails or does not show the session yet.
 func wakeListing(name string) (rows []fleetRow, links map[string]deferLink, newCreated string, err error) {
@@ -227,18 +246,6 @@ func wakeCmd(r sleepRecord, cfg ClaudeConfig, then wakeThen, note string) tea.Cm
 		}
 		var problems []string
 		rows, links, newCreated, listErr := wakeListing(name)
-		// The blocker is checked against whatever the listing returned; an
-		// unreadable one drops the link, so the defer comes back plain.
-		link := deferLink{}
-		for _, row := range rows {
-			if row.Name == r.DeferOn && row.Created == r.DeferOnCreated {
-				link = deferLink{On: r.DeferOn, Created: r.DeferOnCreated}
-			}
-		}
-		value := deferOnValue
-		if r.DeferWait {
-			value = deferWaitValue
-		}
 		// Marked only once the listing shows the session by its exact name:
 		// tmux resolves "name:" by prefix when no session has it exactly, so
 		// a session it can't see would mark another one (nap-2 for nap).
@@ -250,7 +257,7 @@ func wakeCmd(r sleepRecord, cfg ClaudeConfig, then wakeThen, note string) tea.Cm
 		}
 		if !shown {
 			problems = append(problems, "defer not reapplied: "+name+" not in the session list")
-		} else if err := wakeTmuxRun(wakeMarkArgs(name+":", value, r.DeferReason, link, r.DeferOnSeen)); err != nil {
+		} else if err := wakeTmuxRun(recordMarkArgs(r, rows)); err != nil {
 			problems = append(problems, "defer not reapplied: "+err.Error())
 		}
 		if listErr != nil {
@@ -259,9 +266,9 @@ func wakeCmd(r sleepRecord, cfg ClaudeConfig, then wakeThen, note string) tea.Cm
 			// matches the sleeper's old stamp), where deleting it now would
 			// read as "blocker gone" and release them all while it runs.
 			// The session is up with the record's id, so the lobby's
-			// stale-record reconcile (mergeSleepers) deletes it on a later
-			// poll; the waiters then read the blocker as gone, as they would
-			// for any blocker whose identity was lost.
+			// stale-record reconcile (staleReconcileCmd) retires it on a
+			// later poll: it puts the defer mark back if this wake could
+			// not, relinks the waiters, and deletes the record.
 			problems = append(problems, "waiters not relinked: "+listErr.Error())
 			woke.err, woke.live = errors.New("woke, but "+strings.Join(problems, "; ")), true
 			return woke

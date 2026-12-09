@@ -181,6 +181,13 @@ var swStaleReconcileCmd = staleReconcileCmd
 // A listing failure keeps the record for the next poll to retry. A live
 // session with the record's own stamp never restarted, so its waiters'
 // links, seen flag included, are still right and are left alone.
+//
+// A live session with no defer mark (a wake whose listing failed before it
+// could mark, or a lobby restarted mid-wake) gets the record's mark back
+// first, as the wake would have put it (recordMarkArgs); a failed write
+// keeps the record for the next poll, since the record is the defer's only
+// copy. The delete at the end is conditional: a record of the name written
+// since (a new sleep) is left alone.
 func staleReconcileCmd(r sleepRecord) tea.Cmd {
 	return func() tea.Msg {
 		name := r.SessionName
@@ -189,6 +196,15 @@ func staleReconcileCmd(r sleepRecord) tea.Cmd {
 		if err != nil {
 			done.err, done.kept = err, true
 			return done
+		}
+		for _, row := range rows {
+			if row.Name != name || row.Deferred {
+				continue
+			}
+			if err := wakeTmuxRun(recordMarkArgs(r, rows)); err != nil {
+				done.err, done.kept = fmt.Errorf("defer not reapplied: %w", err), true
+				return done
+			}
 		}
 		oldCreated := strconv.FormatInt(r.Created, 10)
 		failed := 0
@@ -202,7 +218,7 @@ func staleReconcileCmd(r sleepRecord) tea.Cmd {
 		}
 		// Deleted even when some relinks failed, as a wake does: those
 		// waiters keep the old stamp and read their blocker as gone.
-		removeSleepRecord(sleepDirFn(), name)
+		removeSleepRecordIfSame(sleepDirFn(), r)
 		if failed > 0 {
 			noun := "waiters"
 			if failed == 1 {
