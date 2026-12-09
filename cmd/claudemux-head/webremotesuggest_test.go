@@ -1005,6 +1005,60 @@ func TestRemoteSuggestionsErrorRedraftsOnNewQuestion(t *testing.T) {
 			}
 		})
 	}
+
+	// Failures the screen can outlive (a server-side error, a garbled
+	// response, a flaky network) redraft on a new question like "no usable
+	// replies" does; only the 4xx prefix keeps its back-off.
+	for _, err := range []*suggestError{
+		{suggestErrAPI + " 500", "overloaded"},
+		{suggestErrAPI + " 529", "overloaded"},
+		{suggestErrBadResp, "no tool call"},
+		{suggestErrTimeout, "deadline"},
+		{suggestErrNetwork, "reset"},
+	} {
+		t.Run(err.msg+" "+err.reason, func(t *testing.T) {
+			gen := &fakeSuggester{err: err}
+			c := newRemoteSuggestions(gen)
+			c.now = clock.now
+			c.ensureScreen(s, nil, "screen A", "Question A?")
+			waitFor(t, "the failed call", func() bool { return gen.count() == 1 && c.get(s).Status == suggestStatusError })
+			c.ensureScreen(s, nil, "screen B", "Question B?")
+			waitFor(t, "the redraft for B", func() bool { return gen.count() == 2 && c.get(s).Status == suggestStatusError })
+			if q := c.get(s).Question; q != "Question B?" {
+				t.Errorf("%s: entry question = %q, want B's", err.reason, q)
+			}
+		})
+	}
+}
+
+// TestKeepsBackoff pins which failure reasons survive a new question: only
+// auth, rate limit and the "api error 4xx" family, not 5xx or other reasons.
+func TestKeepsBackoff(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		want   bool
+	}{
+		{suggestErrAuth, true},
+		{suggestErrRateLimit, true},
+		{suggestErrAPI + " 400", true},
+		{suggestErrAPI + " 404", true},
+		{suggestErrAPI + " 499", true},
+		{suggestErrAPI + " 500", false},
+		{suggestErrAPI + " 529", false},
+		{suggestErrAPI, false},
+		{suggestErrTimeout, false},
+		{suggestErrNetwork, false},
+		{suggestErrBusy, false},
+		{suggestErrNoScreen, false},
+		{suggestErrNoPane, false},
+		{suggestErrNoReplies, false},
+		{suggestErrBadResp, false},
+		{suggestErrInternal, false},
+	} {
+		if got := keepsBackoff(tc.reason); got != tc.want {
+			t.Errorf("keepsBackoff(%q) = %v, want %v", tc.reason, got, tc.want)
+		}
+	}
 }
 
 // TestSuggestWebRepliesPRLoop pins where SuggestWebReplies applies the

@@ -328,6 +328,45 @@ func TestRemoteKeyFromUnknownDialog(t *testing.T) {
 	}
 }
 
+// A digit's screen read can fail or come back blank (also when the capture
+// is blank apart from its escapes); either way the digit is refused as 502
+// "tmux" and nothing is pressed, since the pane could not be checked.
+func TestRemoteKeyDigitUnreadPane(t *testing.T) {
+	s := idleSession()
+	s.State = "Awaiting"
+	const blank = "\n  \n\n"
+	fromUnknown := remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2", Question: new("")}
+	noOffer := remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2"}
+	for _, tc := range []struct {
+		name string
+		sgr  bool
+		fail bool
+	}{
+		{"blank screen", false, false},
+		{"blank but for escapes", true, false},
+		{"failed capture", false, true},
+	} {
+		for reqName, req := range map[string]remoteKeyReq{"unrecognised": fromUnknown, "no offer": noOffer} {
+			_, ft, h := newTestRemote(t, testFleet(s), nil)
+			ft.set(func(f *fakeRemoteTmux) {
+				f.screens["%1"] = blank
+				f.sgrCaptures = tc.sgr
+				f.failCapture = tc.fail
+			})
+			rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, req)
+			if rec.Code != http.StatusBadGateway || remoteCode(t, rec) != "tmux" {
+				t.Errorf("%s, %s: got %d %s, want 502 tmux", tc.name, reqName, rec.Code, rec.Body)
+			}
+			if !strings.Contains(rec.Body.String(), "nothing was pressed") {
+				t.Errorf("%s, %s: body %s, want it to say nothing was pressed", tc.name, reqName, rec.Body)
+			}
+			if got := ft.log(); len(got) != 0 {
+				t.Errorf("%s, %s: wrote %q, want nothing", tc.name, reqName, got)
+			}
+		}
+	}
+}
+
 // A digit for a session published as Blocked (any reason) is refused from
 // the state alone, offered or not: nothing is pressed and the pane is not
 // read.
@@ -362,12 +401,17 @@ func TestRemoteKeyDigitRefusedWhenBlocked(t *testing.T) {
 func TestRemotePageSendsKeyQuestion(t *testing.T) {
 	page := string(webRemoteHTML)
 	for _, want := range []string{
-		"question: offer ? offer.question || '' : undefined",
+		"question: offer ? offer.question : undefined",
 		// A key chip always carries an offer, so its digit is checked too.
-		"offer = { label, question: question || '' };",
+		"offer = { label, question: question || offeredQuestion(fc) };",
 		// Labelled and bare digit buttons both carry the parsed question.
-		"{ label: o.label, question: dialogFocusQuestion(fc) }",
-		"undefined, { question: dialogFocusQuestion(fc) }",
+		"{ label: o.label, question: offeredQuestion(fc) }",
+		"undefined, { question: offeredQuestion(fc) }",
+		// An unrecognised dialog offers "", a recognised one its parsed
+		// question, and an unreadable one none at all.
+		"function offeredQuestion(fc)",
+		"fc && fc.kind === 'dialog' ? '' : dialogFocusQuestion(fc) || undefined",
+		"Can’t read the question right now; key picks hidden.",
 		"if (d && !rows.length)",
 		"const stale = now !== '' && asked !== now;",
 		"const unread = now === '' && asked !== '';",

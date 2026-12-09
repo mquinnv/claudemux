@@ -566,8 +566,11 @@ func (c *remoteSuggestions) get(sess swSession) remoteSuggestState {
 	return st
 }
 
-// needsCall reports whether ensureScreen(sess, ...) would start a new call right
-// now. Callers use it to skip capturing a screen nobody will read.
+// needsCall reports whether a call is due for sess regardless of its screen:
+// the decision ensureScreen makes with no screen signature and no question on
+// hand. ensureScreen may also start one for a changed screen (screenRetryDue)
+// or a new dialog question, which needsCall can't see. Callers (prefetch) use
+// it to skip capturing a screen nobody will read.
 func (c *remoteSuggestions) needsCall(sess swSession) bool {
 	if !c.enabled() || !suggestWaiting(sess.State) {
 		return false
@@ -580,9 +583,9 @@ func (c *remoteSuggestions) needsCall(sess swSession) bool {
 // needsCallLocked is the decision ensureScreen and needsCall share: a waiting
 // session needs a call unless its episode's entry is ready (for the same
 // question, below), pending with a call in flight, failed less than its
-// back-off ago (see suggestBackoff; for the same question, below), or held by
-// keyPressed until a time not yet reached. c.mu must be held; the
-// caller has checked enabled and isWaiting.
+// back-off ago (see suggestBackoff; a new question cuts it short unless
+// keepsBackoff, below), or held by keyPressed until a time not yet reached.
+// c.mu must be held; the caller has checked enabled and suggestWaiting.
 //
 // sig, when not "", is screenSig of the screen on hand right now: an episode
 // that failed with "no usable replies" or "bad response" over a different
@@ -669,15 +672,18 @@ func (c *remoteSuggestions) keyPressed(name string) {
 }
 
 // ensureScreen starts a call for sess's episode, drafting from screen, when
-// needsCallLocked says one is due. Never blocks. question is the screen's
-// dialog question (dialogQuestion of the unfiltered screen): a changed
-// screen shortens a "no usable replies" or "bad response" back-off, once per
-// episode (see screenRetryDue), and a changed question redrafts ready chips
-// and most failed ones.
+// needsCallLocked says one is due. Never blocks. A screen that differs from
+// the one a call failed over shortens a "no usable replies" or "bad
+// response" back-off, once per episode (see screenRetryDue). question is the
+// screen's dialog question (dialogQuestion of the unfiltered screen): a
+// changed question redrafts ready chips, and failed ones unless keepsBackoff.
 func (c *remoteSuggestions) ensureScreen(sess swSession, fixed []string, screen, question string) {
 	c.ensureSig(sess, fixed, func() string { return screen }, screenSig(screen), question)
 }
 
+// ensureSig is ensureScreen's body, taking the screen's signature up front
+// (tests call it directly). screen is called only once a call has started,
+// in its goroutine after it gets a call slot.
 func (c *remoteSuggestions) ensureSig(sess swSession, fixed []string, screen func() string, sig, question string) {
 	if !c.enabled() || !suggestWaiting(sess.State) {
 		return
