@@ -101,7 +101,7 @@ func stubWake(t *testing.T, s *wakeStub) {
 
 // wakeListingLine is one wakeListFormat row.
 func wakeListingLine(name, created, raw, on, onCreated string) string {
-	return name + "\t" + created + "\tIdle\t" + raw + "\t\t" + raw + "\treason\t" + on + "\t" + onCreated + "\t"
+	return name + "\t" + created + "\tIdle\t" + raw + "\t\t" + raw + "\treason\t" + on + "\t" + onCreated + "\t\t"
 }
 
 func TestWakeCmdRelaunchesMarksAndRelinks(t *testing.T) {

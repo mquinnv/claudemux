@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -227,13 +228,22 @@ func staleReconcileCmd(r sleepRecord) tea.Cmd {
 		}
 		// Deleted even when some relinks failed, as a wake does: those
 		// waiters keep the old stamp and read their blocker as gone.
+		// The handoff children too, as a wake does.
+		child := relinkWakeChildren(name, oldCreated, newCreated, rows)
 		removeSleepRecordIfSame(sleepDirFn(), r)
+		var problems []string
 		if failed > 0 {
 			noun := "waiters"
 			if failed == 1 {
 				noun = "waiter"
 			}
-			done.err = fmt.Errorf("%d %s not relinked", failed, noun)
+			problems = append(problems, fmt.Sprintf("%d %s not relinked", failed, noun))
+		}
+		if child != "" {
+			problems = append(problems, child)
+		}
+		if len(problems) > 0 {
+			done.err = errors.New(strings.Join(problems, "; "))
 		}
 		return done
 	}

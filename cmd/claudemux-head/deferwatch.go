@@ -17,6 +17,9 @@ type fleetRow struct {
 	Name, Created, State string
 	Deferred             bool
 	Parent               string // @claudemux_parent, for ordering completion
+	// ParentCreated is @claudemux_parent_created. Only the wake's listing
+	// (parseWakeListing) reads it, to relink a woken parent's children.
+	ParentCreated string
 }
 
 // fleetFormat is the list-sessions row parseFleet reads, built from the option

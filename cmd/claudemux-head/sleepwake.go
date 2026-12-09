@@ -59,8 +59,9 @@ const pendingWakeMaxAge = 2 * time.Minute
 
 // wakeListFormat is one listing of the fleet plus each session's defer mark:
 // enough to find the woken session's new stamp, check its blocker is live,
-// and find the sessions linked to it.
-var wakeListFormat = fleetFormat + "\t" + deferMarkFormat()
+// and find the sessions linked to it. The parent stamp last finds its handoff
+// children (wakeChildRelinkArgs).
+var wakeListFormat = fleetFormat + "\t" + deferMarkFormat() + "\t#{" + parentCreatedOption + "}"
 
 // The execs and lookups are variables so tests can swap them. swWakeCmd,
 // swUndeferCmd, swSetDeferCmd and swSleepSessionCmd are what the lobby calls.
@@ -118,19 +119,39 @@ func parseWakeListing(out string) ([]fleetRow, map[string]deferLink) {
 	links := map[string]deferLink{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 10 {
+		if len(f) != 11 {
 			continue
 		}
 		r := parseFleet(strings.Join(f[:5], "\t"))
 		if len(r) != 1 {
 			continue
 		}
+		r[0].ParentCreated = f[10]
 		rows = append(rows, r[0])
-		if mark := parseDeferMark(strings.Join(f[5:], "\t")); isDeferValue(mark.Raw) && mark.Link.On != "" {
+		if mark := parseDeferMark(strings.Join(f[5:10], "\t")); isDeferValue(mark.Raw) && mark.Link.On != "" {
 			links[r[0].Name] = mark.Link
 		}
 	}
 	return rows, links
+}
+
+// wakeChildRelinkArgs moves the woken session's live handoff children onto
+// its new stamp, the way relinkArgs rebuilds them after a reboot: a child is
+// drawn under its parent only while its parent stamp matches, so without
+// this a wake would orphan them. A child stamped with an older session of
+// the name is not this sleep's and is left alone.
+func wakeChildRelinkArgs(name, oldCreated, newCreated string, rows []fleetRow) [][]string {
+	if newCreated == "" || newCreated == "0" || newCreated == oldCreated {
+		return nil
+	}
+	var out [][]string
+	for _, r := range rows {
+		if r.Name == name || r.Parent != name || r.ParentCreated != oldCreated {
+			continue
+		}
+		out = append(out, []string{"set-option", "-t", r.Name + ":", parentCreatedOption, newCreated})
+	}
+	return out
 }
 
 // wakeRelinkArgs moves every live waiter linked to the sleeper's old stamp
@@ -288,10 +309,31 @@ func wakeCmd(r sleepRecord, cfg ClaudeConfig, then wakeThen, note string) tea.Cm
 			}
 			problems = append(problems, fmt.Sprintf("%d %s not relinked", failed, noun))
 		}
+		if p := relinkWakeChildren(name, oldCreated, newCreated, rows); p != "" {
+			problems = append(problems, p)
+		}
 		removeSleepRecord(sleepDirFn(), name)
 		if len(problems) > 0 {
 			woke.err, woke.live = errors.New("woke, but "+strings.Join(problems, "; ")), true
 		}
 		return woke
 	}
+}
+
+// relinkWakeChildren runs wakeChildRelinkArgs, returning "" or what failed.
+// A child left unrelinked only shows as a root.
+func relinkWakeChildren(name, oldCreated, newCreated string, rows []fleetRow) string {
+	failed := 0
+	for _, a := range wakeChildRelinkArgs(name, oldCreated, newCreated, rows) {
+		if wakeTmuxRun(a) != nil {
+			failed++
+		}
+	}
+	switch {
+	case failed == 1:
+		return "1 child not relinked"
+	case failed > 1:
+		return fmt.Sprintf("%d children not relinked", failed)
+	}
+	return ""
 }
