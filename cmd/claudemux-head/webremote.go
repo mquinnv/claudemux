@@ -608,6 +608,9 @@ func (r *webRemote) lookup(name string) (swSession, bool) {
 type remoteSessionView struct {
 	Session     remoteSession      `json:"session"`
 	Screen      string             `json:"screen"`
+	// ScreenColor is Screen's lines as captured, SGR escapes kept, so the
+	// page can draw the pane in its own colors. Same line count as Screen.
+	ScreenColor string `json:"screen_color,omitempty"`
 	PromptEmpty bool               `json:"prompt_empty"`
 	Suggestions remoteSuggestState `json:"suggestions"`
 	// ScreenError says why Screen is empty when the pane could not be read.
@@ -840,6 +843,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			captured = true
 			var full string
 			full, v.Screen, v.PromptEmpty = remoteScreenFrom(raw, r.vimMode)
+			v.ScreenColor = remoteScreenColor(raw, v.Screen)
 			v.Focus = buildRemoteFocus(full, tv.LastText)
 			question = dialogQuestion(full)
 		}
@@ -971,6 +975,21 @@ func remoteNextInQueue(queue []swSession, name string) (swSession, bool) {
 		}
 	}
 	return swSession{}, false
+}
+
+// remoteScreenColor is the lines of the raw capture that shown (remoteScreenFrom's
+// plain screen) was made from, with escapes kept. remoteScreenText keeps lines
+// one for one, and remoteTrimPromptBox only cuts from the bottom, so shown's
+// line count picks them.
+func remoteScreenColor(raw, shown string) string {
+	if shown == "" {
+		return ""
+	}
+	lines := previewTail(raw, remoteScreenLines)
+	if n := strings.Count(shown, "\n") + 1; n < len(lines) {
+		lines = lines[:n]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // remoteScreenText drops a capture's trailing blank lines, keeps the last n,
