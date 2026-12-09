@@ -970,6 +970,7 @@ func TestRemoteKeyWhitelist(t *testing.T) {
 	s := idleSession()
 	s.State = "Awaiting"
 	_, ft, h := newTestRemote(t, testFleet(s), nil)
+	ft.screens["%1"] = idleScreen("") // a digit re-reads the pane first
 	for _, k := range []string{"C-c", "C-z", "q", "10", ""} {
 		rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: k})
 		if rec.Code != http.StatusBadRequest {
