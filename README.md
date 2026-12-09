@@ -136,8 +136,9 @@ up with the secrets in its environment rather than without them.
 Run `claudemux` with no arguments to open a **switchboard** (`claudemux switch` does the
 same thing, explicitly): a full-screen lobby session that watches
 every claudemux session and automatically carries your tmux client to whichever one
-is waiting on input — Claude's turn ended, or it asked you a question — sessions about
-to close first (ready to tear down, then a wrap-up waiting on an answer), then oldest first,
+is waiting on input — Claude's turn ended, or it asked you a question — sessions you've
+put first (`p`, see below) ahead of everything, then sessions about to close (ready to
+tear down, then a wrap-up waiting on an answer), then oldest first,
 skipping any session you've deferred (see **Deferring a session** below).
 Answer, and it moves you to the next waiting session; when nothing waits, you're
 returned to the lobby — unless the session you're in is the only one there is, in
@@ -473,8 +474,8 @@ reason in its title row where the URL would be. Fix it and restart the lobby
 
 The same server can also serve a **phone remote** at `/remote`: the
 switchboard's conductor, on your phone. It walks the sessions waiting on you
-in the lobby's own order (sessions about to close first, then oldest first,
-deferred ones never), shows one at a time, and moves to the next once you've
+in the lobby's own order (sessions marked first, then sessions about to close,
+then oldest first, deferred ones never), shows one at a time, and moves to the next once you've
 answered. It's laid out for a phone held in one hand, and it can be added to
 the home screen.
 
@@ -628,9 +629,18 @@ below — so you can stop the conductor without coming back here first.
 
 Keys in the lobby: `Space` toggles conducting/standby, `j`/`k` select, `Enter`
 jumps to a session (and pauses conducting), `d` defers the selected
-row. On a deferred row it asks why the session is unblocked instead. `D` edits that row's blocker, `p` hides or shows the preview box, `Esc`
+row. On a deferred row it asks why the session is unblocked instead. `D` edits that row's blocker, `p` puts the selected session first (see
+below), `v` hides or shows the preview box, `Esc`
 returns to the session you came from (tmux's per-client last session), `n`
 starts a new session, `/` finds a session by name or PR number, `q` quits.
+
+`p` marks the selected session **first**: whenever it is waiting, the conductor
+takes you there before any other waiting session, including ones about to close.
+The row wears a `FIRST` badge. The mark stays through every turn until you press
+`p` on the row again. It only changes the order: a first session that is busy,
+deferred, or one you just walked away from is still skipped. It lives on the tmux
+session as `@claudemux_priority`, so it survives lobby and head restarts, and the
+phone remote's queue follows it too.
 
 `/` opens a find prompt on the status line. As you type, the selection jumps to
 the session whose name matches best (a prefix first, then the start of a later
@@ -652,7 +662,7 @@ links it to GitHub.
 
 A fleet longer than the pane scrolls: the list follows the selection, and a
 `↑ N more · ↓ N more` line says how many sessions are off screen in each
-direction. Hiding the preview with `p` gives its rows to the list.
+direction. Hiding the preview with `v` gives its rows to the list.
 
 Restore uses three launcher options `claudemux` gained for this (see
 **Configuration** for the rest of the flags):

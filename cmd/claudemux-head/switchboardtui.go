@@ -367,12 +367,12 @@ type swModel struct {
 	previewOut      string
 	previewErr      bool
 	previewInFlight bool
-	// previewHidden is the p toggle: no box and no captures, so the whole
+	// previewHidden is the v toggle: no box and no captures, so the whole
 	// pane below the chrome goes to the fleet list.
 	previewHidden bool
 	// previewPinned keeps the box open while it crowds the fleet. Without it
 	// the box closes on its own whenever showing it would push sessions out of
-	// sight (see previewOffFor); p on a box closed that way pins it open.
+	// sight (see previewOffFor); v on a box closed that way pins it open.
 	// followSelection clears the pin once the fleet fits again.
 	previewPinned bool
 	// scroll is the index of the first session the list renders. It only
@@ -864,7 +864,7 @@ func swPollCmd(selfPane string, rlPaths map[string]string) tea.Cmd {
 		// whose fleet listing fails — see swSnapshotMsg.conductReq.
 		msg := swSnapshotMsg{at: time.Now(), rl: rls, rlErr: rlErrs, conductReq: readConductRequestOption(ctx)}
 		sessOut, err := swTmux(ctx, "list-sessions", "-F",
-			"#{session_name}	#{"+statePublishOption+"}	#{"+statePublishSinceOption+"}	#{"+infoContextOption+"}	#{"+infoSummaryOption+"}	#{"+infoPromptOption+"}	#{"+infoModelOption+"}	#{"+infoColorOption+"}	#{"+deferOption+"}	#{"+deferReasonOption+"}	#{"+infoEmojiOption+"}	#{"+stayMarkerOption+"}	#{"+infoDescriptionOption+"}	#{"+closingOption+"}	#{session_created}	#{"+parentOption+"}	#{"+parentCreatedOption+"}	#{"+infoPROption+"}	#{"+accountOption+"}	#{session_path}")
+			"#{session_name}	#{"+statePublishOption+"}	#{"+statePublishSinceOption+"}	#{"+infoContextOption+"}	#{"+infoSummaryOption+"}	#{"+infoPromptOption+"}	#{"+infoModelOption+"}	#{"+infoColorOption+"}	#{"+deferOption+"}	#{"+deferReasonOption+"}	#{"+infoEmojiOption+"}	#{"+stayMarkerOption+"}	#{"+infoDescriptionOption+"}	#{"+closingOption+"}	#{session_created}	#{"+parentOption+"}	#{"+parentCreatedOption+"}	#{"+infoPROption+"}	#{"+accountOption+"}	#{session_path}	#{"+priorityOption+"}")
 		if err != nil {
 			msg.err = err
 			return msg
@@ -1542,6 +1542,15 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.deferName = sess.Name
 			}
 		case "p":
+			// Put the selected session first in the conductor's queue, or take
+			// it back out. The row flips at once rather than on the next poll,
+			// so the badge and the queue track the keypress.
+			if m.sel < len(m.snap.Sessions) {
+				sess := &m.snap.Sessions[m.sel]
+				sess.Priority = !sess.Priority
+				return m, setPriorityCmd(swDeferTarget(*sess), sess.Priority)
+			}
+		case "v":
 			// Hide or restore the preview box. Showing it again requests a
 			// capture straight away rather than leaving the box blank until
 			// the next poll. Restoring also pins it, so a box that closed
@@ -2038,6 +2047,9 @@ func (m swModel) View() string {
 		case swGroupDeferred:
 			badge = swDeferBadgeText(sess.DeferWait)
 		}
+		if sess.Priority {
+			badge = swPriorityBadgeText() + badge
+		}
 		// The blocker rides after the badge when the whole of it fits there,
 		// and moves to line 2 when it does not.
 		inline := swInlineReason(sess, m.width-prW-acctW, topicW)
@@ -2204,7 +2216,7 @@ func (m swModel) View() string {
 	}
 	// Cosmetic footer, but clipped for the same reason as the rows above it:
 	// consistency, and a narrow pane shouldn't wrap it either.
-	footerText := "? keys · space conduct/standby · j/k select · enter jump · esc back · p preview · n new · d defer · D blocker · / find · R restart · ^R restart all · q quit"
+	footerText := "? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · R restart · ^R restart all · q quit"
 	if m.creating {
 		footerText = "enter create · esc cancel"
 	}
@@ -2289,9 +2301,9 @@ func (m swModel) previewCrowds(want int) bool {
 }
 
 // previewOffFor reports whether the box is off for a list wanting want rows:
-// hidden with p, or closed on its own because it would crowd the fleet.
+// hidden with v, or closed on its own because it would crowd the fleet.
 // Seeing every session matters more than seeing one session's screen, so a
-// crowding box closes unless the user reopened it with p (previewPinned).
+// crowding box closes unless the user reopened it with v (previewPinned).
 func (m swModel) previewOffFor(want int) bool {
 	if m.previewHidden {
 		return true

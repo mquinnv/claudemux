@@ -91,17 +91,17 @@ func TestSwModelScrollsToFollowSelection(t *testing.T) {
 // Without the preview a fleet taller than the pane used to render uncapped and
 // push the status and footer lines off the bottom.
 func TestSwModelHiddenPreviewCapsAndScrolls(t *testing.T) {
-	next, cmd := swPress(swBigFleetModel(30), 'p')
+	next, cmd := swPress(swBigFleetModel(30), 'v')
 	m := next.(swModel)
 	if !m.previewHidden || cmd != nil {
-		t.Fatalf("p must hide the preview without requesting a capture (hidden=%v, cmd=%v)", m.previewHidden, cmd != nil)
+		t.Fatalf("v must hide the preview without requesting a capture (hidden=%v, cmd=%v)", m.previewHidden, cmd != nil)
 	}
 	raw := m.View()
 	view := ansi.Strip(raw)
 	if strings.Contains(view, "┌") {
 		t.Errorf("a hidden preview must not draw its box:\n%s", view)
 	}
-	if !strings.Contains(view, "p preview") {
+	if !strings.Contains(view, "v preview") {
 		t.Errorf("the footer must stay on screen:\n%s", view)
 	}
 	swAssertFits(t, m, raw)
@@ -120,7 +120,7 @@ func TestSwModelHiddenPreviewCapsAndScrolls(t *testing.T) {
 	}
 	swAssertFits(t, model.(swModel), raw)
 
-	next, cmd = swPress(model, 'p')
+	next, cmd = swPress(model, 'v')
 	if next.(swModel).previewHidden || cmd == nil {
 		t.Error("p again must restore the preview and request a capture")
 	}
@@ -167,13 +167,13 @@ func TestSwModelPreviewStaysOpenWhenFleetFits(t *testing.T) {
 
 // p reopens a box that closed itself, and it stays open (pinned) while the
 // fleet still overflows; p again hides it as usual.
-func TestSwModelPReopensAutoClosedPreview(t *testing.T) {
+func TestSwModelVReopensAutoClosedPreview(t *testing.T) {
 	m := swBigFleetModel(30)
 	m.previewPinned = false
-	next, cmd := swPress(m, 'p')
+	next, cmd := swPress(m, 'v')
 	m = next.(swModel)
 	if !m.previewPinned || m.previewHidden || cmd == nil {
-		t.Fatalf("p on an auto-closed box must pin it open and capture (pinned=%v hidden=%v cmd=%v)",
+		t.Fatalf("v on an auto-closed box must pin it open and capture (pinned=%v hidden=%v cmd=%v)",
 			m.previewPinned, m.previewHidden, cmd != nil)
 	}
 	next, _ = swPress(m, 'j')
@@ -181,10 +181,10 @@ func TestSwModelPReopensAutoClosedPreview(t *testing.T) {
 	if view := ansi.Strip(m.View()); !strings.Contains(view, "┌") {
 		t.Errorf("a pinned box must survive moving the selection:\n%s", view)
 	}
-	next, _ = swPress(m, 'p')
+	next, _ = swPress(m, 'v')
 	m = next.(swModel)
 	if !m.previewHidden || m.previewPinned {
-		t.Errorf("p on an open box must hide it and drop the pin (hidden=%v pinned=%v)", m.previewHidden, m.previewPinned)
+		t.Errorf("v on an open box must hide it and drop the pin (hidden=%v pinned=%v)", m.previewHidden, m.previewPinned)
 	}
 }
 

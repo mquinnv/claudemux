@@ -80,8 +80,9 @@ func newConductor() conductor {
 	return conductor{snoozed: map[string]swSnooze{}}
 }
 
-// waitingQueue lists the waiting sessions that may collect the human. Rows
-// about to close come first (swCloseTier: one keystroke from done, then a
+// waitingQueue lists the waiting sessions that may collect the human.
+// Prioritized sessions (the lobby's p, see prioritypub.go) come first of all,
+// oldest first among themselves. After them, rows about to close come first (swCloseTier: one keystroke from done, then a
 // wrap-up that needs one answer), then everything else; within a tier it is
 // oldest Since first, with name as tiebreak so equal timestamps still order
 // deterministically.
@@ -113,6 +114,9 @@ func (s swSnapshot) waitingQueue(snoozed map[string]swSnooze, now time.Time) []s
 		q = append(q, sess)
 	}
 	sort.SliceStable(q, func(i, j int) bool {
+		if q[i].Priority != q[j].Priority {
+			return q[i].Priority
+		}
 		if ti, tj := swCloseTier(q[i].Closing, q[i].State), swCloseTier(q[j].Closing, q[j].State); ti != tj {
 			return ti < tj
 		}
