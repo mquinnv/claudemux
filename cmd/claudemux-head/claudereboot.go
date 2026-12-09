@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -295,6 +296,14 @@ type restartRequest struct {
 // refused for good. A tmux that did not answer, or a session whose claude has
 // not started yet (a shell or the op_env `boot` holder), gets a note instead
 // of a second claude.
+//
+// A pane found not to be claude's on the way (planRespawn: no claude command
+// of its own, live, running something other than `claude` — a user's `node`
+// dev server the candidate rule counts as claude, or the shell the poll bound
+// to while one ran) is left alone and the search goes on as if it were not
+// there: lastPane among them counts as no lastPane, and the recreate needs
+// the record's evidence. It never ends the restart by itself, which once left
+// `c` refusing until the head was re-executed.
 func restartClaudeCmd(req restartRequest) tea.Cmd {
 	return func() tea.Msg {
 		selfPane, lastPane, resumeID, rec := req.selfPane, req.lastPane, req.resumeID, req.rec
@@ -307,58 +316,99 @@ func restartClaudeCmd(req restartRequest) tea.Cmd {
 			teardownLogf("claude-restart list-panes self=%s err=%v stderr=%q", selfPane, err, tmuxStderr(err))
 			return claudeRestartMsg{note: "tmux not answering"}
 		}
+		// notClaudes is the panes found not to be claude's on the way (a
+		// user's `node` dev server the live candidate rule counts as claude,
+		// a shell the poll bound to): they are neither respawned nor counted
+		// as a live claude below.
+		var notClaudes []string
+		// try decides about pane before anything is respawned: respawn it or
+		// give up with a note (done), or go on with pane counted as not
+		// claude's.
+		try := func(pane string, vouched bool) (claudeRestartMsg, bool) {
+			cmd, src, v := planRespawn(pane, rec, vouched)
+			switch v {
+			case respawnGo:
+				return execRespawn(pane, resumeID, cmd, src), true
+			case respawnUnknown:
+				return claudeRestartMsg{note: "tmux not answering"}, true
+			case respawnNoCommand:
+				return claudeRestartMsg{note: "no launch command for the claude pane"}, true
+			}
+			teardownLogf("claude-restart pane=%s is not claude's; not respawned", pane)
+			notClaudes = append(notClaudes, pane)
+			return claudeRestartMsg{}, false
+		}
 		// Any live claude pane, mapped or not: bindCandidates reports the
 		// preferred candidate's id even before the hook has mapped it.
-		if _, _, p, ok := mappedTranscriptFrom(listing, selfPane, req.paneDir); ok && p != "" {
-			// A pane running `claude` is claude's; one running `node` may be a
-			// user's dev server, which the candidate rule cannot tell apart
-			// from a node-shimmed claude (respawnClaude asks tmux).
-			return respawnClaude(p, resumeID, rec, paneCommandIn(listing, p) == "claude")
+		if mapped, _, p, ok := mappedTranscriptFrom(listing, selfPane, req.paneDir); ok && p != "" {
+			// A pane running `claude` is claude's, and so is one claude's hook
+			// has mapped (a node-shimmed claude). An unmapped one running
+			// `node` may be a user's dev server, which the candidate rule
+			// cannot tell apart from a node-shimmed claude (planRespawn asks
+			// tmux).
+			if msg, done := try(p, mapped != "" || paneCommandIn(listing, p) == "claude"); done {
+				return msg
+			}
 		}
-		if lastPane != "" {
-			switch paneStateOf(lastPane) {
+		// last is lastPane unless it was just found not to be claude's: the
+		// poll's binding can be a `node` candidate that is not.
+		last := lastPane
+		if slices.Contains(notClaudes, last) {
+			last = ""
+		}
+		if last != "" {
+			switch paneStateOf(last) {
 			case panePresent:
 				// A dead pane remain-on-exit kept (or one still starting):
 				// respawn into it. Not vouched for: lastPane follows the
-				// poll's candidate, which can be a `node` pane that is not
-				// claude's (respawnClaude asks tmux).
-				return respawnClaude(lastPane, resumeID, rec, false)
+				// poll's candidate, which can be a pane that is not claude's.
+				if msg, done := try(last, false); done {
+					return msg
+				}
+				last = ""
 			case paneAbsent:
 				// Removed: fall through to the recreate.
 			default:
 				// paneStateOf has logged what tmux said.
 				return claudeRestartMsg{note: "tmux not answering"}
 			}
-		} else {
-			// Never saw a claude pane (a re-executed head): a crashed claude's
-			// corpse may still be on screen, or claude's live pane may be
-			// running something else for the moment, and splitting beside
-			// either would leave two.
+		}
+		if last == "" {
+			// No claude pane known (a re-executed head never saw one, or the
+			// one it had is not claude's): a crashed claude's corpse may still
+			// be on screen, or claude's live pane may be running something
+			// else for the moment, and splitting beside either would leave two.
 			p, dead, ok := findClaudePane(selfPane)
 			if !ok {
 				return claudeRestartMsg{note: "tmux not answering"}
 			}
-			if p != "" {
+			if p != "" && !slices.Contains(notClaudes, p) {
 				teardownLogf("claude-restart found claude pane=%s dead=%v", p, dead)
 				// It carries the claude command option: claude's.
-				return respawnClaude(p, resumeID, rec, true)
+				if msg, done := try(p, true); done {
+					return msg
+				}
 			}
 		}
+		// The panes that are not claude's leave the listing: none of them is
+		// a live claude, and a lastPane among them is not one that went away
+		// (last is "" for it, so the record has to say a claude ran here).
+		listing = listingWithout(listing, notClaudes)
 		headRec, readErr := readLaunchRecord(selfPane)
 		full := mergeLaunchRecord(headRec, rec)
-		if readErr != nil && (full.cmd == "" || (lastPane == "" && full.session == "")) {
+		if readErr != nil && (full.cmd == "" || (last == "" && full.session == "")) {
 			// The head pane's record is what the decision below rests on
 			// (that a claude ran here, and how to start one), and tmux did
 			// not say what it holds.
 			return claudeRestartMsg{note: "tmux not answering"}
 		}
-		if !claudeGoneFrom(headPoll{ok: true, listing: listing}, selfPane, lastPane, full) {
-			// Reaching here with no lastPane, findClaudePane answered and found
-			// no pane carrying the claude command, and the listing has no live
-			// claude candidate.
-			noClaude := lastPane == "" && len(claudePaneCandidates(listing, selfPane)) == 0
+		if !claudeGoneFrom(headPoll{ok: true, listing: listing}, selfPane, last, full) {
+			// Reaching here with no last pane, findClaudePane answered and
+			// found no pane carrying the claude command, and the listing has
+			// no live claude candidate.
+			noClaude := last == "" && len(claudePaneCandidates(listing, selfPane)) == 0
 			switch {
-			case lastPane == "" && full.session == "" && full.cmd == "":
+			case last == "" && full.session == "" && full.cmd == "":
 				// Nothing says a claude ever ran here, nor how to start one.
 				return claudeRestartMsg{note: "no claude pane, and no launch record kept"}
 			case noClaude && full.session == "" && resumeID != "":
@@ -375,6 +425,8 @@ func restartClaudeCmd(req restartRequest) tea.Cmd {
 				// right after starting the head), and is respawned in place
 				// above. Without this, `c n` said "no claude pane yet" forever.
 				teardownLogf("claude-restart fresh start: no claude pane, record has no session")
+			case len(notClaudes) > 0:
+				return claudeRestartMsg{note: notClaudesNote(notClaudes[0])}
 			default:
 				return claudeRestartMsg{note: "no claude pane yet"}
 			}
@@ -405,40 +457,92 @@ func recreateCwd(req restartRequest) string {
 	return resumeDirFor(req.sessionCwd, req.cwd, req.launchDir, transcript)
 }
 
-// respawnClaude replaces pane's program with its claude command: the one
-// recorded on the pane (its @claudemux_claude_cmd option, else the
-// pane_start_command tmux remembers — see readClaudeCommand), else rec's (the
-// head pane's copy, which outlives a pane whose option was lost).
+// respawnVerdict is planRespawn's decision about a pane.
+type respawnVerdict int
+
+const (
+	// respawnUnknown: tmux did not say enough to decide. The zero value, so
+	// a verdict nobody set never respawns a pane nor lets a split happen.
+	respawnUnknown respawnVerdict = iota
+	// respawnGo: the pane is claude's and there is a command to run in it.
+	respawnGo
+	// respawnNoCommand: the pane is claude's, but no command is known.
+	respawnNoCommand
+	// respawnNotClaudes: the pane is not claude's (no claude command of its
+	// own, live, and running something other than `claude`).
+	respawnNotClaudes
+)
+
+// planRespawn decides, before anything is respawned, whether pane is
+// claude's and which command to run in it: the one recorded on the pane (its
+// @claudemux_claude_cmd option, else the pane_start_command tmux remembers —
+// see readClaudeCommand), else rec's (the head pane's copy, which outlives a
+// pane whose option was lost); src names which.
 //
-// rec's command is used only on a pane known to be claude's: vouched (the
-// caller saw it carry the claude command option, or run `claude`), or one
-// tmux says is dead or running `claude` now (paneIsClaudes). A pane with no
-// claude command of its own that is running anything else — a `node` dev
-// server in the shell pane, which the live candidate rule counts as claude —
-// is a user's, and respawn-pane -k would kill what runs there.
-func respawnClaude(pane, resumeID string, rec launchRecord, vouched bool) claudeRestartMsg {
+// A pane with a claude command of its own is claude's. One without is
+// claude's only when vouched (the caller saw it carry the claude command
+// option, or run `claude`) or when tmux says it is dead or running `claude`
+// now (paneKind). Anything else — a `node` dev server in the shell pane,
+// which the live candidate rule counts as claude, or a shell — is a user's,
+// and respawn-pane -k would kill what runs there: respawnNotClaudes, which
+// restartClaudeCmd takes as a pane to leave alone, not as the end of the
+// restart. A read tmux did not answer is respawnUnknown.
+func planRespawn(pane string, rec launchRecord, vouched bool) (cmd, src string, v respawnVerdict) {
 	cmd, err := readClaudeCommand(pane)
 	if err != nil {
 		teardownLogf("claude-restart cmd-read pane=%s err=%v stderr=%q", pane, err, tmuxStderr(err))
 	}
-	src := "pane"
-	if cmd == "" && rec.cmd != "" {
-		if !vouched && !paneIsClaudes(pane) {
-			teardownLogf("claude-restart pane=%s has no claude command and is not claude's; not respawned", pane)
-			if err != nil {
-				return claudeRestartMsg{note: "tmux not answering"}
-			}
-			return claudeRestartMsg{note: "no launch command for the claude pane"}
-		}
-		cmd, src = rec.cmd, "head-record"
+	if cmd != "" {
+		return cmd, "pane", respawnGo
 	}
-	if cmd == "" {
-		if err != nil {
-			// The pane may well have a command; tmux did not say.
-			return claudeRestartMsg{note: "tmux not answering"}
-		}
-		return claudeRestartMsg{note: "no launch command for the claude pane"}
+	if err != nil && rec.cmd == "" {
+		// The pane may well have a command; tmux did not say.
+		return "", "", respawnUnknown
 	}
+	if !vouched {
+		claudes, ok := paneKind(pane)
+		switch {
+		case !ok:
+			return "", "", respawnUnknown
+		case !claudes && err != nil:
+			// It may carry the claude command option tmux did not show.
+			return "", "", respawnUnknown
+		case !claudes:
+			teardownLogf("claude-restart pane=%s has no claude command and is not claude's", pane)
+			return "", "", respawnNotClaudes
+		}
+	}
+	if rec.cmd == "" {
+		return "", "", respawnNoCommand
+	}
+	return rec.cmd, "head-record", respawnGo
+}
+
+// notClaudesNote is the note for a restart that found pane not claude's and
+// had nothing else to restart.
+func notClaudesNote(pane string) string {
+	return "pane " + pane + " is not claude's — not restarted"
+}
+
+// listingWithout is listing (listPanes' format, the pane id first on each
+// line) without panes' lines.
+func listingWithout(listing string, panes []string) string {
+	if len(panes) == 0 {
+		return listing
+	}
+	var kept []string
+	for _, line := range strings.Split(listing, "\n") {
+		if f := strings.Fields(line); len(f) > 0 && slices.Contains(panes, f[0]) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
+}
+
+// execRespawn replaces pane's program with cmd (planRespawn's), resuming
+// resumeID when it is non-empty.
+func execRespawn(pane, resumeID, cmd, src string) claudeRestartMsg {
 	args, ok := respawnArgs(pane, cmd, resumeID)
 	if !ok {
 		return claudeRestartMsg{note: "restart refused"}
@@ -457,20 +561,21 @@ func respawnClaude(pane, resumeID string, rec launchRecord, vouched bool) claude
 	return restartedMsg(pane, resumeID)
 }
 
-// paneIsClaudes asks tmux whether pane is dead (a claude remain-on-exit kept)
-// or running `claude`. Anything else — a failed read, a missing pane (tmux 3.8
-// answers display-message on one with exit 0 and no output), a shell, `node` —
-// is false: the answer only ever withholds a respawn.
-func paneIsClaudes(pane string) bool {
+// paneKind asks tmux whether pane is dead (a claude remain-on-exit kept) or
+// running `claude` (claudes). A live pane running anything else — a shell,
+// `node` — is not claude's. ok is false when tmux did not say: a failed read,
+// or no output (tmux 3.8 answers display-message on a missing pane with exit 0
+// and nothing), which says nothing either way — not even that a split is safe.
+func paneKind(pane string) (claudes, ok bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", pane, "#{pane_dead} #{pane_current_command}").Output()
-	if err != nil {
-		teardownLogf("claude-restart pane-kind pane=%s err=%v stderr=%q", pane, err, tmuxStderr(err))
-		return false
-	}
 	f := strings.Fields(string(out))
-	return (len(f) >= 1 && f[0] == "1") || (len(f) == 2 && f[1] == "claude")
+	if err != nil || len(f) == 0 {
+		teardownLogf("claude-restart pane-kind pane=%s err=%v stderr=%q out=%q", pane, err, tmuxStderr(err), strings.TrimSpace(string(out)))
+		return false, false
+	}
+	return f[0] == "1" || (len(f) == 2 && f[1] == "claude"), true
 }
 
 // paneCommandIn is pane's current command in a listPanes listing ("%pane

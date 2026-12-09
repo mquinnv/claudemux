@@ -1433,13 +1433,29 @@ func pollClaude(hp headPoll, in claudePollIn, mirror mirrorFunc) claudePollOut {
 			lastPane = id
 		}
 	}
-	out.claudeGone = claudeGoneFrom(hp, in.selfPane, lastPane, out.launchRec)
 	if !in.follow {
+		out.claudeGone = claudeGoneFrom(hp, in.selfPane, lastPane, out.launchRec)
 		return out
 	}
 	mapped, cwd, pane, ok := mappedTranscriptFrom(hp.listing, in.selfPane, in.paneDir)
-	out.claudePane = pane
-	out.unmapped = ok && mapped == ""
+	gonePoll, adopt := hp, ok
+	if ok && mapped == "" && lastPane != "" && pane != lastPane && paneCommandIn(hp.listing, pane) != "claude" {
+		// No candidate is mapped and the preferred one runs `node`: maybe a
+		// node-shimmed claude the hook has not mapped yet, maybe a user's dev
+		// server in the shell pane. It does not replace a claude pane the head
+		// already has — adopting the dev server once left the chip hidden and
+		// `c` aimed at it — and none of the unmapped `node` candidates keeps
+		// that pane's claude from reading as gone. A head with no claude pane
+		// yet still adopts it, as a node-shimmed claude in the trust dialog
+		// (which writes no map) needs. One the hook maps is adopted then.
+		adopt = false
+		gonePoll.listing = listingWithout(hp.listing, nodeCandidates(hp.listing, in.selfPane))
+	}
+	out.claudeGone = claudeGoneFrom(gonePoll, in.selfPane, lastPane, out.launchRec)
+	if adopt {
+		out.claudePane = pane
+	}
+	out.unmapped = adopt && mapped == ""
 	if next, via := followTarget(mapped, ok, out.claudeGone, in.jsonlPath, in.waitingSince, in.superseded, in.projectsDir); next != "" {
 		teardownLogf("rotate via=%s pane=%s cwd=%s from=%s to=%s", via, pane, cwd, in.jsonlPath, next)
 		out.activeJSONL = next

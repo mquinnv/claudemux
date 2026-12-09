@@ -61,6 +61,12 @@ const claudeGoneChip = "no claude pane — c to restart"
 // by. A starting head seeds lastPane from the pane carrying the claude
 // command option (seedLaunchState) so that branch is rarely reached, and the
 // restart searches for such a pane before it splits (findClaudePane).
+//
+// Every claude candidate in hp.listing counts as a live claude, `node` ones
+// included. Callers that know a candidate is not claude's take it out of the
+// listing first: the poll drops unmapped `node` candidates once the head has a
+// claude pane of its own (pollClaude), the restart the panes it found not to
+// be claude's (restartClaudeCmd).
 func claudeGoneFrom(hp headPoll, selfPane, lastPane string, rec launchRecord) bool {
 	if selfPane == "" || !hp.ok {
 		return false
@@ -72,6 +78,18 @@ func claudeGoneFrom(hp headPoll, selfPane, lastPane string, rec launchRecord) bo
 		return !paneListed(hp.listing, lastPane)
 	}
 	return rec.session != ""
+}
+
+// nodeCandidates is the claude candidates in listing that run `node`, which
+// may be a node-shimmed claude or a user's dev server (see pollClaude).
+func nodeCandidates(listing, selfPane string) []string {
+	var node []string
+	for _, p := range claudePaneCandidates(listing, selfPane) {
+		if paneCommandIn(listing, p) == "node" {
+			node = append(node, p)
+		}
+	}
+	return node
 }
 
 // paneListed reports whether pane is one of listing's panes (listPanes'
@@ -359,9 +377,12 @@ func launchRecordLogReset(kind string) {
 // only retries such a write.
 //
 // cmdMissPane is the claude pane whose command a previous call could not
-// recover (see launchRecordStale); the returned one replaces it: claudePane
-// again when tmux answered this read and there was still nothing, "" otherwise
-// (a read tmux did not answer is asked again next poll).
+// recover (see launchRecordStale). When this call reads the command, the
+// returned one replaces it: claudePane again when tmux answered the read and
+// there was still nothing, "" when the read found a command or tmux did not
+// answer (asked again next poll). When it makes no read (selfPane or
+// claudePane "", or the record is not stale), cmdMissPane is returned
+// unchanged.
 func mirrorLaunchRecord(selfPane, claudePane, cwd, session string, have, onPane launchRecord, cmdMissPane string) (rec, held launchRecord, miss string) {
 	if selfPane == "" {
 		return have, onPane, cmdMissPane
