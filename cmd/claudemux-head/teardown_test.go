@@ -387,7 +387,7 @@ func TestTeardownProbeCmdLiveDir(t *testing.T) {
 // Outside tmux nothing can be observed, so "gone" must be false: reporting
 // gone would let the exit wait fall through to a kill-session.
 func TestClaudeGoneCmdOutsideTmux(t *testing.T) {
-	msg := claudeGoneCmd("", "%74")()
+	msg := claudeGoneCmd("", "%74", 0)()
 	gone, ok := msg.(claudeGoneMsg)
 	if !ok {
 		t.Fatalf("msg = %T, want claudeGoneMsg", msg)

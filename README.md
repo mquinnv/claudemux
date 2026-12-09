@@ -556,38 +556,41 @@ session's state changes often, so if it changes before your send lands, the
 send is refused and your text stays in the box to resend; only one follow-up
 is accepted per busy spell. **Conduct** pauses and resumes the walk.
 
-The remote can also end a session. **End session** shows once a session's `/done`
-wrap-up has finished and it is `closing · ready` at its prompt; after a confirm it does
-what the second `x` does in the status pane, with a fresh check of the screen first.
-**Force end…** shows for any session at rest, not mid-turn and not still starting (stuck at
+The remote can also end a session. **End session** shows once a session's `/done` wrap-up
+has finished and it is `closing · ready` at its prompt; after a confirm it does what the
+second `x` does in the status pane, with a fresh check of the screen first. **Force end…**
+shows for any session at rest, not mid-turn and not still starting (stuck at
 `closing · blocked`, errored, or with a question open), and skips the wrap-up check, like
 `X X`; uncommitted or unpushed work stays on disk. It stays hidden for a session whose state
 the remote doesn't recognise (end that one from its status pane). Neither kills anything
 itself: the remote leaves a request on the session, and its own head picks it up within
-about a second, reads the screen,
-presses Esc for a force end stopped on a question or permission prompt, checks the screen
-again, sends `/exit`, and kills the tmux session once claude quits. Both refuse if claude
-has started a turn since the button showed; End also refuses any open dialog, and Force
-refuses one that opened after the state it acted on (or that its Esc didn't close). The head
-may refuse the request (claude got busy, the wrap-up isn't ready or is just starting, a
-startup prompt is open), or the exit may fail: there is no claude pane, the screen couldn't
-be read, claude is working, a dialog is still on screen, the prompt couldn't be checked or
-cleared (vim normal mode, claude's editor setting unreadable and no INSERT footer shown, a
-multi-line draft, an unrecognised or unreadable prompt, a draft still there after clearing,
-or claude's command menu highlighting something other than `/exit`), a keystroke couldn't be
-sent (including an Esc whose failure left the dialog's state unknown), claude hasn't exited
-after 15 seconds, the tmux session couldn't be closed, or someone pressed esc at the status
-pane before claude quit. When a keystroke couldn't be sent, or a prompt check refused after
-`/exit` was typed, and `/exit` may be left typed in the prompt, the reason says so; after an
-esc, the status pane (not the page) warns that `/exit` may be left typed. When the Enter
-under `/exit` failed and nothing showed whether it landed, the head waits for claude to exit;
-if it doesn't, the reason says `/exit` may be left typed, and the head clears the prompt.
-Whether refused or failed, the session is left alive and the page says it did not end, with
-the head's reason. If no reason arrives (an older head, say), the page says it did not end
-and points at its status pane; if the session drops off the list because its status pane
-died, the page says so rather than calling it ended. Requests older than about 20 seconds,
-or from before the status pane restarted, are not acted on, and the page says so when it
-can. A session needs its status pane (head) to be ended this way. Both need `web.control`.
+about a second, reads the screen, presses Esc for a force end stopped on a question or
+permission prompt, checks the screen again, sends `/exit`, and kills the tmux session once
+claude quits. Both refuse if claude has started a turn since the button showed; End also
+refuses any open dialog, and Force refuses one that opened after the state it acted on (or
+that its Esc didn't close). The head may refuse the request (claude got busy, the wrap-up
+isn't ready or is just starting, a startup prompt is open), or the exit may fail: there is
+no claude pane, the screen couldn't be read, claude is working, a dialog is still on screen,
+the prompt couldn't be checked or cleared (vim normal mode, claude's editor setting
+unreadable and no INSERT footer shown, a multi-line draft, an unrecognised or unreadable
+prompt, a draft still there after clearing, or claude's command menu highlighting something
+other than `/exit`), a keystroke couldn't be sent (including an Esc whose failure left the
+dialog's state unknown), claude hasn't exited after 15 seconds, the tmux session couldn't be
+closed, or someone pressed esc at the status pane before claude quit. When a keystroke
+couldn't be sent, or a prompt check refused after `/exit` was typed, and `/exit` may be left
+typed in the prompt, the reason says so; after an esc before the Enter, the status pane (not
+the page) warns that `/exit` may be left typed. When the Enter under `/exit` failed and
+nothing showed whether it landed, the head waits for claude to exit; if the wait ends
+without it (a timeout, an esc, a rotation), the page is told "/exit may be left typed".
+After a timeout the head also checks the prompt: it clears it only if it holds exactly
+`/exit`, and leaves anything else (a draft typed meanwhile) alone. The page keeps its
+wording; the status pane shows whether the clear worked. Whether refused or failed, the
+session is left alive and the page says it did not end, with the head's reason. If no reason
+arrives (an older head, say), the page says it did not end and points at its status pane; if
+the session drops off the list because its status pane died, the page says so rather than
+calling it ended. Requests older than about 20 seconds, or from before the status pane
+restarted, are not acted on, and the page says so when it can. A session needs its status
+pane (head) to be ended this way. Both need `web.control`.
 
 Because it types into your sessions, the remote is off unless you turn it on,
 and every API request also needs a token (the page itself loads without one),

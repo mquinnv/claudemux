@@ -628,8 +628,9 @@ const teardownKillTimeout = 20 * time.Second
 // the chip even when it drops the answer as cancelled or stale: the next
 // Enter at the desk would submit that text (for "/exit", end the session).
 //
-// dialogClosed marks a note from a remote send whose Escape closed a dialog
-// (answered a question, rejected a permission prompt) and that then refused
+// dialogClosed marks a note from a remote send whose Escape closed, or may
+// have closed, a dialog (answered a question, rejected a permission prompt;
+// remoteExitEscapeErrNote, remoteExitEscapeUnknownNote) and that then refused
 // or was cancelled. The handler shows it on the chip even when it drops the answer,
 // keeping a live left-typed warning ahead of it: claude's state changed and
 // nobody else reports it.
@@ -643,9 +644,16 @@ const teardownKillTimeout = 20 * time.Second
 // read empty, nor claude seen gone, but never seen holding text either (see
 // exitSubmittedDespiteEnterError's exitSubmitUnverified). The Enter may not
 // have landed, so /exit may still sit typed: the handler does not take it as
-// proof that the prompt was cleared (no clearLeftTypedAfterSend), and an exit
-// wait that then ends without claude leaving says /exit may be left typed
-// and clears it (see model.teardownSentUnverified).
+// proof that the prompt was cleared (no clearLeftTypedAfterSend). Any abort
+// out of the exit wait then says /exit may be left typed; one that times out
+// also checks the prompt and clears it if it still holds /exit
+// (clearUnverifiedExitCmd; see model.teardownSentUnverified).
+//
+// cancelled marks a remote send's cancel answer (remoteExitCancelledNote,
+// alone or after an Escape: "dialog closed, then ..."): the commit was
+// aborted before the Enter and nothing is left typed. Its abort already
+// logged why, so remoteExitCmd writes no summary line for it
+// (remoteExitWarned).
 type teardownSentMsg struct {
 	note, pane   string
 	sent         string
@@ -653,6 +661,7 @@ type teardownSentMsg struct {
 	leftTyped    bool
 	dialogClosed bool
 	unverified   bool
+	cancelled    bool
 	gen          int
 }
 
@@ -679,7 +688,13 @@ type teardownProbeMsg struct {
 }
 
 // claudeGoneMsg reports whether the pane /exit was typed into has exited.
-type claudeGoneMsg struct{ gone bool }
+// gen is the teardownGen of the exit wait that issued the probe
+// (claudeGoneCmd): an answer that finds claude gone after that wait was
+// aborted, at the same gen, is warned of (the session was left standing).
+type claudeGoneMsg struct {
+	gone bool
+	gen  int
+}
 
 // promptKeysArgs builds the tmux calls that type text into pane and submit it:
 // pre runs first (the clear, then the literal text) and enter runs after
@@ -801,19 +816,21 @@ func sendPromptKeys(pane, text string, beforeEnter func() bool) error {
 // failed, or its beforeEnter said no (a cancel, or remoteExitSend's refusal
 // of what the box held): text sits typed but unsubmitted in claude's prompt,
 // where the next Enter anyone presses would submit it. One C-u clears the
-// cursor's line. It reports whether tmux took the clear, not what the box
-// holds afterwards, and logs either way.
-func clearUnsubmitted(pane, text string) bool {
+// cursor's line. It reports why tmux did not take the clear (nil when it
+// did), not what the box holds afterwards, and logs either way.
+func clearUnsubmitted(pane, text string) error {
 	args, ok := sendClearArgs(pane)
 	if !ok {
-		return false
+		err := errors.New("no pane to clear")
+		teardownLogf("clearing unsubmitted %q failed: %v", text, err)
+		return err
 	}
 	if err := (execRemoteTmux{}).run(args); err != nil {
 		teardownLogf("clearing unsubmitted %q from %s failed: %v", text, pane, err)
-		return false
+		return err
 	}
 	teardownLogf("cleared unsubmitted %q from %s", text, pane)
-	return true
+	return nil
 }
 
 // tagTeardownSent stamps the teardownSentMsg send reports with gen, the
@@ -895,7 +912,7 @@ func teardownSend(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cm
 			// dropped (the phase moved on), but the typed text must not sit
 			// there for the next Enter.
 			teardownLogf("commit cancelled before the Enter on %s; clearing %q", pane, text)
-			if !clearUnsubmitted(pane, text) {
+			if err := clearUnsubmitted(pane, text); err != nil {
 				return teardownSentMsg{note: text + " may be left typed in prompt", keepNote: true, leftTyped: true}
 			}
 			// tmux took the C-u; read the box back (after a settle, as
@@ -918,7 +935,7 @@ func teardownSend(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cm
 				if text == exitCommandText {
 					left = exitCommandText
 				}
-				if !clearUnsubmitted(pane, text) {
+				if err := clearUnsubmitted(pane, text); err != nil {
 					return teardownSentMsg{note: left + " left typed in prompt", keepNote: true, leftTyped: true}
 				}
 				// tmux took the C-u; read the box back (after a settle, as
@@ -1016,14 +1033,15 @@ func paneExited(listing, pane string) bool {
 	return true
 }
 
-// claudeGoneCmd reports whether the claude in pane has exited. See paneExited;
-// outside tmux nothing is observable, so it reports not-gone.
-func claudeGoneCmd(selfPane, pane string) tea.Cmd {
+// claudeGoneCmd reports whether the claude in pane has exited, for the exit
+// wait whose teardownGen is gen. See paneExited; outside tmux nothing is
+// observable, so it reports not-gone.
+func claudeGoneCmd(selfPane, pane string, gen int) tea.Cmd {
 	return func() tea.Msg {
 		if selfPane == "" {
-			return claudeGoneMsg{}
+			return claudeGoneMsg{gen: gen}
 		}
-		return claudeGoneMsg{gone: paneExited(listPanes(selfPane), pane)}
+		return claudeGoneMsg{gone: paneExited(listPanes(selfPane), pane), gen: gen}
 	}
 }
 
@@ -1177,13 +1195,13 @@ func killSessionStillThere(session string) (standing bool, err error) {
 // (tmux's stderr included, see tmuxError), says the session is gone: tmux's
 // "can't find session", "no server running", or "error connecting to"
 // together with "No such file or directory" (the server's socket is missing:
-// no server, so no session), all matched case-insensitively. Against a real
-// tmux (3.8, pinned by TestHasSessionGoneAgainstRealTmux) a socket that does
-// not exist (ENOENT) prints "error connecting to <socket> (No such file or
-// directory)", and a socket file nothing listens on (ECONNREFUSED) prints
-// "no server running on <socket>". Other versions may print "no server
-// running" for both; both forms are matched either way. The "No such file"
-// match reads the C-locale
+// no server, so no session), all matched case-insensitively. Checked against
+// tmux 3.8, a socket that does not exist (ENOENT) prints "error connecting
+// to <socket> (No such file or directory)", and a socket file nothing
+// listens on (ECONNREFUSED) prints "no server running on <socket>"; other
+// versions may print "no server running" for both, and both forms are
+// matched either way. TestHasSessionGoneAgainstRealTmux checks both read as
+// gone on the installed tmux. The "No such file" match reads the C-locale
 // strerror text: under a localized strerror it does not match, and the
 // failure falls through to undecided (err returned), which is the safe
 // side: a retry, never a record dropped. Any other "error connecting to"

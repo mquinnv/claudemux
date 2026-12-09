@@ -168,10 +168,17 @@ func (t execRemoteTmux) keys(pane string, keys ...string) error {
 	return t.run(append([]string{"send-keys", "-t", pane}, keys...))
 }
 
+// run runs one tmux command, killed after teardownTmuxTimeout. A command
+// killed for the timeout answers an error that wraps
+// context.DeadlineExceeded as well as tmux's own (exec reports only the
+// kill), so a caller can tell "may have landed" from a refusal.
 func (execRemoteTmux) run(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancel()
 	if out, err := exec.CommandContext(ctx, "tmux", args...).CombinedOutput(); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return fmt.Errorf("%w (%w after %v)", tmuxError(args, err, out), cerr, teardownTmuxTimeout)
+		}
 		return tmuxError(args, err, out)
 	}
 	return nil
@@ -1533,6 +1540,16 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 	// twin's head may never see the request. That fails safe (no end), and
 	// the head's age and startedAt checks bound any late reading of it.
 	if err := r.tmux.run(args); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// A set-option killed for taking too long may still have
+			// landed, and the head would then act on it: not a refusal.
+			// "unconfirmed" is the page's own code for a POST that may have
+			// landed (api's lost answer), and sendEnd then watches for the
+			// verdict by the tap time rather than invite a blind retry.
+			warnLogf("remote: end(force=%v) for %s: writing the request to %s timed out; it may have landed: %v", body.Force, s.Name, s.HeadPane, err)
+			remoteError(w, http.StatusGatewayTimeout, "unconfirmed", "Couldn’t confirm the end request reached "+s.Name+"; watching for its verdict")
+			return
+		}
 		warnLogf("remote: end(force=%v) for %s: writing the request to %s failed: %v", body.Force, s.Name, s.HeadPane, err)
 		remoteError(w, http.StatusBadGateway, "tmux", "tmux: "+err.Error())
 		return

@@ -37,6 +37,8 @@ type fakeRemoteTmux struct {
 	failKeys map[string]bool
 	// failRun makes run (the defer toggle) fail.
 	failRun bool
+	// runErr, when set, is what run answers (a timeout, say).
+	runErr error
 	// typing, when set, receives once per typeText call, and the call then
 	// blocks until release is closed: a write held mid-flight.
 	typing  chan string
@@ -139,6 +141,9 @@ func (f *fakeRemoteTmux) run(args []string) error {
 	defer f.mu.Unlock()
 	if f.failRun {
 		return errors.New("tmux down")
+	}
+	if f.runErr != nil {
+		return f.runErr
 	}
 	f.calls = append(f.calls, "run "+strings.Join(args, " "))
 	f.events = append(f.events, "run "+strings.Join(args, " "))
@@ -3150,7 +3155,11 @@ func TestBadEndResultLoggedOnce(t *testing.T) {
 	}
 }
 
+// A failed write of the end request is refused (502 tmux) and written to the
+// warning log, naming the verb, the session and the head pane.
 func TestRemoteEndTmuxFailure(t *testing.T) {
+	warnDir := t.TempDir()
+	t.Setenv(warnLogDirEnv, warnDir)
 	s := idleSession()
 	s.Closing = "ready"
 	_, ft, h := newTestRemote(t, testFleet(s), nil)
@@ -3158,5 +3167,50 @@ func TestRemoteEndTmuxFailure(t *testing.T) {
 	rec := remoteDo(t, h, "POST", "/api/remote/end", testRemoteToken, remoteEndReq{Name: "a"})
 	if rec.Code != http.StatusBadGateway || remoteCode(t, rec) != "tmux" {
 		t.Fatalf("got %d %s, want 502 tmux", rec.Code, rec.Body)
+	}
+	w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))
+	lines := strings.Split(strings.TrimSpace(string(w)), "\n")
+	want := "remote: end(force=false) for a: writing the request to " + s.HeadPane + " failed: tmux down"
+	if len(lines) != 1 || !strings.Contains(lines[0], want) {
+		t.Errorf("warning log = %q, want one line containing %q", w, want)
+	}
+}
+
+// A write of the end request that timed out may still have landed, and the
+// head would act on it: the answer is "unconfirmed" (504), the code the page
+// already treats as watch-for-the-verdict (sendEnd), not a refusal, and the
+// warning log says it may have landed.
+func TestRemoteEndTmuxTimeoutIsUnconfirmed(t *testing.T) {
+	warnDir := t.TempDir()
+	t.Setenv(warnLogDirEnv, warnDir)
+	s := idleSession()
+	s.Closing = "ready"
+	_, ft, h := newTestRemote(t, testFleet(s), nil)
+	timeout := fmt.Errorf("tmux set-option: signal: killed (%w after %v)", context.DeadlineExceeded, teardownTmuxTimeout)
+	ft.set(func(f *fakeRemoteTmux) { f.runErr = timeout })
+	rec := remoteDo(t, h, "POST", "/api/remote/end", testRemoteToken, remoteEndReq{Name: "a"})
+	if rec.Code != http.StatusGatewayTimeout || remoteCode(t, rec) != "unconfirmed" {
+		t.Fatalf("got %d %s, want 504 unconfirmed", rec.Code, rec.Body)
+	}
+	w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))
+	lines := strings.Split(strings.TrimSpace(string(w)), "\n")
+	want := "remote: end(force=false) for a: writing the request to " + s.HeadPane + " timed out; it may have landed"
+	if len(lines) != 1 || !strings.Contains(lines[0], want) {
+		t.Errorf("warning log = %q, want one line containing %q", w, want)
+	}
+}
+
+// execRemoteTmux.run answers a command killed for its timeout with an error
+// that wraps context.DeadlineExceeded (exec itself reports only the kill),
+// which handleEnd reads as "may have landed".
+func TestExecRemoteTmuxRunTimeoutWrapsDeadline(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	err := execRemoteTmux{}.run([]string{"set-option", "-t", "%0", "@x", "1"})
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "tmux set-option") {
+		t.Errorf("err = %v, want tmux's error wrapping context.DeadlineExceeded", err)
 	}
 }

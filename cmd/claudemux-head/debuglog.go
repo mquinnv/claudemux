@@ -132,9 +132,9 @@ var warnLogFlatten = strings.NewReplacer("\r\n", " | ", "\n", " | ", "\r", " | "
 // " | ", so every warning stays one line. With no home dir to find the state
 // dir in (and no warnLogDirEnv), the log goes to os.TempDir() instead
 // (warnLogFallbackName), and a line saying why is written once per process,
-// just before its first warning to the fallback file (a note whose write
-// fails is retried with the next warning; see warnLogNoteFallback). What it
-// does when the file misbehaves:
+// ahead of its first warning (and any rotation line) in the fallback file (a
+// note whose write fails is retried with the next warning; see
+// warnLogNoteFallback). What it does when the file misbehaves:
 //
 //   - A log over the cap that it cannot rotate (the rename fails) is
 //     truncated instead, and the first line after any fallback note in the

@@ -2405,7 +2405,9 @@ async function sendEnd(name, tapped) {
   } catch (e) {
     if (e.code === 'unconfirmed') {
       // The request may have been written even though no answer came
-      // back: follow it up all the same, matching by the tap time.
+      // back (or the lobby's own tmux write timed out, which handleEnd
+      // answers with this code too): follow it up all the same, matching
+      // by the tap time.
       toast(e.message, { err: true, duration: 8000 });
       watchEnd(name, '', tapNs, prevAt);
       pollQueue();

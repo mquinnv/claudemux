@@ -262,13 +262,12 @@ func mergeTmuxRecord(r sessionRecord, out string) (sessionRecord, bool) {
 // its record written. A session has-session reports gone gets none, and the
 // warning log says so (a misread there is what would lose the record).
 //
-// A failed (or
-// empty) lookup, or a has-session that fails in a way hasSessionGone does
-// not read as gone, decides nothing: the pane may be gone with its
-// session, or tmux was slow. It goes to the warning log and asks for a retry
-// (recordRetryMsg): a head still running to receive it is most likely one
-// whose session stands, and the next poll writes the record; a head the kill
-// took never reads the message. A kill that lands only after that write
+// A failed (or empty) lookup, or a has-session that fails in a way
+// hasSessionGone does not read as gone, decides nothing: the pane may be gone
+// with its session, or tmux was slow. It goes to the warning log and asks for
+// a retry (recordRetryMsg): a head still running to receive it is most likely
+// one whose session stands, and the next poll writes the record; a head the
+// kill took never reads the message. A kill that lands only after that write
 // leaves a stale record behind, as a heartbeat written just before it would.
 func writeRecordIfSessionStandsCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd {
 	write := writeRecordCmd(selfPane, dir, r, at)
