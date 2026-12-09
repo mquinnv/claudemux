@@ -120,8 +120,9 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 		// (a) The verdict stamped with the POST's own stamp says why.
 		"a": list("! a did not end: the folder trust prompt is open."),
 		// (b) Stampless: at or after since, but not the verdict listed at the tap.
-		"b.match": []any{true, true, false, false, false},
-		"b":       list("! b did not end: refused."),
+		"b.match":  []any{true, true, false, false, false},
+		"b.warned": list("end verdict with bad stamp junk"),
+		"b":        list("! b did not end: refused."),
 		// (c) Leaving the list, not headless: ended, once, off screen or on.
 		"c":   list("c ended"),
 		"c2":  list("c2 ended"),
@@ -175,7 +176,7 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 		"send.offline": map[string]any{"pending": false, "toasts": list(), "online": false},
 		// The End button's tap: the sheet for the mode that holds, or why not.
 		"tap.ready": map[string]any{"sheets": []any{map[string]any{"title": "End t1?",
-			"body": "The wrap-up finished. Exits claude and closes the tmux session.", "label": "End session"}}, "toasts": list()},
+			"body": "The wrap-up finished. Exits claude and closes the tmux session. A one-line draft in the prompt at the desk is erased first; a longer draft, or one that cannot be cleared, stops the end with nothing submitted.", "label": "End session"}}, "toasts": list()},
 		"tap.force": map[string]any{"sheets": []any{map[string]any{"title": "Force end t2?",
 			"body":  "Skips the wrap-up check: exits claude and closes the tmux session as it stands. A one-line draft in the prompt at the desk is erased first; a longer draft, or one that cannot be cleared, stops the force end with nothing submitted. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.",
 			"label": "Force end"}}, "bodies": []any{map[string]any{"name": "t2", "force": true}}, "pending": true},
@@ -314,7 +315,14 @@ const endHarnessScenarios = `
   // (b)
   reset();
   const p = { at: '', since: 5000n, prevAt: '7000' };
+  // A stamp BigInt cannot read is no match, and is logged (to a stub here,
+  // since node's stderr would land in this harness's JSON output).
+  const warned = [];
+  const warn0 = console.warn;
+  console.warn = (msg, at) => warned.push(msg + ' ' + at);
   out['b.match'] = ['5000', '6000', '4999', '7000', 'junk'].map(at => endVerdictMatches(p, { at }));
+  console.warn = warn0;
+  out['b.warned'] = warned;
   watchEnd('b', '', 5000n, '7000');
   await poll([sess('b', { end_result: { at: '7000', verdict: 'refused', reason: 'the old one' } })]);
   await poll([sess('b', { end_result: { at: '4000', verdict: 'refused', reason: 'too early' } })]);

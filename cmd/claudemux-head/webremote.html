@@ -2433,7 +2433,7 @@ function onEndTap(s) {
       'Skips the wrap-up check: exits claude and closes the tmux session as it stands. A one-line draft in the prompt at the desk is erased first; a longer draft, or one that cannot be cleared, stops the force end with nothing submitted. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.',
       'Force end', go);
   } else {
-    confirmSheet('End ' + name + '?', 'The wrap-up finished. Exits claude and closes the tmux session.', 'End session', go);
+    confirmSheet('End ' + name + '?', 'The wrap-up finished. Exits claude and closes the tmux session. A one-line draft in the prompt at the desk is erased first; a longer draft, or one that cannot be cleared, stops the end with nothing submitted.', 'End session', go);
   }
 }
 $('endBtn').onclick = () => { const s = byName(S.current); if (s) onEndTap(s); };
@@ -2479,7 +2479,10 @@ function endVerdictMatches(p, r) {
   if (typeof p.since !== 'bigint' || r.at === p.prevAt) return false;
   const earlier = S.endStamps.get(p.name);
   if (earlier && earlier.includes(r.at)) return false;
-  try { return BigInt(r.at) >= p.since; } catch (e) { return false; }
+  try { return BigInt(r.at) >= p.since; } catch (e) {
+    console.warn('end verdict with bad stamp', r.at, e);
+    return false;
+  }
 }
 
 // armEndFollowup (re)arms p's backstop. When it fires:

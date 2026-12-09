@@ -570,10 +570,11 @@ again, sends `/exit`, and kills the tmux session once claude quits. Both refuse 
 has started a turn since the button showed; End also refuses any open dialog, and Force
 refuses one that opened after the state it acted on (or that its Esc didn't close). The head
 may refuse the request (claude got busy, the wrap-up isn't ready or is just starting, a
-startup prompt is open), or the exit may fail: a dialog is still on screen, the prompt
-couldn't be checked or cleared (vim normal mode, claude's editor setting unreadable, a
-multi-line draft, an unrecognised or unreadable prompt, or a draft still there after
-clearing), a keystroke couldn't be
+startup prompt is open), or the exit may fail: the screen couldn't be read, claude is
+working, a dialog is still on screen, the prompt couldn't be checked or cleared (vim normal
+mode, claude's editor setting unreadable (and no INSERT footer), a multi-line draft, an
+unrecognised or unreadable prompt, a draft still there after clearing, or claude's command
+menu highlighting something other than `/exit`), a keystroke couldn't be
 sent, claude hasn't exited after 15 seconds, the tmux session couldn't be closed, or someone
 pressed esc at the status pane before claude quit. Either way the session is left alive and
 the page says it did not end, with the head's reason. If no reason arrives (an older head, say), the page says it

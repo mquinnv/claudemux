@@ -650,10 +650,16 @@ type teardownSentMsg struct {
 // is only meaningful when checkedClean is true, and worktreeGone only when it
 // is false. cleanReason itself is "" for clean, anything else the
 // human-readable reason the gate must stay shut.
+//
+// gen is the teardownGen of the arm whose probe this answers (set by
+// tagTeardownProbe): a probe issued before an esc and a re-arm can land while
+// the new arm is in teardownSent too, and the handler drops it on the gen
+// rather than judge the new arm on evidence gathered for the old one.
 type teardownProbeMsg struct {
 	worktreeGone bool
 	cleanReason  string
 	checkedClean bool
+	gen          int
 }
 
 // claudeGoneMsg reports whether the pane /exit was typed into has exited.
@@ -749,7 +755,7 @@ func promptKeysFailedAt(err error) promptKeysStage {
 //
 // beforeEnter, when non-nil, is asked right before the Enter: false skips it
 // and returns errPromptKeysCancelled with the text still typed. It says no
-// both for a cancel (the commit was aborted) and for a refusal (remoteExitCmd
+// both for a cancel (the commit was aborted) and for a refusal (remoteExitSend
 // reading the box again and finding it holds something else), so the caller
 // tells the two apart itself. nil submits unconditionally.
 func sendPromptKeys(pane, text string, beforeEnter func() bool) error {
@@ -776,7 +782,7 @@ func sendPromptKeys(pane, text string, beforeEnter func() bool) error {
 
 // clearUnsubmitted is the best-effort cleanup after sendPromptKeys' Enter
 // (or its literal text, which a killed send-keys -l can leave partly typed)
-// failed, or its beforeEnter said no (a cancel, or remoteExitCmd's refusal
+// failed, or its beforeEnter said no (a cancel, or remoteExitSend's refusal
 // of what the box held): text sits typed but unsubmitted in claude's prompt,
 // where the next Enter anyone presses would submit it. One C-u clears the
 // cursor's line. It reports whether tmux took the clear, not what the box
@@ -807,6 +813,22 @@ func tagTeardownSent(gen int, send tea.Cmd) tea.Cmd {
 		if s, ok := msg.(teardownSentMsg); ok {
 			s.gen = gen
 			return s
+		}
+		return msg
+	}
+}
+
+// tagTeardownProbe stamps the teardownProbeMsg probe reports with gen, as
+// tagTeardownSent does for the send. nil stays nil.
+func tagTeardownProbe(gen int, probe tea.Cmd) tea.Cmd {
+	if probe == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		msg := probe()
+		if p, ok := msg.(teardownProbeMsg); ok {
+			p.gen = gen
+			return p
 		}
 		return msg
 	}
@@ -1034,13 +1056,13 @@ func killSessionCmd(selfPane string) tea.Cmd {
 		out, err := teardownTmuxOutput("display-message", "-p", "-t", selfPane, "#{session_id}")
 		if err != nil {
 			warnLogf("kill: looking up the session of %s failed: %v", selfPane, err)
-			return killFailedMsg{err: err}
+			return killFailed(err)
 		}
 		session := strings.TrimSpace(out)
 		args, ok := killSessionArgs(session)
 		if !ok {
 			warnLogf("kill: no session id for %s", selfPane)
-			return killFailedMsg{err: errors.New("no session id")}
+			return killFailed(errors.New("no session id"))
 		}
 
 		// Rescue attached clients before the session under them disappears.
@@ -1063,7 +1085,7 @@ func killSessionCmd(selfPane string) tea.Cmd {
 
 		if err := run(args...); err != nil {
 			warnLogf("kill: kill-session %s failed: %v", session, err)
-			return killFailedMsg{err: err}
+			return killFailed(err)
 		}
 		// kill-session exited 0. Normally the head is already going down
 		// with its pane and this never runs to completion; if it does, a
@@ -1073,7 +1095,7 @@ func killSessionCmd(selfPane string) tea.Cmd {
 		// teardownKillTimeout instead.
 		if killSessionStillThere(session) {
 			warnLogf("kill: session %s still exists after kill-session", session)
-			return killFailedMsg{err: fmt.Errorf("session %s still exists after kill-session", session)}
+			return killFailed(fmt.Errorf("session %s still exists after kill-session", session))
 		}
 		return nil
 	}
@@ -1109,11 +1131,25 @@ func teardownTmuxOutput(args ...string) (string, error) {
 // killFailedMsg reports a killSessionCmd that left the session standing. gen
 // is the teardownGen of the commit whose kill this answers (set by
 // tagKillFailed), so a late failure from an earlier commit is ignored. err
-// is never nil: every path in killSessionCmd that returns one says why.
+// is never nil: every path in killSessionCmd builds it with killFailed.
 type killFailedMsg struct {
 	err error
 	gen int
 }
+
+// killFailed is the killFailedMsg for err, with a sentinel standing in for a
+// nil err, so the message's "err is never nil" holds whatever a caller
+// passes.
+func killFailed(err error) killFailedMsg {
+	if err == nil {
+		err = errKillFailedUnknown
+	}
+	return killFailedMsg{err: err}
+}
+
+// errKillFailedUnknown is killFailed's stand-in for a failure reported
+// without an error.
+var errKillFailedUnknown = errors.New("kill failed for an unknown reason")
 
 // tagKillFailed stamps the killFailedMsg kill reports with gen, as
 // tagTeardownSent does for the send. nil stays nil.

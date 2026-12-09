@@ -929,3 +929,29 @@ func TestPromptBoxHolds(t *testing.T) {
 		}
 	}
 }
+
+// promptMenuOK reads only the block of rows directly on top of the box: a
+// highlighted menu row must be /exit, no menu is fine, and an old prompt's
+// "❯" above the blank row is not a menu.
+func TestPromptMenuOK(t *testing.T) {
+	rule := strings.Repeat("─", 30)
+	box := rule + "\n❯ /exit\n" + rule + "\n  -- INSERT --\n"
+	for _, c := range []struct {
+		name   string
+		screen string
+		want   bool
+	}{
+		{"real capture, /exit highlighted", readFixture(t, "prompt_exit_typed.txt"), true},
+		{"no menu", "● Done.\n\n" + box, true},
+		{"menu highlighting /export", "out\n\n    /exit     Exit the CLI\n  ❯ /export   Export\n" + box, false},
+		{"menu highlighting /exit-other", "out\n\n  ❯ /exit-other   Something\n    /exit   Exit the CLI\n" + box, false},
+		{"menu highlighting /exit at the row's end", "out\n\n  ❯ /exit\n    /export   Export\n" + box, true},
+		{"old prompt above the blank row", "❯ /export the answer\n\n" + box, true},
+		{"old prompt above an earlier rule", "❯ /export the answer\n" + rule + "\n" + box, true},
+		{"no box", "❯ /export\n", true},
+	} {
+		if got := promptMenuOK(c.screen); got != c.want {
+			t.Errorf("%s: promptMenuOK = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

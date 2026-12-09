@@ -3112,7 +3112,7 @@ func TestTeardownProbeOpensGate(t *testing.T) {
 	m.teardown = teardownSent
 	m.teardownSubmitted = true
 	m.teardownProbing = true
-	next, _ := m.Update(teardownProbeMsg{worktreeGone: true})
+	next, _ := m.Update(teardownProbeMsg{worktreeGone: true, gen: m.teardownGen})
 	got := next.(model)
 	if got.teardown != teardownReady {
 		t.Errorf("phase = %v, want teardownReady", got.teardown)
@@ -3122,13 +3122,50 @@ func TestTeardownProbeOpensGate(t *testing.T) {
 	}
 }
 
+// A probe issued by an earlier arm (esc, then a re-arm, while it was in
+// flight) is dropped on its gen: it neither opens the new arm's gate nor
+// releases the new arm's own probe. tagTeardownProbe stamps the gen.
+func TestTeardownProbeStaleGenIgnored(t *testing.T) {
+	m := teardownTestModel()
+	m.teardown = teardownSent
+	m.teardownGen = 2
+	m.teardownSubmitted = true
+	m.teardownProbing = true
+	next, _ := m.Update(teardownProbeMsg{worktreeGone: true, gen: 1})
+	got := next.(model)
+	if got.teardown != teardownSent {
+		t.Errorf("phase = %v, want teardownSent (stale probe ignored)", got.teardown)
+	}
+	if !got.teardownProbing {
+		t.Error("stale probe released the current arm's probing flag")
+	}
+	msg := tagTeardownProbe(7, func() tea.Msg { return teardownProbeMsg{worktreeGone: true} })()
+	if p, ok := msg.(teardownProbeMsg); !ok || p.gen != 7 || !p.worktreeGone {
+		t.Errorf("tagged probe = %#v, want gen 7 and the reading kept", msg)
+	}
+	if tagTeardownProbe(7, nil) != nil {
+		t.Error("tagTeardownProbe(nil) is not nil")
+	}
+}
+
+// killFailed keeps killFailedMsg's err non-nil whatever it is given.
+func TestKillFailedNeverNilErr(t *testing.T) {
+	if got := killFailed(nil); got.err != errKillFailedUnknown {
+		t.Errorf("killFailed(nil).err = %v, want the sentinel", got.err)
+	}
+	e := errors.New("boom")
+	if got := killFailed(e); got.err != e {
+		t.Errorf("killFailed(e).err = %v, want e", got.err)
+	}
+}
+
 // A wrap-up that bailed leaves the worktree standing: the gate stays shut and
 // the pane says why.
 func TestTeardownProbeBlocksWhenWorktreeSurvives(t *testing.T) {
 	m := teardownTestModel()
 	m.teardown = teardownSent
 	m.teardownSubmitted = true
-	next, _ := m.Update(teardownProbeMsg{worktreeGone: false})
+	next, _ := m.Update(teardownProbeMsg{worktreeGone: false, gen: m.teardownGen})
 	got := next.(model)
 	if got.teardown != teardownSent {
 		t.Errorf("phase = %v, want teardownSent", got.teardown)
@@ -3156,7 +3193,7 @@ func TestTeardownProbeMsgAutoNonWorktree(t *testing.T) {
 
 	t.Run("clean opens the gate", func(t *testing.T) {
 		m := arm()
-		next, _ := m.Update(teardownProbeMsg{cleanReason: "", checkedClean: true})
+		next, _ := m.Update(teardownProbeMsg{cleanReason: "", checkedClean: true, gen: m.teardownGen})
 		got := next.(model)
 		if got.teardown != teardownReady {
 			t.Errorf("teardown = %v, want teardownReady", got.teardown)
@@ -3165,7 +3202,7 @@ func TestTeardownProbeMsgAutoNonWorktree(t *testing.T) {
 
 	t.Run("dirty blocks with reason and never kills", func(t *testing.T) {
 		m := arm()
-		next, _ := m.Update(teardownProbeMsg{cleanReason: "dirty tree", checkedClean: true})
+		next, _ := m.Update(teardownProbeMsg{cleanReason: "dirty tree", checkedClean: true, gen: m.teardownGen})
 		got := next.(model)
 		if got.teardown != teardownSent {
 			t.Errorf("teardown = %v, want still teardownSent", got.teardown)
@@ -3196,7 +3233,7 @@ func TestTeardownProbeMsgIgnoresWrongMode(t *testing.T) {
 
 	t.Run("unchecked clean reading (worktree-mode zero value) does not open the gate", func(t *testing.T) {
 		m := arm()
-		next, _ := m.Update(teardownProbeMsg{cleanReason: "", checkedClean: false})
+		next, _ := m.Update(teardownProbeMsg{cleanReason: "", checkedClean: false, gen: m.teardownGen})
 		got := next.(model)
 		if got.teardown != teardownSent {
 			t.Errorf("teardown = %v, want still teardownSent; an unchecked probe must not be read as clean", got.teardown)
@@ -3205,7 +3242,7 @@ func TestTeardownProbeMsgIgnoresWrongMode(t *testing.T) {
 
 	t.Run("a checked clean reading does open the gate", func(t *testing.T) {
 		m := arm()
-		next, _ := m.Update(teardownProbeMsg{cleanReason: "", checkedClean: true})
+		next, _ := m.Update(teardownProbeMsg{cleanReason: "", checkedClean: true, gen: m.teardownGen})
 		got := next.(model)
 		if got.teardown != teardownReady {
 			t.Errorf("teardown = %v, want teardownReady", got.teardown)
@@ -3216,7 +3253,7 @@ func TestTeardownProbeMsgIgnoresWrongMode(t *testing.T) {
 		m := teardownTestModel() // teardownInWorktree: true, not auto
 		m.teardown = teardownSent
 		m.teardownSubmitted = true
-		next, _ := m.Update(teardownProbeMsg{worktreeGone: true, checkedClean: true})
+		next, _ := m.Update(teardownProbeMsg{worktreeGone: true, checkedClean: true, gen: m.teardownGen})
 		got := next.(model)
 		if got.teardown != teardownSent {
 			t.Errorf("teardown = %v, want still teardownSent; a cleanliness-mode probe must not be read as worktreeGone", got.teardown)
@@ -3285,7 +3322,7 @@ func TestTeardownSurvivesWrapUpConfirmation(t *testing.T) {
 
 	// /done asks its question: the turn ends on a clean tree.
 	m.state = State{Kind: StateIdle, Since: now}
-	next, _ := m.Update(teardownProbeMsg{checkedClean: true})
+	next, _ := m.Update(teardownProbeMsg{checkedClean: true, gen: m.teardownGen})
 	m = next.(model)
 	if m.teardown != teardownReady {
 		t.Fatalf("phase = %v, want teardownReady at the confirmation question", m.teardown)
@@ -3298,7 +3335,7 @@ func TestTeardownSurvivesWrapUpConfirmation(t *testing.T) {
 	}
 
 	// While the cleanup runs, a clean probe must not reopen the gate.
-	next, _ = m.Update(teardownProbeMsg{checkedClean: true})
+	next, _ = m.Update(teardownProbeMsg{checkedClean: true, gen: m.teardownGen})
 	m = next.(model)
 	if m.teardown != teardownSent {
 		t.Fatalf("phase = %v, want teardownSent while the reply's turn is running", m.teardown)
@@ -3306,7 +3343,7 @@ func TestTeardownSurvivesWrapUpConfirmation(t *testing.T) {
 
 	// Cleanup finished: the gate opens again and `x` is offered.
 	m.state = State{Kind: StateIdle, Since: now.Add(time.Minute)}
-	next, _ = m.Update(teardownProbeMsg{checkedClean: true})
+	next, _ = m.Update(teardownProbeMsg{checkedClean: true, gen: m.teardownGen})
 	m = next.(model)
 	if m.teardown != teardownReady {
 		t.Errorf("phase = %v, want teardownReady once the wrap-up finished", m.teardown)
@@ -3578,7 +3615,7 @@ func TestTeardownReadyGetsFreshDeadline(t *testing.T) {
 	// The wrap-up was sent long ago — if teardownAt weren't re-stamped, the
 	// exit-timeout check on the very next tick would fire immediately.
 	m.teardownAt = now.Add(-time.Hour)
-	next, _ := m.Update(teardownProbeMsg{worktreeGone: true})
+	next, _ := m.Update(teardownProbeMsg{worktreeGone: true, gen: m.teardownGen})
 	got := next.(model)
 	if got.teardown != teardownReady {
 		t.Fatalf("phase = %v, want teardownReady", got.teardown)
@@ -3702,7 +3739,7 @@ func TestTeardownGateStaysShutUntilSubmitted(t *testing.T) {
 	m.teardownProbing = true
 	m.state = State{Kind: StateIdle} // stale: captured before /done was typed
 
-	next, _ := m.Update(teardownProbeMsg{worktreeGone: true})
+	next, _ := m.Update(teardownProbeMsg{worktreeGone: true, gen: m.teardownGen})
 	got := next.(model)
 
 	if got.teardown != teardownSent {
@@ -3725,7 +3762,7 @@ func TestTeardownGateOpensWithEmptyCommand(t *testing.T) {
 		t.Fatal("precondition: empty command should arm as already submitted")
 	}
 
-	next, _ := m.Update(teardownProbeMsg{worktreeGone: true})
+	next, _ := m.Update(teardownProbeMsg{worktreeGone: true, gen: m.teardownGen})
 	if got := next.(model); got.teardown != teardownReady {
 		t.Errorf("phase = %v, want teardownReady", got.teardown)
 	}

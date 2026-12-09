@@ -1092,7 +1092,9 @@ type remoteEndReq struct {
 
 // remoteEndOK is POST /api/remote/end's success: At is the request's
 // unix-nanos stamp as a string (a JSON number would lose precision in the
-// page), matched against the session's EndResult.At.
+// page), matched against the session's EndResult.At. OK is always true (a
+// failure answers with an error status instead); it is kept so the success
+// has the same shape as remoteOK's.
 type remoteEndOK struct {
 	OK bool   `json:"ok"`
 	At string `json:"at"`

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -398,8 +399,10 @@ const remoteExitNotClearedNote = "prompt not empty after clearing"
 // spans more than one row: C-u clears only the cursor's line, so the rest of
 // the draft would be left, and the check after typing would refuse anyway,
 // with part of the draft already erased. A long one-line draft that wraps
-// onto a second row reads the same and is refused too: the screen cannot
-// tell a wrap from a newline.
+// onto a second row reads the same and is refused too: claude draws its own
+// wraps as separate rows, and capture's -J joins only tmux's own wraps (a
+// line longer than the pane), not claude's, so the screen cannot tell a wrap
+// from a newline.
 const remoteExitMultiLineNote = "prompt holds a multi-line draft"
 
 // remoteExitVimNormalNote is remoteExitPromptNote's refusal of a box in vim
@@ -421,10 +424,14 @@ const (
 // which may differ from the claude pane's when that claude was started with
 // another CLAUDE_CONFIG_DIR; the web remote's own vimMode has the same
 // limit.
-var remoteExitVimMode = func() (vim, assumed bool) {
-	home, _ := os.UserHomeDir()
+//
+// homeErr is os.UserHomeDir's error, nil when it resolved: with no home the
+// config is looked for only under CLAUDE_CONFIG_DIR, and the assumed-vim
+// warning says why.
+var remoteExitVimMode = func() (vim, assumed bool, homeErr error) {
+	home, err := os.UserHomeDir()
 	v, parsed := claudeVimModeDetail(os.Getenv, home)
-	return vimModeFrom(v, parsed), !parsed
+	return vimModeFrom(v, parsed), !parsed, err
 }
 
 // remoteExitPromptNote judges the input box in a capture-pane -e of the
@@ -453,12 +460,27 @@ func remoteExitPromptNote(raw string, vim bool) string {
 
 // promptBoxRows is claude's input box in a capture-pane -e (raw, escapes
 // kept): the raw lines between the last two rules, nil when there are not
-// two rules. Unlike promptEmpty it does not bound what follows the bottom
-// rule: claude may draw its command menu around the box once "/exit" is
-// typed.
+// two rules. Once "/exit" is typed claude draws its command menu ABOVE the
+// box (see testdata/prompt_exit_typed.txt), with a "❯ /exit" row of its own;
+// the menu has no rules, so taking the last two rules skips it and its "❯"
+// row is never read as the box. Unlike promptEmpty it does not bound what
+// follows the bottom rule: nothing has been seen drawn there but the footer,
+// and leaving it unbounded is a precaution against a menu or hint that
+// someday is.
 func promptBoxRows(raw string) []string {
-	rawLines := strings.Split(strings.TrimRight(raw, "\n \t"), "\n")
-	bottom, top := -1, -1
+	rawLines, top, bottom := promptBoxBounds(raw)
+	if top < 0 {
+		return nil
+	}
+	return rawLines[top+1 : bottom]
+}
+
+// promptBoxBounds splits raw (a capture-pane -e) into lines and finds the
+// box's top and bottom rules: the last two rule lines. top is -1 when there
+// are not two.
+func promptBoxBounds(raw string) (rawLines []string, top, bottom int) {
+	rawLines = strings.Split(strings.TrimRight(raw, "\n \t"), "\n")
+	bottom, top = -1, -1
 	for i := len(rawLines) - 1; i >= 0; i-- {
 		if !isRuleLine(ansi.Strip(rawLines[i])) {
 			continue
@@ -470,11 +492,54 @@ func promptBoxRows(raw string) []string {
 		top = i
 		break
 	}
-	if top < 0 {
-		return nil
-	}
-	return rawLines[top+1 : bottom]
+	return rawLines, top, bottom
 }
+
+// promptMenuWindow bounds how far above the box's top rule promptMenuOK
+// looks for claude's command menu: more rows than the menu draws (a handful
+// of commands, each with a description of up to two rows).
+const promptMenuWindow = 24
+
+// promptMenuOK reports whether claude's command menu, when one is drawn
+// above the input box (a capture-pane -e, raw), has /exit highlighted: with
+// the menu up, the Enter runs the highlighted command, not the box's text.
+// No menu is fine.
+//
+// The heuristic: the menu is the block of non-blank rows directly on top of
+// the box's top rule, so only the rows from there up to the first blank row,
+// an earlier rule, or promptMenuWindow rows, whichever comes first, are
+// read. claude leaves a blank row between the conversation and the box, so a
+// "❯" in an old transcript line (a past prompt) sits above that blank row
+// and is never read as the menu. In the block, a row whose stripped text
+// starts with "❯" is the highlighted one, and it must be "/exit" followed by
+// whitespace or the end of the row (not "/exit-foo"). A misread errs towards
+// refusing.
+func promptMenuOK(raw string) bool {
+	rawLines, top, _ := promptBoxBounds(raw)
+	if top < 0 {
+		return true // no box: promptBoxText refuses that on its own
+	}
+	for i := top - 1; i >= 0 && i >= top-promptMenuWindow; i-- {
+		line := ansi.Strip(rawLines[i])
+		if strings.TrimSpace(line) == "" || isRuleLine(line) {
+			break
+		}
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "❯")
+		if !ok {
+			continue
+		}
+		after, ok := strings.CutPrefix(strings.TrimSpace(rest), exitCommandText)
+		if !ok || (after != "" && !unicode.IsSpace([]rune(after)[0])) {
+			return false
+		}
+	}
+	return true
+}
+
+// remoteExitMenuNote is remoteExitSend's refusal when claude's command menu
+// is drawn with something other than /exit highlighted (see promptMenuOK):
+// the Enter would run that command instead.
+const remoteExitMenuNote = "the command menu didn't select /exit"
 
 // promptBoxText is the text in claude's input box in a capture-pane -e (raw,
 // escapes kept): the one line between the last two rules, after the "❯",
@@ -497,8 +562,8 @@ func promptBoxText(raw string) (text string, ok bool) {
 }
 
 // promptBoxHolds reports whether any row of claude's input box (see
-// promptBoxRows) contains text: what remoteExitCmd reads after clearing a
-// refused /exit, to tell whether it is still there.
+// promptBoxRows) contains text: what remoteExitSend reads after clearing an
+// unsubmitted /exit, to tell whether it is still there.
 func promptBoxHolds(raw, text string) bool {
 	for _, row := range promptBoxRows(raw) {
 		if strings.Contains(ansi.Strip(row), text) {
@@ -546,13 +611,17 @@ func stripLines(raw string) string {
 //  4. Only then does sendPromptKeys send C-u and "/exit", and only if the
 //     commit was not cancelled meanwhile. Right before the Enter the signal
 //     is read again, the box captured again, and the signal read once more:
-//     the Enter goes only to a box holding exactly "/exit" (promptBoxText).
-//     Anything else (what C-u left of a draft, say) refuses as
-//     remoteExitNotClearedNote. A failed, cancelled or refused Enter leaves
+//     the Enter goes only to a box holding exactly "/exit" (promptBoxText),
+//     with no command menu highlighting anything else (promptMenuOK). A box
+//     that cannot be captured refuses as "couldn't read the prompt"; anything
+//     else in it (what C-u left of a draft, say) refuses as
+//     remoteExitNotClearedNote, and a menu on another command as
+//     remoteExitMenuNote. A failed, cancelled or refused Enter leaves
 //     "/exit" typed in the prompt, and a failed literal send may leave part
-//     of it, so each is cleared best-effort; after a refusal's clear the box
-//     is read once more, and an "/exit" still in it is reported as left
-//     typed.
+//     of it, so each is cleared best-effort; after the clear of a refusal or
+//     a cancel the box is read once more (exitLeftAfterClear), and an
+//     "/exit" still in it, or a box that cannot be read or found, is
+//     reported as left typed.
 //
 // From step 2's Escape on, a refusal or a cancel says the dialog was closed
 // and is flagged dialogClosed (see afterEscape inside).
@@ -644,23 +713,24 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 		// The input box itself: C-u clears only the cursor's line, and in vim
 		// NORMAL mode "/exit" would run as motions, so either way the Enter
 		// could submit text nobody on the phone saw.
-		vim, assumed := remoteExitVimMode()
+		vim, assumed, homeErr := remoteExitVimMode()
 		if note := remoteExitPromptNote(raw, vim); note != "" {
 			if note == remoteExitVimNormalNote && assumed {
 				// The box reads as NORMAL only because no footer says INSERT
 				// and vim mode was assumed on: claude's config did not parse.
-				warnLogf("remote end: refusing on %s: no claude config file parsed, so vim mode was assumed and the prompt reads as NORMAL", pane)
+				warnLogf("remote end: refusing on %s: no claude config file parsed (home dir err=%v), so vim mode was assumed and the prompt reads as NORMAL", pane, homeErr)
 				note = remoteExitVimUnknownNote
 			}
 			teardownLogf("remote end: prompt check on %s refused: %s (dismissed=%v)", pane, note, dismissed)
 			return afterEscape(note, false)
 		}
-		if isCancelled(exitCommandText) {
+		if isCancelled("typing /exit") {
 			return afterEscape(remoteExitCancelledNote, false)
 		}
 		// refusal is set by beforeEnter when the box, read again after the
-		// literal, holds anything but exactly "/exit": what is left of a
-		// draft, or a cursor C-u did not reach.
+		// literal, holds anything but exactly "/exit" (what is left of a
+		// draft, or a cursor C-u did not reach), cannot be read, or sits
+		// under a command menu highlighting another command.
 		refusal := ""
 		beforeEnter := func() bool {
 			if cancelled != nil && cancelled.Load() {
@@ -673,6 +743,8 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 				refusal = "couldn't read the prompt"
 			case !ok || text != exitCommandText:
 				refusal = remoteExitNotClearedNote
+			case !promptMenuOK(raw):
+				refusal = remoteExitMenuNote
 			default:
 				// The capture took a tmux round trip: a cancel that landed
 				// meanwhile still stops the Enter.
@@ -683,23 +755,22 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 		}
 		err = sendPromptKeys(pane, exitCommandText, beforeEnter)
 		if errors.Is(err, errPromptKeysCancelled) {
-			if refusal != "" {
-				if !clearUnsubmitted(pane, exitCommandText) {
-					return afterEscape("/exit may be left typed in prompt", true)
-				}
-				// The C-u went in, but it clears only the cursor's line: read
-				// the box again, and if /exit is still there say so.
-				if raw, err := (execRemoteTmux{}).capture(pane, true, 0); err == nil && promptBoxHolds(raw, exitCommandText) {
-					teardownLogf("remote end: /exit still in %s's prompt after the clear", pane)
-					return afterEscape("/exit may be left typed in prompt", true)
-				} else if err != nil {
-					teardownLogf("remote end: reading %s's prompt after the clear failed: %v", pane, err)
-				}
-				return afterEscape(refusal, false)
+			// A refusal (beforeEnter's) or a cancel: either way /exit sits
+			// typed and unsubmitted. The C-u clears only the cursor's line,
+			// so the box is read again after it: an /exit still there, or a
+			// box that cannot be read or found, counts as left typed.
+			if refusal == "" {
+				teardownLogf("remote end: commit cancelled before the Enter on %s; clearing /exit", pane)
 			}
-			teardownLogf("remote end: commit cancelled before the Enter on %s; clearing /exit", pane)
 			if !clearUnsubmitted(pane, exitCommandText) {
-				return afterEscape("/exit may be left typed in prompt", true)
+				return afterEscape(remoteExitLeftTypedNote, true)
+			}
+			if why := exitLeftAfterClear(pane); why != "" {
+				teardownLogf("remote end: /exit may be left in %s's prompt: %s", pane, why)
+				return afterEscape(remoteExitLeftTypedNote, true)
+			}
+			if refusal != "" {
+				return afterEscape(refusal, false)
 			}
 			return afterEscape(remoteExitCancelledNote, false)
 		}
@@ -717,13 +788,34 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 			case promptStageText:
 				// A send-keys -l killed part-way may have typed some of it.
 				if !clearUnsubmitted(pane, exitCommandText) {
-					return teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true, leftTyped: true}
+					return teardownSentMsg{note: remoteExitLeftTypedNote, keepNote: true, leftTyped: true}
 				}
 			}
 			return teardownSentMsg{note: "couldn't type /exit", keepNote: true}
 		}
 		return teardownSentMsg{pane: pane, sent: exitCommandText}
 	}
+}
+
+// remoteExitLeftTypedNote is remoteExitSend's left-typed answer: /exit may
+// still sit typed, unsubmitted, in claude's prompt.
+const remoteExitLeftTypedNote = "/exit may be left typed in prompt"
+
+// exitLeftAfterClear reads pane's input box after the C-u that cleared an
+// unsubmitted /exit: "" when the box was read and holds no /exit, otherwise
+// why the /exit may still be there. A capture that fails, or a box that
+// cannot be found, is not taken as cleared: nothing was verified.
+func exitLeftAfterClear(pane string) string {
+	raw, err := execRemoteTmux{}.capture(pane, true, 0)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("reading the prompt after the clear failed: %v", err)
+	case promptBoxRows(raw) == nil:
+		return "no prompt box found after the clear"
+	case promptBoxHolds(raw, exitCommandText):
+		return "/exit still in the prompt after the clear"
+	}
+	return ""
 }
 
 // handleEndRequest judges one poll's end request (raw, "" when none) and

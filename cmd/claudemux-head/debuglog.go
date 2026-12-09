@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -89,13 +90,24 @@ func warnLogPath() string {
 // debug lines stay on teardownLogf alone.
 //
 // Like teardownLogf it is safe from any goroutine and fails silently: it
-// never writes to stdout or stderr (that would corrupt the TUI's frame). A
-// log it cannot rotate is truncated; one it cannot open is skipped. Each of
-// those failures is mirrored to teardownLogf. The file is opened per call
-// because warnings are rare; that also means a rotation done by another head
-// takes effect at once.
+// never writes to stdout or stderr (that would corrupt the TUI's frame).
+// Embedded newlines in the message are flattened to " | ", so every warning
+// stays one line. What it does when the file misbehaves:
+//
+//   - A log over the cap that it cannot rotate (the rename fails) is
+//     truncated instead, and the truncated file's first line says why.
+//   - If the truncate fails too, the log is left as it is (over the cap) and
+//     the failure goes to teardownLogf.
+//   - A log whose directory cannot be created, or that cannot be opened, is
+//     skipped and the failure goes to teardownLogf.
+//   - A failed write or close goes to teardownLogf.
+//
+// teardownLogf is off unless CLAUDEMUX_TEARDOWN_LOG is set, so with it unset
+// those failures leave no trace. The file is opened per call because
+// warnings are rare; that also means a rotation done by another head takes
+// effect at once.
 func warnLogf(format string, args ...any) {
-	msg := fmt.Sprintf(format, args...)
+	msg := strings.ReplaceAll(fmt.Sprintf(format, args...), "\n", " | ")
 	teardownLogf("WARN %s", msg)
 	path := warnLogPath()
 	if path == "" {
@@ -112,7 +124,9 @@ func warnLogf(format string, args ...any) {
 	// window is one stat-to-rename, so the race is accepted rather than locked
 	// across processes. A rename that fails for any other reason (a
 	// warnings.log.1 that is a directory, say) truncates the log instead, so
-	// it still stays near the cap, and the fresh file's first line says so.
+	// it still stays near the cap, and the truncated file's first line says
+	// why. If the truncate fails too, the log is left as it is and both
+	// failures go to teardownLogf (off unless CLAUDEMUX_TEARDOWN_LOG is set).
 	rotation := ""
 	if info, err := os.Stat(path); err == nil && info.Size() > warnLogMaxBytes {
 		if err := os.Rename(path, path+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -132,10 +146,16 @@ func warnLogf(format string, args ...any) {
 		teardownLogf("warnLogf: opening %s failed: %v", path, err)
 		return
 	}
-	defer f.Close()
 	stamp := time.Now().Format(time.RFC3339)
 	if rotation != "" {
-		fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), rotation)
+		if _, err := fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), rotation); err != nil {
+			teardownLogf("warnLogf: writing to %s failed: %v", path, err)
+		}
 	}
-	fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), msg)
+	if _, err := fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), msg); err != nil {
+		teardownLogf("warnLogf: writing to %s failed: %v", path, err)
+	}
+	if err := f.Close(); err != nil {
+		teardownLogf("warnLogf: closing %s failed: %v", path, err)
+	}
 }

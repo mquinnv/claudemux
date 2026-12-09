@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,7 +34,9 @@ import (
 // FAKE_AFTER_TEXT instead names a file whose contents become the screen then
 // (a draft C-u left behind, say), and FAKE_AFTER_CLEAR one whose contents
 // become the screen once a C-u lands after the text. With
-// FAKE_FAIL_CAPTURE_AFTER_TEXT every capture after the text fails. It pins
+// FAKE_FAIL_CAPTURE_AFTER_TEXT every capture after the text fails, and with
+// FAKE_FAIL_OPTIONS every set-option and if-shell (the request's unset, the
+// verdict's write) fails. It pins
 // remoteExitVimMode on (read from a parsed config) and returns the log's
 // path.
 func fakeEndTmux(t *testing.T, screen string) string {
@@ -103,6 +106,9 @@ send-keys)
 kill-session)
 	[ -n "$FAKE_FAIL_KILL" ] && { echo "fake: kill refused" >&2; exit 1; }
 	exit 0 ;;
+set-option|if-shell)
+	[ -n "$FAKE_FAIL_OPTIONS" ] && { echo "fake: option refused" >&2; exit 1; }
+	exit 0 ;;
 esac
 exit 0
 `
@@ -116,7 +122,7 @@ exit 0
 	pinRemoteExitVimMode(t, true, false)
 	// The kill paths write session records through this fake.
 	resetRecordWriteHealth(t)
-	for _, env := range []string{"FAKE_AFTER_TEXT", "FAKE_AFTER_CLEAR", "FAKE_FAIL_CAPTURE_AFTER_TEXT", "FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_ESC_MARK", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR", "FAKE_FAIL_LOOKUP", "FAKE_EMPTY_LOOKUP", "FAKE_KILL_SURVIVES"} {
+	for _, env := range []string{"FAKE_AFTER_TEXT", "FAKE_AFTER_CLEAR", "FAKE_FAIL_CAPTURE_AFTER_TEXT", "FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_ESC_MARK", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR", "FAKE_FAIL_LOOKUP", "FAKE_EMPTY_LOOKUP", "FAKE_KILL_SURVIVES", "FAKE_FAIL_OPTIONS"} {
 		t.Setenv(env, "")
 	}
 	return log
@@ -127,7 +133,7 @@ exit 0
 func pinRemoteExitVimMode(t *testing.T, vim, assumed bool) {
 	t.Helper()
 	prev := remoteExitVimMode
-	remoteExitVimMode = func() (bool, bool) { return vim, assumed }
+	remoteExitVimMode = func() (bool, bool, error) { return vim, assumed, nil }
 	t.Cleanup(func() { remoteExitVimMode = prev })
 }
 
@@ -168,6 +174,17 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 	}
 	survived := strings.Replace(draft, draftLine, draftLine+"\n  /exit", 1)
 	twoLine := strings.Replace(draft, draftLine, draftLine+"\n  and a second line", 1)
+	// menuScreen is a box holding /exit under rows drawn above its top rule
+	// (claude's command menu, or old conversation), as promptMenuOK reads.
+	rule := strings.Repeat("─", 40)
+	menuScreen := func(above, box string) string {
+		return "earlier output\n\n" + above + rule + "\n" + box + "\n" + rule + "\n\n  -- INSERT --\n"
+	}
+	menuOther := menuScreen("    /exit       Exit the CLI\n  ❯ /export     Export the conversation\n", "❯ /exit")
+	menuCleared := menuScreen("", "❯ ")
+	// An old prompt in the conversation, a blank row above the box: not a
+	// menu, so the Enter goes in.
+	oldPrompt := menuScreen("❯ /export the last answer\n\n", "❯ /exit")
 	const (
 		esc     = "send-keys -t %1 Escape"
 		capture = "capture-pane -p -J -t %1 -e"
@@ -265,9 +282,27 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		{name: "multi-line draft refuses before typing", kind: StateIdle, screen: twoLine,
 			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: remoteExitMultiLineNote, keepNote: true}},
 		// The box cannot be read after /exit was typed: no Enter, the line
-		// is cleared, and the read after the clear fails too.
-		{name: "unreadable prompt after typing gets no Enter", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_CAPTURE_AFTER_TEXT"},
-			wantCalls: []string{capture, clear, exit, capture, clear, capture}, wantMsg: teardownSentMsg{note: "couldn't read the prompt", keepNote: true}},
+		// is cleared, and the read after the clear fails too. Nothing shows
+		// the clear worked, so /exit counts as left typed.
+		{name: "unreadable prompt after typing, and after the clear, leaves /exit typed", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_CAPTURE_AFTER_TEXT"},
+			wantCalls: []string{capture, clear, exit, capture, clear, capture}, wantMsg: teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true, leftTyped: true}},
+		// The clear after a refusal lands, but the box cannot be found on
+		// the screen read after it: not verified, so left typed.
+		{name: "refusal whose clear leaves no box to read", kind: StateIdle, screen: draft, afterText: survived, afterClear: "some output\nand no input box\n",
+			wantCalls: []string{capture, clear, exit, capture, clear, capture}, wantMsg: teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true, leftTyped: true}},
+		// After an Escape, a refusal whose clear fails: the answer says both
+		// that the dialog was closed and that /exit may be left typed.
+		// TestRemoteExitCmdEscapeThenLeftTypedWarnsOnce pins its warning log.
+		{name: "Escape then left typed", kind: StateAsking, screen: dialog, afterEsc: prompt, afterText: survived, env: []string{"FAKE_FAIL_CLEAR"},
+			wantCalls: []string{capture, esc, capture, clear, exit, capture, clear},
+			wantMsg:   teardownSentMsg{note: "dialog closed, then /exit may be left typed in prompt", keepNote: true, leftTyped: true, dialogClosed: true}},
+		// claude's command menu highlights another command: the Enter would
+		// run it, so no Enter; the clear lands and the refusal stands.
+		{name: "menu highlighting another command gets no Enter", kind: StateIdle, screen: prompt, afterText: menuOther, afterClear: menuCleared,
+			wantCalls: []string{capture, clear, exit, capture, clear, capture}, wantMsg: teardownSentMsg{note: remoteExitMenuNote, keepNote: true}},
+		// No menu, and an old prompt's "❯" above the blank row is not one.
+		{name: "no menu above the box: exit", kind: StateIdle, screen: prompt, afterText: oldPrompt,
+			wantCalls: []string{capture, clear, exit, capture, enter}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit"}},
 		{name: "unreadable prompt and a failed clear leaves /exit typed", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_CAPTURE_AFTER_TEXT", "FAKE_FAIL_CLEAR"},
 			wantCalls: []string{capture, clear, exit, capture, clear}, wantMsg: teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true, leftTyped: true}},
 		// vim off: an empty box with no INSERT footer takes /exit.
@@ -392,9 +427,84 @@ func TestRemoteExitCmdCancelledBeforeEnter(t *testing.T) {
 	if got, ok := msg.(teardownSentMsg); !ok || got.note != remoteExitCancelledNote || got.pane != "" {
 		t.Errorf("msg = %#v, want the cancelled note", msg)
 	}
-	want := []string{"capture-pane -p -J -t %1 -e", "send-keys -t %1 C-u", "send-keys -t %1 -l -- /exit", "send-keys -t %1 C-u"}
+	want := []string{"capture-pane -p -J -t %1 -e", "send-keys -t %1 C-u", "send-keys -t %1 -l -- /exit", "send-keys -t %1 C-u", "capture-pane -p -J -t %1 -e"}
 	if got := tmuxCalls(t, log); !reflect.DeepEqual(got, want) {
-		t.Errorf("tmux calls = %q, want %q (no Enter, then a clear)", got, want)
+		t.Errorf("tmux calls = %q, want %q (no Enter, then a clear and a read of the box)", got, want)
+	}
+}
+
+// A cancel before the Enter whose clear lands but leaves /exit in the box
+// (read again after it) says /exit may be left typed, as a refusal's does.
+func TestRemoteExitCmdCancelledBeforeEnterExitSurvivesClear(t *testing.T) {
+	log := fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
+	dir := t.TempDir()
+	after := filepath.Join(dir, "after-text.txt")
+	if err := os.WriteFile(after, []byte(readFixture(t, "prompt_exit_typed.txt")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_AFTER_TEXT", after) // the screen stays so after the C-u
+	mark := filepath.Join(dir, "typed")
+	t.Setenv("FAKE_TEXT_MARK", mark)
+	cancelled := new(atomic.Bool)
+	go func() {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if _, err := os.Stat(mark); err == nil {
+				cancelled.Store(true)
+				return
+			}
+		}
+	}()
+	msg := remoteExitCmd("%0", t.TempDir(), StateIdle, cancelled)()
+	want := teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true, leftTyped: true}
+	if got, ok := msg.(teardownSentMsg); !ok || got != want {
+		t.Errorf("msg = %#v, want %#v", msg, want)
+	}
+	calls := []string{"capture-pane -p -J -t %1 -e", "send-keys -t %1 C-u", "send-keys -t %1 -l -- /exit", "send-keys -t %1 C-u", "capture-pane -p -J -t %1 -e"}
+	if got := tmuxCalls(t, log); !reflect.DeepEqual(got, calls) {
+		t.Errorf("tmux calls = %q, want %q", got, calls)
+	}
+}
+
+// A left-typed answer after an Escape reaches the warning log exactly once:
+// remoteExitCmd warns of it, and afterEscape, which warns of the other
+// refusals after an Escape, stays quiet for it.
+func TestRemoteExitCmdEscapeThenLeftTypedWarnsOnce(t *testing.T) {
+	prompt := readFixture(t, "prompt_empty.txt")
+	draft := readFixture(t, "prompt_draft.txt")
+	const draftLine = "❯\u00a0please look at the half typed draft"
+	survived := strings.Replace(draft, draftLine, draftLine+"\n  /exit", 1)
+	fakeEndTmux(t, readFixture(t, "dialog_permit_bash.txt"))
+	warnDir := t.TempDir()
+	t.Setenv(warnLogDirEnv, warnDir)
+	dir := t.TempDir()
+	afterEsc := filepath.Join(dir, "after-esc.txt")
+	afterText := filepath.Join(dir, "after-text.txt")
+	if err := os.WriteFile(afterEsc, []byte(prompt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(afterText, []byte(survived), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_AFTER_ESC", afterEsc)
+	t.Setenv("FAKE_AFTER_TEXT", afterText)
+	t.Setenv("FAKE_FAIL_CLEAR", "1")
+	msg := remoteExitCmd("%0", t.TempDir(), StateAsking, new(atomic.Bool))()
+	want := teardownSentMsg{note: "dialog closed, then /exit may be left typed in prompt", keepNote: true, leftTyped: true, dialogClosed: true}
+	if got, ok := msg.(teardownSentMsg); !ok || got != want {
+		t.Errorf("msg = %#v, want %#v", msg, want)
+	}
+	b, err := os.ReadFile(filepath.Join(warnDir, warnLogName))
+	if err != nil {
+		t.Fatalf("warning log not written: %v", err)
+	}
+	n := 0
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.Contains(line, "left typed") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("warning log has %d left-typed lines, want 1:\n%s", n, b)
 	}
 }
 
@@ -687,7 +797,7 @@ func TestLateReadyProbeKeepsExitProbeFlag(t *testing.T) {
 		t.Fatal("commit left the ready probe's teardownProbing set")
 	}
 	m.teardownProbing = true // the claudeGone probe in flight
-	next, _ := m.update(teardownProbeMsg{checkedClean: true})
+	next, _ := m.update(teardownProbeMsg{checkedClean: true, gen: m.teardownGen})
 	if got := next.(model); !got.teardownProbing {
 		t.Error("a late ready probe cleared the exit wait's teardownProbing")
 	}
@@ -1320,6 +1430,40 @@ func TestUpdateWritesOnlyLastEndResult(t *testing.T) {
 		t.Errorf("tmux calls = %q, want only the last verdict %q", got, want)
 	}
 }
+
+// A failed unset of the request and a failed write of a verdict both reach
+// the always-on warning log: neither is retried, and the phone is left to
+// its own backstop.
+func TestEndRequestClearAndResultFailuresWarn(t *testing.T) {
+	log := fakeEndTmux(t, "")
+	t.Setenv("FAKE_FAIL_OPTIONS", "1")
+	warnDir := t.TempDir()
+	t.Setenv(warnLogDirEnv, warnDir)
+	raw := endRequestValue(endVerbEnd, time.Now())
+	if msg := endRequestClearCmd("%1", raw)(); msg != nil {
+		t.Errorf("clear cmd returned %#v, want nil", msg)
+	}
+	value := endResultValue(time.Now(), endVerdictRefused, "not ready")
+	if msg := endResultCmd("%1", value)(); msg != nil {
+		t.Errorf("result cmd returned %#v, want nil", msg)
+	}
+	calls := tmuxCalls(t, log)
+	if len(calls) != 2 || !strings.HasPrefix(calls[0], "if-shell ") || !strings.HasPrefix(calls[1], "set-option ") {
+		t.Errorf("tmux calls = %q, want the conditional unset, then the verdict's set-option", calls)
+	}
+	b, err := os.ReadFile(filepath.Join(warnDir, warnLogName))
+	if err != nil {
+		t.Fatalf("warning log not written: %v", err)
+	}
+	for _, want := range []string{"unsetting the request failed", "publishing result " + strconvQuote(value) + " failed", "option refused"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("warning log lacks %q:\n%s", want, b)
+		}
+	}
+}
+
+// strconvQuote is %q, as warnLogf formats the verdict.
+func strconvQuote(s string) string { return fmt.Sprintf("%q", s) }
 
 // A remote commit records its stamp in the same step (no set-after-clear).
 func TestCommitRemoteExitRecordsStamp(t *testing.T) {

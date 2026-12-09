@@ -90,6 +90,21 @@ func TestWarnLogfTruncatesWhenRotationFails(t *testing.T) {
 	}
 }
 
+// A message with embedded newlines stays one line in the warning log.
+func TestWarnLogfFlattensNewlines(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(warnLogDirEnv, dir)
+	warnLogf("first\nsecond\nthird")
+	data, err := os.ReadFile(filepath.Join(dir, warnLogName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], " first | second | third") {
+		t.Errorf("log = %q, want one line with the newlines flattened", data)
+	}
+}
+
 // A log that cannot be created is skipped silently, never a panic.
 func TestWarnLogfUnwritableDirIsSilent(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "not-a-dir")
