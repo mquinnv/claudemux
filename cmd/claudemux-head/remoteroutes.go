@@ -530,6 +530,12 @@ func (h *remoteHub) serveDefer(w http.ResponseWriter, r *http.Request) {
 		writeRemoteJSON(w, http.StatusNotFound, remoteResult{"gone"})
 		return
 	}
+	// A sleeper has no tmux session to hold the mark; it is already
+	// deferred anyway.
+	if sess.Sleeping {
+		writeRemoteJSON(w, http.StatusConflict, remoteResult{"asleep"})
+		return
+	}
 	h.mu.Lock()
 	fn := h.deferFn
 	h.mu.Unlock()
