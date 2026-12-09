@@ -1466,6 +1466,17 @@ terminated on the spot, which is the only thing that works on a hung one. Nothin
 that had reached the transcript is lost, and a `claude` that already exited (its
 pane held on screen with the error) is restarted in place the same way.
 
+A `claude` that exited cleanly leaves no pane at all — tmux keeps only panes
+whose program failed — and the status pane then says
+`no claude pane — c to restart`. `c` works the same there: a new `claude` pane
+is split off the status pane where the old one sat, started in the directory
+`claude` was last working in (its worktree, while that still exists), and the
+status pane goes back to its own height. The status pane keeps a copy of the
+launch command, that directory and the session id on its own pane for this, so
+it works after the status pane itself was restarted too. While it has no
+`claude` pane, the status pane keeps showing its own session; it no longer
+picks up whichever other session in the same project wrote last.
+
 The status pane follows along on its own — it rebinds to the resumed or new
 session as soon as `claude` announces it. While a session has no transcript yet
 (`c` right after launch) there is nothing to resume, so the chip offers only

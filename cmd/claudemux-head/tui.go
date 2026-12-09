@@ -516,6 +516,14 @@ type model struct {
 	// stops being listed: a claude that exited leaves a dead pane behind that
 	// listPanes filters out but that a restart still needs to respawn into.
 	claudePane string
+	// claudeGone: the last poll's tmux read succeeded and found no live
+	// claude pane in this session. The chip then says so and offers `c`.
+	claudeGone bool
+	// launchRec is the launch record kept on the head's own pane (command,
+	// cwd, session), read at startup and refreshed by the poll; it is what
+	// `c` relaunches from when tmux removed the claude pane. See
+	// clauderecreate.go.
+	launchRec launchRecord
 
 	// workDir is the head process's OWN launch directory with symlinks
 	// resolved — which is NOT necessarily where the session is working (see
@@ -1231,6 +1239,8 @@ func (m model) pollData() tea.Cmd {
 	waitingSince := m.waitingSince
 	selfPane := m.selfPane
 	paneDir := m.paneDir
+	launchRec := m.launchRec
+	lastPane := m.claudePane
 	superseded := make(map[string]string, len(m.superseded))
 	for k, v := range m.superseded {
 		superseded[k] = v
@@ -1251,13 +1261,20 @@ func (m model) pollData() tea.Cmd {
 			hp = sharedPoll(cctx, selfPane)
 			ccancel()
 		}
+		claudeGone := claudeGoneFrom(hp, selfPane, lastPane, launchRec)
+		rec := launchRec
 		if follow {
 			mapped, cwd, pane, ok := mappedTranscriptFrom(hp.listing, selfPane, paneDir)
 			claudePane = pane
 			claudeUnmapped = ok && mapped == ""
-			if next, via := followTarget(mapped, ok, jsonlPath, waitingSince, superseded, projectsDir); next != "" {
+			if next, via := followTarget(mapped, ok, claudeGone, jsonlPath, waitingSince, superseded, projectsDir); next != "" {
 				teardownLogf("rotate via=%s pane=%s cwd=%s from=%s to=%s", via, pane, cwd, jsonlPath, next)
 				activeJSONL = next
+			}
+			// Keep the head pane's launch record current while there is a
+			// live claude to copy it from; see clauderecreate.go.
+			if ok && mapped != "" && !isWaitingTranscript(mapped) {
+				rec = mirrorLaunchRecord(selfPane, pane, cwd, transcriptSessionID(mapped), launchRec)
 			}
 		}
 		newEvents, _ := reader.Tail()
@@ -1270,6 +1287,8 @@ func (m model) pollData() tea.Cmd {
 			rateLimitErr: rlErr,
 			claudePane:   claudePane,
 			unmapped:     claudeUnmapped,
+			claudeGone:   claudeGone,
+			launchRec:    rec,
 		}
 		applyHeadPoll(hp, &msg)
 		return msg
@@ -1308,15 +1327,17 @@ type dataMsg struct {
 	// future producer that does not read tmux) still means "conductRaw is
 	// what was read".
 	conductMissed bool
-	deferMark     deferMark  // this session's defer, valid when deferMarkOK
-	deferMarkOK   bool       // the mark read succeeded; false keeps the last mark
-	fleet         []fleetRow // every session, for judging a defer's blocker
-	fleetOK       bool       // the listing succeeded; false is never "blocker gone"
-	claudePane    string     // the claude pane this poll bound to, "" when none was seen
-	unmapped      bool       // a claude pane was seen, and the hook has written no map for it
-	sessionName   string     // this head's tmux session, valid when lineageOK
-	lineage       []crumb    // handoff ancestors, root first, valid when lineageOK
-	lineageOK     bool       // the lineage read succeeded; false keeps the last chain
+	deferMark     deferMark    // this session's defer, valid when deferMarkOK
+	deferMarkOK   bool         // the mark read succeeded; false keeps the last mark
+	fleet         []fleetRow   // every session, for judging a defer's blocker
+	fleetOK       bool         // the listing succeeded; false is never "blocker gone"
+	claudePane    string       // the claude pane this poll bound to, "" when none was seen
+	unmapped      bool         // a claude pane was seen, and the hook has written no map for it
+	claudeGone    bool         // tmux answered, and the session has no live claude pane
+	launchRec     launchRecord // the launch record on the head pane after this poll
+	sessionName   string       // this head's tmux session, valid when lineageOK
+	lineage       []crumb      // handoff ancestors, root first, valid when lineageOK
+	lineageOK     bool         // the lineage read succeeded; false keeps the last chain
 }
 
 // turnEndedByIdle reports whether kind reads as "the main thread's turn
@@ -1851,6 +1872,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.claudePane = msg.claudePane
 		}
 		m.claudeUnmapped = msg.unmapped
+		if !msg.conductMissed {
+			m.claudeGone = msg.claudeGone
+		}
+		m.launchRec = mergeLaunchRecord(m.launchRec, msg.launchRec)
 		if msg.lineageOK {
 			m.sessionName, m.lineage = msg.sessionName, msg.lineage
 		}
@@ -2480,8 +2505,11 @@ func (m model) statusChip(now time.Time) string {
 	if td := m.teardownChipText(now); td != "" {
 		return td
 	}
-	if rc := claudeRestartChip(m.claudeRestartArmed, m.sessionID != "", m.claudeRestartNote, m.claudeRestartNoteAt, now); rc != "" {
+	if rc := claudeRestartChip(m.claudeRestartArmed, m.resumableSession() != "", m.claudeRestartNote, m.claudeRestartNoteAt, now); rc != "" {
 		return rc
+	}
+	if m.claudeGone {
+		return claudeGoneChip
 	}
 	if sc := shellSplitChip(m.shellSplitNote, m.shellSplitNoteAt, now); sc != "" {
 		return sc
@@ -3405,21 +3433,38 @@ func (m model) claudeRestartArmedKey(key string) (model, tea.Cmd) {
 		m.claudeRestartArmed = false
 		return m, nil
 	case "c":
-		if m.sessionID == "" {
-			return m, nil // waiting mode: nothing to resume, and the chip doesn't offer it
+		id := m.resumableSession()
+		if id == "" {
+			return m, nil // nothing to resume, and the chip doesn't offer it
 		}
-		return m.fireClaudeRestart(m.sessionID)
+		return m.fireClaudeRestart(id)
 	case "n":
 		return m.fireClaudeRestart("")
 	}
 	return m, nil
 }
 
+// resumableSession is the session `c` resumes: the one the head follows, or,
+// for a head started after its claude pane was already gone (so it is
+// waiting, bound to nothing), the session the head pane's launch record
+// names.
+func (m model) resumableSession() string {
+	if m.sessionID != "" {
+		return m.sessionID
+	}
+	return m.launchRec.session
+}
+
 // fireClaudeRestart disarms and respawns the claude pane, resuming resumeID
 // when it is non-empty.
 func (m model) fireClaudeRestart(resumeID string) (model, tea.Cmd) {
 	m.claudeRestartArmed = false
-	return m, restartClaudeCmd(m.selfPane, m.paneDir, m.claudePane, resumeID)
+	rec := m.launchRec
+	if m.sessionCwd != "" && rec.cwd == "" {
+		rec.cwd = m.sessionCwd
+	}
+	rows := HeadConfig{ShowLast: m.showLast, ShowFirst: m.showFirst}.Rows()
+	return m, restartClaudeCmd(m.selfPane, m.paneDir, m.claudePane, resumeID, rec, rows)
 }
 
 // autoArmTeardown arms the teardown watch when the user ran the wrap-up

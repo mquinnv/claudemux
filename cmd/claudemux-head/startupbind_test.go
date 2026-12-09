@@ -102,7 +102,7 @@ func TestFollowTargetWaitingWithUnmappedPane(t *testing.T) {
 	}
 	since := time.Now()
 
-	if next, _ := followTarget("", true, placeholder, since, nil, t.TempDir()); next != "" {
+	if next, _ := followTarget("", true, false, placeholder, since, nil, t.TempDir()); next != "" {
 		t.Fatalf("unmapped pane while waiting adopted %q, want \"\" (predates the wait)", next)
 	}
 
@@ -114,19 +114,19 @@ func TestFollowTargetWaitingWithUnmappedPane(t *testing.T) {
 	if err := os.Chtimes(fresh, future, future); err != nil {
 		t.Fatal(err)
 	}
-	if next, via := followTarget("", true, placeholder, since, nil, t.TempDir()); next != fresh || via != "mru-fallback" {
+	if next, via := followTarget("", true, false, placeholder, since, nil, t.TempDir()); next != fresh || via != "mru-fallback" {
 		t.Fatalf("followTarget = (%q, %q), want (%q, mru-fallback)", next, via, fresh)
 	}
 	// Bound (not waiting), an unmapped pane keeps the binding as it always has.
-	if next, _ := followTarget("", true, old, time.Time{}, nil, t.TempDir()); next != "" {
+	if next, _ := followTarget("", true, false, old, time.Time{}, nil, t.TempDir()); next != "" {
 		t.Fatalf("unmapped pane while bound adopted %q, want \"\"", next)
 	}
 	// A mapped transcript wins outright, waiting or not.
-	if next, via := followTarget(fresh, true, placeholder, since, nil, t.TempDir()); next != fresh || via != "mapped" {
+	if next, via := followTarget(fresh, true, false, placeholder, since, nil, t.TempDir()); next != fresh || via != "mapped" {
 		t.Fatalf("followTarget(mapped) = (%q, %q), want (%q, mapped)", next, via, fresh)
 	}
 	// No claude pane at all: the fallback, narrowed by the wait.
-	if next, via := followTarget("", false, placeholder, since, nil, t.TempDir()); next != fresh || via != "mru-fallback" {
+	if next, via := followTarget("", false, false, placeholder, since, nil, t.TempDir()); next != fresh || via != "mru-fallback" {
 		t.Fatalf("followTarget(no pane) = (%q, %q), want (%q, mru-fallback)", next, via, fresh)
 	}
 }

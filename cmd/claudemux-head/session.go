@@ -154,7 +154,18 @@ func launchWaits(followActive bool, selfPane string) bool {
 // pane was seen at all), the current binding and its waiting anchor, return
 // the path to adopt and the route that chose it ("mapped", "mru-fallback",
 // "continued-in"), or "" to keep the current binding.
-func followTarget(mapped string, haveClaudePane bool, jsonlPath string, waitingSince time.Time, superseded map[string]string, projectsDir string) (string, string) {
+//
+// claudeGone is "tmux answered, and this session has no claude pane": the
+// claude exited and its pane closed. The MRU fallback is then skipped. It
+// exists for a tmux read that failed, which looks like no pane; when the read
+// succeeded, the newest transcript in the dir is never this session's. A
+// project dir is shared by every session launched from that repo, so the
+// fallback adopted whichever sibling wrote last, and the orphaned head showed
+// another session's topic and state.
+func followTarget(mapped string, haveClaudePane, claudeGone bool, jsonlPath string, waitingSince time.Time, superseded map[string]string, projectsDir string) (string, string) {
+	if claudeGone {
+		haveClaudePane = false
+	}
 	if haveClaudePane {
 		// mapped is "" when the pane's live cwd is known but its transcript
 		// isn't yet — keep the current binding then rather than adopting an
@@ -175,6 +186,8 @@ func followTarget(mapped string, haveClaudePane bool, jsonlPath string, waitingS
 				return mra, "mru-fallback"
 			}
 		}
+	} else if claudeGone {
+		// No fallback: see claudeGone above.
 	} else if mra := followFallback(jsonlPath, waitingSince); mra != "" {
 		// "No claude pane at all" — a wedged or slow tmux (listPanes has a
 		// 2s deadline) looks identical to a genuinely absent pane here, and

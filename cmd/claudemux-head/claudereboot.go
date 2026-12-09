@@ -144,7 +144,12 @@ func readClaudeCommand(pane string) string {
 // exited. listPanes drops dead panes, so a crashed claude — kept on screen by
 // remain-on-exit=failed — has no live candidate, but its pane is still there
 // to respawn into, and the head's last sighting of it is the right one.
-func restartClaudeCmd(selfPane, paneDir, lastPane, resumeID string) tea.Cmd {
+//
+// A claude that exited cleanly leaves no pane at all (remain-on-exit=failed
+// keeps only failures). Then there is nothing to respawn, and a new claude
+// pane is split off the head from rec, the launch record the head keeps on
+// its own pane (see clauderecreate.go). rows is the head's configured height.
+func restartClaudeCmd(selfPane, paneDir, lastPane, resumeID string, rec launchRecord, rows int) tea.Cmd {
 	return func() tea.Msg {
 		pane := lastPane
 		if selfPane != "" {
@@ -152,10 +157,16 @@ func restartClaudeCmd(selfPane, paneDir, lastPane, resumeID string) tea.Cmd {
 				pane = p
 			}
 		}
-		if pane == "" {
-			return claudeRestartMsg{note: "no claude pane"}
+		if !paneExists(pane) {
+			if selfPane == "" {
+				return claudeRestartMsg{note: "no claude pane"}
+			}
+			return recreateClaudePane(selfPane, paneDir, mergeLaunchRecord(readLaunchRecord(selfPane), rec), resumeID, rows)
 		}
 		cmd := readClaudeCommand(pane)
+		if cmd == "" {
+			cmd = rec.cmd
+		}
 		if cmd == "" {
 			return claudeRestartMsg{note: "no launch command for the claude pane"}
 		}
