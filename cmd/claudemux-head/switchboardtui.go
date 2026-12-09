@@ -495,6 +495,10 @@ type swModel struct {
 	// as the head reads it: whether that watch's wake also types a nudge.
 	sleepWatch     map[string]*deferWatch
 	deferAutoNudge bool
+	// sleeping names the sleeps in flight (sleepStart), cleared by their
+	// sleptMsg or sleepFailedMsg, so a second sleep of the same session
+	// cannot race the first.
+	sleeping map[string]bool
 }
 
 func newSwModel(selfPane string) swModel {
@@ -1429,10 +1433,15 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.staleReconciled(msg)
 		return m, nil
 	case sleepFailedMsg:
+		delete(m.sleeping, msg.name)
 		m.undeferNote = "sleep " + msg.name + " failed: " + msg.err.Error()
 		return m, nil
 	case sleptMsg:
 		// The next poll shows the record as a SLEEP row.
+		delete(m.sleeping, msg.name)
+		return m, nil
+	case sleepSettledMsg:
+		delete(m.sleeping, msg.name)
 		return m, nil
 
 	case tea.KeyMsg:

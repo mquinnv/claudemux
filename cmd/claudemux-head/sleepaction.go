@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -60,8 +62,17 @@ func sleepRecordFor(hb sessionRecord, sess swSession, paneSessionID string, reas
 // sleepCmd writes the sleep record, drops the heartbeat record (so restore
 // does not offer the session as crashed), then kills the tmux session. A
 // failed write kills nothing: the session stays as it was.
+//
+// A record already on disk for the name is never overwritten: that session
+// is asleep (this one is a stale view of it, or a second sleep racing the
+// first), and its record may be the only one that can wake it.
 func sleepCmd(rec sleepRecord, pane string) tea.Cmd {
 	return func() tea.Msg {
+		if dir := sleepDirFn(); dir != "" {
+			if _, err := os.Stat(sessionRecordFile(dir, rec.SessionName)); err == nil {
+				return sleepFailedMsg{name: rec.SessionName, err: errors.New("already asleep")}
+			}
+		}
 		if err := writeSleepRecord(sleepDirFn(), rec); err != nil {
 			return sleepFailedMsg{name: rec.SessionName, err: err}
 		}
@@ -74,8 +85,10 @@ func sleepCmd(rec sleepRecord, pane string) tea.Cmd {
 }
 
 // sleepSessionCmd is the lobby's and the phone's entry point: it finds the
-// session's heartbeat record and pane map entry, then sleeps it. A session
-// with no session id yet cannot be resumed later, so it is refused.
+// session's heartbeat record and pane map entry, then sleeps it. The wake
+// resumes from the heartbeat's launch dir and session id, so a session whose
+// heartbeat has not been written yet (or lacks either) is refused: a record
+// built without them could never wake.
 func sleepSessionCmd(sess swSession, reason string, link deferLink, wait bool) tea.Cmd {
 	return func() tea.Msg {
 		var hb sessionRecord
@@ -89,7 +102,7 @@ func sleepSessionCmd(sess swSession, reason string, link deferLink, wait bool) t
 		if pm, ok := readPaneRecord(paneMapDir(), sess.ClaudePane); ok {
 			paneID = pm.SessionID
 		}
-		if hb.SessionID == "" && paneID == "" {
+		if hb.SessionID == "" || hb.LaunchDir == "" {
 			return sleepFailedMsg{name: sess.Name, err: fmt.Errorf("no session record yet, try again in 30s")}
 		}
 		rec := sleepRecordFor(hb, sess, paneID, reason, link, wait, sleepNowFn())
@@ -140,14 +153,17 @@ func sleepLinkFor(editValue string, typed, current deferLink) deferLink {
 // from workDir the same way publishColorCmd does.
 func sleepHeadCmd(rec sleepRecord, pane, workDir string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), sleepTmuxTimeout)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", pane,
-			"#{session_name}\t#{session_path}\t#{"+parentOption+"}\t#{"+accountOption+"}\t#{session_created}\t#{"+parentCreatedOption+"}").Output()
+		// The wake resumes this id in this launch dir; without either the
+		// record could never wake, so nothing is written or killed.
+		if rec.SessionID == "" {
+			return sleepFailedMsg{name: rec.SessionName, err: errors.New("no session id yet, try again in 30s")}
+		}
+		out, err := sleepHeadTmux(pane)
 		if err != nil {
 			return sleepFailedMsg{name: rec.SessionName, err: fmt.Errorf("tmux: %w", err)}
 		}
-		sr, created, parentCreated, ok := mergeSleepTmux(rec.sessionRecord, string(out))
+		sr, created, parentCreated, ok := mergeSleepTmux(rec.sessionRecord, out)
+		// An empty launch dir (#{session_path}) fails the parse too.
 		if !ok {
 			return sleepFailedMsg{name: rec.SessionName, err: fmt.Errorf("cannot read the tmux session")}
 		}
@@ -159,8 +175,20 @@ func sleepHeadCmd(rec sleepRecord, pane, workDir string) tea.Cmd {
 			rec.ParentCreated = parentCreated
 		}
 		if workDir != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), sleepTmuxTimeout)
+			defer cancel()
 			rec.Color, _ = projectStyleFor(ctx, workDir)
 		}
 		return sleepCmd(rec, pane)()
 	}
+}
+
+// sleepHeadTmux reads the head's tmux session fields for sleepHeadCmd: a
+// variable so tests can swap the exec.
+var sleepHeadTmux = func(pane string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), sleepTmuxTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", pane,
+		"#{session_name}\t#{session_path}\t#{"+parentOption+"}\t#{"+accountOption+"}\t#{session_created}\t#{"+parentCreatedOption+"}").Output()
+	return string(out), err
 }

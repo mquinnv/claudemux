@@ -315,7 +315,10 @@ func (m *swModel) remoteSleep(msg remoteSleepMsg) tea.Cmd {
 	// An already-deferred session keeps its link and WAIT mark, as `S` in
 	// the lobby keeps them (the phone's Sleep pre-fills its blocker).
 	editValue, wait := sleepEditMark(sess)
-	cmd := lobbySleepCmd(sess, reason, typed, editValue, wait)
+	cmd, started := m.sleepStart(sess, reason, typed, editValue, wait)
+	if !started {
+		return fail("busy", sleepInFlightText(msg.name))
+	}
 	return func() tea.Msg {
 		var out tea.Msg
 		if cmd != nil {

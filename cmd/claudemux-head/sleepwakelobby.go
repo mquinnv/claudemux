@@ -28,6 +28,42 @@ func lobbySleepCmd(sess swSession, reason string, typed deferLink, editValue str
 	}
 }
 
+// sleepInFlightText is the note for a second sleep of a session whose first
+// has not come back yet.
+func sleepInFlightText(name string) string {
+	return name + " is already going to sleep"
+}
+
+// sleepSettledMsg ends a sleep whose command returned neither sleptMsg nor
+// sleepFailedMsg, so the in-flight guard never sticks.
+type sleepSettledMsg struct{ name string }
+
+// sleepStart is every lobby sleep (the keys and the phone): lobbySleepCmd
+// behind the in-flight guard. ok is false when a sleep of the name is
+// already in flight; nothing runs then. The guard clears when the result
+// lands (sleptMsg, sleepFailedMsg, or sleepSettledMsg).
+func (m *swModel) sleepStart(sess swSession, reason string, typed deferLink, editValue string, wait bool) (cmd tea.Cmd, ok bool) {
+	if m.sleeping[sess.Name] {
+		return nil, false
+	}
+	inner := lobbySleepCmd(sess, reason, typed, editValue, wait)
+	if inner == nil {
+		return nil, true
+	}
+	if m.sleeping == nil {
+		m.sleeping = map[string]bool{}
+	}
+	m.sleeping[sess.Name] = true
+	name := sess.Name
+	return func() tea.Msg {
+		switch out := inner().(type) {
+		case sleptMsg, sleepFailedMsg:
+			return out
+		}
+		return sleepSettledMsg{name: name}
+	}, true
+}
+
 // wakeStart wakes the named sleeper unless a wake of it is already in
 // flight. A name hidden because a live session now has it refuses with the
 // collision note; a name with no shown record (it woke meanwhile) does
@@ -173,7 +209,11 @@ func (m swModel) sleepPromptEnter() (tea.Model, tea.Cmd) {
 	reason, typed := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions))
 	editValue, wait := m.deferEditValue, m.sleepWait
 	m.closeDeferPrompt()
-	return m, lobbySleepCmd(sess, reason, typed, editValue, wait)
+	cmd, ok := m.sleepStart(sess, reason, typed, editValue, wait)
+	if !ok {
+		m.undeferNote = sleepInFlightText(sess.Name)
+	}
+	return m, cmd
 }
 
 // wakePromptEnter is enter in the unblocked prompt on a sleeper: wake it,
