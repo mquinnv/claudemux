@@ -288,8 +288,11 @@ func TestWakeListingFailureKeepsRecord(t *testing.T) {
 	if msg.err == nil || !msg.live {
 		t.Errorf("msg = %+v, want a live error", msg)
 	}
-	if len(s.ran) != 1 {
-		t.Errorf("writes = %q, want only the (plain) mark", s.ran)
+	// No listing shows the session, so not even the mark is written: "nap:"
+	// could resolve by prefix to another session (wakeCmd). The kept record
+	// lets the stale reconcile put the mark back later.
+	if len(s.ran) != 0 {
+		t.Errorf("writes = %q, want none", s.ran)
 	}
 	if _, ok := sleepRecordNamed("nap"); !ok {
 		t.Error("with the new stamp unknown the record must stay, so its waiters hold")

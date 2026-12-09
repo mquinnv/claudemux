@@ -239,7 +239,18 @@ func wakeCmd(r sleepRecord, cfg ClaudeConfig, then wakeThen, note string) tea.Cm
 		if r.DeferWait {
 			value = deferWaitValue
 		}
-		if err := wakeTmuxRun(wakeMarkArgs(name+":", value, r.DeferReason, link, r.DeferOnSeen)); err != nil {
+		// Marked only once the listing shows the session by its exact name:
+		// tmux resolves "name:" by prefix when no session has it exactly, so
+		// a session it can't see would mark another one (nap-2 for nap).
+		shown := false
+		for _, row := range rows {
+			if row.Name == name {
+				shown = true
+			}
+		}
+		if !shown {
+			problems = append(problems, "defer not reapplied: "+name+" not in the session list")
+		} else if err := wakeTmuxRun(wakeMarkArgs(name+":", value, r.DeferReason, link, r.DeferOnSeen)); err != nil {
 			problems = append(problems, "defer not reapplied: "+err.Error())
 		}
 		if listErr != nil {
