@@ -190,6 +190,14 @@ type LaunchConfig struct {
 	// ties between equally good matches (see findProject). loadConfig expands
 	// a leading `~`, so a caller never has to.
 	ProjectDirs []string `yaml:"project_dirs"`
+	// Model is passed to claude as `--model <value>` on every fresh launch
+	// (not on a --resume, which keeps whatever that session was running).
+	// Claude Code's `/model` persists its pick as the default for every later
+	// session; this pins new sessions back to a known model regardless, and
+	// the flag lasts only for the session it starts. Any value `claude
+	// --model` accepts: an alias (opus, sonnet, fable, haiku) or a full id.
+	// Empty (the default) passes no flag, leaving claude's own default.
+	Model string `yaml:"model"`
 }
 
 // legalShellSize is the set of values `tmux split-window -l` accepts: a

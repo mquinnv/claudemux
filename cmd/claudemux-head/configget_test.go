@@ -160,6 +160,18 @@ func TestConfigGetLaunchAutoWorktree(t *testing.T) {
 	}
 }
 
+func TestConfigGetLaunchModel(t *testing.T) {
+	writeConfig(t, "launch:\n  model: opus\n")
+
+	var stdout, stderr bytes.Buffer
+	if code := runConfigGet([]string{"launch.model"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr: %s", code, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != "opus" {
+		t.Errorf("config get launch.model = %q, want %q", got, "opus")
+	}
+}
+
 func TestConfigGetLaunchAutoWorktreeDefault(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // no config.yml
 
