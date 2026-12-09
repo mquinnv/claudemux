@@ -37,9 +37,8 @@ the blocker, the link and the worktree are kept. The session is started again
 
 ## Non-goals
 
-- The phone and glasses remotes and the web status page. They do not list
-  or wake sleeping sessions in this change. The web page may show them
-  read-only later.
+- The glasses. They walk the conduct queue, and a sleeping session is never
+  in the queue, so they need no change.
 - Waking on anything except a switch from the lobby, `s`, or a linked
   blocker finishing. `tmux switch-client` to a name that no longer exists
   just fails, as it does today.
@@ -69,6 +68,10 @@ the blocker, the link and the worktree are kept. The session is started again
 | head | `s` | blocker prompt, then send the client to the lobby and sleep | — (a head is never asleep) |
 | head | `S` | pre-filled prompt, then sleep | — |
 | head | `u` | force a summary refresh (moved from `s`) | — |
+| web remote | Sleep button | reason sheet, then sleep | — |
+| web remote | Wake button | — | wake (still deferred) and open it |
+| web remote | Undefer button | — | note sheet, then wake + note + undefer |
+| web remote | Edit blocker | — | reason sheet pre-filled, rewrites the record |
 
 The head's summary refresh moves from `s` to `u`, so that `s` means sleep
 everywhere. The head's help, the lobby's help and the README change with it.
@@ -191,6 +194,32 @@ This only happens while a lobby is running. With no lobby, the sleeper stays
 asleep until one starts. That is acceptable: a sleeper costs nothing, and it
 is the lobby's row that shows it is waiting.
 
+### The web status page and the phone remote
+
+Both are built from the lobby's snapshot (`webFleet.publish`), so sleeping
+rows reach them once the lobby lists them. `webFleetSession` gains
+`sleeping` and `slept_at`, and the session groups put sleepers in Deferred.
+
+- **Status page (`webpage.html`):** a `SLEEP` pill in place of `DEFER`, and
+  `asleep <age>` in the state column. It is read-only, like the rest of the
+  page.
+- **Phone remote (`webremote.html`):** a sleeping row opens a session view
+  that has no pane. It shows the record's summary, blocker and last prompt,
+  and in place of the composer it shows three actions: **Wake**, **Undefer**
+  (opens the note sheet, a copy of `reasonSheet` titled "What unblocked
+  it?") and **Edit blocker** (`reasonSheet` pre-filled). On an awake session,
+  a **Sleep** button sits beside Defer and opens `reasonSheet` titled "Sleep
+  <name>". The `s`/`S` keyboard shortcuts on a wide screen match the lobby.
+- **API:** `POST /api/remote/sleep {name, reason}` sleeps the session.
+  `POST /api/remote/wake {name, note?}` wakes it, and with a note also
+  undefers it through the lobby's `pendingWake` path, so the phone gets the
+  same "typed only into an empty prompt" guarantee. `POST /api/remote/defer`
+  on a sleeping name with `on: true` rewrites the record's blocker. Every
+  endpoint takes `writeMu` and runs the same checks as `handleDefer`: no
+  control runes, at most `remoteDeferReasonMaxRunes`, and the busy gate for
+  sleep (409 `busy`). The busy refusal is shown in the sheet's error line.
+  A wake reports the launcher's failure as 502 with its last stderr line.
+
 ### Reboot restore
 
 Restore ignores `sleeping/` and needs no change. Restore can recreate a
@@ -207,6 +236,12 @@ case.
   `undeferBlocked` is empty, and timing out at 2 minutes.
 - Key handling for `s`/`S`/enter on awake and sleeping rows in the lobby, and
   `s`/`S`/`u` in the head, in the style of the existing `d`/`D` tests.
+- Web: handler tests for sleep, wake (with and without a note), and a defer
+  edit on a sleeping name, in `webremote_test.go`'s style; the fleet view
+  carrying `sleeping`; the page's JS rendering a sleeping row (the existing
+  HTML tests' approach).
+- Manual: sleep and wake a session from the phone remote; check the status
+  page's pill.
 - Manual: sleep a throwaway session from the lobby and from its head; wake
   it with enter and with `s`; sleep A, deferred and linked to B; finish B and
   watch A wake and get nudged; restart the lobby while A sleeps.
