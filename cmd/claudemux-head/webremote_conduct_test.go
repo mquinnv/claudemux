@@ -258,10 +258,12 @@ func unknownDialogScreen(cursor int) string {
 }
 
 // A digit tapped from an unrecognised dialog carries question "" (not none):
-// it is pressed while the screen still shows no recognised question, cursor
-// moves included, and refused once a recognised question has replaced it,
-// since that question was never on the page. A key with no question at all
-// (an old page) still skips the re-read.
+// it is pressed only while an unrecognised dialog is still on the screen,
+// cursor moves included. It is refused as "moved" once a recognised question
+// has replaced it (that question was never on the page) or the dialog has
+// gone (a bare prompt would take the digit as typed text), and as "blocked"
+// when the account-mismatch dialog is up. A key with no question at all (an
+// old page) still skips the re-read: the pane is never captured.
 func TestRemoteKeyFromUnknownDialog(t *testing.T) {
 	s := idleSession()
 	s.State = "Awaiting"
@@ -278,14 +280,18 @@ func TestRemoteKeyFromUnknownDialog(t *testing.T) {
 		screen string
 		req    remoteKeyReq
 		want   int
+		code   string
 	}{
-		{"unrecognised, cursor moved", unknownDialogScreen(2), fromUnknown, http.StatusOK},
-		{"unrecognised, now a question", readFixture(t, "dialog_ask_two_questions.txt"), fromUnknown, http.StatusConflict},
-		{"no question sent", readFixture(t, "dialog_ask_two_questions.txt"), noQuestion, http.StatusOK},
+		{"unrecognised, cursor moved", unknownDialogScreen(2), fromUnknown, http.StatusOK, ""},
+		{"unrecognised, now a question", readFixture(t, "dialog_ask_two_questions.txt"), fromUnknown, http.StatusConflict, "moved"},
+		{"unrecognised, now the bare prompt", idleScreen(""), fromUnknown, http.StatusConflict, "moved"},
+		{"unrecognised, now the account dialog", readFixture(t, "dialog_account.txt"), fromUnknown, http.StatusConflict, "blocked"},
+		{"no question sent", readFixture(t, "dialog_ask_two_questions.txt"), noQuestion, http.StatusOK, ""},
 	} {
 		ft.set(func(f *fakeRemoteTmux) {
 			f.screens["%1"] = tc.screen
 			f.calls = nil
+			f.captures = nil
 		})
 		rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, tc.req)
 		if rec.Code != tc.want {
@@ -296,13 +302,39 @@ func TestRemoteKeyFromUnknownDialog(t *testing.T) {
 			t.Errorf("%s: an accepted key never reached the pane: %v", tc.name, calls())
 		}
 		if tc.want == http.StatusConflict {
-			if remoteCode(t, rec) != "moved" {
-				t.Errorf("%s: code %q, want moved", tc.name, remoteCode(t, rec))
+			if got := remoteCode(t, rec); got != tc.code {
+				t.Errorf("%s: code %q, want %s", tc.name, got, tc.code)
 			}
-			if pressed {
-				t.Errorf("%s: a refused key reached the pane", tc.name)
+			if c := calls(); len(c) != 0 {
+				t.Errorf("%s: a refused key reached the pane: %v", tc.name, c)
 			}
 		}
+		if tc.req.Question == nil {
+			if got := ft.captured(); len(got) != 0 {
+				t.Errorf("%s: a key with no question re-read the pane: captures %v", tc.name, got)
+			}
+		}
+	}
+}
+
+// The page's half of the question contract: doKey sends "" (not nothing)
+// for an offer with no question, and digit offers carry the question the
+// page parsed from the dialog (dialogFocusQuestion), not the focus block's
+// raw text, which moves with the cursor. The reply chip is marked stale only
+// when the page has a question and it differs from the one asked.
+func TestRemotePageSendsKeyQuestion(t *testing.T) {
+	page := string(webRemoteHTML)
+	for _, want := range []string{
+		"question: offer ? offer.question || '' : undefined",
+		"question: dialogFocusQuestion(fc)",
+		"const stale = now !== '' && asked !== now;",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("webremote.html has no %s", want)
+		}
+	}
+	if strings.Contains(page, "question: fc.text") {
+		t.Error("webremote.html sends the focus block's raw text as a key's question")
 	}
 }
 

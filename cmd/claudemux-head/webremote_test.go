@@ -278,7 +278,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// suggestEntryCount is how many sessions have a suggest entry. ensure makes
+// suggestEntryCount is how many sessions have a suggest entry. ensureSig makes
 // the entry synchronously before any call starts, so zero entries proves no
 // call was ever started.
 func suggestEntryCount(c *remoteSuggestions) int {
@@ -1053,7 +1053,7 @@ func TestRemoteSessionDetailAndSuggestions(t *testing.T) {
 	if gen.count() != 2 {
 		t.Fatalf("suggest calls = %d, want 2 (current + next in queue)", gen.count())
 	}
-	// Polling again in the same episode serves the cache. ensure would have
+	// Polling again in the same episode serves the cache. ensureScreen would have
 	// reset the entry to pending synchronously had it started a new call, so
 	// a ready answer here proves it did not.
 	v = decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil))

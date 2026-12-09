@@ -415,7 +415,7 @@ func TestRemoteSuggestionsKeyPressedHold(t *testing.T) {
 	}
 	c.ensureScreen(s, nil, "screen", "")
 	if n := gen.count(); n != 1 {
-		t.Fatalf("ensure during the key hold made a call: %d calls", n)
+		t.Fatalf("ensureScreen during the key hold made a call: %d calls", n)
 	}
 	clock.advance(suggestKeyHold - time.Millisecond)
 	if c.needsCall(s) {

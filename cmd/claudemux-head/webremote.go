@@ -889,10 +889,10 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	remoteJSON(w, v)
 }
 
-// prefetch drafts next's replies ahead of time. The capture happens here, not
-// lazily inside the call, so a screen that can't be read is skipped (and the
-// real error logged) instead of being handed to the summary model as an empty capture;
-// the session's own visit retries it. Stops already drafted cost nothing.
+// prefetch drafts next's replies ahead of time. The capture happens here,
+// before ensureScreen, so a screen that can't be read is skipped (and its
+// error logged) instead of being drafted from as an empty capture; the
+// session's own visit retries it. Stops already drafted cost nothing.
 func (r *webRemote) prefetch(next swSession) {
 	if !r.suggest.needsCall(next) {
 		return
@@ -931,9 +931,11 @@ func dialogQuestion(plain string) string {
 // offers label at row n under question; "" means it still does. The
 // question is compared as dialogQuestion reads it (the page's focus text, or
 // the question a suggestion was drafted for). A nil question skips the
-// question check; an empty one ("" from an unrecognised dialog) passes only
-// while the screen still asks no recognised question. An empty label skips
-// the row check (a bare key, or a suggestion chip over a dialog whose rows
+// question check; an empty one ("" means the page saw an unrecognised
+// dialog) passes only while an unrecognised dialog (no recognised question)
+// is still on screen, so a digit is refused once that dialog has closed (it
+// would be typed into the prompt) or a recognised one replaced it. An empty
+// label skips the row check (a bare key, or a suggestion chip over a dialog whose rows
 // weren't read). Questions of one dialog often share labels (Yes/No on every
 // tab), so the label alone can't tell them apart. A free-text row is
 // refused: pressing it opens typing, which no key from the page can finish.
@@ -942,6 +944,9 @@ func keyOfferMismatch(plain string, n int, label string, question *string) strin
 	if question != nil {
 		if now := dialogQuestion(plain); now != *question {
 			return fmt.Sprintf("question is now %q (dialog kind %v)", now, dlg.Kind)
+		}
+		if *question == "" && dlg.Kind != dialogUnknown {
+			return fmt.Sprintf("the unrecognised dialog is gone (dialog kind %v)", dlg.Kind)
 		}
 	}
 	if label == "" {
@@ -1078,9 +1083,10 @@ type remoteKeyReq struct {
 	// for. Questions of one dialog often share labels, so the lobby also
 	// refuses the key when the dialog's question (dialogQuestion) differs.
 	// It is checked even without Label (a bare key over unread rows), and
-	// even when empty: "" means the page saw no recognised question (an
-	// unrecognised dialog), so a digit meant for that is refused once the
-	// screen asks a recognised one. nil (absent) skips the check.
+	// even when empty: "" means the page saw an unrecognised dialog, and
+	// passes only while an unrecognised dialog (no recognised question) is
+	// still on screen; once it has closed or a recognised dialog replaced
+	// it, the digit is refused. nil (absent) skips the check.
 	Question *string `json:"question,omitempty"`
 }
 
@@ -1552,9 +1558,20 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 			remoteError(w, http.StatusBadGateway, "tmux", "couldn't re-read the question: "+err.Error())
 			return
 		}
-		if why := keyOfferMismatch(remoteScreenText(raw, remoteScreenLines), int(body.Key[0]-'0'), body.Label, body.Question); why != "" {
+		plain := remoteScreenText(raw, remoteScreenLines)
+		// The account-mismatch dialog parses as no dialog at all, so a digit
+		// meant for an unrecognised dialog could otherwise land on it.
+		if accountDialogUp(plain) {
+			refuseBlocked(s.Name, blockedAccount, "a digit there may choose Exit Claude Code")
+			return
+		}
+		if why := keyOfferMismatch(plain, int(body.Key[0]-'0'), body.Label, body.Question); why != "" {
 			teardownLogf("remote: key %s (%q) for %s refused: %s (page expected question %s)", body.Key, body.Label, s.Name, why, expectedQuestion(body.Question))
-			remoteError(w, http.StatusConflict, "moved", "the question in "+s.Name+" changed; nothing was pressed. Check the options again")
+			msg := "the question in " + s.Name + " changed; nothing was pressed. Check the options again"
+			if parsePaneDialog(plain).Kind == dialogNone {
+				msg = s.Name + " no longer shows that question (it may have been answered or closed); nothing was pressed"
+			}
+			remoteError(w, http.StatusConflict, "moved", msg)
 			return
 		}
 	}

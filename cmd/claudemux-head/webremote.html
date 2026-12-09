@@ -1402,7 +1402,9 @@ function renderDetail() {
   if (ds.dialog) {
     after.append(el('div', 'section-label', 'Answer'));
     // With the dialog's rows read, each choice is a labelled button that
-    // presses its digit; otherwise the bare 1-4 keys.
+    // presses its digit; otherwise the bare 1-4 keys. Until the first detail
+    // poll returns (no d) neither: the page has not looked at the screen yet,
+    // so it has no question to send and "" would claim it saw none.
     const rows = (fc && fc.options || []).filter(o => !o.free && o.n >= 1 && o.n <= 9);
     if (rows.length) {
       const opts = el('div', 'opts');
@@ -1420,7 +1422,7 @@ function renderDetail() {
       appendKbdHint();
     }
     const keys = el('div', 'keys');
-    if (!rows.length) ['1', '2', '3', '4'].forEach(k => {
+    if (d && !rows.length) ['1', '2', '3', '4'].forEach(k => {
       const b = el('button', 'key', k);
       b.dataset.key = k;
       b.onclick = () => sendWithUndo('Pressing ' + k + ' in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { question: dialogFocusQuestion(fc) }));

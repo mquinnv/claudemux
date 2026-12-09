@@ -579,9 +579,9 @@ func (c *remoteSuggestions) needsCall(sess swSession) bool {
 
 // needsCallLocked is the decision ensureScreen and needsCall share: a waiting
 // session needs a call unless its episode's entry is ready (for the same
-// question, below), pending with a
-// call in flight, failed less than its back-off ago (see suggestBackoff), or
-// held by keyPressed until a time not yet reached. c.mu must be held; the
+// question, below), pending with a call in flight, failed less than its
+// back-off ago (see suggestBackoff; for the same question, below), or held by
+// keyPressed until a time not yet reached. c.mu must be held; the
 // caller has checked enabled and isWaiting.
 //
 // sig, when not "", is screenSig of the screen on hand right now: an episode
@@ -646,10 +646,9 @@ func (c *remoteSuggestions) screenRetryDue(e *remoteSuggestEntry, sig string) bo
 // the pane can redraw before a new screen is captured; once the hold has
 // passed, the next ensureScreen starts a call. The episode is unchanged. A call in
 // flight from before the key press is discarded when it finishes (see
-// finishCall). An entry in error for an auth failure, a rate limit or
-// another "api error 4xx" is left alone: a key press can't fix a bad API key
-// or model, nor lift a rate limit, so its back-off stays. No-op when name has
-// no entry or suggestions are off.
+// finishCall). An entry in error whose back-off a key press can't shorten
+// (see keepsBackoff) is left alone. No-op when name has no entry or
+// suggestions are off.
 func (c *remoteSuggestions) keyPressed(name string) {
 	if !c.enabled() {
 		return
