@@ -651,9 +651,10 @@ const teardownKillTimeout = 20 * time.Second
 //
 // cancelled marks a remote send's cancel answer (remoteExitCancelledNote,
 // alone or after an Escape: "dialog closed, then ..."): the commit was
-// aborted before the Enter and nothing is left typed. Its abort already
-// logged why, so remoteExitCmd writes no summary line for it
-// (remoteExitWarned).
+// aborted before the Enter and nothing is left typed. A plain cancel's abort
+// already logged why, so remoteExitCmd writes no summary line for it; one
+// after an Escape (dialogClosed) still gets one, since the abort's line
+// predates the Escape (remoteExitWarned).
 type teardownSentMsg struct {
 	note, pane   string
 	sent         string

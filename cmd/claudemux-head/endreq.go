@@ -387,8 +387,10 @@ const remoteWorkingTailLines = 30
 // handler drops it (the phase or gen no longer matches); it is named only
 // for the log and the tests. After an Escape it comes prefixed "dialog
 // closed, then " and flagged dialogClosed, which the handler does show.
-// Either way the answer is flagged cancelled (teardownSentMsg.cancelled),
-// which is what remoteExitWarned reads, not this text.
+// Either way the answer is flagged cancelled (teardownSentMsg.cancelled):
+// remoteExitWarned reads that flag and dialogClosed, not this text. A plain
+// cancel writes no summary line (its abort already logged why); one after
+// an Escape does, since the abort's line predates the Escape.
 const remoteExitCancelledNote = "cancelled before typing"
 
 // remoteExitNotClearedNote is remoteExitCmd's refusal when the input box,
@@ -716,8 +718,10 @@ func stripLines(raw string) string {
 // chip. The desk keys keep teardownSendCmd: someone at the pane can see the
 // screen.
 //
-// Every failure answer but a cancel that left nothing typed (whose abort
-// already logged why) writes one summary line to the warning log here,
+// Every failure answer but a plain cancel that left nothing typed (whose
+// abort already logged why; a cancel after an Escape is still logged, since
+// the abort's line predates the Escape) writes one summary line to the
+// warning log here,
 // naming self and jsonl (the session's transcript), a left-typed one with
 // why the box was not verified clear; the send itself adds at most one line
 // of its own (tmux's error, or why vim mode was assumed), and, for a failed
@@ -737,11 +741,13 @@ func remoteExitCmd(selfPane, paneDir, jsonl string, kind StateKind, cancelled *a
 }
 
 // remoteExitWarned reports whether remoteExitCmd writes msg's summary line to
-// the warning log: every failure answer but a cancel (msg.cancelled, with or
-// without an Escape before it) that left nothing typed, whose abort
-// (abortTeardown) already logged why.
+// the warning log: every failure answer but a plain cancel (msg.cancelled, no
+// Escape before it) that left nothing typed, whose abort (abortTeardown)
+// already logged why. A cancel after an Escape (dialogClosed) is logged: the
+// abort's line predates the Escape, so nothing else records that claude's
+// dialog was answered.
 func remoteExitWarned(msg teardownSentMsg) bool {
-	return msg.leftTyped || (msg.note != "" && !msg.cancelled)
+	return msg.leftTyped || msg.dialogClosed || (msg.note != "" && !msg.cancelled)
 }
 
 // remoteExitSend is remoteExitCmd's send, before its summary warning. why is
@@ -1534,7 +1540,7 @@ const unverifiedExitClearedNote = "claude didn't exit; /exit cleared from prompt
 
 // unverifiedExitNotOursNote is the chip note when the prompt, read after an
 // unverified exit's timeout, no longer held /exit: it was left alone.
-const unverifiedExitNotOursNote = "claude didn't exit; /exit not in prompt, left it alone"
+const unverifiedExitNotOursNote = "claude didn't exit; /exit not in prompt"
 
 // clearUnverifiedExitCmd checks, and clears, the prompt of an exit whose
 // send was unverified (see model.teardownSentUnverified) and whose exit wait
@@ -1568,6 +1574,9 @@ func clearUnverifiedExitCmd(pane string, gen int, abortNote string) tea.Cmd {
 //   - a failed capture, a blank screen, no box (or one spanning several
 //     rows), or a dialog up: nothing is sent, and the answer is
 //     unverifiedClearLeft with why;
+//   - a box holding /exit with more typed after it: nothing is sent (a C-u
+//     would erase the draft too), and the answer is unverifiedClearLeft,
+//     since the next Enter still submits /exit;
 //   - a box holding anything else (a draft, or nothing): nothing is sent,
 //     and the answer is unverifiedClearNotOurs: /exit is not there;
 //   - a box holding exactly /exit: one C-u, then the read-back (as after
@@ -1599,6 +1608,10 @@ func clearUnverifiedExitWith(pane string, capture func() (string, error), clear 
 		}
 		return left(unverifiedExitNoBoxWhy)
 	}
+	if text != exitCommandText && strings.HasPrefix(text, exitCommandText) {
+		// The next Enter would still submit /exit with this tail.
+		return left("the prompt holds /exit plus other text; not cleared")
+	}
 	if text != exitCommandText {
 		why := "the prompt holds other text"
 		if text == "" {
@@ -1625,8 +1638,8 @@ const unverifiedExitNoBoxWhy = "no prompt box on screen; not cleared"
 // verdict is already out (abortTeardown) and stays as it was: the phone
 // keeps "/exit may be left typed". Only the chip changes, and only while
 // nothing has happened since: the answer's gen is still current and the
-// teardown idle. Otherwise it is only logged: a newer attempt's own send
-// does its own C-u and read-back.
+// teardown idle. Otherwise it is only logged, a Left answer included: the
+// clear itself already wrote its outcome to the warning log.
 //
 //   - unverifiedClearLeft: the left-typed warning stays. If it has left the
 //     chip, it is put back ahead of whatever note is still live there
@@ -1637,8 +1650,9 @@ const unverifiedExitNoBoxWhy = "no prompt box on screen; not cleared"
 //     unverifiedExitNotOursNote. If something has joined it since (a
 //     refusal), only the left-typed warning is dropped and the rest stays.
 //
-// teardownNoteAt is set either way, so the chip shows the result for a full
-// teardownNoteTTL.
+// teardownNoteAt is set only when the note changes, so a new result shows
+// for a full teardownNoteTTL while a note left untouched keeps its own
+// expiry.
 func (m model) applyUnverifiedExitCleared(msg unverifiedExitClearedMsg, now time.Time) model {
 	if msg.gen != m.teardownGen || m.teardown != teardownIdle {
 		teardownLogf("unverified exit clear answer dropped: gen=%d current=%d phase=%v outcome=%v why=%q",
@@ -1655,10 +1669,12 @@ func (m model) applyUnverifiedExitCleared(msg unverifiedExitClearedMsg, now time
 		case m.teardownNote == msg.abortNote:
 			m.clearLeftTyped()
 			m.teardownNote = note
+			m.teardownNoteAt = now
 		case m.teardownNoteLeftTyped:
 			rest := strings.TrimPrefix(m.teardownNote, m.teardownNoteWarning)
 			m.clearLeftTyped()
 			m.teardownNote = strings.TrimPrefix(rest, "; ")
+			m.teardownNoteAt = now
 		}
 	default:
 		if m.leftTypedWarning(now) == "" {
@@ -1667,8 +1683,8 @@ func (m model) applyUnverifiedExitCleared(msg unverifiedExitClearedMsg, now time
 				other = m.teardownNote
 			}
 			m = m.withLeftTypedWarning(remoteExitLeftTypedNote, other)
+			m.teardownNoteAt = now
 		}
 	}
-	m.teardownNoteAt = now
 	return m
 }

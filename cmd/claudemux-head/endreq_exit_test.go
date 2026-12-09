@@ -700,8 +700,9 @@ func TestRemoteExitCmdCancelledBeforeEnterClearFails(t *testing.T) {
 // the second capture) types nothing into the prompt the Escape revealed: the
 // signal is read again before /exit, so no C-u, /exit or Enter follows. Its
 // answer says the Escape closed a dialog, flagged dialogClosed so the chip
-// shows it even though the answer is dropped as cancelled, and cancelled, so
-// its composite note writes no summary line (the abort already logged why).
+// shows it even though the answer is dropped as cancelled, and cancelled.
+// It writes exactly one summary line: the abort's own line predates the
+// Escape, so nothing else records that claude's dialog was answered.
 func TestRemoteExitCmdCancelledAfterEscape(t *testing.T) {
 	log := fakeEndTmux(t, readFixture(t, "dialog_permit_bash.txt"))
 	warnDir := t.TempDir()
@@ -729,12 +730,33 @@ func TestRemoteExitCmdCancelledAfterEscape(t *testing.T) {
 	if got, ok := msg.(teardownSentMsg); !ok || got != want {
 		t.Errorf("msg = %#v, want %#v", msg, want)
 	}
-	if w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName)); len(w) != 0 {
-		t.Errorf("warning log = %q, want no summary for a cancel", w)
+	w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))
+	if n := strings.Count(string(w), "remote end: exit not sent"); n != 1 || !strings.Contains(string(w), want.note) {
+		t.Errorf("warning log = %q, want exactly one summary line naming %q", w, want.note)
 	}
 	calls := []string{"capture-pane -p -J -t %1 -e", "send-keys -t %1 Escape", "capture-pane -p -J -t %1 -e"}
 	if got := tmuxCalls(t, log); !reflect.DeepEqual(got, calls) {
 		t.Errorf("tmux calls = %q, want %q (nothing typed after the Escape)", got, calls)
+	}
+}
+
+// remoteExitWarned: only a plain cancel that left nothing typed (or an
+// answer with no note) skips the summary line.
+func TestRemoteExitWarned(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		msg  teardownSentMsg
+		want bool
+	}{
+		{"plain cancel", teardownSentMsg{note: remoteExitCancelledNote, keepNote: true, cancelled: true}, false},
+		{"cancel after Escape", teardownSentMsg{note: "dialog closed, then " + remoteExitCancelledNote, keepNote: true, dialogClosed: true, cancelled: true}, true},
+		{"refusal", teardownSentMsg{note: "claude is working", keepNote: true}, true},
+		{"left typed while cancelled", teardownSentMsg{note: remoteExitCancelledNote, keepNote: true, leftTyped: true, cancelled: true}, true},
+		{"empty note", teardownSentMsg{}, false},
+	} {
+		if got := remoteExitWarned(tc.msg); got != tc.want {
+			t.Errorf("%s: remoteExitWarned = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -988,7 +1010,7 @@ func TestKillFailedTaggedAndRecordRewritten(t *testing.T) {
 	m.lastRecordAt = before
 	m.teardown = teardownReady
 	m, _ = m.commitTeardownExit(time.Now())
-	next, cmd := m.update(claudeGoneMsg{gone: true})
+	next, cmd := m.update(claudeGoneMsg{gone: true, gen: m.teardownGen})
 	m = next.(model)
 	msg := cmd()
 	kf, ok := msg.(killFailedMsg)
@@ -1251,7 +1273,7 @@ func TestRemoteExitSuccessPublishesNothing(t *testing.T) {
 	if m.teardown != teardownExiting || m.teardownExitPane != "%7" || len(m.endResults) != 0 {
 		t.Fatalf("phase=%v pane=%q results=%q, want exiting on %%7, no verdict", m.teardown, m.teardownExitPane, m.endResults)
 	}
-	next, cmd := m.update(claudeGoneMsg{gone: true})
+	next, cmd := m.update(claudeGoneMsg{gone: true, gen: m.teardownGen})
 	if got := next.(model); len(got.endResults) != 0 || cmd == nil {
 		t.Errorf("results=%q cmd=%v, want no verdict and the kill", got.endResults, cmd != nil)
 	}
@@ -1905,7 +1927,7 @@ func TestTeardownKillInFlightTickWaits(t *testing.T) {
 	m.teardown = teardownReady
 	m, _ = m.commitTeardownExit(time.Now())
 	m.teardownExitPane = "%1"
-	next, cmd := m.update(claudeGoneMsg{gone: true})
+	next, cmd := m.update(claudeGoneMsg{gone: true, gen: m.teardownGen})
 	m = next.(model)
 	if !m.killing() || cmd == nil {
 		t.Fatalf("killing=%v cmd=%v, want the kill started and marked", m.killing(), cmd != nil)
@@ -1924,7 +1946,7 @@ func TestTeardownKillInFlightTickWaits(t *testing.T) {
 		t.Errorf("published %q during the kill, want nothing", got.endResults)
 	}
 	// A second gone answer (none should be in flight) starts no second kill.
-	if _, cmd := got.update(claudeGoneMsg{gone: true}); cmd != nil {
+	if _, cmd := got.update(claudeGoneMsg{gone: true, gen: got.teardownGen}); cmd != nil {
 		t.Error("a second claudeGoneMsg started another kill")
 	}
 }
@@ -1942,7 +1964,7 @@ func TestTeardownLongKillFailureStillAborts(t *testing.T) {
 	remoteAt := time.Now().Add(-time.Minute)
 	m, _ = m.commitTeardownExitWith(time.Now(), remoteAt, nil, nil)
 	m.teardownExitPane = "%1"
-	next, cmd := m.update(claudeGoneMsg{gone: true})
+	next, cmd := m.update(claudeGoneMsg{gone: true, gen: m.teardownGen})
 	m = next.(model)
 	kf, ok := cmd().(killFailedMsg)
 	if !ok {
@@ -2875,6 +2897,8 @@ func TestClearUnverifiedExitWith(t *testing.T) {
 		{name: "box spanning rows", screen: twoRows, want: unverifiedClearLeft, wantWhy: "the prompt box spans several rows; not cleared", wantWarn: "may be left typed"},
 		{name: "dialog up", screen: dialog, want: unverifiedClearLeft, wantWhy: "a dialog is up; not cleared", wantWarn: "may be left typed"},
 		{name: "empty box", screen: prompt, want: unverifiedClearNotOurs, wantWhy: "the prompt is empty", wantWarn: "not ours to clear, left alone"},
+		{name: "/exit plus more typed", screen: typed("/exit now please"), want: unverifiedClearLeft,
+			wantWhy: "the prompt holds /exit plus other text; not cleared", wantWarn: "may be left typed"},
 		{name: "a draft typed meanwhile", screen: draft, want: unverifiedClearNotOurs, wantWhy: "the prompt holds other text", wantWarn: "not ours to clear, left alone"},
 		{name: "/exit, C-u fails", screen: exitBox, clearErr: fmt.Errorf("tmux send-keys: timed out"), want: unverifiedClearLeft,
 			wantWhy: clearFailedWhy + ": tmux send-keys: timed out", wantClear: true, wantWarn: "may be left typed"},
@@ -2922,7 +2946,7 @@ func TestClearUnverifiedExitWith(t *testing.T) {
 // while idle; a clean (or not-ours) answer replaces the abort's own note,
 // or drops only the warning from a note something has joined since; a left
 // answer keeps the warning, joining a live note rather than replacing it.
-// teardownNoteAt is set whenever the answer is applied.
+// teardownNoteAt moves only when the note changes.
 func TestApplyUnverifiedExitCleared(t *testing.T) {
 	now := time.Now()
 	abortAt := now.Add(-time.Second)
@@ -2953,7 +2977,7 @@ func TestApplyUnverifiedExitCleared(t *testing.T) {
 			wantNote: unverifiedExitNotOursNote, wantNoteAtAt: true},
 		{name: "left, current gen, warning still up", model: aborted,
 			msg:      unverifiedExitClearedMsg{gen: 4, why: unverifiedExitNoBoxWhy, abortNote: abortNote},
-			wantNote: abortNote, wantLeft: true, wantNoteAtAt: true},
+			wantNote: abortNote, wantLeft: true},
 		{name: "left, current gen, warning gone, a refusal on the chip", model: func() model {
 			m := aborted()
 			m.teardownNoteAt = now.Add(-2 * teardownNoteTTL)
@@ -2970,7 +2994,14 @@ func TestApplyUnverifiedExitCleared(t *testing.T) {
 			return aborted().setTeardownNote(refusal, now.Add(-time.Second/2))
 		},
 			msg:      unverifiedExitClearedMsg{gen: 4, why: unverifiedExitNoBoxWhy, abortNote: abortNote},
-			wantNote: remoteExitLeftTypedNote + "; " + refusal, wantLeft: true, wantNoteAtAt: true},
+			wantNote: remoteExitLeftTypedNote + "; " + refusal, wantLeft: true},
+		{name: "clean, an unrelated refusal on the chip keeps its expiry", model: func() model {
+			m := aborted()
+			m.teardownNoteAt = now.Add(-2 * teardownNoteTTL)
+			return m.setTeardownNote(refusal, now.Add(-time.Second))
+		},
+			msg:      unverifiedExitClearedMsg{gen: 4, outcome: unverifiedClearDone, abortNote: abortNote},
+			wantNote: refusal},
 		{name: "stale gen", model: func() model {
 			m := aborted()
 			m.teardownGen = 5
@@ -3006,7 +3037,7 @@ func TestApplyUnverifiedExitCleared(t *testing.T) {
 				t.Errorf("teardownNoteAt = %v, want now", got.teardownNoteAt)
 			}
 			if !c.wantNoteAtAt && !got.teardownNoteAt.Equal(before) {
-				t.Errorf("teardownNoteAt moved to %v on a dropped answer", got.teardownNoteAt)
+				t.Errorf("teardownNoteAt moved to %v though the note did not change", got.teardownNoteAt)
 			}
 		})
 	}
@@ -3026,7 +3057,7 @@ func TestUnverifiedSendThenClaudeGoneFailedKill(t *testing.T) {
 	m.teardown = teardownReady
 	m, _ = m.commitTeardownExitWith(now, reqAt, new(atomic.Bool), nil)
 	next, _ := m.update(teardownSentMsg{pane: "%1", sent: "/exit", unverified: true, gen: m.teardownGen})
-	next, cmd := next.(model).update(claudeGoneMsg{gone: true})
+	next, cmd := next.(model).update(claudeGoneMsg{gone: true, gen: m.teardownGen})
 	m = next.(model)
 	if m.teardownSentUnverified {
 		t.Fatal("still unverified after claude left the pane")
@@ -3324,6 +3355,8 @@ func unverifiedWait(t *testing.T, now, reqAt time.Time) model {
 // the timeout checks the prompt.
 func TestUnverifiedWaitEscAbortWarnsWithoutClear(t *testing.T) {
 	t.Setenv(warnLogDirEnv, t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	log := fakeEndTmux(t, "")
 	now := time.Now()
 	reqAt := now.Add(-3 * time.Second)
 	m := unverifiedWait(t, now, reqAt)
@@ -3339,9 +3372,14 @@ func TestUnverifiedWaitEscAbortWarnsWithoutClear(t *testing.T) {
 	if !m.teardownNoteLeftTyped || m.teardownNote != remoteExitLeftTypedNote {
 		t.Errorf("chip note = %q (leftTyped=%v), want %q", m.teardownNote, m.teardownNoteLeftTyped, remoteExitLeftTypedNote)
 	}
-	if cmd != nil {
-		if _, ok := cmd().(unverifiedExitClearedMsg); ok {
+	for _, msg := range runCmdTree(cmd) {
+		if _, ok := msg.(unverifiedExitClearedMsg); ok {
 			t.Error("esc issued the clear; only the timeout should")
+		}
+	}
+	for _, call := range tmuxCalls(t, log) {
+		if strings.HasPrefix(call, "capture-pane") || strings.Contains(call, "C-u") {
+			t.Errorf("tmux call %q after an esc; only the timeout checks or clears the prompt", call)
 		}
 	}
 }
@@ -3349,16 +3387,18 @@ func TestUnverifiedWaitEscAbortWarnsWithoutClear(t *testing.T) {
 // claude leaving its pane after the exit wait was aborted, as seen by a
 // probe of that wait (same gen), is warned of: the session was left
 // standing after the phone was told it failed. Nothing is killed. A probe
-// from another gen says nothing.
+// from another gen, or one finding claude still there, says nothing.
 func TestClaudeGoneAfterAbortWarns(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
 		name     string
 		genDelta int
+		notGone  bool
 		want     []string
 	}{
-		{"same gen", 0, []string{"claude exited after the end was aborted; session left standing gen=1 self=%1 jsonl=/tmp/s.jsonl"}},
-		{"other gen", 1, nil},
+		{"same gen", 0, false, []string{"claude exited after the end was aborted; session left standing gen=1 self=%1 jsonl=/tmp/s.jsonl"}},
+		{"other gen", 1, false, nil},
+		{"same gen, claude still there", 0, true, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			warnDir := t.TempDir()
@@ -3367,7 +3407,7 @@ func TestClaudeGoneAfterAbortWarns(t *testing.T) {
 			gen := m.teardownGen
 			m = m.abortTeardown("claude didn't exit", now)
 			logged := len(warnLogTexts(t, warnDir))
-			next, cmd := m.update(claudeGoneMsg{gone: true, gen: gen + c.genDelta})
+			next, cmd := m.update(claudeGoneMsg{gone: !c.notGone, gen: gen + c.genDelta})
 			m = next.(model)
 			if cmd != nil || m.teardown != teardownIdle {
 				t.Errorf("cmd=%v phase=%v, want nothing done", cmd != nil, m.teardown)
@@ -3379,6 +3419,32 @@ func TestClaudeGoneAfterAbortWarns(t *testing.T) {
 	}
 	if got := claudeGoneCmd("", "%1", 7)(); got != (claudeGoneMsg{gen: 7}) {
 		t.Errorf("claudeGoneCmd answered %#v, want its gen tagged", got)
+	}
+}
+
+// A gone answer from an earlier exit wait's probe, landing while a newer
+// attempt waits in teardownExiting, does nothing: no kill, and the new
+// wait's own probe stays flagged in flight.
+func TestStaleClaudeGoneDuringNewExitWait(t *testing.T) {
+	t.Setenv(warnLogDirEnv, t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	now := time.Now()
+	m := teardownTestModel()
+	m.teardown = teardownReady
+	m, _ = m.commitTeardownExitWith(now, time.Time{}, nil, nil)
+	old := m.teardownGen
+	m = m.abortTeardown("", now)
+	m.teardown = teardownReady
+	m, _ = m.commitTeardownExitWith(now, time.Time{}, nil, nil)
+	m.teardownExitPane = "%1"
+	m.teardownProbing = true // the new wait's own probe, in flight
+	next, cmd := m.update(claudeGoneMsg{gone: true, gen: old})
+	got := next.(model)
+	if cmd != nil || got.killing() {
+		t.Errorf("cmd=%v killing=%v, want no kill from a stale probe", cmd != nil, got.killing())
+	}
+	if got.teardown != teardownExiting || !got.teardownProbing {
+		t.Errorf("phase=%v probing=%v, want the new wait untouched", got.teardown, got.teardownProbing)
 	}
 }
 

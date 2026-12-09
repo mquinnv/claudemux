@@ -3354,7 +3354,7 @@ func TestTeardownSurvivesWrapUpConfirmation(t *testing.T) {
 func TestClaudeGoneTriggersKill(t *testing.T) {
 	m := teardownTestModel()
 	m.teardown = teardownExiting
-	_, cmd := m.Update(claudeGoneMsg{gone: true})
+	_, cmd := m.Update(claudeGoneMsg{gone: true, gen: m.teardownGen})
 	if cmd == nil {
 		t.Error("no kill command issued once claude exited")
 	}
@@ -3386,7 +3386,7 @@ func TestExitSendRecordsPane(t *testing.T) {
 func TestClaudeStillAliveKeepsWaiting(t *testing.T) {
 	m := teardownTestModel()
 	m.teardown = teardownExiting
-	next, cmd := m.Update(claudeGoneMsg{gone: false})
+	next, cmd := m.Update(claudeGoneMsg{gone: false, gen: m.teardownGen})
 	if got := next.(model); got.teardown != teardownExiting {
 		t.Errorf("phase = %v, want teardownExiting", got.teardown)
 	}
@@ -3566,7 +3566,7 @@ func TestClaudeGoneAfterCancelIssuesNoCommand(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("cancel itself issued a command")
 	}
-	next, killCmd := got.Update(claudeGoneMsg{gone: true})
+	next, killCmd := got.Update(claudeGoneMsg{gone: true, gen: got.teardownGen})
 	if killCmd != nil {
 		t.Error("claudeGoneMsg after cancel issued a command (kill-session?)")
 	}

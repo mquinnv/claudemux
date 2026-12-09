@@ -2008,9 +2008,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// An unverified send (see teardownSentUnverified) may have
 				// left /exit typed: abortTeardown says so on the verdict and
 				// the chip, synchronously, and the check-and-clear below
-				// runs after. Its answer (unverifiedExitClearedMsg) only
-				// updates the chip, for this gen while idle, and the warning
-				// log: the verdict is already out and stays conservative.
+				// runs after. The clear writes its outcome to the warning log
+				// itself; its answer (unverifiedExitClearedMsg) only updates
+				// the chip, for this gen while idle: the verdict is already
+				// out and stays conservative.
 				pane, unverified := m.teardownExitPane, m.teardownSentUnverified
 				m = m.abortTeardown("claude didn't exit", now)
 				if unverified && pane != "" {
@@ -2463,13 +2464,22 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case claudeGoneMsg:
+		if msg.gen != m.teardownGen {
+			// A probe from an earlier exit wait, superseded by a newer arm or
+			// commit while in flight: it says nothing about this one, and
+			// teardownProbing belongs to the current phase's own probe (every
+			// gen bump leaves it false), so it is left alone. No kill.
+			teardownLogf("dropped stale claude-gone probe gen=%d current=%d gone=%v", msg.gen, m.teardownGen, msg.gone)
+			return m, nil
+		}
 		m.teardownProbing = false
-		if m.teardown == teardownIdle && msg.gone && msg.gen != 0 && msg.gen == m.teardownGen {
+		if m.teardown == teardownIdle && msg.gone && msg.gen != 0 {
 			// The probe was in flight when this exit wait aborted, and claude
 			// has since left its pane: the /exit landed after all, but the
 			// abort already told the phone the session stays. Nothing kills
 			// it now (nobody asked any more); the warning log says why the
-			// session went quiet.
+			// session went quiet. This fires only if a probe was in flight
+			// at the abort: claude leaving later goes unnoticed here.
 			warnLogf("claude exited after the end was aborted; session left standing gen=%d self=%s jsonl=%s",
 				msg.gen, m.selfPane, m.jsonlPath)
 			return m, nil
@@ -4159,7 +4169,7 @@ func (m model) abortKillFailed(now time.Time, deadline bool) (model, tea.Cmd) {
 // failed and nothing confirmed it landed) that aborts, for whatever reason
 // (a timeout, an esc, a rotation), may leave /exit typed: the verdict's
 // reason says so after the note (remoteExitLeftTypedNote, "/exit may be
-// left typed"), and the chip carries it as a left-typed warning. That is
+// left typed in prompt"), and the chip carries it as a left-typed warning. That is
 // conservative. Only an abort that times out also checks the prompt and
 // clears it if it still holds /exit (clearUnverifiedExitCmd, issued by the
 // caller), and only the chip and the warning log learn that outcome; the
@@ -4174,7 +4184,6 @@ func (m model) abortTeardown(note string, now time.Time) model {
 // "exit aborted" line for the same failure.
 func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool) model {
 	unverified := m.teardown == teardownExiting && m.teardownSentUnverified
-	warned := alreadyWarned
 	m.teardownSentUnverified = false
 	teardownLogf("abort phase=%v note=%q submitted=%v blocked=%v unverified=%v jsonl=%s",
 		m.teardown, note, m.teardownSubmitted, m.teardownBlocked, unverified, m.jsonlPath)
@@ -4194,7 +4203,7 @@ func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool)
 		if unverified {
 			reason += "; " + remoteExitLeftTypedNote
 		}
-		if !warned {
+		if !alreadyWarned {
 			warnLogf("remote end: exit aborted reason=%q self=%s jsonl=%s", reason, m.selfPane, m.jsonlPath)
 		}
 		m = m.publishEndResult(m.endRemoteAt, endVerdictFailed, reason)
