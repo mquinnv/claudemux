@@ -568,9 +568,11 @@ again, sends `/exit`, and kills the tmux session once claude quits. End refuses 
 has started something since the button showed or a dialog has opened. If the head refuses
 the request (claude got busy, the wrap-up isn't ready or is just starting, a startup prompt
 is open) or the exit fails (a dialog is still on screen, `/exit` couldn't be typed or
-submitted, or claude hasn't exited after 15 seconds), the session is left alive and the
-page says it did not end and why. Stale requests are ignored, and a session needs its
-status pane (head) to be ended this way. Both need `web.control`.
+submitted, claude hasn't exited after 15 seconds, the tmux session couldn't be closed, or
+someone pressed esc at the status pane), the session is left alive and the page says it
+did not end and why. Requests older than about 20 seconds, or from before the status pane
+restarted, are not acted on, and the page says so when it can. A session needs its status
+pane (head) to be ended this way. Both need `web.control`.
 
 Because it types into your sessions, the remote is off unless you turn it on,
 and every API request also needs a token (the page itself loads without one),

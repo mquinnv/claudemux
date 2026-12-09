@@ -2590,73 +2590,18 @@ func TestRemotePageEndButton(t *testing.T) {
 	if ms, _ := strconv.Atoi(ex[1]); time.Duration(ms)*time.Millisecond <= teardownExitTimeout+5*time.Second {
 		t.Errorf("END_EXITING_FOLLOWUP_MS = %sms, want comfortably more than teardownExitTimeout (%v)", ex[1], teardownExitTimeout)
 	}
+	// The follow-up's logic is run for real in TestRemotePageEndFollowupJS;
+	// these pin only the wiring around it that the harness doesn't run.
 	for _, want := range []string{
-		"' did not end; check its status pane.'",
 		"Background agents and shells it is running stop too.",
-		// The head's verdict, matched to this request by the POST's stamp
-		// (remoteEndOK.At, remoteSession.EndResult).
-		"watchEnd(name, (r && r.at) || '', tapNs, prevAt)",
-		// A stampless match must not be the verdict already listed at the tap.
-		"const prevAt = (s.end_result && s.end_result.at) || '';",
-		"if (typeof p.since !== 'bigint' || r.at === p.prevAt) return false;",
-		"const r = s.end_result;",
-		"if (endVerdictMatches(p, r)) { endFailed(name, p, r.reason); continue; }",
-		"if (p.at) return r.at === p.at;",
-		"' did not end' + (reason ? ': ' + reason",
-		"\"Couldn't confirm \" + name + ' ended",
-		// A lost POST answer is still followed up, matched by the tap time
-		// as BigInt nanos (beyond 2^53) less the clock-skew allowance.
-		"const tapNs = BigInt(Date.now() - END_CLOCK_SKEW_MS) * 1000000n;",
-		"watchEnd(name, '', tapNs, prevAt);",
-		"try { return BigInt(r.at) >= p.since; } catch (e) { return false; }",
-		// Leaving exiting waits one more poll for the verdict; a vanished
-		// session off screen is announced here, and one on screen is left to
-		// sessionVanished, which applies the same rule.
-		"if (!p.leftExitingAt) { p.leftExitingAt = Date.now(); continue; }",
-		"if (name === S.current || name === S.pinned) continue; // sessionVanished settles it",
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the page lacks %s", want)
-		}
-	}
-	// A session that leaves the list with an end pending (POST succeeded or
-	// its answer was lost; no refusal or failure verdict, which would have
-	// cleared it) ended cleanly, even when no poll caught the 1-3s exiting
-	// window: both settle paths report it with a plain, non-error toast.
-	if !strings.Contains(page, "  toast(name + ' ended', { duration: 2400 });\n}") {
-		t.Error("endedToast no longer reports a plain (non-error) '<name> ended'")
-	}
-	// Unless the lobby lists it as headless: the list shows only sessions
-	// with a running head, so a dead head drops the session from it while
-	// tmux and claude keep running. That must not read as ended.
-	for _, want := range []string{
+		// The lobby's headless list reaches the page for endedToast.
 		"S.headless = q.headless || [];",
-		"function endedToast(name) {\n  if (S.headless.includes(name)) {\n    toast(name + ' lost its status pane; check tmux.', { err: true, duration: 8000 });\n    return;\n  }",
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the page lacks the headless check %s", want)
-		}
-	}
-	if strings.Contains(page, "left the session list") {
-		t.Error("the page still reports a vanished pending end as an error")
-	}
-	for _, fn := range []string{"function settleEndPending()", "function sessionVanished("} {
-		i := strings.Index(page, fn)
-		if i < 0 {
-			t.Fatalf("the page lacks %s", fn)
-		}
-		body := page[i:]
-		body = body[:strings.Index(body, "\n}\n")]
-		if !strings.Contains(body, "endedToast(name);") {
-			t.Errorf("%s no longer reports a vanished pending end through endedToast", fn)
-		}
-	}
-	for _, want := range []string{
-		// The give-up says it stopped checking.
-		"toast('Stopped checking on ' + name + '; check the lobby.'",
-		// The stale backstop keeps the entry, says so once, and gives up.
-		"if (Date.now() - p.startedAt < END_GIVEUP_MS) armEndFollowup(name, p, END_RECHECK_MS);",
-		"if (s.closing === 'exiting' && !p.sawExiting) {",
+		// The sheet's go re-reads the session at the confirm (endAtConfirm),
+		// then follows the request up by the POST's stamp, or by the
+		// confirm's time when the answer was lost.
+		"const req = endAtConfirm(name, mode);",
+		"const tapNs = BigInt(Date.now() - END_CLOCK_SKEW_MS) * 1000000n;",
+		"watchEnd(name, (r && r.at) || '', tapNs, prevAt)",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
@@ -2683,18 +2628,6 @@ func TestRemotePageEndButton(t *testing.T) {
 		if ms, _ := strconv.Atoi(v[1]); time.Duration(ms)*time.Millisecond < c.min || time.Duration(ms)*time.Millisecond > c.max {
 			t.Errorf("%s = %sms, want between %v and %v", c.name, v[1], c.min, c.max)
 		}
-	}
-	// settleEndPending runs once per successful queue poll, after the poll
-	// is applied and S.queueAt stamped (the backstop reads S.queueAt to tell
-	// a stale page from a silent head), and not on the failure path.
-	pq := page[strings.Index(page, "async function pollQueue()"):]
-	pq = pq[:strings.Index(pq, "async function pollDetail()")]
-	applied := strings.Index(pq, "if (!q) return;")
-	stamp := strings.Index(pq, "S.queueAt = Date.now();")
-	settle := strings.Index(pq, "settleEndPending();")
-	if applied < 0 || stamp < applied || settle < stamp || strings.Count(pq, "settleEndPending();") != 1 {
-		t.Errorf("pollQueue: applied=%d stamp=%d settle=%d count=%d, want settleEndPending() once, after S.queueAt is stamped on the success path",
-			applied, stamp, settle, strings.Count(pq, "settleEndPending();"))
 	}
 	// The page's End session offer is the server's end gate: closing ready
 	// and waiting && !dialog, which must be exactly remoteEndAllowed.
@@ -3017,6 +2950,7 @@ func TestRemoteEnd(t *testing.T) {
 		mk("exiting", "Idle", "exiting"),
 		mk("unknown", "", ""),
 		mk("readyawait", "Awaiting", "ready"),
+		mk("awaiting", "Awaiting", ""),
 		mk("readyerr", "Error", "ready"),
 		mk("readystarting", "Starting", "ready"),
 		noHead, noPanes,
@@ -3063,6 +2997,11 @@ func TestRemoteEnd(t *testing.T) {
 		{"readyawait", false, 409, "busy", ""},
 		{"readyerr", false, 409, "busy", ""},
 		{"readystarting", false, 409, "busy", ""},
+		// Force on Awaiting (a trust or permission prompt) is accepted: the
+		// head, which sees the screen, judges the trust prompt and refuses it
+		// there with a verdict.
+		{"awaiting", true, 200, "", set("force")},
+		{"readyawait", true, 200, "", set("force")},
 		// No head: nobody would read the request, so nothing is written, not
 		// even through the claude pane.
 		{"nohead", false, 409, "nohead", ""},

@@ -133,10 +133,12 @@ func endRequestClearCmd(pane string) tea.Cmd {
 // Nothing is written on success, since the session is then gone, nor for a
 // request the head cannot read, one more than 2×endRequestMaxAge old or
 // stamped in the future beyond endRequestMaxAge (nobody is waiting on it; one
-// only just past the window is refused as "request expired"), or one ignored
-// because the session is already exiting
-// (that exit reports its own outcome). Session-scoped like the request;
-// handleEnd's next write unsets it.
+// only just past the window is refused as "request expired"), one past the
+// window that also predates this head's start (an in-window one is refused
+// as "its status pane restarted"), one read by a head with no pane (there is
+// nowhere to write the verdict), or one ignored because the session is
+// already exiting (that exit reports its own outcome). Session-scoped like
+// the request; handleEnd's next write unsets it.
 const endResultOption = "@claudemux_end_result"
 
 // endVerdict is the second word of an endResultOption value.
@@ -239,7 +241,7 @@ func remoteForceAllowed(kind StateKind) bool {
 
 // remoteExitDismissArgs is what must reach pane before a remote force types
 // /exit: one Escape when claude is stopped on a dialog (a permission prompt
-// or a question), nothing otherwise. teardownSendCmd's C-u, "/exit", Enter
+// or a question), nothing otherwise. sendPromptKeys' C-u, "/exit", Enter
 // typed into an open dialog would have the Enter confirm whatever option is
 // highlighted (approving a tool call, picking "discard"), unseen by the
 // person on the phone. With no dialog open an Escape is not harmless: a
@@ -482,9 +484,7 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		// the request was seen, so nobody at the pane wonders about it.
 		teardownLogf("remote end: ignored %q phase=%v pane=%q", raw, m.teardown, m.selfPane)
 		if m.teardown == teardownExiting {
-			m.teardownNote = "remote end ignored: already exiting"
-			m.teardownNoteLeftTyped = false
-			m.teardownNoteAt = now
+			m = m.setTeardownNote("remote end ignored: already exiting", now)
 		}
 		return m, consume
 	}
@@ -584,15 +584,32 @@ func (m model) refuseEndRequest(reason, raw string, at, now time.Time) model {
 	note := "remote end refused: " + reason
 	teardownLogf("remote end: %s request=%q phase=%v state=%v jsonl=%s",
 		note, raw, m.teardown, m.state.Kind, m.jsonlPath)
+	m = m.setTeardownNote(note, now)
+	return m.publishEndResult(at, endVerdictRefused, reason)
+}
+
+// setTeardownNote puts note on the chip for teardownNoteTTL. A "left typed in
+// prompt" warning still on the chip guards the next Enter at the desk, so the
+// note joins it rather than replacing it (and the warning's flag stays);
+// otherwise the note replaces whatever was there and clears the flag.
+// abortTeardown sets its reason directly: it is the outcome of the teardown,
+// and its caller decides whether a left-typed warning survives.
+func (m model) setTeardownNote(note string, now time.Time) model {
 	if m.teardownNoteLeftTyped && m.teardownNote != "" && now.Sub(m.teardownNoteAt) < teardownNoteTTL {
-		// A "left typed in prompt" warning is still on the chip: it guards
-		// the next Enter at the desk, so the refusal joins it rather than
-		// replacing it.
 		m.teardownNote += "; " + note
 	} else {
 		m.teardownNote = note
 		m.teardownNoteLeftTyped = false
 	}
 	m.teardownNoteAt = now
-	return m.publishEndResult(at, endVerdictRefused, reason)
+	return m
+}
+
+// setLeftTypedNote puts a "left typed in prompt" warning on the chip, marked
+// so later notes join it rather than hide it (see setTeardownNote).
+func (m model) setLeftTypedNote(note string, now time.Time) model {
+	m.teardownNote = note
+	m.teardownNoteAt = now
+	m.teardownNoteLeftTyped = true
+	return m
 }

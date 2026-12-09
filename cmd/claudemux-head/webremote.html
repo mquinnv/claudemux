@@ -766,26 +766,33 @@ function pickCurrent() {
 // delivered. Otherwise (no draft, or only the pinned session vanished
 // while another is on screen) a short note is enough and conduction, if
 // on, carries on.
+// A pending end is never settled here: this may run on the detail poll's
+// "gone", before a queue poll has refreshed S.headless, so whether the
+// session ended or only lost its head pane is not known yet. The entry is
+// marked vanished and kept for settleEndPending, which every caller's
+// pollQueue runs; the draft or nothing-sent note is kept on it, so the
+// verdict's toast (which replaces this one) still says it.
 function sessionVanished(name, droppedWrite) {
   if (!name || (name !== S.current && name !== S.pinned)) return false;
-  // A pending end on screen is settled here (settleEndPending leaves it):
-  // leaving the list with an end pending is reported as ended unless its
-  // head pane died and the tmux session is still there (endedToast).
   const pend = S.endPending.get(name);
-  if (pend) { clearTimeout(pend.timer); S.endPending.delete(name); }
   const wasCurrent = name === S.current;
   if (S.pinned === name) S.pinned = null;
   if (wasCurrent) { S.current = null; S.detail = null; S.detailError = ''; S.screenTall = false; }
+  let note = '';
   if (wasCurrent && $('input').value.trim() !== '') {
     const pausedNow = S.conduct;
     S.conduct = false;
-    toast(name + ' is gone; ' + (droppedWrite ? 'nothing was sent; ' : '') + 'your draft is kept' + (pausedNow ? ' and conducting is paused' : ''), { err: true, duration: 6000 });
+    note = (droppedWrite ? 'nothing was sent; ' : '') + 'your draft is kept' + (pausedNow ? ' and conducting is paused' : '');
+    toast(name + ' is gone; ' + note, { err: true, duration: 6000 });
   } else if (droppedWrite) {
+    note = 'nothing was sent';
     toast(name + ' is gone; nothing was sent', { err: true, duration: 5000 });
-  } else if (pend) {
-    endedToast(name);
-  } else {
+  } else if (!pend) {
     toast(name + ' ended', { duration: 1600 });
+  }
+  if (pend) {
+    pend.vanishedAt = Date.now();
+    if (note) pend.note = note;
   }
   return true;
 }
@@ -845,7 +852,6 @@ async function pollQueue() {
     S.headless = q.headless || [];
     S.doneCommand = q.done_command || '';
     S.queueAt = Date.now();
-    settleEndPending();
     renderMeters(q);
     S.online = true; S.setupError = ''; S.apiError = '';
     forgetStale();
@@ -853,6 +859,9 @@ async function pollQueue() {
     // has closed or been renamed.
     if (S.pinned && !byName(S.pinned)) sessionVanished(S.pinned);
     if (S.current && !byName(S.current)) sessionVanished(S.current);
+    // After sessionVanished, so a pending end on screen is judged on this
+    // poll's S.headless and announced once, here.
+    settleEndPending();
     const next = pickCurrent();
     if (next !== S.current) { S.current = next; S.detail = null; S.detailError = ''; S.screenTall = false; pollDetail(); }
     render();
@@ -2307,7 +2316,8 @@ $('doneBtn').onclick = () => {
 };
 // endBtn asks the session's head to end it (POST /api/remote/end): the head
 // exits claude and closes the tmux session; the page never kills anything.
-// The mode is re-read at the tap, so the sheet names what will be sent.
+// The mode is read at the tap, so the sheet names what will be sent, and
+// again at the confirm (endAtConfirm), so what is sent is what holds then.
 // The head re-judges the request and publishes a verdict when it declines it
 // or its exit later aborts (end_result, keyed by the stamp the POST
 // returned); watchEnd follows each request until the session leaves the list
@@ -2328,24 +2338,48 @@ const END_GIVEUP_MS = 120000;
 // clock and the tap from the phone's, usually different machines, so the
 // tap time is moved back this far to allow for skew.
 const END_CLOCK_SKEW_MS = 10000;
+// endUnavailable says why s offers no end right now (endMode is '').
+function endUnavailable(s) {
+  return s.name + (s.closing === 'exiting' ? ' is already exiting.'
+    : s.state === 'Starting' ? ' is still starting; wait for it to finish.'
+    : ' is busy; wait for it to finish its turn.');
+}
+// endAtConfirm re-reads name when its sheet is confirmed, since the queue
+// may have moved on while the sheet was open: it returns the request to
+// send ({ force, prevAt }) or null, having said why not. tapped is the mode
+// the sheet offered. A sheet offering force that now finds end sends end
+// (the wrap-up check passes, and that is the gentler request); one
+// offering end that now finds only force sends nothing, since force skips
+// the check the sheet promised had passed. prevAt is the verdict listed at
+// the confirm, which answers an earlier request.
+function endAtConfirm(name, tapped) {
+  const s = byName(name);
+  if (!s) { toast(name + ' is gone; nothing was sent.', { err: true, duration: 5000 }); return null; }
+  const mode = endMode(s);
+  if (!mode) { toast(endUnavailable(s), { err: true, duration: 5000 }); return null; }
+  if (mode === 'force' && tapped !== 'force') {
+    toast(name + ' is no longer ready to end; nothing was sent. Tap again to force end it.', { err: true, duration: 6000 });
+    return null;
+  }
+  return { force: mode === 'force', prevAt: (s.end_result && s.end_result.at) || '' };
+}
 $('endBtn').onclick = () => {
   const s = byName(S.current); if (!s) return;
   const mode = endMode(s);
   if (!mode) {
-    toast(s.name + (s.closing === 'exiting' ? ' is already exiting.'
-      : s.state === 'Starting' ? ' is still starting; wait for it to finish.'
-      : ' is busy; wait for it to finish its turn.'), { err: true, duration: 5000 });
+    toast(endUnavailable(s), { err: true, duration: 5000 });
     pollQueue();
     return;
   }
-  const name = s.name, force = mode === 'force';
+  const name = s.name;
   const go = async () => {
-    // The tap, in unix nanos on the lobby's scale (BigInt: nanos exceed
-    // 2^53), less the skew allowance: the floor for a verdict when the
-    // POST's own stamp never arrives.
+    const req = endAtConfirm(name, mode);
+    if (!req) { pollQueue(); return; }
+    const { force, prevAt } = req;
+    // The confirm, in unix nanos on the lobby's scale (BigInt: nanos
+    // exceed 2^53), less the skew allowance: the floor for a verdict when
+    // the POST's own stamp never arrives.
     const tapNs = BigInt(Date.now() - END_CLOCK_SKEW_MS) * 1000000n;
-    // A verdict already listed at the tap answers an earlier request.
-    const prevAt = (s.end_result && s.end_result.at) || '';
     try {
       const r = await api('/api/remote/end', { name, force });
       toast('Ending ' + name + '…', { duration: 2400 });
@@ -2366,7 +2400,7 @@ $('endBtn').onclick = () => {
       }
     }
   };
-  if (force) {
+  if (mode === 'force') {
     confirmSheet('Force end ' + name + '?',
       'Skips the wrap-up check: exits claude and closes the tmux session as it stands. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.',
       'Force end', go);
@@ -2378,12 +2412,14 @@ $('endBtn').onclick = () => {
 // One pending end per session, keyed by name: a second tap on another
 // session doesn't cancel the first one's follow-up; a newer request for the
 // same session replaces it. at is the request's stamp from the POST ('' when
-// its answer was lost); since is the tap's floor in nanos and prevAt the
-// stamp of the verdict listed at the tap, if any (see endVerdictMatches).
+// its answer was lost); since is the confirm's floor in nanos and prevAt the
+// stamp of the verdict listed at the confirm, if any (see endVerdictMatches).
+// vanishedAt is when sessionVanished took it off the screen (0 if not) and
+// note what that said, for the verdict's toast to repeat.
 function watchEnd(name, at, since, prevAt) {
   const prev = S.endPending.get(name);
   if (prev) clearTimeout(prev.timer);
-  const p = { timer: 0, at, since, prevAt: prevAt || '', startedAt: Date.now(), sawExiting: false, leftExitingAt: 0, warned: false };
+  const p = { timer: 0, at, since, prevAt: prevAt || '', startedAt: Date.now(), sawExiting: false, leftExitingAt: 0, warned: false, vanishedAt: 0, note: '' };
   S.endPending.set(name, p);
   armEndFollowup(name, p, END_FOLLOWUP_MS);
 }
@@ -2402,7 +2438,10 @@ function endVerdictMatches(p, r) {
 
 // armEndFollowup (re)arms p's backstop. When it fires:
 // - the lobby is not answering: say so once, and keep re-checking until
-//   END_GIVEUP_MS after the tap, since the queue may come back;
+//   END_GIVEUP_MS after the request, since the queue may come back;
+// - the session left the screen (sessionVanished) and no queue poll has
+//   come back since: keep re-checking the same way, silently, since only
+//   that poll can tell ended from headless (settleEndPending says which);
 // - the pre-exiting backstop finds the latest poll showing exiting: treat
 //   it as exiting and re-arm past the head's exit wait rather than report;
 // - the session is still listed: the head never said why (an old head
@@ -2412,8 +2451,10 @@ function armEndFollowup(name, p, ms) {
   clearTimeout(p.timer);
   p.timer = setTimeout(() => {
     if (S.endPending.get(name) !== p) return;
-    if (!S.online || Date.now() - S.queueAt > END_STALE_MS) {
-      if (!p.warned) {
+    const blind = !S.online || Date.now() - S.queueAt > END_STALE_MS;
+    const unjudged = p.vanishedAt && S.queueAt <= p.vanishedAt;
+    if (blind || unjudged) {
+      if (blind && !p.warned) {
         p.warned = true;
         toast("Couldn't confirm " + name + ' ended; the lobby is not answering.', { err: true, duration: 8000 });
       }
@@ -2434,15 +2475,18 @@ function armEndFollowup(name, p, ms) {
       armEndFollowup(name, p, END_EXITING_FOLLOWUP_MS);
       return;
     }
-    S.endPending.delete(name);
-    toast(name + ' did not end; check its status pane.', { err: true, duration: 8000 });
+    endFailed(name, p, '');
   }, ms);
 }
+
+// endNote ends msg with the note sessionVanished left on p, if any (the
+// verdict's toast replaces the one that said it).
+const endNote = (msg, p) => msg + (p.note ? '; ' + p.note : '') + '.';
 
 function endFailed(name, p, reason) {
   clearTimeout(p.timer);
   S.endPending.delete(name);
-  toast(name + ' did not end' + (reason ? ': ' + reason + '.' : '; check its status pane.'), { err: true, duration: 8000 });
+  toast(endNote(name + ' did not end' + (reason ? ': ' + reason : '; check its status pane'), p), { err: true, duration: 8000 });
 }
 
 // endedToast reports a session that left the list while its end request
@@ -2455,32 +2499,34 @@ function endFailed(name, p, reason) {
 // case is an error, not ended. The exiting window lasts only 1-3s against a
 // 2s poll (15s hidden), so not having seen it is no sign of trouble: either
 // way it reads as ended.
-function endedToast(name) {
+function endedToast(name, p) {
   if (S.headless.includes(name)) {
-    toast(name + ' lost its status pane; check tmux.', { err: true, duration: 8000 });
+    toast(endNote(name + ' lost its status pane; check tmux', p), { err: true, duration: 8000 });
     return;
   }
-  toast(name + ' ended', { duration: 2400 });
+  if (p.note) toast(endNote(name + ' ended', p), { duration: 6000 });
+  else toast(name + ' ended', { duration: 2400 });
 }
 
 // Each poll judges every pending end (pollQueue calls this on success, after
-// stamping S.queueAt). Leaving the list while the end is pending is success
-// (endedToast), whether or not a poll caught the brief exiting window,
-// unless the lobby lists it as headless (endedToast says so instead). It
-// is said here unless the session was on screen, where sessionVanished says
-// it on the same poll. A
-// verdict matching this request (endVerdictMatches) says why it stayed.
-// Seeing exiting re-arms the backstop past the head's exit wait. A session
-// that showed exiting and then shows anything else aborted its exit; its
-// verdict is written in the same step, but may miss this poll, so the
-// generic message waits one more poll for it.
+// stamping S.queueAt and after sessionVanished has taken a vanished session
+// off the screen, so this poll's S.headless decides). Leaving the list
+// while the end is pending is success (endedToast), whether or not a poll
+// caught the brief exiting window, unless the lobby lists it as headless
+// (endedToast says so instead). This is the only place that announces a
+// vanished pending end, on screen or not, and it deletes the entry as it
+// does, so it is announced once. A verdict matching this request
+// (endVerdictMatches) says why it stayed. Seeing exiting re-arms the
+// backstop past the head's exit wait. A session that showed exiting and
+// then shows anything else aborted its exit; its verdict is written in the
+// same step, but may miss this poll, so the generic message waits one more
+// poll for it.
 function settleEndPending() {
   for (const [name, p] of [...S.endPending]) {
     const s = byName(name);
     if (!s) {
-      if (name === S.current || name === S.pinned) continue; // sessionVanished settles it
       clearTimeout(p.timer); S.endPending.delete(name);
-      endedToast(name);
+      endedToast(name, p);
       continue;
     }
     const r = s.end_result;

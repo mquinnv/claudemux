@@ -22,9 +22,9 @@ import (
 // FAKE_FAIL_CLEAR (a C-u sent after the literal landed, such as the clear
 // after a cancel before the Enter), FAKE_FAIL_FIRST_CLEAR (the C-u sent
 // before any text) and FAKE_FAIL_KILL (kill-session). FAKE_AFTER_ESC names a file whose contents become the
-// screen once an Escape lands, so a test can show a dialog that closes, and
-// FAKE_TEXT_MARK a file created once the literal text is sent. It returns
-// the log's path.
+// screen once an Escape lands, so a test can show a dialog that closes,
+// FAKE_ESC_MARK a file created once an Escape lands, and FAKE_TEXT_MARK a
+// file created once the literal text is sent. It returns the log's path.
 func fakeEndTmux(t *testing.T, screen string) string {
 	t.Helper()
 	bin, dir := t.TempDir(), t.TempDir()
@@ -51,6 +51,7 @@ send-keys)
 	case "$*" in *Escape*)
 		[ -n "$FAKE_FAIL_ESC" ] && { echo "fake: escape refused" >&2; exit 1; }
 		[ -n "$FAKE_AFTER_ESC" ] && cp "$FAKE_AFTER_ESC" "` + screenFile + `"
+		[ -n "$FAKE_ESC_MARK" ] && : > "$FAKE_ESC_MARK"
 		exit 0 ;;
 	esac
 	case "$*" in *" -l "*)
@@ -75,7 +76,7 @@ exit 0
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	for _, env := range []string{"FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR"} {
+	for _, env := range []string{"FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_ESC_MARK", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR"} {
 		t.Setenv(env, "")
 	}
 	return log
@@ -103,7 +104,9 @@ func tmuxCalls(t *testing.T, log string) []string {
 // Escape goes only to a dialog both the screen and the state show, followed
 // by a second capture; and only a dialog-free screen gets C-u, /exit, Enter.
 // Every failure keeps its own note (keepNote) and types nothing further,
-// except that a failed Enter is followed by a C-u clearing the typed /exit.
+// except that a C-u follows a failed Enter or a failed literal send (and, in
+// TestRemoteExitCmdCancelledBeforeEnter, a cancel before the Enter) to clear
+// what may be typed of /exit.
 func TestRemoteExitCmdSequence(t *testing.T) {
 	prompt := readFixture(t, "prompt_empty.txt")
 	dialog := readFixture(t, "dialog_permit_bash.txt")
@@ -288,6 +291,108 @@ func TestRemoteExitCmdCancelledBeforeEnterClearFails(t *testing.T) {
 	}
 }
 
+// A remote commit aborted after its Escape landed (during the settle before
+// the second capture) types nothing into the prompt the Escape revealed: the
+// signal is read again before /exit, so no C-u, /exit or Enter follows.
+func TestRemoteExitCmdCancelledAfterEscape(t *testing.T) {
+	log := fakeEndTmux(t, readFixture(t, "dialog_permit_bash.txt"))
+	dir := t.TempDir()
+	after := filepath.Join(dir, "after-esc.txt")
+	if err := os.WriteFile(after, []byte(readFixture(t, "prompt_empty.txt")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_AFTER_ESC", after)
+	mark := filepath.Join(dir, "escaped")
+	t.Setenv("FAKE_ESC_MARK", mark)
+	cancelled := new(atomic.Bool)
+	go func() {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if _, err := os.Stat(mark); err == nil {
+				cancelled.Store(true) // inside remoteEscapeSettle, before /exit
+				return
+			}
+		}
+	}()
+	msg := remoteExitCmd("%0", t.TempDir(), StateAsking, cancelled)()
+	want := teardownSentMsg{note: remoteExitCancelledNote, keepNote: true}
+	if got, ok := msg.(teardownSentMsg); !ok || got != want {
+		t.Errorf("msg = %#v, want %#v", msg, want)
+	}
+	calls := []string{"capture-pane -p -J -t %1", "send-keys -t %1 Escape", "capture-pane -p -J -t %1"}
+	if got := tmuxCalls(t, log); !reflect.DeepEqual(got, calls) {
+		t.Errorf("tmux calls = %q, want %q (nothing typed after the Escape)", got, calls)
+	}
+}
+
+// runCmdTree runs cmd and every cmd of any tea.BatchMsg it returns, in
+// order, and returns the non-batch messages.
+func runCmdTree(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	batch, ok := msg.(tea.BatchMsg)
+	if !ok {
+		if msg == nil {
+			return nil
+		}
+		return []tea.Msg{msg}
+	}
+	var out []tea.Msg
+	for _, c := range batch {
+		out = append(out, runCmdTree(c)...)
+	}
+	return out
+}
+
+// A force on a blocked wrap-up (teardownSent, submitted, stopped on its
+// question) commits with the state it was judged on: remoteExitCmd gets
+// StateAsking, so the dialog on screen gets its Escape before /exit is typed.
+func TestForceOnBlockedWrapUpPassesCurrentKind(t *testing.T) {
+	log := fakeEndTmux(t, readFixture(t, "dialog_permit_bash.txt"))
+	after := filepath.Join(t.TempDir(), "after-esc.txt")
+	if err := os.WriteFile(after, []byte(readFixture(t, "prompt_empty.txt")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_AFTER_ESC", after)
+	m := endReqTestModel(teardownSent, StateAsking)
+	m.selfPane = "%0"
+	m.paneDir = t.TempDir()
+	m.teardownSubmitted = true
+	m.teardownBlocked = true
+	now := m.startedAt.Add(10 * time.Minute)
+	m, cmd := m.handleEndRequest(endRequestValue(endVerbForce, now), now)
+	if m.teardown != teardownExiting || cmd == nil {
+		t.Fatalf("phase=%v cmd=%v, want a committed exit", m.teardown, cmd != nil)
+	}
+	var sent []teardownSentMsg
+	for _, msg := range runCmdTree(cmd) {
+		if s, ok := msg.(teardownSentMsg); ok {
+			sent = append(sent, s)
+		}
+	}
+	if want := (teardownSentMsg{pane: "%1", gen: m.teardownGen}); len(sent) != 1 || sent[0] != want {
+		t.Errorf("send answers = %#v, want one %#v", sent, want)
+	}
+	var calls []string
+	for _, c := range tmuxCalls(t, log) {
+		if !strings.HasPrefix(c, "set-option") { // the request's consume
+			calls = append(calls, c)
+		}
+	}
+	want := []string{
+		"capture-pane -p -J -t %1",
+		"send-keys -t %1 Escape",
+		"capture-pane -p -J -t %1",
+		"send-keys -t %1 C-u",
+		"send-keys -t %1 -l -- /exit",
+		"send-keys -t %1 Enter",
+	}
+	if !reflect.DeepEqual(calls, want) {
+		t.Errorf("tmux calls = %q, want %q", calls, want)
+	}
+}
+
 // A kill that fails after claude exited aborts the exit with its own reason,
 // which a remote commit publishes as its verdict, instead of timing out as
 // "claude didn't exit". A kill that succeeds returns nothing.
@@ -338,13 +443,19 @@ func TestKillFailedIgnoredOutsideExitingOrStale(t *testing.T) {
 }
 
 // The kill is tagged with the commit's gen, and a current failure writes the
-// session record back (it was removed ahead of the kill).
+// session record back (it was removed ahead of the kill). lastRecordAt only
+// advances once recordWrittenMsg confirms the write: a rewrite that fails
+// (here the fake's display-message answers nothing usable) leaves the
+// heartbeat due, so the next poll retries it.
 func TestKillFailedTaggedAndRecordRewritten(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	fakeEndTmux(t, "")
 	t.Setenv("FAKE_FAIL_KILL", "1")
 	m := teardownTestModel()
 	m.selfPane = "%0"
 	m.sessionID = "sess-1"
+	before := time.Now().Add(-time.Minute)
+	m.lastRecordAt = before
 	m.teardown = teardownReady
 	m, _ = m.commitTeardownExit(time.Now())
 	next, cmd := m.update(claudeGoneMsg{gone: true})
@@ -355,8 +466,30 @@ func TestKillFailedTaggedAndRecordRewritten(t *testing.T) {
 		t.Fatalf("msg = %#v, want killFailedMsg tagged with gen %d", msg, m.teardownGen)
 	}
 	next, cmd = m.update(kf)
-	if got := next.(model); got.teardown != teardownIdle || got.lastRecordAt.IsZero() || cmd == nil {
-		t.Errorf("phase=%v lastRecordAt=%v cmd=%v, want aborted with the record rewrite issued", got.teardown, got.lastRecordAt, cmd != nil)
+	got := next.(model)
+	if got.teardown != teardownIdle || cmd == nil {
+		t.Fatalf("phase=%v cmd=%v, want aborted with the record rewrite issued", got.teardown, cmd != nil)
+	}
+	if !got.lastRecordAt.Equal(before) {
+		t.Errorf("lastRecordAt = %v, want %v until the write is confirmed", got.lastRecordAt, before)
+	}
+	if wm := cmd(); wm != nil {
+		t.Fatalf("failed rewrite returned %#v, want nil", wm)
+	}
+	if !got.recordDue(time.Now()) {
+		t.Error("recordDue = false after a failed rewrite, want the next heartbeat to retry")
+	}
+
+	at := time.Now()
+	next, _ = got.update(recordWrittenMsg{name: "s", at: at})
+	got = next.(model)
+	if !got.lastRecordAt.Equal(at) {
+		t.Errorf("lastRecordAt = %v after the confirmed write, want %v", got.lastRecordAt, at)
+	}
+	// A confirmation older than the last heartbeat never moves it back.
+	next, _ = got.update(recordWrittenMsg{name: "s", at: before})
+	if got := next.(model); !got.lastRecordAt.Equal(at) {
+		t.Errorf("lastRecordAt = %v after a stale confirmation, want %v", got.lastRecordAt, at)
 	}
 }
 
@@ -595,24 +728,33 @@ func TestCommitTagsSendWithGen(t *testing.T) {
 // only a claude at rest at its prompt. Every StateKind is listed, so a new
 // one has to be decided here.
 func TestRemoteEndAllowed(t *testing.T) {
-	for _, c := range []struct {
-		kind StateKind
-		want bool
-	}{
-		{StateIdle, true},
-		{StateThinking, false},
-		{StateTool, false},
-		{StateAwaiting, false},
-		{StateError, false},
-		{StateCompacting, false},
-		{StateBackground, false},
-		{StateAsking, false},
-		{StateWaiting, false},
-		{StateUnsure, false},
-	} {
-		if got := remoteEndAllowed(c.kind); got != c.want {
-			t.Errorf("remoteEndAllowed(%v) = %v, want %v", c.kind, got, c.want)
+	want := map[StateKind]bool{
+		StateIdle:       true,
+		StateThinking:   false,
+		StateTool:       false,
+		StateAwaiting:   false,
+		StateError:      false,
+		StateCompacting: false,
+		StateBackground: false,
+		StateAsking:     false,
+		StateWaiting:    false,
+		StateUnsure:     false,
+	}
+	// The same walk as TestRemoteForceAllowed: until statePublishValue has
+	// no name for the kind, and at least through StateUnsure.
+	k := StateIdle
+	for ; k <= StateUnsure || statePublishValue(State{Kind: k, ToolName: "x"}) != ""; k++ {
+		w, listed := want[k]
+		if !listed {
+			t.Errorf("StateKind %d (%q) is not listed: decide whether end may end it", k, statePublishValue(State{Kind: k}))
+			continue
 		}
+		if got := remoteEndAllowed(k); got != w {
+			t.Errorf("remoteEndAllowed(%v) = %v, want %v", k, got, w)
+		}
+	}
+	if remoteEndAllowed(k) {
+		t.Errorf("remoteEndAllowed(%d) = true for an unknown kind, want false", k)
 	}
 }
 

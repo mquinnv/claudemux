@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -43,6 +45,86 @@ func TestEndRequestArgs(t *testing.T) {
 	}
 	if a, ok := endRequestArgs("", endVerbEnd, at); ok || a != nil {
 		t.Errorf("endRequestArgs with no pane = %v, %v; want nil, false", a, ok)
+	}
+}
+
+// endRequestArgs' one invocation, run through execRemoteTmux the way the web
+// remote runs it, against a private tmux server (as in
+// TestSnapshotArgsAgainstRealTmux): the leading unset of a result that was
+// never set must not fail the call before the request is written, and a
+// result an older request left is gone once the new request is in.
+func TestEndRequestArgsAgainstRealTmux(t *testing.T) {
+	tmuxBin, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux not installed")
+	}
+	sock := filepath.Join(t.TempDir(), "s")
+	tm := func(args ...string) (string, error) {
+		t.Helper()
+		cmd := exec.Command(tmuxBin, append([]string{"-S", sock}, args...)...)
+		cmd.Env = append(os.Environ(), "TMUX=")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	must := func(args ...string) string {
+		t.Helper()
+		out, err := tm(args...)
+		if err != nil {
+			t.Fatalf("tmux %v: %v: %s", args, err, out)
+		}
+		return out
+	}
+	must("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-x", "80", "-y", "24", "sleep 600")
+	t.Cleanup(func() { exec.Command(tmuxBin, "-S", sock, "kill-server").Run() })
+	pane := strings.TrimSpace(must("display-message", "-p", "-t", "alpha:0.0", "#{pane_id}"))
+
+	// execRemoteTmux runs plain `tmux`: a shim first on PATH pins it to the
+	// private server, so the user's own server is never touched.
+	bin := t.TempDir()
+	shim := "#!/bin/sh\nexec '" + tmuxBin + "' -S '" + sock + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMUX", "")
+
+	show := func(opt string) (string, bool) {
+		t.Helper()
+		out, err := tm("show-options", "-v", "-t", pane, opt)
+		return strings.TrimSpace(out), err == nil && strings.TrimSpace(out) != ""
+	}
+	write := func(verb endVerb, at time.Time) string {
+		t.Helper()
+		args, ok := endRequestArgs(pane, verb, at)
+		if !ok {
+			t.Fatal("endRequestArgs refused a pane")
+		}
+		if err := (execRemoteTmux{}).run(args); err != nil {
+			t.Fatalf("run(%q): %v", args, err)
+		}
+		return endRequestValue(verb, at)
+	}
+
+	// A fresh session: no result to unset.
+	if v, set := show(endResultOption); set {
+		t.Fatalf("fresh session already has %s = %q", endResultOption, v)
+	}
+	first := write(endVerbForce, time.Unix(1754700000, 0))
+	if got, _ := show(endRequestOption); got != first {
+		t.Errorf("%s = %q, want %q", endRequestOption, got, first)
+	}
+
+	// A verdict an older request left is unset by the next write.
+	must("set-option", "-t", pane, endResultOption, endResultValue(time.Unix(1754700000, 0), endVerdictRefused, "not ready"))
+	if _, set := show(endResultOption); !set {
+		t.Fatal("the result did not stick")
+	}
+	second := write(endVerbEnd, time.Unix(1754700100, 0))
+	if v, set := show(endResultOption); set {
+		t.Errorf("%s = %q after a new request, want unset", endResultOption, v)
+	}
+	if got, _ := show(endRequestOption); got != second {
+		t.Errorf("%s = %q, want %q", endRequestOption, got, second)
 	}
 }
 
@@ -483,6 +565,50 @@ func TestRefuseEndRequestKeepsLeftTypedWarning(t *testing.T) {
 		got := m.refuseEndRequest("not ready", "raw", at, now.Add(time.Second))
 		if got.teardownNote != refusal {
 			t.Errorf("note = %q, want %q", got.teardownNote, refusal)
+		}
+	})
+}
+
+// A request that arrives while the session is already exiting sets its chip
+// note the same way a refusal does (setTeardownNote): it joins a live "left
+// typed in prompt" warning, keeping the warning's flag, and otherwise
+// replaces the note. It publishes no verdict either way.
+func TestEndRequestWhileExitingKeepsLeftTypedWarning(t *testing.T) {
+	const left = "/exit may be left typed in prompt"
+	const ignored = "remote end ignored: already exiting"
+	base := time.Unix(1754700000, 0).Add(10 * time.Minute)
+	exiting := func() model {
+		m := endReqTestModel(teardownExiting, StateIdle)
+		m.teardownAt = base.Add(-time.Second)
+		return m
+	}
+
+	t.Run("live warning is kept", func(t *testing.T) {
+		m := exiting().setLeftTypedNote(left, base)
+		now := base.Add(time.Second)
+		got, _ := m.handleEndRequest(endRequestValue(endVerbForce, now), now)
+		if want := left + "; " + ignored; got.teardownNote != want || !got.teardownNoteLeftTyped {
+			t.Errorf("note=%q leftTyped=%v, want %q still flagged", got.teardownNote, got.teardownNoteLeftTyped, want)
+		}
+		if got.teardown != teardownExiting || len(got.endResults) != 0 {
+			t.Errorf("phase=%v results=%q, want still exiting with no verdict", got.teardown, got.endResults)
+		}
+	})
+	t.Run("expired warning is replaced", func(t *testing.T) {
+		m := exiting().setLeftTypedNote(left, base)
+		now := base.Add(teardownNoteTTL)
+		got, _ := m.handleEndRequest(endRequestValue(endVerbEnd, now), now)
+		if got.teardownNote != ignored || got.teardownNoteLeftTyped || !got.teardownNoteAt.Equal(now) {
+			t.Errorf("note=%q leftTyped=%v at=%v, want %q unflagged at %v", got.teardownNote, got.teardownNoteLeftTyped, got.teardownNoteAt, ignored, now)
+		}
+	})
+	t.Run("other note is replaced", func(t *testing.T) {
+		m := exiting()
+		m.teardownNote, m.teardownNoteAt = "some earlier note", base
+		now := base.Add(time.Second)
+		got, _ := m.handleEndRequest(endRequestValue(endVerbForce, now), now)
+		if got.teardownNote != ignored || got.teardownNoteLeftTyped {
+			t.Errorf("note=%q leftTyped=%v, want %q unflagged", got.teardownNote, got.teardownNoteLeftTyped, ignored)
 		}
 	})
 }

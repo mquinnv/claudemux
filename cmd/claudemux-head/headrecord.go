@@ -18,8 +18,13 @@ import (
 const sessionRecordInterval = 30 * time.Second
 
 // recordWrittenMsg carries the tmux session name the record was written
-// under, so teardown can delete exactly that file.
-type recordWrittenMsg struct{ name string }
+// under, so teardown can delete exactly that file, and the time the write
+// was issued for. A write issued without advancing lastRecordAt (the
+// kill-failure rewrite) advances it here, once the write has landed.
+type recordWrittenMsg struct {
+	name string
+	at   time.Time
+}
 
 // recordDue reports whether a heartbeat should be written now: inside tmux,
 // bound to a session that can be resumed, not tearing down (a write racing
@@ -160,25 +165,29 @@ func parseSessionNamePath(out string) (name, path, parent, account string, ok bo
 }
 
 // writeRecordCmd resolves this pane's session name and launch dir and writes
-// the record. Best-effort: any failure is silent (nil message) and the next
-// heartbeat tries again — the display never depends on it.
-func writeRecordCmd(selfPane, dir string, r sessionRecord) tea.Cmd {
+// the record, as of at. Best-effort: a failure is logged (teardownLogf) and
+// returns no message, and the next heartbeat tries again — the display never
+// depends on it.
+func writeRecordCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", selfPane,
 			"#{session_name}\t#{session_path}\t#{"+parentOption+"}\t#{"+accountOption+"}").Output()
 		if err != nil {
+			teardownLogf("record write: tmux lookup failed pane=%s err=%v", selfPane, err)
 			return nil
 		}
 		r, ok := mergeTmuxRecord(r, string(out))
 		if !ok {
+			teardownLogf("record write: unusable tmux lookup pane=%s out=%q", selfPane, out)
 			return nil
 		}
-		if writeSessionRecord(dir, r) != nil {
+		if err := writeSessionRecord(dir, r); err != nil {
+			teardownLogf("record write failed session=%s err=%v", r.SessionName, err)
 			return nil
 		}
-		return recordWrittenMsg{name: r.SessionName}
+		return recordWrittenMsg{name: r.SessionName, at: at}
 	}
 }
 

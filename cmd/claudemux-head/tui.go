@@ -1842,7 +1842,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastRecordAt = now
 			m.lastRecordState = statePublishValue(m.state)
 			m.lastRecordDefer = m.recordDeferKey()
-			cmds = append(cmds, writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now)))
+			cmds = append(cmds, writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now))
 		}
 		if m.shouldAutoRestart(now) {
 			m.restart = true
@@ -2125,9 +2125,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// even if this answer is dropped below, or the next Enter at the
 			// desk submits it unannounced. A current answer aborts with the
 			// same note.
-			m.teardownNote = msg.note
-			m.teardownNoteAt = time.Now()
-			m.teardownNoteLeftTyped = true
+			m = m.setLeftTypedNote(msg.note, time.Now())
 			teardownLogf("send answer left text typed: phase=%v gen=%d note=%q", m.teardown, msg.gen, msg.note)
 		}
 		if m.teardown != teardownSent && m.teardown != teardownExiting {
@@ -2248,6 +2246,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			removeSessionRecord(sessionRecordDir(), m.recordName)
 		}
 		m.recordName = msg.name
+		if msg.at.After(m.lastRecordAt) {
+			m.lastRecordAt = msg.at
+		}
 		return m, nil
 
 	case claudeGoneMsg:
@@ -2276,12 +2277,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m = m.abortTeardown("couldn't close the tmux session", now)
 		// The record was removed ahead of the kill; the session outlived
 		// it, so write it back now rather than at the next heartbeat.
+		// lastRecordAt waits for recordWrittenMsg to confirm the write: one
+		// that fails leaves the heartbeat due, so the next poll retries it.
 		var rec tea.Cmd
 		if m.selfPane != "" && m.sessionID != "" {
-			m.lastRecordAt = now
 			m.lastRecordState = statePublishValue(m.state)
 			m.lastRecordDefer = m.recordDeferKey()
-			rec = writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now))
+			rec = writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
 		}
 		return m, rec
 
