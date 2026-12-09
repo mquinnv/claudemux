@@ -1394,10 +1394,10 @@ Sessions cloned with `-n` share one `.claudemux.yml`, so `remix-2` restores to
 
 **Refreshing the summary.** Summaries normally land on their own, when a turn
 ends, and no more often than `summary.min_interval`. Click the status pane and
-press `s` to run one now — the interval is skipped, because a refresh you asked
+press `u` to run one now — the interval is skipped, because a refresh you asked
 for should not quietly do nothing just because an edge fired seconds ago. While
 the call is out the pane shows `⟳ summarizing`; an armed teardown takes that
-slot back, since it is the one that needs an answer. `s` does nothing when there
+slot back, since it is the one that needs an answer. `u` does nothing when there
 is no API key, and a second press while a call is in flight is ignored rather
 than billed twice. A pinned tab stays pinned: the summary and topic refresh, the
 window name does not.
@@ -1417,7 +1417,7 @@ marker was recognized.
 **Deferring from the status pane.** Press `d` to defer this session, or on a deferred
 one to ask why it is unblocked — the same mark the lobby's `d` sets on the
 selected row (see **Deferring a session** above). Either way the prompt takes the
-chip's place on the top line, and `D` re-opens the blocker prompt pre-filled to edit the blocker without
+chip's place on the top line, `s` does the same but also puts the session to sleep (defers it, then shuts its tmux session down, only while Claude is idle; `S` pre-fills the blocker), and `D` re-opens the blocker prompt pre-filled to edit the blocker without
 clearing the defer; the pane then shows a `◆ defer: <blocker>` chip while it's
 set, and the mark persists on the tmux session itself, so it survives a head
 restart and is visible to the lobby with no head running at all. With a lobby

@@ -8,7 +8,8 @@ import (
 )
 
 var headShortcuts = []string{
-	"R Reload head", "? Help", "s Refresh summary", "r Pin/unpin tab",
+	"R Reload head", "? Help", "u Refresh summary", "r Pin/unpin tab",
+	"s Sleep (defer + shut down)", "S Sleep, edit blocker",
 	"Space Conduct/standby", "d Defer (Tab: session) / undefer and say why", "D Edit blocker", "t Open shell", "p Parent session",
 	"c Restart Claude: c resume / n fresh / Esc cancel",
 	"x Wrap up; x again when ready closes session", "X Direct close (press twice)",

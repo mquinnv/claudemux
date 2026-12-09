@@ -378,6 +378,13 @@ type model struct {
 	// unless the text names a new one.
 	deferComplete  deferCompleter
 	deferEditValue string
+	// deferSleeping turns the blocker prompt into the sleep prompt (`s`/`S`):
+	// enter defers and shuts the session down. sleepWait keeps a WAIT mark's
+	// wait flag across `S`. sleepNote is the refusal or failure shown on the
+	// chip line until the next key.
+	deferSleeping bool
+	sleepWait     bool
+	sleepNote     string
 	// conductPendingMode holds the mode this head's space key just asked the
 	// lobby for, shown in place of conductRaw until a poll confirms it or
 	// conductPendingUntil passes. Without it the chip would answer a keypress
@@ -1559,6 +1566,10 @@ func (m model) acquireSummarizer() tea.Cmd {
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case sleepFailedMsg:
+		m.sleepNote = "sleep failed: " + msg.err.Error()
+		return m, nil
+
 	case undeferDoneMsg:
 		// The message could not be typed, so the session is still deferred;
 		// the chip says so until the next key.
@@ -1568,6 +1579,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		// Any key acknowledges the undefer note.
 		m.undeferNote = false
+		m.sleepNote = ""
 		if m.helpVisible {
 			return m.headHelpKey(msg)
 		}
@@ -1608,7 +1620,28 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// the safe direction for a key sequence that ends in kill-session.
 			m.restart = true
 			return m, tea.Quit
-		case "s":
+		case "s", "S":
+			// Sleep: defer this session and shut it down, leaving a record
+			// the lobby can wake it from. The blocker prompt in sleep mode;
+			// `S` pre-fills the recorded blocker (and keeps a WAIT mark's
+			// wait flag), `s` starts empty. Enter runs the idle gate
+			// (deferPromptKey).
+			if m.selfPane == "" {
+				return m, nil
+			}
+			m.deferPrompting = true
+			m.deferSleeping = true
+			m.deferClearing = false
+			m.deferInput = ""
+			m.deferComplete.reset()
+			m.deferEditValue = ""
+			m.sleepWait = false
+			if msg.String() == "S" && isDeferValue(m.deferMark.Raw) {
+				m.deferInput = sanitizeDeferReason(m.deferMark.Reason)
+				m.sleepWait = m.deferMark.Raw == deferWaitValue
+			}
+			return m, nil
+		case "u":
 			// Force a Haiku refresh. Deliberately skips the rate floor that
 			// canSummarize applies: the floor exists to bound automatic,
 			// edge-driven calls, and a key the human pressed is neither — a
@@ -3135,6 +3168,9 @@ func (m model) deferPromptKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		if m.deferClearing {
 			return m.undeferEnter()
 		}
+		if m.deferSleeping {
+			return m.sleepEnter()
+		}
 		input, editValue := m.deferInput, m.deferEditValue
 		m.closeDeferPrompt()
 		self, rows := m.deferScope()
@@ -3159,6 +3195,41 @@ func (m *model) closeDeferPrompt() {
 	m.deferWas = ""
 	m.deferComplete.reset()
 	m.deferEditValue = ""
+	m.deferSleeping = false
+	m.sleepWait = false
+}
+
+// sleepEnter is enter in the sleep prompt. A session that is not plainly idle
+// is refused: the prompt stays open with its text and the chip says why.
+// Otherwise the head's own record is built here and the sleep runs off the
+// Update loop; the head dies with its session, so no result comes back.
+func (m model) sleepEnter() (model, tea.Cmd) {
+	if why := sleepRefusal(statePublishValue(m.state)); why != "" {
+		m.sleepNote = why
+		return m, nil
+	}
+	self, rows := m.deferScope()
+	reason, link := deferSubmit(m.deferInput, self, rows)
+	wait := m.sleepWait
+	m.closeDeferPrompt()
+	sess := swSession{
+		Name:    m.sessionName,
+		Emoji:   m.projectEmoji,
+		Model:   m.modelName,
+		Summary: sanitizeOptionValue(m.summary.Now),
+		Context: int(m.contextPct),
+	}
+	rec := sleepRecordFor(m.sessionRecordFor(time.Now()), sess, m.paneSessionID(), reason, link, wait, time.Now())
+	return m, sleepHeadCmd(rec, m.selfPane, m.workDir)
+}
+
+// paneSessionID is the session id the claude pane's hook recorded, "" when
+// there is none; it is fresher than the head's own after a /clear.
+func (m model) paneSessionID() string {
+	if pm, ok := readPaneRecord(paneMapDir(), m.claudePane); ok {
+		return pm.SessionID
+	}
+	return ""
 }
 
 // undeferEnter is enter in the undefer prompt. A blank line clears the defer
@@ -3213,7 +3284,17 @@ func (m model) deferChipText() string {
 	if m.deferPrompting {
 		self, rows := m.deferScope()
 		_, link := deferSubmit(m.deferInput, self, rows)
+		if m.deferSleeping {
+			text := sleepPromptText(m.deferInput, link.set())
+			if m.sleepNote != "" {
+				text += " (" + m.sleepNote + ")"
+			}
+			return swDeferStyle.Render(text)
+		}
 		return swDeferStyle.Render(deferPromptText(m.deferInput, link.set()))
+	}
+	if m.sleepNote != "" {
+		return swDeferStyle.Render("◆ " + m.sleepNote)
 	}
 	// Only while the mark is still set: once it clears some other way the
 	// note would be a lie, and would hide the done note.

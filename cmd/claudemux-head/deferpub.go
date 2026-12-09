@@ -378,7 +378,16 @@ func deferChip(raw, reason string) string {
 // showing because only an exact name links and the difference is otherwise
 // invisible until the blocker goes away and nothing happens.
 func deferPromptText(input string, linked bool) string {
-	text := "◆ blocker: " + input + "▌"
+	return promptText("◆ blocker: ", input, linked)
+}
+
+// sleepPromptText is the same prompt in sleep mode (`s`/`S`).
+func sleepPromptText(input string, linked bool) string {
+	return promptText("◆ sleep: ", input, linked)
+}
+
+func promptText(label, input string, linked bool) string {
+	text := label + input + "▌"
 	if linked {
 		text += " ↳ links"
 	}
