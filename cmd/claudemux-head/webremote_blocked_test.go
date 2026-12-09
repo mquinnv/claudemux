@@ -104,7 +104,7 @@ func TestRemoteBlockedSessionViewDraftsNothing(t *testing.T) {
 	// itself calls only ensureScreen): a call would start in a goroutine, so
 	// give one the chance to land before counting.
 	r.suggest.ensureScreen(s, r.replies, "screen", "")
-	r.suggest.ensure(s, r.replies, func() string { return "screen" })
+	r.suggest.ensureSig(s, r.replies, func() string { return "screen" }, "", "")
 	time.Sleep(50 * time.Millisecond)
 	if n := gen.count(); n != 0 {
 		t.Errorf("the suggester was called %d times for a blocked session", n)

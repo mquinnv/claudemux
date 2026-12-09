@@ -953,10 +953,14 @@ async function offerReplaceAfterDismiss(name, text, opts) {
 // ("moved") if the dialog no longer says that there, e.g. a multi-question
 // dialog that moved to its next question (same episode) before this page
 // caught up. The question matters because questions often share labels
-// (Yes/No).
+// (Yes/No). The question is sent as the offer gives it: text, '' (an
+// unrecognised dialog: the lobby refuses the digit once a recognised
+// question has replaced it or no dialog is on screen), or left out when the
+// page saw no dialog (not checked). Keys sent without an offer (arrows,
+// Enter, Esc) skip the check.
 async function doKey(name, episode, key, advance, okMsg, offer) {
   try {
-    await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer && offer.question || undefined });
+    await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer ? offer.question : undefined });
     if (okMsg) toast(okMsg, { duration: 1400 });
     if (advance) pollQueue();
     pollDetail();
@@ -1399,7 +1403,9 @@ function renderDetail() {
   if (ds.dialog) {
     after.append(el('div', 'section-label', 'Answer'));
     // With the dialog's rows read, each choice is a labelled button that
-    // presses its digit; otherwise the bare 1-4 keys.
+    // presses its digit; otherwise the bare 1-4 keys. Until a detail poll
+    // has succeeded (no d) neither, just a note: the page has not looked at
+    // the screen yet, so it has no question to send.
     const rows = (fc && fc.options || []).filter(o => !o.free && o.n >= 1 && o.n <= 9);
     if (rows.length) {
       const opts = el('div', 'opts');
@@ -1410,17 +1416,18 @@ function renderDetail() {
         const lab = el('span', null, o.label);
         if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
         b.append(el('span', 'keynum', k), lab);
-        b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: fc.text }));
+        b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }));
         opts.append(b);
       });
       after.append(opts);
       appendKbdHint();
     }
+    if (!d && !rows.length) after.append(el('div', 'note', 'Reading the screen…'));
     const keys = el('div', 'keys');
-    if (!rows.length) ['1', '2', '3', '4'].forEach(k => {
+    if (d && !rows.length) ['1', '2', '3', '4'].forEach(k => {
       const b = el('button', 'key', k);
       b.dataset.key = k;
-      b.onclick = () => sendWithUndo('Pressing ' + k + ' in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { question: dialogFocusQuestion(fc) }));
+      b.onclick = () => sendWithUndo('Pressing ' + k + ' in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { question: offeredQuestion(fc) }));
       keys.append(b);
     });
     [['↑', 'Up'], ['↓', 'Down'], ['⏎', 'Enter'], ['Esc', 'Escape']].forEach(([label, k]) => {
@@ -1494,11 +1501,18 @@ function renderDetail() {
       // Drafted for another question of the same dialog (answered at the
       // desk, say): none of them, text or key, fits this one. The lobby
       // redrafts on its next look when the dialog still asks a question
-      // (see needsCallLocked).
-      const stale = (sg.question || '') !== dialogFocusQuestion(fc);
+      // (see needsCallLocked). Only a recognised question on screen can make
+      // them stale: when it stops parsing (typing into the free-text row at
+      // the desk reads as an unrecognised dialog), the text chips still fit
+      // and only the key chips go, since their question can't be checked
+      // (suggestionChip drops them).
+      const now = dialogFocusQuestion(fc), asked = sg.question || '';
+      const stale = now !== '' && asked !== now;
+      const unread = now === '' && asked !== '';
       const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
       if (chips.length) box.append(...chips);
-      else box.append(el('div', 'note', stale ? 'These suggestions were for an earlier question.' : 'Nothing to suggest for this one.'));
+      if (unread && sg.items.some(it => it.key)) box.append(el('div', 'note', 'Can’t read the question right now; key picks hidden.'));
+      else if (!chips.length) box.append(el('div', 'note', stale ? 'These suggestions were for an earlier question.' : 'Nothing to suggest for this one.'));
     }
     after.append(box);
   }
@@ -1562,9 +1576,21 @@ function dialogFocusQuestion(fc) {
   return fc && fc.kind !== 'message' && fc.kind !== 'dialog' && fc.text || '';
 }
 
+// The question a digit's offer carries: the dialog's question, '' for a
+// dialog the page sees but can't read (the lobby refuses the digit once a
+// recognised question has replaced it or no dialog is on screen), or
+// undefined when the page has no question for it (no dialog in view, or a
+// recognised one with no prompt text), so the lobby doesn't check the
+// question (it still checks the pane for a blocked session and the
+// account dialog).
+function offeredQuestion(fc) {
+  return fc && fc.kind === 'dialog' ? '' : dialogFocusQuestion(fc) || undefined;
+}
+
 // A key chip is shown only while the dialog asks the question it was
 // drafted for (question, from the suggestions), and carries that question
-// and the option at its digit, so the lobby's "moved" guard checks it
+// (or, for a chip drafted with no question, what offeredQuestion(fc)
+// gives) and the option at its digit, so the lobby's "moved" guard checks it
 // against what the chip was written for, not against the page. A chip for
 // an earlier question, or whose digit names no button row (or a free-text
 // row), is dropped (null).
@@ -1579,7 +1605,7 @@ function suggestionChip(s, it, fc, question) {
       if (!o || o.free) return null;
       label = o.label;
     }
-    if (label || question) offer = { label, question };
+    offer = { label, question: question || offeredQuestion(fc) };
   }
   const wrap = el('div', 'sugg' + (it.key ? ' key-sugg' : ''));
   const send = el('button', 'sugg-send');

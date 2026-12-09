@@ -889,10 +889,10 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	remoteJSON(w, v)
 }
 
-// prefetch drafts next's replies ahead of time. The capture happens here, not
-// lazily inside ensure, so a screen that can't be read is skipped (and the
-// real error logged) instead of being handed to the summary model as an empty capture;
-// the session's own visit retries it. Stops already drafted cost nothing.
+// prefetch drafts next's replies ahead of time. The capture happens here,
+// before ensureScreen, so a screen that can't be read is skipped (and its
+// error logged) instead of being drafted from as an empty capture; the
+// session's own visit retries it. Stops already drafted cost nothing.
 func (r *webRemote) prefetch(next swSession) {
 	if !r.suggest.needsCall(next) {
 		return
@@ -930,17 +930,25 @@ func dialogQuestion(plain string) string {
 // keyOfferMismatch reports why the dialog on plain screen text no longer
 // offers label at row n under question; "" means it still does. The
 // question is compared as dialogQuestion reads it (the page's focus text, or
-// the question a suggestion was drafted for). An empty question skips the
-// question check; an empty label skips the row check (a bare key, or a
+// the question a suggestion was drafted for). A nil question skips the
+// question check. An empty one passes only while the screen has a dialog
+// with no readable question: an unrecognised dialog, or rarely a
+// recognised one with an empty prompt (dialogQuestion returns "" for
+// both). Once a recognised question has replaced it, the question
+// comparison refuses the digit; once no dialog is on screen, it is
+// refused too, as it would be typed into the prompt. An empty label skips the row check (a bare key, or a
 // suggestion chip over a dialog whose rows weren't read). Questions of one
-// dialog often share labels (Yes/No on every tab), so the label alone can't
-// tell them apart. A free-text row is refused: pressing it opens typing,
-// which no key from the page can finish.
-func keyOfferMismatch(plain string, n int, label, question string) string {
+// dialog often share labels (Yes/No on every tab), so the label alone
+// can't tell them apart. A free-text row is refused: pressing it opens
+// typing, which no key from the page can finish.
+func keyOfferMismatch(plain string, n int, label string, question *string) string {
 	dlg := parsePaneDialog(plain)
-	if question != "" {
-		if now := dialogQuestion(plain); now != question {
+	if question != nil {
+		if now := dialogQuestion(plain); now != *question {
 			return fmt.Sprintf("question is now %q (dialog kind %v)", now, dlg.Kind)
+		}
+		if *question == "" && dlg.Kind == dialogNone {
+			return "the dialog is gone (no dialog on screen)"
 		}
 	}
 	if label == "" {
@@ -958,6 +966,15 @@ func keyOfferMismatch(plain string, n int, label, question string) string {
 		}
 	}
 	return fmt.Sprintf("no row %d (dialog kind %v, %d rows)", n, dlg.Kind, len(dlg.Rows))
+}
+
+// expectedQuestion renders a key request's question for the log: quoted,
+// or "(none)" when the page sent none.
+func expectedQuestion(q *string) string {
+	if q == nil {
+		return "(none)"
+	}
+	return strconv.Quote(*q)
 }
 
 // remoteScreenFrom turns a capture taken with escapes into the plain screen
@@ -1068,7 +1085,20 @@ type remoteKeyReq struct {
 	// for. Questions of one dialog often share labels, so the lobby also
 	// refuses the key when the dialog's question (dialogQuestion) differs.
 	// It is checked even without Label (a bare key over unread rows).
-	Question string `json:"question,omitempty"`
+	//   - nil (absent): no offer. Old pages and API clients send none, and
+	//     neither does a page whose focus shows no readable question: no
+	//     dialog in view, or a recognised dialog with no prompt text. The
+	//     question is not checked, though every digit is still refused for
+	//     a Blocked session, a blank or unreadable pane and the account
+	//     dialog.
+	//   - "": the screen had a dialog with no readable question (an
+	//     unrecognised dialog, or rarely a recognised one with an empty
+	//     prompt; dialogQuestion returns "" for both). The digit passes
+	//     only while such a dialog is still on screen; once a recognised
+	//     question has replaced it or no dialog is on screen, it is
+	//     refused.
+	//   - text: that exact question; refused when the dialog's differs.
+	Question *string `json:"question,omitempty"`
 }
 
 type remoteDeferReq struct {
@@ -1532,17 +1562,47 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if (body.Label != "" || body.Question != "") && len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9' {
-		raw, err := r.tmux.capture(s.ClaudePane, true, remoteScreenLines)
-		if err != nil {
-			teardownLogf("remote: key %s for %s: re-reading the dialog failed: %v", body.Key, s.Name, err)
-			remoteError(w, http.StatusBadGateway, "tmux", "couldn't re-read the question: "+err.Error())
+	if len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9' {
+		// A digit is never how a blocked session is answered (the page offers
+		// only arrows and Enter there), so it is refused unread.
+		if reason, blocked := publishedBlocked(s.State); blocked {
+			refuseBlocked(s.Name, reason, "a digit there may choose an option nobody can check")
 			return
 		}
-		if why := keyOfferMismatch(remoteScreenText(raw, remoteScreenLines), int(body.Key[0]-'0'), body.Label, body.Question); why != "" {
-			teardownLogf("remote: key %s (%q) for %s refused: %s", body.Key, body.Label, s.Name, why)
-			remoteError(w, http.StatusConflict, "moved", "the question in "+s.Name+" changed; nothing was pressed. Check the options again")
+		raw, err := r.tmux.capture(s.ClaudePane, true, remoteScreenLines)
+		var plain string
+		if err == nil {
+			plain = remoteScreenText(raw, remoteScreenLines)
+			if paneBlank(plain) {
+				// A blank pane shows neither the dialog nor its absence:
+				// handled as a failed read, as for Enter.
+				err = errPaneBlank
+			}
+		}
+		if err != nil {
+			teardownLogf("remote: key %s for %s refused: reading the screen failed: %v", body.Key, s.Name, err)
+			remoteError(w, http.StatusBadGateway, "tmux", "couldn't read "+s.Name+"'s screen before "+body.Key+", so nothing was pressed: "+err.Error())
 			return
+		}
+		// The account-mismatch dialog parses as no dialog at all, so it is
+		// checked for every digit: an un-offered one (a page from before
+		// offers were sent, or an API client) would otherwise be pressed, and
+		// an offered one refused only as "moved". A digit there may choose
+		// Exit Claude Code, so it is refused as blocked.
+		if accountDialogUp(plain) {
+			refuseBlocked(s.Name, blockedAccount, "a digit there may choose Exit Claude Code")
+			return
+		}
+		if body.Label != "" || body.Question != nil {
+			if why := keyOfferMismatch(plain, int(body.Key[0]-'0'), body.Label, body.Question); why != "" {
+				teardownLogf("remote: key %s (%q) for %s refused: %s (page expected question %s)", body.Key, body.Label, s.Name, why, expectedQuestion(body.Question))
+				msg := "the question in " + s.Name + " changed; nothing was pressed. Check the options again"
+				if parsePaneDialog(plain).Kind == dialogNone {
+					msg = s.Name + " no longer shows that question (it may have been answered or closed); nothing was pressed"
+				}
+				remoteError(w, http.StatusConflict, "moved", msg)
+				return
+			}
 		}
 	}
 	if err := r.tmux.keys(s.ClaudePane, body.Key); err != nil {
