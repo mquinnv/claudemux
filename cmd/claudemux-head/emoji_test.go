@@ -71,7 +71,7 @@ func TestEmojiCellEmptyIsBlank(t *testing.T) {
 func TestStateEmojiCoversEveryKindDistinctly(t *testing.T) {
 	kinds := []StateKind{
 		StateIdle, StateThinking, StateTool, StateAwaiting, StateError,
-		StateCompacting, StateBackground, StateAsking, StateWaiting, StateUnsure,
+		StateCompacting, StateBackground, StateAsking, StateWaiting, StateUnsure, StateBlocked,
 	}
 	seen := map[string]StateKind{}
 	for _, k := range kinds {

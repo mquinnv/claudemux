@@ -258,6 +258,9 @@ func TestUndeferBlocked(t *testing.T) {
 		{"Awaiting", "%2", "on a permission prompt"},
 		{"Starting", "%2", "still starting"},
 		{"Idle", "", "no claude pane"},
+		{"Blocked:account", "%2", "on Claude Code's account dialog"},
+		{"Blocked:other", "%2", "blocked on a dialog"},
+		{"Blocked:account", "", "no claude pane"},
 	} {
 		if got := undeferBlocked(c.state, c.pane); got != c.want {
 			t.Errorf("undeferBlocked(%q, %q) = %q, want %q", c.state, c.pane, got, c.want)

@@ -39,6 +39,13 @@ func TestJudgeBlocker(t *testing.T) {
 		{"idle seen", row("Idle", false), true, blockerStopped},
 		{"idle unseen", row("Idle", false), false, blockerHold},
 		{"asking seen", row("Asking", false), true, blockerStopped},
+		{"awaiting seen", row("Awaiting", false), true, blockerStopped},
+		{"tool:ask seen", row("Tool:AskUserQuestion", false), true, blockerStopped},
+		// The account dialog stopped the blocker's turn before it ran.
+		{"blocked seen", row("Blocked:account", false), true, blockerHold},
+		{"blocked unseen", row("Blocked:account", false), false, blockerHold},
+		{"blocked seen deferred", row("Blocked:account", true), true, blockerHold},
+		{"blocked other reason seen", row("Blocked:other", false), true, blockerHold},
 		{"idle seen deferred", row("Idle", true), true, blockerHold},
 		{"starting seen", row("Starting", false), true, blockerHold},
 		{"absent", nil, true, blockerGone},

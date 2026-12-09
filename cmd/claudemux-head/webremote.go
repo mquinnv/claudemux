@@ -429,6 +429,13 @@ type remoteSession struct {
 	// Dialog: a question or permission prompt is open, so the answer is a
 	// keypress (an option number), not a typed prompt.
 	Dialog bool `json:"dialog"`
+	// Blocked is set when the session sits on a dialog nothing may type
+	// into (StateBlocked), and says which in blockedWhy's words ("on Claude
+	// Code's account dialog"). Such a session is Waiting and not Dialog, so
+	// without this the page would take it for an idle prompt and offer a
+	// composer, quick replies and the wrap-up button, all of which the
+	// lobby refuses with 409 "blocked" while the dialog is on the pane.
+	Blocked string `json:"blocked,omitempty"`
 	// Episode identifies this waiting spell (state + since). The page echoes
 	// it on every send and answer key; Defer and the Esc/Interrupt button
 	// carry none (see target), and a write against an episode the session has
@@ -525,6 +532,9 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 	}
 	if swPRChecks(s) != "" {
 		rs.PRChecks = s.PRStatus.Checks
+	}
+	if reason, blocked := publishedBlocked(s.State); blocked {
+		rs.Blocked = blockedWhy(reason)
 	}
 	if isHex6(s.Color) {
 		rs.Color = "#" + s.Color
@@ -848,7 +858,11 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			question = dialogQuestion(full)
 		}
 	}
-	waiting := isWaiting(s.State)
+	// suggestWaiting, not isWaiting: a Blocked session is never drafted for,
+	// so one with no pane or no screen is "off" like any other blocked one,
+	// not an error about replies that were never coming. The next stop's
+	// prefetch (below) is not this session's drafting, so it keeps isWaiting.
+	waiting := suggestWaiting(s.State)
 	switch {
 	case waiting && s.ClaudePane == "":
 		// Nothing to read, so nothing will ever be drafted: get would say
@@ -862,6 +876,8 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			// screens still go to the summary model, because the remote is
 			// token-gated and shows those sessions anyway.
 			r.suggest.ensureScreen(s, r.replies, v.Screen, question)
+		}
+		if isWaiting(s.State) {
 			// Conduction is a walk down the queue, so draft the next stop's
 			// replies while this one is being read.
 			if next, ok := remoteNextInQueue(queue, s.Name); ok {
@@ -1238,6 +1254,25 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	// A session published as Blocked on the account dialog is refused once
+	// the pane agrees or cannot be read (below, on the capture every send
+	// takes): a detection false positive must not lock the session out of
+	// every send. Blocked is not a remoteDialog state, so no Escape is pressed
+	// before that capture; the Escape of "dismiss and send" has its own pane
+	// read (below).
+	blockedReason, publishedAsBlocked := publishedBlocked(s.State)
+	refuseBlocked := func(reason, why string) {
+		// Not a dialog to dismiss: the account dialog's Esc exits Claude Code,
+		// and it refuses typed text.
+		teardownLogf("remote: send to %s refused: blocked (%s)", s.Name, why)
+		remoteError(w, http.StatusConflict, "blocked", s.Name+" is "+blockedWhy(reason)+": answer it on its screen. Nothing was typed")
+	}
+	if publishedAsBlocked && blockedReason != blockedAccount {
+		// The pane is asked about the account dialog only, so it cannot
+		// overrule any other reason: the published state stands.
+		refuseBlocked(blockedReason, blockedReason)
+		return
+	}
 	pane := s.ClaudePane
 	// done names what has already changed in the session, so a later failure
 	// says what state it left behind ("partial") rather than a bare 502.
@@ -1255,6 +1290,25 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 			remoteError(w, http.StatusConflict, "dialog", "a question is open: pick an option, or dismiss it and send this as a prompt")
 			return
 		}
+		// The published state lags the pane (see handleKey): the question
+		// this Escape means to dismiss may have been replaced by the account
+		// dialog, whose Esc exits Claude Code. So the pane is read first.
+		before, err := r.tmux.capture(pane, false, 0)
+		if err == nil && paneBlank(before) {
+			err = errPaneBlank // a blank pane does not show the dialog is absent
+		}
+		if err != nil {
+			// Refused, unlike handleKey's bare Escape: that one is the only
+			// way to interrupt a runaway turn, while a send can simply be
+			// retried, so an Escape nobody could check is not worth pressing.
+			teardownLogf("remote: send to %s refused: checking for the account dialog before Escape failed: %v", s.Name, err)
+			remoteError(w, http.StatusBadGateway, "tmux", "couldn't read "+s.Name+"'s screen before dismissing the question, so nothing was pressed or typed: "+err.Error())
+			return
+		}
+		if accountDialogUp(before) {
+			refuseBlocked(blockedAccount, blockedAccount+", found on the pane before Escape; published "+s.State)
+			return
+		}
 		if err := r.tmux.keys(pane, "Escape"); err != nil {
 			fail("escape", err)
 			return
@@ -1263,9 +1317,34 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		r.sleep(remoteEscapeSettle)
 	}
 	raw, err := r.tmux.capture(pane, true, 0)
+	if err == nil && publishedAsBlocked && paneBlank(ansi.Strip(raw)) {
+		err = errPaneBlank // a blank pane does not show the dialog is gone
+	}
 	if err != nil {
+		if publishedAsBlocked {
+			// The pane can't say otherwise, so the published state stands
+			// and the send is refused as blocked. The likeliest cause is
+			// that the pane is gone, so the message does not send the user
+			// to answer a dialog that may no longer be there.
+			teardownLogf("remote: send to %s refused: blocked (%s, capture failed: %v)", s.Name, blockedReason, err)
+			remoteError(w, http.StatusConflict, "blocked", s.Name+" was "+blockedWhy(blockedReason)+" and its screen can't be read now; nothing was typed: "+err.Error())
+			return
+		}
 		fail("capture", err)
 		return
+	}
+	if publishedAsBlocked {
+		if accountDialogUp(ansi.Strip(raw)) {
+			refuseBlocked(blockedReason, blockedReason)
+			return
+		}
+		// Published as Blocked on the account dialog with no such dialog on
+		// the pane: a false positive, or a dialog answered a moment ago. The
+		// prompt checks
+		// below still decide whether anything is typed. (A dialog the head
+		// has not noticed yet needs no branch here: it has no input box, so
+		// those checks answer "unrecognized" and nothing is typed.)
+		teardownLogf("remote: send to %s: published %s but no such dialog is on the pane; going on", s.Name, s.State)
 	}
 	if empty, code := remotePromptState(raw, r.vimMode); !empty {
 		if done != "" {
@@ -1359,9 +1438,99 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 		teardownLogf("remote: key %s for %s dropped, client gone: %v", body.Key, body.Name, err)
 		return
 	}
+	refuseBlocked := func(name, reason, why string) {
+		teardownLogf("remote: key %s for %s refused: blocked (%s)", body.Key, name, reason)
+		remoteError(w, http.StatusConflict, "blocked", name+" is "+blockedWhy(reason)+": "+why+", so it was not sent")
+	}
+	if body.Key == "Escape" {
+		// On the account dialog Esc does not interrupt or dismiss: it exits
+		// Claude Code. So the pane is read first, unless the session is
+		// published as Blocked for another reason: the pane is asked about
+		// the account dialog only, so that state stands unread. The published
+		// state lags the dialog (the quiet watch waits for the transcript to
+		// go still, and a failed probe leaves it unnoticed), and a
+		// Blocked:account that is a detection false positive must not take
+		// away the phone's only Interrupt. A blank capture is handled as a
+		// failed one.
+		if s, ok := r.lookup(body.Name); ok {
+			reason, blocked := publishedBlocked(s.State)
+			if s.ClaudePane != "" && (!blocked || reason == blockedAccount) {
+				raw, err := r.tmux.capture(s.ClaudePane, false, 0)
+				if err == nil && paneBlank(raw) {
+					err = errPaneBlank
+				}
+				switch {
+				case err != nil && blocked:
+					// The pane can't say otherwise, so the published state
+					// stands.
+					teardownLogf("remote: key Escape for %s: published %s and the pane can't be read: %v", s.Name, s.State, err)
+				case err != nil:
+					// Deliberately not a refusal: Esc is the phone's only way
+					// to interrupt a runaway turn, the dialog is rare, and a
+					// tmux that cannot capture the pane will most likely fail
+					// the key press below as well. (A blank capture gets here
+					// on the first two grounds.)
+					teardownLogf("remote: key Escape for %s: checking for the account dialog failed, sending anyway: %v", s.Name, err)
+				case accountDialogUp(raw):
+					if !blocked {
+						reason, blocked = blockedAccount, true
+					}
+				case blocked:
+					teardownLogf("remote: key Escape for %s: published %s but no such dialog is on the pane; going on", s.Name, s.State)
+					blocked = false
+				}
+			}
+			if blocked {
+				why := "Esc there exits Claude Code"
+				if reason != blockedAccount {
+					why = "what Esc does there is not known"
+				}
+				refuseBlocked(s.Name, reason, why)
+				return
+			}
+		}
+	}
 	s, ok := r.target(w, body.Name, body.Episode, false)
 	if !ok {
 		return
+	}
+	if body.Key == "Enter" {
+		// Enter on the account dialog confirms its selected row, by default
+		// "Exit Claude Code", so the pane is read before the key. A session
+		// still published as Asking or Awaiting offers Enter while that
+		// dialog may have replaced its question: there Enter is refused.
+		// Published as Blocked on the account dialog, Enter is how the dialog
+		// is answered from the phone, and it is sent only while the dialog is
+		// on the pane: once it has been answered at the desk (or was a
+		// detection false positive), the Enter would land on whatever took
+		// its place, such as a draft in the prompt. Published as Blocked for
+		// any other reason, the pane cannot overrule the state, and Enter is
+		// refused unread.
+		reason, blocked := publishedBlocked(s.State)
+		if blocked && reason != blockedAccount {
+			refuseBlocked(s.Name, reason, "what Enter does there is not known")
+			return
+		}
+		raw, err := r.tmux.capture(s.ClaudePane, false, 0)
+		if err == nil && paneBlank(raw) {
+			err = errPaneBlank // a blank pane shows neither the dialog nor its absence
+		}
+		if err != nil {
+			// Refused, unlike Escape above: Enter interrupts nothing, so one
+			// nobody could check is not worth pressing.
+			teardownLogf("remote: key Enter for %s refused: checking for the account dialog failed: %v", s.Name, err)
+			remoteError(w, http.StatusBadGateway, "tmux", "couldn't read "+s.Name+"'s screen before Enter, so nothing was pressed: "+err.Error())
+			return
+		}
+		switch up := accountDialogUp(raw); {
+		case up && !blocked:
+			refuseBlocked(s.Name, blockedAccount, "Enter there confirms the selected option, which may be Exit Claude Code")
+			return
+		case !up && blocked:
+			teardownLogf("remote: key Enter for %s refused: published %s but no such dialog is on the pane", s.Name, s.State)
+			remoteError(w, http.StatusConflict, "moved", "the account dialog is no longer on "+s.Name+"'s screen; nothing was pressed")
+			return
+		}
 	}
 	if (body.Label != "" || body.Question != "") && len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9' {
 		raw, err := r.tmux.capture(s.ClaudePane, true, remoteScreenLines)

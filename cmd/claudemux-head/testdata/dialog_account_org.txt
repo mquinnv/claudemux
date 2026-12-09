@@ -1,0 +1,16 @@
+⏺ Pushed the branch and opened the draft PR.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  This session belongs to another organization
+
+  Started as    someone@example.com (Example Org One)
+  Logged in as  someone@example.com (Example Org Two)
+
+  ❯ Exit Claude Code
+    Change login
+    Copy to Example Org Two and continue
+    Continue, and don't ask again for Example Org One → Example Org Two
+
+  Enter to confirm · Esc to exit
+──────────────────────────────────────────────────────────────────────────────────────────────────────── example-session ─

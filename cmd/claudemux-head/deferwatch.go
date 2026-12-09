@@ -46,7 +46,7 @@ type blockerVerdict int
 const (
 	blockerHold    blockerVerdict = iota // still in the way, or not yet seen working
 	blockerWorking                       // in the way AND working right now: mark it seen
-	blockerStopped                       // seen working, now waiting on a human, not deferred
+	blockerStopped                       // seen working, now waiting on a human, not Blocked, not deferred
 	blockerGone                          // no live session with that name and creation time
 )
 
@@ -63,6 +63,12 @@ func judgeBlocker(link deferLink, seen bool, rows []fleetRow, rowsOK bool) block
 			continue
 		}
 		if r.State == "" || isBooting(r.State) {
+			return blockerHold
+		}
+		// A Blocked blocker is on a dialog that stopped its turn before the
+		// turn ran, so it has no report to pick up and is still in the way.
+		// It is not marked seen for it either: it is not working.
+		if _, blocked := publishedBlocked(r.State); blocked {
 			return blockerHold
 		}
 		if !isWaiting(r.State) {
