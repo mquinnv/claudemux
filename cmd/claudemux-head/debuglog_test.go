@@ -114,3 +114,50 @@ func TestWarnLogfUnwritableDirIsSilent(t *testing.T) {
 	t.Setenv(warnLogDirEnv, filepath.Join(file, "sub"))
 	warnLogf("goes nowhere")
 }
+
+// Carriage returns are line breaks too: a lone \r and \r\n both fold.
+func TestWarnLogfFlattensCarriageReturns(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(warnLogDirEnv, dir)
+	warnLogf("first\r\nsecond\rthird")
+	data, err := os.ReadFile(filepath.Join(dir, warnLogName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "\r") || !strings.HasSuffix(string(data), " first | second | third\n") {
+		t.Errorf("log = %q, want one line with the carriage returns flattened", data)
+	}
+}
+
+// With no home dir (so no state dir) and no override, warnings go to
+// os.TempDir(), and the first one this process writes there is preceded by
+// one line saying why.
+func TestWarnLogfFallsBackToTempDir(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("HOME", "")
+	t.Setenv(warnLogDirEnv, "")
+	if _, err := os.UserHomeDir(); err == nil {
+		t.Skip("os.UserHomeDir resolves without HOME on this platform")
+	}
+	warnLogMu.Lock()
+	prev := warnLogFallbackNoted
+	warnLogFallbackNoted = false
+	warnLogMu.Unlock()
+	t.Cleanup(func() {
+		warnLogMu.Lock()
+		warnLogFallbackNoted = prev
+		warnLogMu.Unlock()
+	})
+	warnLogf("one")
+	warnLogf("two")
+	data, err := os.ReadFile(filepath.Join(tmp, warnLogFallbackName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], "state dir unresolved") ||
+		!strings.HasSuffix(lines[1], " one") || !strings.HasSuffix(lines[2], " two") {
+		t.Errorf("log = %q, want the reason once, then both warnings", data)
+	}
+}

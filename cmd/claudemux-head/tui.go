@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -173,17 +174,17 @@ type model struct {
 	// recordRetry makes recordDue true for one more write. Set on these
 	// paths: abortKillFailed on an explicit kill failure (not its deadline
 	// path), whose own write may fail without a message; the recordRetryMsg
-	// handler, for a deadline abort whose session lookup failed
-	// (writeRecordIfSessionStandsCmd); and the late killFailedMsg path, a
-	// kill failing after its deadline abort. A deadline-abort rewrite whose
-	// has-session check succeeds does not set it: that write has no retry
+	// handler, for a deadline abort whose session lookup or has-session
+	// check failed (writeRecordIfSessionStandsCmd); and the late
+	// killFailedMsg path, a kill failing after its deadline abort. A
+	// deadline-abort rewrite whose has-session check finds the session
+	// standing does not set it: that write has no retry
 	// of its own (a head that survives rewrites it at its next heartbeat).
-	// It buys one
-	// immediate retry, by the next poll, rather than waiting out
+	// It buys one immediate retry, by the next poll, rather than waiting out
 	// sessionRecordInterval. It is one-shot, not "until a write lands": the
-	// poll clears it as it issues that retry (and a recordWrittenMsg clears it
-	// if the rewrite landed first), so a retry that fails too falls back to
-	// the normal heartbeat cadence.
+	// poll clears it as it issues that retry (and a recordWrittenMsg clears
+	// it if the rewrite landed first), so a retry that fails too falls back
+	// to the normal heartbeat cadence.
 	recordRetry bool
 
 	// publishedSince is the Since of the last publish. Paired with
@@ -557,7 +558,8 @@ type model struct {
 	// issue is tagged with it (tagTeardownSent), and the teardownSentMsg
 	// handler drops an answer whose gen is not the current one: a late
 	// answer from a cancelled attempt must not be read as the current
-	// attempt's, even when that attempt is in the same phase.
+	// attempt's, even when that attempt is in the same phase. newModel
+	// starts it at 1, so gen 0 (an untagged message) is never current.
 	teardownGen int
 	// endResults are endResultOption values queued this Update, written by
 	// Update's flush after the step that queued them returns. Only Update
@@ -718,6 +720,9 @@ func newModel(cfg Config, jsonlPath, sessionID string, followActive bool) model 
 		deferAutoNudge:     cfg.Defer.AutoNudge,
 		shellSplitSize:     shellSplitSize("", cfg.Launch.ShellSize),
 		startedAt:          time.Now(),
+		// 1, not 0: an untagged message carries gen 0, which must never
+		// match a real arm or commit (each bumps it further).
+		teardownGen: 1,
 		// Init fires the seed summarize call when summarizer != nil and a
 		// session is actually bound (see Init below); this flag must already
 		// be held at that point, for the same reason polling starts true
@@ -1652,20 +1657,47 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		warnLogf("Update: step returned %T, not model; %s queued end result(s) not written", next, lost)
 		return next, cmd
 	}
-	if n := len(nm.endResults); n > 0 {
+	if len(nm.endResults) > 0 {
 		// One option holds one verdict, and concurrent writes of several
-		// would land in no fixed order: only the last queued is written, so
-		// the option ends up holding it. Any it replaces go to the log.
-		// The phone waiting on a dropped one never sees it, so the drop goes
-		// to the always-on warning log.
-		for _, v := range nm.endResults[:n-1] {
-			warnLogf("remote end: verdict %q replaced by a later one in the same step; not written", v)
+		// would land in no fixed order, so only one is written: the verdict
+		// for the newest request (see newestEndResult), which is the one the
+		// phone is waiting on. The phone waiting on any other never sees it,
+		// so each drop goes to the always-on warning log.
+		keep := newestEndResult(nm.endResults)
+		for i, v := range nm.endResults {
+			if i != keep {
+				warnLogf("remote end: verdict %q replaced by %q in the same step; not written", v, nm.endResults[keep])
+			}
 		}
-		last := nm.endResults[n-1]
+		write := nm.endResults[keep]
 		nm.endResults = nil
-		return nm, tea.Batch(cmd, endResultCmd(nm.selfPane, last))
+		return nm, tea.Batch(cmd, endResultCmd(nm.selfPane, write))
 	}
 	return next, cmd
+}
+
+// newestEndResult is the index in results (endResultOption values) of the
+// verdict for the newest request stamp, the later one on a tie. A value
+// whose stamp does not parse (endResultValue never writes one) is never
+// preferred; with none readable it is the last queued.
+func newestEndResult(results []string) int {
+	keep := len(results) - 1
+	var best int64
+	found := false
+	for i, v := range results {
+		at, _, _, ok := parseEndResult(v)
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(at, 10, 64)
+		if err != nil {
+			continue
+		}
+		if !found || n >= best {
+			best, keep, found = n, i, true
+		}
+	}
+	return keep
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -2228,6 +2260,19 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m
 		}
+		if m.teardown == teardownReady && msg.gen == m.teardownGen {
+			// The current arm's own wrap-up answer, landing after the gate
+			// opened on the transcript's evidence: nothing was cancelled, so
+			// it is not reported as a late send. A success shows its C-u ran,
+			// clearing any left-typed warning as the success path below
+			// does. A failure is only logged: the gate already proved the
+			// wrap-up ran, and a left-typed note is on the chip (above).
+			teardownLogf("late wrap-up answer in ready gen=%d note=%q pane=%q", msg.gen, msg.note, msg.pane)
+			if msg.note == "" && msg.pane != "" {
+				m = m.clearLeftTypedAfterSend()
+			}
+			return m, nil
+		}
 		if m.teardown != teardownSent && m.teardown != teardownExiting {
 			// Cancelled while the send was in flight.
 			teardownLogf("dropped send answer after cancel phase=%v gen=%d note=%q pane=%q", m.teardown, msg.gen, msg.note, msg.pane)
@@ -2257,14 +2302,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m = m.abortTeardown(note, time.Now())
 			return m, nil
 		}
-		// Success: the send's C-u went through, so nothing an earlier
-		// attempt left typed is still in the prompt.
-		if m.teardownNoteLeftTyped {
-			if m.teardownNote == m.leftTypedWarning(time.Now()) {
-				m.teardownNote = ""
-			}
-			m.clearLeftTyped()
-		}
+		m = m.clearLeftTypedAfterSend()
 		if m.teardown == teardownExiting {
 			m.teardownExitPane = msg.pane
 		}
@@ -3576,6 +3614,13 @@ func (m model) teardownKey() (model, tea.Cmd) {
 		if m.selfPane == "" {
 			return m, nil // not in tmux: nothing to type into, nothing to kill
 		}
+		// Invariant: every path that bumps teardownGen into teardownSent
+		// (this arm, the auto-arm, reopenTeardownGate) must leave
+		// teardownProbing false. The teardownProbeMsg handler drops a probe
+		// of an older gen without touching teardownProbing, so a flag left
+		// set by the old arm's probe would keep the tick from ever issuing
+		// this arm's, and the gate would never open. From idle it already
+		// is false: every abort clears it.
 		m.teardown = teardownSent
 		m.teardownGen++
 		m.teardownAt = time.Now()
@@ -3613,16 +3658,18 @@ func (m model) teardownKey() (model, tea.Cmd) {
 // and the Enter is not sent.
 //
 // A cancelled send then clears its typed /exit (a C-u) from its own
-// goroutine, up to teardownKeyDelay plus a tmux round trip after the esc. In
+// goroutine, up to teardownKeyDelay plus up to three tmux calls after the
+// esc (each bounded by teardownTmuxTimeout, milliseconds in practice). In
 // theory a re-commit (esc, then X X, or a remote request) inside that window
 // could have its own C-u, /exit and Enter interleave with that stray C-u. In
 // practice it does not: a re-commit takes a fresh arm and commit (two key
 // presses after the esc, or a remote tap the head reads only on its next
-// ~1s poll), which is slower than the window. And if it ever did, the stray
-// C-u lands before the new text (harmless), between the text and the Enter
-// (the Enter submits an empty prompt, claude stays up and the exit times
-// out), or after the Enter (an empty prompt, or no claude): a failed exit at
-// worst, never a submitted draft.
+// poll, within ~1s), which is slower than the window. And if it ever did,
+// the stray C-u lands before the new text (harmless), between the text and
+// the Enter (the desk's Enter submits an empty prompt, claude stays up and
+// the exit times out; the remote send reads the box before its Enter and
+// refuses an empty one), or after the Enter (an empty prompt, or no
+// claude): a failed exit at worst, never a submitted draft.
 func (m model) commitTeardownExit(now time.Time) (model, tea.Cmd) {
 	cancel := new(atomic.Bool)
 	return m.commitTeardownExitWith(now, time.Time{}, cancel, teardownSendCmd(m.selfPane, m.paneDir, exitCommandText, cancel))

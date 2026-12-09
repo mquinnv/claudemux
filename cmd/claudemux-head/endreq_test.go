@@ -949,9 +949,34 @@ func TestPromptMenuOK(t *testing.T) {
 		{"old prompt above the blank row", "❯ /export the answer\n\n" + box, true},
 		{"old prompt above an earlier rule", "❯ /export the answer\n" + rule + "\n" + box, true},
 		{"no box", "❯ /export\n", true},
+		// A dialog's screen can put a past "❯" row right on the rule: read
+		// as the menu, it refuses (the safe direction).
+		{"past prompt directly on the top rule", "out\n❯ /export the answer\n" + box, false},
+		// A block running past promptMenuWindow rows with no blank row,
+		// earlier rule or top of screen to end it: not readable as a menu.
+		{"block longer than the window", "out\n\n" + strings.Repeat("  some output row\n", promptMenuWindow+1) + box, false},
+		// The same block that reaches the top of the screen within the
+		// window is bounded, and has no "❯" row.
+		{"block ending at the top of the screen", strings.Repeat("  some output row\n", promptMenuWindow-1) + box, true},
+		// Known blind spot, pinned: a blank row inside a menu hides the "❯"
+		// row above it, so the menu reads as none.
+		{"blank row inside the menu", "out\n\n  ❯ /export   Export\n\n    /exit   Exit the CLI\n" + box, true},
 	} {
 		if got := promptMenuOK(c.screen); got != c.want {
 			t.Errorf("%s: promptMenuOK = %v, want %v", c.name, got, c.want)
+		}
+	}
+	// Every idle prompt capture (a blank row between the conversation and
+	// the box) passes, menu or no menu. prompt_asking.txt is a question
+	// dialog, not the idle box: its "❯ 1. Yes" sits on a rule and refuses.
+	files, err := filepath.Glob("testdata/prompt_*.txt")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no prompt fixtures (err %v)", err)
+	}
+	for _, f := range files {
+		want := filepath.Base(f) != "prompt_asking.txt"
+		if got := promptMenuOK(readFixture(t, filepath.Base(f))); got != want {
+			t.Errorf("%s: promptMenuOK = %v, want %v", f, got, want)
 		}
 	}
 }

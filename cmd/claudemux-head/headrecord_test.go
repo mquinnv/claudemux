@@ -453,6 +453,28 @@ func resetRecordWriteHealth(t *testing.T) {
 	t.Cleanup(reset)
 }
 
+// The kill deadline's record check, against the fake tmux: a has-session
+// that fails some other way than "can't find session" decides nothing, so
+// nothing is written, the warning log says so, and the cmd asks for a retry.
+func TestWriteRecordIfSessionStandsHasSessionError(t *testing.T) {
+	fakeEndTmux(t, "")
+	t.Setenv("FAKE_HAS_SESSION_ERR", "1")
+	warnDir := t.TempDir()
+	t.Setenv(warnLogDirEnv, warnDir)
+	dir := filepath.Join(t.TempDir(), "records")
+	now := time.Unix(1_800_000_000, 0)
+	r := sessionRecord{SessionID: "abc", State: "exiting", LastSeen: now.Unix()}
+	if msg := writeRecordIfSessionStandsCmd("%0", dir, r, now)(); msg != (recordRetryMsg{}) {
+		t.Errorf("msg = %#v, want recordRetryMsg", msg)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("record dir stat err = %v, want nothing written", err)
+	}
+	if w, err := os.ReadFile(filepath.Join(warnDir, warnLogName)); err != nil || !strings.Contains(string(w), "has-session for 0") {
+		t.Errorf("warning log = %q (err %v), want the failed has-session", w, err)
+	}
+}
+
 // The kill deadline's record check, against the fake tmux: a session lookup
 // that fails or answers nothing decides nothing, so nothing is written, the
 // warning log says so, and the cmd asks for a retry (recordRetryMsg).

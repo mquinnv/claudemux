@@ -890,13 +890,26 @@ func teardownSend(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cm
 			// killed send-keys -l): don't leave it in the prompt for the next
 			// Enter to run, and say so on the chip if that failed too.
 			stage := promptKeysFailedAt(err)
-			if (stage == promptStageEnter || stage == promptStageText) && !clearUnsubmitted(pane, text) {
+			if stage == promptStageEnter || stage == promptStageText {
 				// The desk's /exit comes this way too: name what was left.
 				left := "wrap-up"
 				if text == exitCommandText {
 					left = exitCommandText
 				}
-				return teardownSentMsg{note: left + " left typed in prompt", keepNote: true, leftTyped: true}
+				if !clearUnsubmitted(pane, text) {
+					return teardownSentMsg{note: left + " left typed in prompt", keepNote: true, leftTyped: true}
+				}
+				// tmux took the C-u; read the box back (after a settle, as
+				// remoteExitSend does) before calling the text gone. A failed
+				// Enter's send-keys may have timed out after delivering the
+				// key, and the desk's send never read the box before it, so
+				// an empty box here is not taken as submitted: the note
+				// below says the Enter failed, and someone at the pane sees
+				// whether claude went.
+				if why := textLeftAfterClear(pane, text); why != "" {
+					teardownLogf("%q may be left in %s's prompt: %s", text, pane, why)
+					return teardownSentMsg{note: left + " may be left typed in prompt", keepNote: true, leftTyped: true}
+				}
 			}
 			if text == exitCommandText && stage == promptStageEnter {
 				// The desk's /exit: "wrap-up didn't submit" would be wrong,
@@ -1093,7 +1106,16 @@ func killSessionCmd(selfPane string) tea.Cmd {
 		// killSessionStillThere). A head that survives some other way (a
 		// grouped session whose windows live on) is caught by the model's
 		// teardownKillTimeout instead.
-		if killSessionStillThere(session) {
+		standing, err := killSessionStillThere(session)
+		if err != nil {
+			// tmux could not say: not counted as gone, but not as a failure
+			// either (the kill-session itself exited 0). The warning says so,
+			// and the model's teardownKillTimeout decides: a head still
+			// running then is aborted as failed.
+			warnLogf("kill: re-checking session %s after kill-session failed; leaving it to the kill deadline: %v", session, err)
+			return nil
+		}
+		if standing {
 			warnLogf("kill: session %s still exists after kill-session", session)
 			return killFailed(fmt.Errorf("session %s still exists after kill-session", session))
 		}
@@ -1101,14 +1123,22 @@ func killSessionCmd(selfPane string) tea.Cmd {
 	}
 }
 
-// killSessionStillThere reports whether session (an id, as killSessionCmd
-// resolves it) still answers has-session after a kill-session that exited 0.
-// Only a has-session that succeeds counts: an error (the session is gone, or
-// tmux could not answer) reports false, so a doubtful re-check never turns a
-// kill that worked into a failure; the model's teardownKillTimeout covers a
-// kill that did not.
-func killSessionStillThere(session string) bool {
-	return (execRemoteTmux{}).run([]string{"has-session", "-t", session}) == nil
+// killSessionStillThere asks tmux whether session (an id, as killSessionCmd
+// resolves it) still exists. has-session succeeding is standing; failing
+// with tmux's "can't find session" (or "no server running": with no server
+// there is no session) is gone. Any other failure (a timeout, a socket
+// error) decides nothing and is returned as err, with standing false: tmux
+// exits 1 for every failure alike, so only its message tells "gone" from
+// "could not ask".
+func killSessionStillThere(session string) (standing bool, err error) {
+	err = (execRemoteTmux{}).run([]string{"has-session", "-t", session})
+	if err == nil {
+		return true, nil
+	}
+	if msg := err.Error(); strings.Contains(msg, "can't find session") || strings.Contains(msg, "no server running") {
+		return false, nil
+	}
+	return false, err
 }
 
 // teardownTmuxOutput runs one tmux query under its own teardownTmuxTimeout and

@@ -67,20 +67,34 @@ const (
 	warnLogMaxBytes = 1 << 20
 )
 
-var warnLogMu sync.Mutex
+var (
+	warnLogMu sync.Mutex
+	// warnLogFallbackNoted is set once warnLogf has written the reason it is
+	// using warnLogFallbackName (guarded by warnLogMu), so the reason heads
+	// the fallback log once per process rather than on every warning.
+	warnLogFallbackNoted bool
+)
 
-// warnLogPath is the warning log's path, "" when neither the override nor
-// the home dir resolves (warnLogf then writes nowhere).
-func warnLogPath() string {
+// warnLogFallbackName is the warning log in os.TempDir() when the state dir
+// cannot be resolved (no home dir) and warnLogDirEnv is unset.
+const warnLogFallbackName = "claudemux-warnings.log"
+
+// warnLogPath is the warning log's path. When neither the override nor the
+// state dir resolves it is the fallback in os.TempDir() (warnLogFallbackName)
+// and resolveErr is why the state dir did not resolve.
+func warnLogPath() (path string, resolveErr error) {
 	if dir := os.Getenv(warnLogDirEnv); dir != "" {
-		return filepath.Join(dir, warnLogName)
+		return filepath.Join(dir, warnLogName), nil
 	}
 	dir, err := claudemuxStateDir()
 	if err != nil {
-		return ""
+		return filepath.Join(os.TempDir(), warnLogFallbackName), err
 	}
-	return filepath.Join(dir, warnLogName)
+	return filepath.Join(dir, warnLogName), nil
 }
+
+// warnLogFlatten folds every line break (\r\n, \n or a lone \r) into " | ".
+var warnLogFlatten = strings.NewReplacer("\r\n", " | ", "\n", " | ", "\r", " | ")
 
 // warnLogf records a failure with lasting or user-visible consequences — a
 // reboot record left behind, a verdict the remote page never sees, a session
@@ -91,13 +105,16 @@ func warnLogPath() string {
 //
 // Like teardownLogf it is safe from any goroutine and fails silently: it
 // never writes to stdout or stderr (that would corrupt the TUI's frame).
-// Embedded newlines in the message are flattened to " | ", so every warning
-// stays one line. What it does when the file misbehaves:
+// Embedded line breaks in the message (\n, \r\n or \r) are flattened to
+// " | ", so every warning stays one line. With no home dir to find the state
+// dir in (and no warnLogDirEnv), the log goes to os.TempDir() instead
+// (warnLogFallbackName), and the first warning a process writes there is
+// preceded by a line saying why. What it does when the file misbehaves:
 //
 //   - A log over the cap that it cannot rotate (the rename fails) is
 //     truncated instead, and the truncated file's first line says why.
-//   - If the truncate fails too, the log is left as it is (over the cap) and
-//     the failure goes to teardownLogf.
+//   - If the truncate fails too, the log is left over the cap (the warning is
+//     still appended) and the failure goes to teardownLogf.
 //   - A log whose directory cannot be created, or that cannot be opened, is
 //     skipped and the failure goes to teardownLogf.
 //   - A failed write or close goes to teardownLogf.
@@ -107,12 +124,9 @@ func warnLogPath() string {
 // warnings are rare; that also means a rotation done by another head takes
 // effect at once.
 func warnLogf(format string, args ...any) {
-	msg := strings.ReplaceAll(fmt.Sprintf(format, args...), "\n", " | ")
+	msg := warnLogFlatten.Replace(fmt.Sprintf(format, args...))
 	teardownLogf("WARN %s", msg)
-	path := warnLogPath()
-	if path == "" {
-		return
-	}
+	path, resolveErr := warnLogPath()
 	warnLogMu.Lock()
 	defer warnLogMu.Unlock()
 	// warnLogMu serialises this process only; heads are separate processes.
@@ -147,6 +161,13 @@ func warnLogf(format string, args ...any) {
 		return
 	}
 	stamp := time.Now().Format(time.RFC3339)
+	if resolveErr != nil && !warnLogFallbackNoted {
+		warnLogFallbackNoted = true
+		note := warnLogFlatten.Replace(fmt.Sprintf("claudemux state dir unresolved (%v); warnings go to %s", resolveErr, path))
+		if _, err := fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), note); err != nil {
+			teardownLogf("warnLogf: writing to %s failed: %v", path, err)
+		}
+	}
 	if rotation != "" {
 		if _, err := fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), rotation); err != nil {
 			teardownLogf("warnLogf: writing to %s failed: %v", path, err)

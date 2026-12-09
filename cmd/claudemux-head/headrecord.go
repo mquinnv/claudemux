@@ -259,9 +259,11 @@ func mergeTmuxRecord(r sessionRecord, out string) (sessionRecord, bool) {
 // land, and a record rewritten for a session that then vanishes is offered
 // back after a reboot. So it first resolves this pane's session and asks
 // has-session (killSessionStillThere); only a session that still answers gets
-// its record written, and has-session saying no writes nothing.
+// its record written, and has-session saying the session is gone writes
+// nothing.
 //
-// A failed (or empty) lookup decides nothing: the pane may be gone with its
+// A failed (or empty) lookup, or a has-session that fails some other way
+// than "can't find session", decides nothing: the pane may be gone with its
 // session, or tmux was slow. It goes to the warning log and asks for a retry
 // (recordRetryMsg): a head still running to receive it is most likely one
 // whose session stands, and the next poll writes the record; a head the kill
@@ -276,7 +278,14 @@ func writeRecordIfSessionStandsCmd(selfPane, dir string, r sessionRecord, at tim
 			warnLogf("kill deadline: session lookup for %s failed (id=%q err=%v); retrying the record write at the next poll", selfPane, session, err)
 			return recordRetryMsg{}
 		}
-		if !killSessionStillThere(session) {
+		standing, err := killSessionStillThere(session)
+		if err != nil {
+			// tmux could not say whether the session stands: decided as for
+			// a failed lookup, by a retry at the next poll.
+			warnLogf("kill deadline: has-session for %s (%s) failed: %v; retrying the record write at the next poll", session, selfPane, err)
+			return recordRetryMsg{}
+		}
+		if !standing {
 			teardownLogf("kill deadline: session %s of %s not standing; record not rewritten", session, selfPane)
 			return nil
 		}

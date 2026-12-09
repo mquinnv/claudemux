@@ -2516,8 +2516,10 @@ function armEndFollowup(name, p, ms) {
       return;
     }
     const s = byName(name);
-    // Gone: settleEndPending already said so on the poll that saw it go.
-    if (!s) { S.endPending.delete(name); return; }
+    // Gone: settleEndPending normally says so on the poll that saw it go,
+    // deleting p, so this timer has already returned above. Reaching here
+    // means no poll announced it: say so now rather than drop it silently.
+    if (!s) { endedToast(name, p); S.endPending.delete(name); return; }
     // A listed exiting needs no case of its own: the backstop fires no
     // sooner than END_FOLLOWUP_MS after watchEnd, and not blind means a poll
     // landed within END_STALE_MS (shorter), so after p existed, and every
