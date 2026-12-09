@@ -591,10 +591,10 @@ func TestRemoteSuggestionsKeyPressedKeepsConfigBackoff(t *testing.T) {
 }
 
 // A key press ends an ordinary back-off: the screen is about to change, so an
-// entry in error "no usable replies" or "api error 500" goes pending under
-// the key hold, and a call is due once the hold passes.
+// entry in error "no usable replies", "api error 500" or "busy" goes pending
+// under the key hold, and a call is due once the hold passes.
 func TestRemoteSuggestionsKeyPressedEndsOrdinaryBackoff(t *testing.T) {
-	for _, reason := range []string{suggestErrNoReplies, "api error 500"} {
+	for _, reason := range []string{suggestErrNoReplies, "api error 500", suggestErrBusy} {
 		t.Run(reason, func(t *testing.T) {
 			clock := &fakeClock{t: rt0}
 			s := idleSession()
@@ -996,6 +996,9 @@ func TestRemoteSuggestionsErrorRedraftsOnNewQuestion(t *testing.T) {
 		{suggestErrBusy, "waiting for a call slot"},
 	} {
 		t.Run(err.msg, func(t *testing.T) {
+			// Each subtest gets its own clock so advancing it (busy, below)
+			// leaves the shared clock alone.
+			clock := &fakeClock{t: rt0}
 			gen := &fakeSuggester{err: err}
 			c := newRemoteSuggestions(gen)
 			c.now = clock.now
@@ -1004,6 +1007,18 @@ func TestRemoteSuggestionsErrorRedraftsOnNewQuestion(t *testing.T) {
 			c.ensureScreen(s, nil, "screen B", "Question B?")
 			if n := gen.count(); n != 1 || c.get(s).Status != suggestStatusError {
 				t.Errorf("%s: a new question cut the back-off: %d calls, status %q", err.msg, n, c.get(s).Status)
+			}
+			if err.reason != suggestErrBusy {
+				return
+			}
+			// "busy" waits out suggestRetryAfter, then drafts the question shown.
+			clock.advance(suggestRetryAfter)
+			c.ensureScreen(s, nil, "screen B", "Question B?")
+			waitFor(t, "the redraft for B after the busy back-off", func() bool {
+				return gen.count() == 2 && c.get(s).Status == suggestStatusError
+			})
+			if q := c.get(s).Question; q != "Question B?" {
+				t.Errorf("entry question = %q, want B's", q)
 			}
 		})
 	}

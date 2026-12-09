@@ -444,7 +444,8 @@ func TestRemoteKeyDigitRefusedWhenBlocked(t *testing.T) {
 // parsed from the dialog (dialogFocusQuestion), not the focus block's
 // raw text, which moves with the cursor. The reply chips are marked stale
 // when the question differs from the one asked, unless the page sees a
-// dialog it can't read (then only the key chips go).
+// dialog it can't read (then only the key chips go), and a question-less
+// draft holding key chips is stale once no dialog is in focus.
 func TestRemotePageSendsKeyQuestion(t *testing.T) {
 	page := string(webRemoteHTML)
 	for _, want := range []string{
@@ -463,7 +464,13 @@ func TestRemotePageSendsKeyQuestion(t *testing.T) {
 		"Can’t read the question right now; key picks hidden.",
 		"if (d && !rows.length)",
 		"const unread = asked !== '' && now === '' && !!fc && fc.kind === 'dialog';",
-		"const stale = asked !== now && !unread;",
+		"const noDialog = !fc || fc.kind === 'message';",
+		// A question-less draft with key chips was written for an
+		// (unrecognised) dialog, so it is stale once no dialog is in focus.
+		"const draftedForDialog = asked === '' && sg.items.some(it => it.key);",
+		"const stale = (asked !== now && !unread) || (draftedForDialog && noDialog);",
+		// With the question closed the note promises no redraft.
+		"noDialog ? 'The question these were for has closed.' : 'These suggestions were for an earlier question.'",
 		// A key chip drafted with no question is dropped once no dialog is in focus.
 		"if (!question && (!fc || fc.kind === 'message')) return null;",
 	} {
