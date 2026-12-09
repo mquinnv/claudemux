@@ -2571,7 +2571,7 @@ func runSwitchboard(stderr io.Writer) int {
 	// The phone's sleep and wake go through Update the same way.
 	if web != nil {
 		web.remote.setDeferFn(remoteDeferVia(p.Send, remoteDeferTimeout))
-		web.phone.setLobbyFns(remoteSleepVia(p.Send, remoteDeferTimeout), remoteWakeVia(p.Send, remoteDeferTimeout))
+		web.phone.setLobbyFns(remoteSleepVia(p.Send, remoteDeferTimeout), remoteWakeVia(p.Send, remoteWakeTimeout))
 	}
 	final, runErr := p.Run()
 	if runErr != nil {

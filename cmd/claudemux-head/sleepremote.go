@@ -18,6 +18,16 @@ import (
 // See docs/superpowers/specs/2026-12-09-sleep-deferred-sessions-design.md,
 // "The web status page and the phone remote".
 
+// remoteWakeTimeout bounds the phone's wait for a wake: the launcher's own
+// budget (swLaunchTimeout, which wakeLaunch shares) plus the listing and
+// mark writes after it, so a normal slow wake answers with its real result.
+// remoteWakeWriteDeadline is that response's write deadline, which must
+// outlast the wait (the server's webWriteTimeout is shorter).
+const (
+	remoteWakeTimeout       = swLaunchTimeout + 10*time.Second
+	remoteWakeWriteDeadline = remoteWakeTimeout + 5*time.Second
+)
+
 // remoteLobbyError is the lobby refusing or failing a phone request. code
 // is what the page branches on (remoteLobbyStatus maps it to HTTP), msg what
 // it shows.
@@ -157,30 +167,39 @@ func (r *webRemote) handleSleep(w http.ResponseWriter, req *http.Request) {
 	if !decodeRemote(w, req, &body) || !remoteReasonOK(w, body.Reason, "reason") {
 		return
 	}
-	r.writeMu.Lock()
-	defer r.writeMu.Unlock()
-	if err := req.Context().Err(); err != nil {
-		teardownLogf("remote: sleep for %s dropped, client gone: %v", body.Name, err)
-		return
-	}
-	s, ok := r.lookup(body.Name)
+	// writeMu covers the checks only: the lobby serializes the sleep in its
+	// Update, and holding the lock through the wait would block every other
+	// phone write behind it.
+	s, sleep, ok := func() (swSession, func(string, string, bool) error, bool) {
+		r.writeMu.Lock()
+		defer r.writeMu.Unlock()
+		if err := req.Context().Err(); err != nil {
+			teardownLogf("remote: sleep for %s dropped, client gone: %v", body.Name, err)
+			return swSession{}, nil, false
+		}
+		s, ok := r.lookup(body.Name)
+		if !ok {
+			remoteError(w, http.StatusNotFound, "gone", "no session named "+strconv.Quote(body.Name))
+			return s, nil, false
+		}
+		if s.Sleeping {
+			remoteError(w, http.StatusConflict, "asleep", s.Name+" is already asleep")
+			return s, nil, false
+		}
+		sleep, _ := r.lobbyFns()
+		if sleep == nil {
+			remoteNoLobby(w)
+			return s, nil, false
+		}
+		// Checked here against the published state so a busy session never
+		// reaches the lobby; the lobby checks again against its own snapshot.
+		if why := sleepRefusal(s.State); why != "" {
+			remoteError(w, http.StatusConflict, "busy", why)
+			return s, nil, false
+		}
+		return s, sleep, true
+	}()
 	if !ok {
-		remoteError(w, http.StatusNotFound, "gone", "no session named "+strconv.Quote(body.Name))
-		return
-	}
-	if s.Sleeping {
-		remoteError(w, http.StatusConflict, "asleep", s.Name+" is already asleep")
-		return
-	}
-	sleep, _ := r.lobbyFns()
-	if sleep == nil {
-		remoteNoLobby(w)
-		return
-	}
-	// Checked here against the published state so a busy session never
-	// reaches the lobby; the lobby checks again against its own snapshot.
-	if why := sleepRefusal(s.State); why != "" {
-		remoteError(w, http.StatusConflict, "busy", why)
 		return
 	}
 	if err := sleep(s.Name, body.Reason, false); err != nil {
@@ -198,25 +217,42 @@ func (r *webRemote) handleWake(w http.ResponseWriter, req *http.Request) {
 	if !decodeRemote(w, req, &body) || !remoteReasonOK(w, body.Note, "note") {
 		return
 	}
-	r.writeMu.Lock()
-	defer r.writeMu.Unlock()
-	if err := req.Context().Err(); err != nil {
-		teardownLogf("remote: wake for %s dropped, client gone: %v", body.Name, err)
+	// Only Undefer types a note; a plain Wake must not drop one silently.
+	if body.Note != "" && !body.Undefer {
+		remoteError(w, http.StatusBadRequest, "note", "a note only goes with undefer")
 		return
 	}
-	s, ok := r.lookup(body.Name)
+	// writeMu covers the checks only, as in handleSleep.
+	s, wake, ok := func() (swSession, func(string, string, bool) error, bool) {
+		r.writeMu.Lock()
+		defer r.writeMu.Unlock()
+		if err := req.Context().Err(); err != nil {
+			teardownLogf("remote: wake for %s dropped, client gone: %v", body.Name, err)
+			return swSession{}, nil, false
+		}
+		s, ok := r.lookup(body.Name)
+		if !ok {
+			remoteError(w, http.StatusNotFound, "gone", "no session named "+strconv.Quote(body.Name))
+			return s, nil, false
+		}
+		if !s.Sleeping {
+			remoteError(w, http.StatusConflict, "awake", s.Name+" is awake")
+			return s, nil, false
+		}
+		_, wake := r.lobbyFns()
+		if wake == nil {
+			remoteNoLobby(w)
+			return s, nil, false
+		}
+		return s, wake, true
+	}()
 	if !ok {
-		remoteError(w, http.StatusNotFound, "gone", "no session named "+strconv.Quote(body.Name))
 		return
 	}
-	if !s.Sleeping {
-		remoteError(w, http.StatusConflict, "awake", s.Name+" is awake")
-		return
-	}
-	_, wake := r.lobbyFns()
-	if wake == nil {
-		remoteNoLobby(w)
-		return
+	// A wake runs the launcher, longer than the server's write timeout;
+	// this one response gets the wake's budget (as handleNew does).
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(remoteWakeWriteDeadline)); err != nil {
+		teardownLogf("remote: can't extend the write deadline for a wake, so the response may be cut at the server's timeout: %v", err)
 	}
 	if err := wake(s.Name, body.Note, body.Undefer); err != nil {
 		remoteLobbyFailure(w, "wake", s.Name, err)
@@ -228,8 +264,9 @@ func (r *webRemote) handleWake(w http.ResponseWriter, req *http.Request) {
 
 // deferSleeper is handleDefer on a sleeping name: on rewrites its recorded
 // blocker (Edit blocker); off is refused, since clearing a sleeper's defer
-// means waking it (Undefer).
-func (r *webRemote) deferSleeper(w http.ResponseWriter, s swSession, body remoteDeferReq) {
+// means waking it (Undefer). The caller holds writeMu; unlock releases it
+// before the wait on the lobby, which serializes the edit itself.
+func (r *webRemote) deferSleeper(w http.ResponseWriter, s swSession, body remoteDeferReq, unlock func()) {
 	if !body.On {
 		remoteAsleep(w, s.Name)
 		return
@@ -239,6 +276,7 @@ func (r *webRemote) deferSleeper(w http.ResponseWriter, s swSession, body remote
 		remoteNoLobby(w)
 		return
 	}
+	unlock()
 	if err := sleep(s.Name, body.Reason, true); err != nil {
 		remoteLobbyFailure(w, "blocker edit", s.Name, err)
 		return
@@ -274,7 +312,10 @@ func (m *swModel) remoteSleep(msg remoteSleepMsg) tea.Cmd {
 		return fail("busy", why)
 	}
 	reason, typed := deferSubmit(msg.reason, msg.name, fleetFromSnapshot(m.snap.Sessions))
-	cmd := lobbySleepCmd(sess, reason, typed, "", false)
+	// An already-deferred session keeps its link and WAIT mark, as `S` in
+	// the lobby keeps them (the phone's Sleep pre-fills its blocker).
+	editValue, wait := sleepEditMark(sess)
+	cmd := lobbySleepCmd(sess, reason, typed, editValue, wait)
 	return func() tea.Msg {
 		var out tea.Msg
 		if cmd != nil {

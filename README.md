@@ -546,10 +546,11 @@ For each waiting session it shows:
   `POST /api/remote/wake {name, note, undefer}`, plus
   `POST /api/remote/defer {name, on: true, reason}` on a sleeping name for
   Edit blocker. They answer 409 `busy` (sleep refused, with the lobby's
-  reason), 409 `asleep` / `awake` / `waking`, 404 `gone`, 502 `launch` (a
-  wake whose launcher failed, with its last stderr line), 504 `timeout` (the
-  lobby did not finish in 5 seconds; a slow wake carries on) and 503
-  `nolobby` before the lobby is up.
+  reason), 409 `asleep` / `awake` / `waking`, 404 `gone`, 400 `note` (a
+  note without `undefer`), 502 `launch` (a wake whose launcher failed, with
+  its last stderr line), 504 `timeout` (the lobby did not finish: 5 seconds
+  for a sleep or edit, the launcher's 30 seconds plus 10 for a wake; a wake
+  carries on) and 503 `nolobby` before the lobby is up.
 
 Tap **＋** to start a new session. The picker lists the projects under
 `launch.project_dirs`: each root's directories, and one level further down

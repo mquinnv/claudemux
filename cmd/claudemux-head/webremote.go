@@ -1670,7 +1670,9 @@ func (r *webRemote) handleDefer(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.writeMu.Lock()
-	defer r.writeMu.Unlock()
+	// Unlocked early for a sleeper, whose edit waits on the lobby.
+	unlock := sync.OnceFunc(r.writeMu.Unlock)
+	defer unlock()
 	if err := req.Context().Err(); err != nil {
 		teardownLogf("remote: defer=%v for %s dropped, client gone: %v", body.On, body.Name, err)
 		return
@@ -1681,7 +1683,7 @@ func (r *webRemote) handleDefer(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if s.Sleeping {
-		r.deferSleeper(w, s, body)
+		r.deferSleeper(w, s, body, unlock)
 		return
 	}
 	// A pane id resolves to its session for session-scoped options, and

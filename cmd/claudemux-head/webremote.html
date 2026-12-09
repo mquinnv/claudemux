@@ -2261,6 +2261,8 @@ async function sendTyped() {
   // The input row is hidden for a blocked session, but Return in a box
   // that still has focus must not send either.
   if (s.blocked) { toast(s.name + ' is ' + s.blocked + '; nothing can be typed into it. Your draft is kept.', { err: true, duration: 6000 }); return; }
+  // Likewise a sleeper's composer is hidden; it has no pane to type into.
+  if (s.sleeping) { toast(s.name + ' is asleep — wake it first. Your draft is kept.', { err: true, duration: 6000 }); return; }
   S.sending = true; $('sendBtn').disabled = true;
   try {
     // Typed text has already been read and edited: no undo window.

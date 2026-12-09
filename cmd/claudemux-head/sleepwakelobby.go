@@ -117,6 +117,20 @@ func (m *swModel) firePendingWakes(now time.Time) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// sleepEditMark is the defer mark a sleep of an already-deferred session
+// edits ("" for one that isn't deferred) and whether it keeps a WAIT mark:
+// with it, lobbySleepCmd keeps the current blocker link unless the text
+// names a new one (sleepLinkFor).
+func sleepEditMark(sess swSession) (editValue string, wait bool) {
+	if !sess.Deferred {
+		return "", false
+	}
+	if sess.DeferWait {
+		return deferWaitValue, true
+	}
+	return deferOnValue, false
+}
+
 // openSleepPrompt is `s`/`S` on a row. On an awake row it is the blocker
 // prompt in sleep mode (`S` pre-filled, keeping a WAIT mark). On a sleeper
 // `s` asks what unblocked it and `S` edits its recorded blocker.
@@ -138,11 +152,7 @@ func (m *swModel) openSleepPrompt(sess swSession, capital bool) {
 		m.deferSleeping = true
 		if capital && sess.Deferred {
 			m.deferInput = sanitizeDeferReason(sess.DeferReason)
-			m.sleepWait = sess.DeferWait
-			m.deferEditValue = deferOnValue
-			if sess.DeferWait {
-				m.deferEditValue = deferWaitValue
-			}
+			m.deferEditValue, m.sleepWait = sleepEditMark(sess)
 		}
 	}
 }
