@@ -1,0 +1,69 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// warnLogf is the always-on log: it must write with CLAUDEMUX_TEARDOWN_LOG
+// unset, land in the override dir, and append rather than overwrite.
+func TestWarnLogfAppendsToOverrideDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	t.Setenv(warnLogDirEnv, dir)
+
+	warnLogf("first %s", "warning")
+	warnLogf("second %d", 2)
+
+	data, err := os.ReadFile(filepath.Join(dir, warnLogName))
+	if err != nil {
+		t.Fatalf("warning log not written: %v", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("log has %d lines, want 2:\n%s", len(lines), data)
+	}
+	if !strings.HasSuffix(lines[0], " first warning") || !strings.HasSuffix(lines[1], " second 2") {
+		t.Errorf("log lines = %q, want the two messages in order", lines)
+	}
+	if !strings.Contains(lines[0], "pid=") {
+		t.Errorf("line %q lacks the pid", lines[0])
+	}
+}
+
+// Over the cap, the log is rotated to .1 and a fresh file started, so it
+// cannot grow without bound.
+func TestWarnLogfRotatesOverCap(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(warnLogDirEnv, dir)
+	path := filepath.Join(dir, warnLogName)
+	big := make([]byte, warnLogMaxBytes+1)
+	if err := os.WriteFile(path, big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	warnLogf("after rotation")
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > 200 || !strings.Contains(string(data), "after rotation") {
+		t.Errorf("fresh log = %q, want only the new line", data)
+	}
+	info, err := os.Stat(path + ".1")
+	if err != nil || info.Size() != int64(len(big)) {
+		t.Errorf("rotated log: info=%v err=%v, want the old %d bytes", info, err, len(big))
+	}
+}
+
+// A log that cannot be created is skipped silently, never a panic.
+func TestWarnLogfUnwritableDirIsSilent(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(warnLogDirEnv, filepath.Join(file, "sub"))
+	warnLogf("goes nowhere")
+}

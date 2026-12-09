@@ -449,10 +449,11 @@ type remoteSession struct {
 	Deferred    bool   `json:"deferred"`
 	DeferReason string `json:"defer_reason,omitempty"`
 	Closing     string `json:"closing,omitempty"`
-	// EndResult is the head's verdict on the most recent remote end request,
-	// present only when the head refused that request or its exit aborted;
-	// the next request's write (handleEnd) clears it. The page matches its
-	// At to the stamp POST /api/remote/end returned.
+	// EndResult is the head's most recent published verdict on a remote end
+	// request, keyed by that request's stamp (At): present only when the head
+	// refused a request or an exit it committed aborted, so it need not answer
+	// the latest request. The next request's write (handleEnd) clears it. The
+	// page matches its At to the stamp POST /api/remote/end returned.
 	EndResult *remoteEndResult `json:"end_result,omitempty"`
 	// Queue is the 1-based place in the conduct queue, 0 when not queued.
 	Queue int  `json:"queue"`
@@ -546,7 +547,7 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 		forgetBadEndResult(s.Name)
 	} else if s.EndResult != "" {
 		if firstBadEndResult(s.Name, s.EndResult) {
-			teardownLogf("remote: %s has an unreadable end result %q; not shown", s.Name, s.EndResult)
+			warnLogf("remote: %s has an unreadable end result %q; not shown", s.Name, s.EndResult)
 		}
 	} else {
 		forgetBadEndResult(s.Name)
@@ -555,7 +556,8 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 }
 
 // badEndResults holds, per session name, the last malformed end result
-// logged, so a value the lobby lists on every poll is logged once. Keeping
+// written to the warning log (warnLogf), so a value the lobby lists on every
+// poll is logged once. Keeping
 // only the last value per session bounds it by the sessions that have had
 // one, and a readable or empty result clears the session's entry.
 var badEndResults sync.Map

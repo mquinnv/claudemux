@@ -477,12 +477,13 @@ type model struct {
 	// re-probes (each probe would start another kill) nor applies
 	// teardownExitTimeout (a "claude didn't exit" abort would publish a false
 	// failed verdict while the kill is still running), and esc is ignored
-	// (claude is already gone and the kill cannot be called back). Any
-	// abortTeardown clears it (a killFailedMsg, the teardownKillTimeout
-	// deadline, a rotation), and so does a new commit; a kill that lands
-	// takes the head with the session.
+	// (claude is already gone and the kill cannot be called back), as is a
+	// session rotation (switchSession). Any abortTeardown clears it (a
+	// killFailedMsg, the teardownKillTimeout deadline), and so does a new
+	// commit; a kill that lands takes the head with the session.
 	teardownKilling bool
-	// teardownKillAt stamps the start of the kill (teardownKilling). A kill
+	// teardownKillAt stamps the start of the kill (teardownKilling), set only
+	// when a kill was actually issued (zero otherwise). A kill
 	// still unresolved teardownKillTimeout later aborts as a failed kill (see
 	// abortKillFailed): kill-session can exit 0 and leave the head standing
 	// (a grouped session whose windows live on), and without a deadline the
@@ -523,12 +524,15 @@ type model struct {
 	// teardownNoteTTL and then dropped.
 	teardownNote   string
 	teardownNoteAt time.Time
-	// teardownNoteLeftTyped marks teardownNote as a "left typed in prompt"
-	// warning (a leftTyped send answer): setTeardownNote, which every remote
-	// refusal's note (the "already exiting" one included) goes through,
-	// appends to it rather than replacing it while it is within
-	// teardownNoteTTL.
+	// teardownNoteLeftTyped marks teardownNote as carrying a "left typed in
+	// prompt" warning (a leftTyped send answer), held alone in
+	// teardownNoteWarning: setTeardownNote, which every remote refusal's note
+	// (the "already exiting" one included) goes through, and abortTeardown
+	// show the warning followed by only their own note, rather than replacing
+	// it, while it is within teardownNoteTTL. A remote commit keeps it; a
+	// send's success answer (its C-u ran) clears it.
 	teardownNoteLeftTyped bool
+	teardownNoteWarning   string
 	// endRequestSeen is the last remote end request this head consumed
 	// (handleEndRequest), raw. The unset it issues lands asynchronously, so
 	// the next poll can still read the same value; this is what stops it
@@ -925,8 +929,17 @@ func (m *model) switchSession(jsonlPath string, now time.Time) tea.Cmd {
 	// as "the prompt changed, so the wrap-up must have submitted" — silently
 	// certifying a submission that never happened and removing the only bound
 	// on how long teardownSent can sit there. Aborting says why instead.
+	//
+	// Except while the kill is in flight (teardownKilling), as with esc: claude
+	// is gone and kill-session is running, so the kill usually still lands.
+	// Aborting would publish "failed" to the phone and rewrite the session
+	// record for a session about to vanish. The kill's own outcome
+	// (killFailedMsg, or the teardownKillTimeout deadline) settles it.
 	teardownLogf("switchSession phase=%v from=%s to=%s", m.teardown, m.jsonlPath, jsonlPath)
-	if m.teardown != teardownIdle {
+	switch {
+	case m.teardown == teardownExiting && m.teardownKilling:
+		teardownLogf("switchSession: not aborting, the kill is in flight gen=%d", m.teardownGen)
+	case m.teardown != teardownIdle:
 		*m = m.abortTeardown("session rotated", now)
 	}
 
@@ -1924,11 +1937,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// claude is gone and the kill is running; its failure, if
 				// any, aborts through killFailedMsg. A kill that has neither
 				// landed nor failed by teardownKillTimeout counts as failed:
-				// the session (or the head's pane) outlived it.
+				// the session (or the head's pane) outlived it, though the
+				// kill may yet land (see abortKillFailed's deadline).
 				if now.Sub(m.teardownKillAt) >= teardownKillTimeout {
-					teardownLogf("kill unresolved after %v gen=%d; aborting", now.Sub(m.teardownKillAt), m.teardownGen)
+					warnLogf("kill unresolved after %v gen=%d; aborting", now.Sub(m.teardownKillAt), m.teardownGen)
 					var rec tea.Cmd
-					m, rec = m.abortKillFailed(now)
+					m, rec = m.abortKillFailed(now, true)
 					return m, tea.Batch(append(cmds, rec)...)
 				}
 				break
@@ -2207,11 +2221,20 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// "couldn't submit /exit") is kept as is.
 				note = "claude didn't exit"
 			}
+			// abortTeardown keeps a live left-typed warning (this answer's
+			// own, set above, or one an earlier attempt left) ahead of the
+			// note. A failure answer never clears one, even if its C-u ran:
+			// erring toward the warning is the safe direction.
 			m = m.abortTeardown(note, time.Now())
-			// The abort repeats a leftTyped answer's note: the chip still
-			// carries that warning.
-			m.teardownNoteLeftTyped = msg.leftTyped && note == msg.note
 			return m, nil
+		}
+		// Success: the send's C-u went through, so nothing an earlier
+		// attempt left typed is still in the prompt.
+		if m.teardownNoteLeftTyped {
+			if m.teardownNote == m.leftTypedWarning(time.Now()) {
+				m.teardownNote = ""
+			}
+			m.clearLeftTyped()
 		}
 		if m.teardown == teardownExiting {
 			m.teardownExitPane = msg.pane
@@ -2318,7 +2341,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		removeSessionRecord(sessionRecordDir(), m.recordName)
 		kill := tagKillFailed(m.teardownGen, killSessionCmd(m.selfPane))
 		m.teardownKilling = kill != nil
-		m.teardownKillAt = time.Now()
+		if kill != nil {
+			// The deadline's start, only for a kill actually issued.
+			m.teardownKillAt = time.Now()
+		}
 		return m, kill
 
 	case killFailedMsg:
@@ -2332,7 +2358,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// claude has exited but the session still stands: say so, rather
 		// than let the exit wait time out as "claude didn't exit".
-		return m.abortKillFailed(time.Now())
+		return m.abortKillFailed(time.Now(), false)
 
 	case creditMsg:
 		m.credits = mergeCreditResult(m.credits, msg.credits, time.Now())
@@ -3471,7 +3497,7 @@ func (m model) teardownKey() (model, tea.Cmd) {
 		m.teardownBlockReason = ""
 		m.teardownProbeAt = time.Time{}
 		m.teardownNote = ""
-		m.teardownNoteLeftTyped = false
+		m.clearLeftTyped()
 		m.teardownAuto = false
 		m.captureTeardownTarget()
 		if m.teardownCmdText == "" {
@@ -3547,7 +3573,7 @@ func (m model) teardownDirectKey() (model, tea.Cmd) {
 		m.teardownBlockReason = ""
 		m.teardownAuto = false
 		m.teardownNote = ""
-		m.teardownNoteLeftTyped = false
+		m.clearLeftTyped()
 		return m, nil
 
 	case teardownDirect:
@@ -3679,7 +3705,7 @@ func (m *model) autoArmTeardown(prevTyped, prevSkill string, now time.Time) {
 	m.teardownBlockReason = ""
 	m.teardownProbeAt = time.Time{}
 	m.teardownNote = ""
-	m.teardownNoteLeftTyped = false
+	m.clearLeftTyped()
 	m.teardownAuto = true
 }
 
@@ -3847,20 +3873,30 @@ const killFailedNote = "couldn't close the tmux session"
 // remote commit, see abortTeardown), and the session record, removed ahead
 // of the kill, is written back now rather than at the next heartbeat.
 //
-// None of recordDue's bookkeeping is advanced here; lastRecordAt moves only
-// once a recordWrittenMsg confirms the write. recordRetry buys one immediate
-// retry: if this write fails (writeRecordCmd then returns no message), the
-// next poll writes again instead of waiting out sessionRecordInterval. That
-// poll clears recordRetry as it issues its write, so it is one retry, after
-// which the normal cadence resumes.
-func (m model) abortKillFailed(now time.Time) (model, tea.Cmd) {
+// deadline marks the teardownKillTimeout path. There the kill may still land,
+// so the record is written only once has-session confirms the session still
+// stands (writeRecordIfSessionStandsCmd), and no retry is owed: a head that
+// survives rewrites it at its next heartbeat. An explicit killFailedMsg is
+// proof enough, so its write is unconditional.
+//
+// lastRecordAt, lastRecordState and lastRecordDefer (recordDue's bookkeeping,
+// which the heartbeat advances as it issues a write) are not advanced here;
+// lastRecordAt moves only once this write's recordWrittenMsg lands. For an
+// explicit failure recordRetry is set, buying one immediate retry: if this
+// write fails (writeRecordCmd then returns no message), the next poll writes
+// again instead of waiting out sessionRecordInterval. That poll clears
+// recordRetry as it issues its write, so it is one retry, after which the
+// normal cadence resumes.
+func (m model) abortKillFailed(now time.Time, deadline bool) (model, tea.Cmd) {
 	m = m.abortTeardown(killFailedNote, now)
-	var rec tea.Cmd
-	if m.selfPane != "" && m.sessionID != "" {
-		m.recordRetry = true
-		rec = writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
+	if m.selfPane == "" || m.sessionID == "" {
+		return m, nil
 	}
-	return m, rec
+	if deadline {
+		return m, writeRecordIfSessionStandsCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
+	}
+	m.recordRetry = true
+	return m, writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
 }
 
 // abortTeardown returns to idle with a reason on the status line. Nothing that
@@ -3874,6 +3910,7 @@ func (m model) abortKillFailed(now time.Time) (model, tea.Cmd) {
 func (m model) abortTeardown(note string, now time.Time) model {
 	teardownLogf("abort phase=%v note=%q submitted=%v blocked=%v jsonl=%s",
 		m.teardown, note, m.teardownSubmitted, m.teardownBlocked, m.jsonlPath)
+	warn := m.leftTypedWarning(now)
 	if m.endExitCancel != nil {
 		m.endExitCancel.Store(true)
 		m.endExitCancel = nil
@@ -3896,8 +3933,10 @@ func (m model) abortTeardown(note string, now time.Time) model {
 	m.teardownSubmitted = false
 	m.teardownArmedBusy = false
 	m.teardownAuto = false
-	m.teardownNote = note
-	m.teardownNoteLeftTyped = false
+	// A live "left typed in prompt" warning stays ahead of the reason: the
+	// abort does not clear the prompt, so the next Enter at the desk would
+	// still submit what was left there.
+	m = m.withLeftTypedWarning(warn, note)
 	m.teardownNoteAt = now
 	return m
 }

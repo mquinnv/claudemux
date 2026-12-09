@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -48,4 +49,67 @@ func teardownLogf(format string, args ...any) {
 	defer teardownLogMu.Unlock()
 	fmt.Fprintf(teardownLogFile, "%s %s\n",
 		time.Now().Format("15:04:05.000"), fmt.Sprintf(format, args...))
+}
+
+// warnLogName is the always-on warning log, kept in claudemux's state dir
+// (~/.claude/claudemux, the parent of the session records). warnLogDirEnv
+// overrides that dir; tests point it at a temp dir so they never touch the
+// real home.
+const (
+	warnLogName   = "warnings.log"
+	warnLogDirEnv = "CLAUDEMUX_WARN_LOG_DIR"
+	// warnLogMaxBytes caps the log: once the file is over it, it is renamed
+	// to warnings.log.1 (replacing the previous one) and a fresh file starts,
+	// so the two together stay near 2 MiB however long heads run.
+	warnLogMaxBytes = 1 << 20
+)
+
+var warnLogMu sync.Mutex
+
+// warnLogPath is the warning log's path, "" when neither the override nor
+// the home dir resolves (warnLogf then writes nowhere).
+func warnLogPath() string {
+	if dir := os.Getenv(warnLogDirEnv); dir != "" {
+		return filepath.Join(dir, warnLogName)
+	}
+	dir, err := claudemuxStateDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, warnLogName)
+}
+
+// warnLogf records a failure with lasting or user-visible consequences — a
+// reboot record left behind, a verdict the remote page never sees, a session
+// that would not die — which teardownLogf alone would drop whenever
+// CLAUDEMUX_TEARDOWN_LOG is unset. It appends one dated line to
+// ~/.claude/claudemux/warnings.log and mirrors it to teardownLogf. Routine
+// debug lines stay on teardownLogf alone.
+//
+// Like teardownLogf it is safe from any goroutine and fails silently: it
+// never writes to stdout or stderr (that would corrupt the TUI's frame), and
+// a log it cannot open or rotate is simply skipped. The file is opened per
+// call because warnings are rare; that also means a rotation done by another
+// head takes effect at once.
+func warnLogf(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	teardownLogf("WARN %s", msg)
+	path := warnLogPath()
+	if path == "" {
+		return
+	}
+	warnLogMu.Lock()
+	defer warnLogMu.Unlock()
+	if info, err := os.Stat(path); err == nil && info.Size() > warnLogMaxBytes {
+		_ = os.Rename(path, path+".1")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s pid=%d %s\n", time.Now().Format(time.RFC3339), os.Getpid(), msg)
 }

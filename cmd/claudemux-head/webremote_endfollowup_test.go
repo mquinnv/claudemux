@@ -92,7 +92,7 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 	for _, name := range []string{
 		"endMode", "sessionVanished", "pollQueue", "pollDetail", "endUnavailable", "endAtConfirm", "sendEnd",
 		"handleWriteFailure", "watchEnd", "noteEndStamp", "endVerdictMatches", "armEndFollowup", "endFailed",
-		"endedToast", "settleEndPending", "renderEndBtn",
+		"endedToast", "settleEndPending", "renderEndBtn", "onEndTap",
 	} {
 		src.WriteString(jsFunction(t, page, name) + "\n")
 	}
@@ -152,7 +152,34 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 			map[string]any{"hidden": false, "danger": false, "text": "End session", "title": "Exit claude and close the tmux session"},
 			map[string]any{"hidden": false, "danger": true, "text": "Force end…", "title": "Exit claude and close the tmux session, skipping the wrap-up check"},
 			map[string]any{"hidden": true, "danger": false, "text": "End session", "title": "Exit claude and close the tmux session"},
+			// Ready but a dialog is open: Force end, not End session.
+			map[string]any{"hidden": false, "danger": true, "text": "Force end…", "title": "Exit claude and close the tmux session, skipping the wrap-up check"},
+			// Exiting: nothing to offer.
+			map[string]any{"hidden": true, "danger": false, "text": "End session", "title": "Exit claude and close the tmux session"},
 		},
+		// Exiting, exiting, gone: ended once, nothing pending, and on screen
+		// no second "ended" from sessionVanished and no "did not end" after.
+		"happy":          map[string]any{"toasts": list("z ended"), "pending": float64(0)},
+		"happy.onScreen": map[string]any{"toasts": list("z ended"), "pending": float64(0), "current": nil},
+		// The body sendEnd posts: force tapped, now ready, sends end; a
+		// real force sends force.
+		"send.bodies": []any{
+			map[string]any{"name": "fz", "force": false},
+			map[string]any{"name": "fy", "force": true},
+		},
+		// Refused as gone: one nothing-sent toast (the page's own on screen,
+		// the server's off it), nothing pending, the queue re-read.
+		"send.gone":    map[string]any{"pending": false, "toasts": list("! gn is gone; nothing was sent"), "polled": true},
+		"send.goneOff": map[string]any{"pending": false, "toasts": list(`! no session named "gn"`), "polled": true},
+		// A global failure goes to handleApiFailure (the banner), not a toast.
+		"send.offline": map[string]any{"pending": false, "toasts": list(), "online": false},
+		// The End button's tap: the sheet for the mode that holds, or why not.
+		"tap.ready": map[string]any{"sheets": []any{map[string]any{"title": "End t1?",
+			"body": "The wrap-up finished. Exits claude and closes the tmux session.", "label": "End session"}}, "toasts": list()},
+		"tap.force": map[string]any{"sheets": []any{map[string]any{"title": "Force end t2?",
+			"body":  "Skips the wrap-up check: exits claude and closes the tmux session as it stands. A half-typed prompt at the desk is cleared. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.",
+			"label": "Force end"}}, "bodies": []any{map[string]any{"name": "t2", "force": true}}, "pending": true},
+		"tap.busy": map[string]any{"sheets": list(), "toasts": list("! t3 is busy; wait for it to finish its turn."), "polled": true},
 		// (g) A stale queue warns once and gives up END_GIVEUP_MS after the tap.
 		"g": []any{
 			list("! Couldn't confirm g ended; the lobby is not answering."),
@@ -234,11 +261,11 @@ let token = 'tok';
 // session detail throws detailError (or answers {}).
 let queuePayload = null, queueError = null, detailError = null, queuePolls = 0;
 // endAnswer answers POST /api/remote/end: the value returned, or (with
-// endThrows) the error thrown.
-let endAnswer = null, endThrows = false;
-async function api(path) {
+// endThrows) the error thrown. endBodies records each POST's body.
+let endAnswer = null, endThrows = false, endBodies = [];
+async function api(path, body) {
   if (path === '/api/remote/queue') { queuePolls++; if (queueError) throw queueError; return queuePayload; }
-  if (path === '/api/remote/end') { if (endThrows) throw endAnswer; return endAnswer; }
+  if (path === '/api/remote/end') { endBodies.push(body); if (endThrows) throw endAnswer; return endAnswer; }
   if (detailError) throw detailError;
   return {};
 }
@@ -246,12 +273,15 @@ function handleApiFailure() { S.online = false; }
 function renderMeters() {} function forgetStale() {} function render() {} function renderDetail() {}
 function pageError(e) { throw e; }
 function pickCurrent() { return S.current && byName(S.current) ? S.current : null; }
+// confirmSheet records each sheet opened; a scenario confirms one by calling its go.
+let sheets = [];
+function confirmSheet(title, body, label, go) { sheets.push({ title, body, label, go }); }
 let S;
 function reset() {
   S = { sessions: [], queue: [], replies: [], headless: [], current: null, pinned: null, conduct: true,
     detail: null, detailError: '', detailAt: 0, screenTall: false, online: true, endPending: new Map(), endStamps: new Map(), queueAt: now };
   toasts = []; inputEl.value = ''; timers.clear(); queuePayload = null; queueError = null; detailError = null;
-  queuePolls = 0; endAnswer = null; endThrows = false;
+  queuePolls = 0; endAnswer = null; endThrows = false; endBodies = []; sheets = [];
 }
 const flush = () => new Promise(r => setImmediate(r));
 // poll runs the page's pollQueue against sessions and headless.
@@ -389,7 +419,10 @@ const endHarnessScenarios = `
     return { cls, textContent: '', title: '', classList: { toggle(c, on) { if (on) cls.add(c); else cls.delete(c); } } };
   };
   out.endBtn = [sess('b1', { closing: 'ready' }), sess('b2', { state: 'Error', waiting: false }),
-    sess('b3', { state: 'Thinking', waiting: false })].map(s => {
+    sess('b3', { state: 'Thinking', waiting: false }),
+    // Ready, but a dialog is open over the prompt: not End, so Force end.
+    sess('b4', { closing: 'ready', state: 'Awaiting', waiting: true, dialog: true }),
+    sess('b5', { closing: 'exiting' })].map(s => {
     const b = fakeBtn();
     renderEndBtn(b, s);
     return { hidden: b.cls.has('hidden'), danger: b.cls.has('danger'), text: b.textContent, title: b.title };
@@ -540,6 +573,78 @@ const endHarnessScenarios = `
   advance(END_FRESH_MS); fs.push(take());
   advance(300000);
   out['fresh.stays'] = fs;
+
+  // The happy path: exiting, exiting, then gone. Ended once, nothing after.
+  reset();
+  watchEnd('z', '1', 0n, '');
+  await poll([sess('z', { closing: 'exiting' })]);
+  await poll([sess('z', { closing: 'exiting' })]);
+  await poll([]);
+  advance(300000);
+  out.happy = { toasts: take(), pending: S.endPending.size };
+  // The same on screen: sessionVanished adds no "ended" of its own, and no
+  // "did not end" follows.
+  reset();
+  S.current = 'z';
+  watchEnd('z', '1', 0n, '');
+  await poll([sess('z', { closing: 'exiting' })]);
+  await poll([sess('z', { closing: 'exiting' })]);
+  await poll([]);
+  advance(300000);
+  out['happy.onScreen'] = { toasts: take(), pending: S.endPending.size, current: S.current };
+
+  // What sendEnd posts: a sheet tapped as force on a session now ready
+  // sends the gentler end; a real force sends force.
+  reset();
+  S.sessions = [sess('fz', { closing: 'ready' })];
+  endAnswer = { at: '7' };
+  await sendEnd('fz', 'force'); await flush();
+  S.sessions = [sess('fy', { state: 'Error', waiting: false })];
+  await sendEnd('fy', 'force'); await flush();
+  out['send.bodies'] = endBodies;
+
+  // sendEnd refused as gone, on screen: the page's own nothing-sent toast
+  // (once), nothing pending, and the queue re-read.
+  reset();
+  S.sessions = [sess('gn', { closing: 'ready' })];
+  S.current = 'gn';
+  endAnswer = { code: 'gone', status: 404, message: 'no session named "gn"' }; endThrows = true;
+  await sendEnd('gn', 'end'); await flush();
+  out['send.gone'] = { pending: S.endPending.has('gn'), toasts: take(), polled: queuePolls > 0 };
+  // Off screen: the server's sentence instead.
+  reset();
+  S.sessions = [sess('gn', { closing: 'ready' })];
+  endAnswer = { code: 'gone', status: 404, message: 'no session named "gn"' }; endThrows = true;
+  await sendEnd('gn', 'end'); await flush();
+  out['send.goneOff'] = { pending: S.endPending.has('gn'), toasts: take(), polled: queuePolls > 0 };
+  // A global failure: handleWriteFailure hands it to handleApiFailure (the
+  // banner, offline here), with no toast and nothing pending.
+  reset();
+  S.sessions = [sess('of', { closing: 'ready' })];
+  endAnswer = { code: 'offline', message: 'offline' }; endThrows = true;
+  await sendEnd('of', 'end'); await flush();
+  out['send.offline'] = { pending: S.endPending.has('of'), toasts: take(), online: S.online };
+
+  // The End button's tap (onEndTap).
+  const sheetOut = () => sheets.map(s => ({ title: s.title, body: s.body, label: s.label }));
+  reset();
+  S.sessions = [sess('t1', { closing: 'ready' })];
+  onEndTap(S.sessions[0]);
+  out['tap.ready'] = { sheets: sheetOut(), toasts: take() };
+  reset();
+  S.sessions = [sess('t2', { state: 'Error', waiting: false })];
+  endAnswer = { at: '9' };
+  onEndTap(S.sessions[0]);
+  const forceSheets = sheetOut();
+  // Confirming it reaches sendEnd as force: an end tap on this session
+  // would send nothing (endAtConfirm), so a force body proves the mode.
+  await sheets[0].go(); await flush();
+  out['tap.force'] = { sheets: forceSheets, bodies: endBodies, pending: S.endPending.has('t2') };
+  reset();
+  S.sessions = [sess('t3', { state: 'Thinking', waiting: false })];
+  onEndTap(S.sessions[0]);
+  await flush();
+  out['tap.busy'] = { sheets: sheetOut(), toasts: take(), polled: queuePolls > 0 };
 
   process.stdout.write(JSON.stringify(out));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });

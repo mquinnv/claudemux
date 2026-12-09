@@ -938,9 +938,11 @@ func rescueSwitches(client string) [][]string {
 	}
 }
 
-// killSessionCmd ends the tmux session this pane lives in. It is the last
-// thing the process does: the kill takes the head down with everything else,
-// so there is no message to return and no state to render afterwards.
+// killSessionCmd ends the tmux session this pane lives in. On success it is
+// the process's last act: the kill takes the head down with everything else,
+// so it returns nothing and nothing is rendered afterwards. A failure (the
+// session could not be looked up, kill-session failed, or the session still
+// answers has-session afterwards) returns killFailedMsg.
 //
 // Before the kill, every client attached to the dying session is switched
 // away — to the switchboard lobby first, then to tmux's per-client last
@@ -952,9 +954,9 @@ func rescueSwitches(client string) [][]string {
 // the old behavior.
 //
 // nil when there is no pane to resolve a session from, so callers can append
-// it unconditionally — the same contract as renameTabCmd. A session that
-// could not be looked up or killed is logged and reported as killFailedMsg;
-// success returns nothing, since the kill takes the head with it.
+// it unconditionally — the same contract as renameTabCmd. Every failure is
+// written to the always-on warning log (warnLogf) as well as returned; a
+// failed client rescue only goes to the debug log (teardownLogf).
 func killSessionCmd(selfPane string) tea.Cmd {
 	if selfPane == "" {
 		return nil
@@ -964,17 +966,17 @@ func killSessionCmd(selfPane string) tea.Cmd {
 		// contract (see teardownSendCmd): one shared 2s window across the
 		// lookup, a switch per client, and the kill could starve the kill —
 		// the one call this command exists to make. Errors carry tmux's
-		// stderr (tmuxError), so the log says why a call failed.
+		// stderr (tmuxError), so the logs say why a call failed.
 		run := func(args ...string) error { return execRemoteTmux{}.run(args) }
 		out, err := teardownTmuxOutput("display-message", "-p", "-t", selfPane, "#{session_id}")
 		if err != nil {
-			teardownLogf("kill: looking up the session of %s failed: %v", selfPane, err)
+			warnLogf("kill: looking up the session of %s failed: %v", selfPane, err)
 			return killFailedMsg{err: err}
 		}
 		session := strings.TrimSpace(out)
 		args, ok := killSessionArgs(session)
 		if !ok {
-			teardownLogf("kill: no session id for %s", selfPane)
+			warnLogf("kill: no session id for %s", selfPane)
 			return killFailedMsg{err: errors.New("no session id")}
 		}
 
@@ -997,7 +999,7 @@ func killSessionCmd(selfPane string) tea.Cmd {
 		}
 
 		if err := run(args...); err != nil {
-			teardownLogf("kill: kill-session %s failed: %v", session, err)
+			warnLogf("kill: kill-session %s failed: %v", session, err)
 			return killFailedMsg{err: err}
 		}
 		// kill-session exited 0. Normally the head is already going down
@@ -1007,7 +1009,7 @@ func killSessionCmd(selfPane string) tea.Cmd {
 		// grouped session whose windows live on) is caught by the model's
 		// teardownKillTimeout instead.
 		if killSessionStillThere(session) {
-			teardownLogf("kill: session %s still exists after kill-session", session)
+			warnLogf("kill: session %s still exists after kill-session", session)
 			return killFailedMsg{err: fmt.Errorf("session %s still exists after kill-session", session)}
 		}
 		return nil

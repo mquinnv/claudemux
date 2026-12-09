@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 	// cache, stay out of the real ~/.claude/claudemux/poll, where a live head
 	// is the poller.
 	snapshotDir = func() string { return filepath.Join(xdg, "poll") }
+	// Warnings that tests provoke (failed record writes, malformed rows) go
+	// to a temp dir, never the real ~/.claude/claudemux/warnings.log.
+	os.Setenv(warnLogDirEnv, filepath.Join(xdg, "warnlog"))
 	code := m.Run()
 	os.RemoveAll(xdg)
 	os.Exit(code)

@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -56,6 +58,49 @@ func TestReadSessionRecordsSkipsJunk(t *testing.T) {
 	got := readSessionRecords(dir)
 	if len(got) != 1 || got[0].Rec.SessionName != "ok" {
 		t.Fatalf("got %+v, want only the ok record", got)
+	}
+}
+
+// Concurrent writes of one session's record (the heartbeat and a teardown's
+// rewrite, in one process) each use their own temp file, so every rename
+// publishes a whole record and no temp file is left behind.
+func TestWriteSessionRecordConcurrent(t *testing.T) {
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	errs := make(chan error, 40)
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs <- writeSessionRecord(dir, sessionRecord{
+				SessionName: "same", SessionID: "id", Topic: strings.Repeat("x", 1000*(i%7+1)), LastSeen: int64(i),
+			})
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("write failed: %v", err)
+		}
+	}
+	got := readSessionRecords(dir)
+	if len(got) != 1 || got[0].Rec.SessionName != "same" {
+		t.Fatalf("got %+v, want one whole record", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("dir holds %v, want only the record", names)
+	}
+	if info, err := os.Stat(sessionRecordFile(dir, "same")); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("record mode = %v (err %v), want 0644", info, err)
 	}
 }
 

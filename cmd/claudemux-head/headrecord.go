@@ -168,7 +168,7 @@ func parseSessionNamePath(out string) (name, path, parent, account string, ok bo
 }
 
 // writeRecordCmd resolves this pane's session name and launch dir and writes
-// the record, as of at. Best-effort: a failure is logged (teardownLogf) and
+// the record, as of at. Best-effort: a failure goes to the warning log (warnLogf) and
 // returns no message, and the next heartbeat tries again — the display never
 // depends on it.
 func writeRecordCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd {
@@ -178,16 +178,16 @@ func writeRecordCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd
 		out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", selfPane,
 			"#{session_name}\t#{session_path}\t#{"+parentOption+"}\t#{"+accountOption+"}").Output()
 		if err != nil {
-			teardownLogf("record write: tmux lookup failed pane=%s err=%v", selfPane, err)
+			warnLogf("record write: tmux lookup failed pane=%s err=%v", selfPane, err)
 			return nil
 		}
 		r, ok := mergeTmuxRecord(r, string(out))
 		if !ok {
-			teardownLogf("record write: unusable tmux lookup pane=%s out=%q", selfPane, out)
+			warnLogf("record write: unusable tmux lookup pane=%s out=%q", selfPane, out)
 			return nil
 		}
 		if err := writeSessionRecord(dir, r); err != nil {
-			teardownLogf("record write failed session=%s err=%v", r.SessionName, err)
+			warnLogf("record write failed session=%s err=%v", r.SessionName, err)
 			return nil
 		}
 		return recordWrittenMsg{name: r.SessionName, at: at}
@@ -207,4 +207,26 @@ func mergeTmuxRecord(r sessionRecord, out string) (sessionRecord, bool) {
 		r.Account = account
 	}
 	return r, true
+}
+
+// writeRecordIfSessionStandsCmd is writeRecordCmd for a kill that hit its
+// teardownKillTimeout deadline without an answer. Unlike an explicit
+// killFailedMsg, the deadline does not say the kill failed: it may still
+// land, and a record rewritten for a session that then vanishes is offered
+// back after a reboot. So it first resolves this pane's session and asks
+// has-session (killSessionStillThere); only a session that still answers gets
+// its record written. A failed lookup reads as gone: the pane, and with it
+// the session, no longer resolves. A head that does survive rewrites the
+// record at its next heartbeat anyway.
+func writeRecordIfSessionStandsCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd {
+	write := writeRecordCmd(selfPane, dir, r, at)
+	return func() tea.Msg {
+		out, err := teardownTmuxOutput("display-message", "-p", "-t", selfPane, "#{session_id}")
+		session := strings.TrimSpace(out)
+		if err != nil || session == "" || !killSessionStillThere(session) {
+			teardownLogf("kill deadline: session of %s not standing (id=%q err=%v); record not rewritten", selfPane, session, err)
+			return nil
+		}
+		return write()
+	}
 }

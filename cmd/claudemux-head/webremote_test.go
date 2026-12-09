@@ -2581,6 +2581,17 @@ func TestRemotePageEndButton(t *testing.T) {
 	if ms, _ := strconv.Atoi(fu[1]); time.Duration(ms)*time.Millisecond <= endRequestMaxAge {
 		t.Errorf("END_FOLLOWUP_MS = %sms, want more than endRequestMaxAge (%v)", fu[1], endRequestMaxAge)
 	}
+	// The backstop has no exiting case of its own: a non-blind first fire
+	// implies a poll (and settleEndPending) after watchEnd, which holds only
+	// while the first follow-up outlasts the staleness window.
+	st := regexp.MustCompile(`const END_STALE_MS = (\d+);`).FindStringSubmatch(page)
+	if st == nil {
+		t.Fatal("END_STALE_MS not found in the page")
+	}
+	fuMS, _ := strconv.Atoi(fu[1])
+	if stMS, _ := strconv.Atoi(st[1]); fuMS <= stMS {
+		t.Errorf("END_FOLLOWUP_MS = %sms, want more than END_STALE_MS (%sms)", fu[1], st[1])
+	}
 	// Once exiting shows, the head may wait teardownExitTimeout for claude to
 	// quit and then abort; the re-armed backstop must outlast that wait.
 	ex := regexp.MustCompile(`const END_EXITING_FOLLOWUP_MS = (\d+);`).FindStringSubmatch(page)
@@ -2598,9 +2609,10 @@ func TestRemotePageEndButton(t *testing.T) {
 		"A half-typed prompt at the desk is cleared.",
 		// The lobby's headless list reaches the page for endedToast.
 		"S.headless = q.headless || [];",
-		// Both sheets confirm through sendEnd, with the mode the sheet
-		// offered (sendEnd itself is run in TestRemotePageEndFollowupJS).
-		"const go = () => sendEnd(name, mode);",
+		// The button taps through onEndTap for the session on screen
+		// (onEndTap, its sheets and sendEnd are run in
+		// TestRemotePageEndFollowupJS).
+		"$('endBtn').onclick = () => { const s = byName(S.current); if (s) onEndTap(s); };",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)

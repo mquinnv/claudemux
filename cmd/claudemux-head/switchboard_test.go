@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -377,5 +379,43 @@ func TestIsWaiting(t *testing.T) {
 		if got := isWaiting(state); got != want {
 			t.Errorf("isWaiting(%q) = %v, want %v", state, got, want)
 		}
+	}
+}
+
+// An unparseable row is warned about once per name and field count; the
+// entry is keyed by name alone (one per session, however many counts it
+// shows) and is dropped once the session's row parses again, so a later
+// breakage is warned about afresh.
+func TestBadSwRowWarnedOnceAndForgotten(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(warnLogDirEnv, dir)
+	const name = "badrow-test"
+	t.Cleanup(func() { badSwRowsLogged.Delete(name) })
+	warnings := func() int {
+		b, _ := os.ReadFile(filepath.Join(dir, warnLogName))
+		return strings.Count(string(b), "unparseable session row for \""+name+"\"")
+	}
+	bad := swSessOut + name + "\tIdle\n" // 2 fields
+	paneOut := swPaneOut + name + "\t%20\tclaudemux-head\tt\n"
+	buildSwSnapshot(bad, paneOut, swClientOut, "%9")
+	buildSwSnapshot(bad, paneOut, swClientOut, "%9")
+	if n := warnings(); n != 1 {
+		t.Fatalf("%d warnings for a repeated bad row, want 1", n)
+	}
+	buildSwSnapshot(swSessOut+name+"\tIdle\tx\n", paneOut, swClientOut, "%9") // 3 fields
+	if n := warnings(); n != 2 {
+		t.Fatalf("%d warnings after the field count changed, want 2", n)
+	}
+	if v, ok := badSwRowsLogged.Load(name); !ok || v != 3 {
+		t.Errorf("entry = %v, %v; want the last count (3) under the name", v, ok)
+	}
+	good := swSessOut + name + "\t\t\t\t\t\t\t\t\t\t\t\n"
+	buildSwSnapshot(good, paneOut, swClientOut, "%9")
+	if _, ok := badSwRowsLogged.Load(name); ok {
+		t.Error("entry kept after the row parsed again")
+	}
+	buildSwSnapshot(bad, paneOut, swClientOut, "%9")
+	if n := warnings(); n != 3 {
+		t.Errorf("%d warnings after the row broke again, want 3", n)
 	}
 }

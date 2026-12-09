@@ -597,6 +597,22 @@ func TestSnapshotArgsAgainstRealTmux(t *testing.T) {
 	if !reflect.DeepEqual(beta.lineage, want) {
 		t.Errorf("beta lineage = %+v, list-sessions says %+v", beta.lineage, want)
 	}
+
+	// A foreign end request holding tabs must not shift the path: tmux turns
+	// each tab into '_' (snapEndRequestFormat), and parseEndRequest rejects
+	// what is left.
+	tm("set-option", "-t", "beta", endRequestOption, "end\t1754700000000000000\tx")
+	beta = parseSnapshot(tm(snapshotArgs()...)).forPane(betaPane, "")
+	if !beta.ok || beta.endReq != "end_1754700000000000000_x" {
+		t.Fatalf("endReq = %q (ok=%v), want the tabs replaced by '_'", beta.endReq, beta.ok)
+	}
+	if _, _, ok := parseEndRequest(beta.endReq); ok {
+		t.Errorf("parseEndRequest accepted the mangled %q", beta.endReq)
+	}
+	if want := tm("list-panes", "-s", "-t", betaPane, "-f", "#{==:#{pane_dead},0}",
+		"-F", "#{pane_id} #{window_id} #{pane_current_command} #{pane_current_path}"); beta.listing != want {
+		t.Errorf("listing = %q with a tabbed end request, list-panes says %q", beta.listing, want)
+	}
 }
 
 // The key folds in the batched argv and the parser version, so any change to

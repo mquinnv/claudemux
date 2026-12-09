@@ -195,21 +195,32 @@ const (
 	swClaudeShimCommand = "node"
 )
 
-// badSwRowsLogged holds a key per session name and field count whose
-// unparseable listing row has already been logged, so a row the listing
-// repeats every poll is logged once. Bounded by the sessions that have had
-// one times the distinct field counts they showed.
+// badSwRowsLogged holds, per session name, the field count of the last
+// unparseable listing row logged for it, so a row the listing repeats every
+// poll is logged once (and again only when its field count changes). Keeping
+// only the last count per session bounds it by the sessions that have had
+// one, and a row that parses again clears the session's entry
+// (forgetBadSwRow), as badEndResults does for end results.
 var badSwRowsLogged sync.Map
 
-// logBadSwRow logs, once per name and field count, a session listing row
-// buildSwSnapshot could not parse (a head and lobby built from different
-// versions disagreeing on the format is the usual cause).
+// logBadSwRow writes to the always-on warning log (warnLogf), once per name
+// and field count, a session listing row buildSwSnapshot could not parse (a
+// head and lobby built from different versions disagreeing on the format is
+// the usual cause). Such a session is listed as headless, so the remote
+// cannot end or watch it, which is why this is a warning.
 func logBadSwRow(name string, fields int) {
-	key := name + "\t" + strconv.Itoa(fields)
-	if _, seen := badSwRowsLogged.LoadOrStore(key, struct{}{}); seen {
+	if prev, loaded := badSwRowsLogged.Swap(name, fields); loaded && prev == fields {
 		return
 	}
-	teardownLogf("switchboard: unparseable session row for %q: %d fields", name, fields)
+	warnLogf("switchboard: unparseable session row for %q: %d fields", name, fields)
+}
+
+// forgetBadSwRow drops name's entry, if any, once its row parses again. The
+// Load first keeps the common case (no entry) off the map's lock.
+func forgetBadSwRow(name string) {
+	if _, ok := badSwRowsLogged.Load(name); ok {
+		badSwRowsLogged.Delete(name)
+	}
 }
 
 // buildSwSnapshot assembles a snapshot from the raw output of the three tmux
@@ -276,7 +287,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 			// Unreadable, but a session with panes (a head pane included)
 			// still exists: list it as headless rather than drop it, or the
 			// page would read a pending end on it as the session having
-			// ended. Logged once per name and field count, since this runs
+			// ended. Warned once per name and field count, since this runs
 			// every poll (see logBadSwRow).
 			logBadSwRow(f[0], len(f))
 			if hasPane[f[0]] {
@@ -284,6 +295,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 			}
 			continue
 		}
+		forgetBadSwRow(f[0])
 		if !heads[f[0]] {
 			// No head pane. With panes, the session is headless (its head
 			// quit or never started): listed as such, so a pending end on

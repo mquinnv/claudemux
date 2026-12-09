@@ -1798,8 +1798,9 @@ function renderComposer(s) {
 }
 
 // renderEndBtn shows End session only once the wrap-up says ready, and
-// Force end for anything else not mid-turn. Never both, and nothing once the
-// head is exiting or its state isn't recognised.
+// Force end for anything else at rest: not mid-turn, not still starting.
+// Never both, and nothing once the head is exiting or its state isn't
+// recognised.
 function renderEndBtn(endBtn, s) {
   const mode = endMode(s);
   endBtn.classList.toggle('hidden', !mode);
@@ -2327,6 +2328,11 @@ $('doneBtn').onclick = () => {
 // or its exit later aborts (end_result, keyed by the stamp the POST
 // returned); watchEnd follows each request until the session leaves the list
 // or says why it stayed, with backstops for a head too old to answer.
+// TestRemotePageEndFollowupJS runs this code for real: it extracts these
+// functions (and endMode, sessionVanished, pollQueue, pollDetail,
+// handleWriteFailure and the others it lists) with a brace scanner that
+// skips strings and comments but doesn't understand regex literals, so keep
+// braces out of regexes in any function it extracts.
 const END_FOLLOWUP_MS = 25000;
 // Once a session shows exiting, the head waits up to teardownExitTimeout
 // (15s) for claude to quit before it gives up; the backstop re-arms past it.
@@ -2410,8 +2416,9 @@ async function sendEnd(name, tapped) {
     }
   }
 }
-$('endBtn').onclick = () => {
-  const s = byName(S.current); if (!s) return;
+// onEndTap is the End button's tap on s, the session on screen: the sheet
+// for the mode that holds now, or (with none) why not and a fresh poll.
+function onEndTap(s) {
   const mode = endMode(s);
   if (!mode) {
     toast(endUnavailable(s), { err: true, duration: 5000 });
@@ -2427,7 +2434,8 @@ $('endBtn').onclick = () => {
   } else {
     confirmSheet('End ' + name + '?', 'The wrap-up finished. Exits claude and closes the tmux session.', 'End session', go);
   }
-};
+}
+$('endBtn').onclick = () => { const s = byName(S.current); if (s) onEndTap(s); };
 
 // One pending end per session, keyed by name: a second tap on another
 // session doesn't cancel the first one's follow-up; a newer request for the
@@ -2479,8 +2487,6 @@ function endVerdictMatches(p, r) {
 // - the session left the screen (sessionVanished) and no queue poll has
 //   come back since: keep re-checking the same way, silently, since only
 //   that poll can tell ended from headless (settleEndPending says which);
-// - the pre-exiting backstop finds the latest poll showing exiting: treat
-//   it as exiting and re-arm past the head's exit wait rather than report;
 // - the session is still listed on a poll older than END_FRESH_MS: ask
 //   for a fresh poll and wait for it once, since the session may have left
 //   in the gap;
@@ -2508,13 +2514,11 @@ function armEndFollowup(name, p, ms) {
     const s = byName(name);
     // Gone: settleEndPending already said so on the poll that saw it go.
     if (!s) { S.endPending.delete(name); return; }
-    // The pre-exiting backstop only: exiting already seen and still showing
-    // after END_EXITING_FOLLOWUP_MS is a head stuck past its own exit wait.
-    if (s.closing === 'exiting' && !p.sawExiting) {
-      p.sawExiting = true; p.leftExitingAt = 0;
-      armEndFollowup(name, p, END_EXITING_FOLLOWUP_MS);
-      return;
-    }
+    // A listed exiting needs no case of its own: the backstop fires no
+    // sooner than END_FOLLOWUP_MS after watchEnd, and not blind means a poll
+    // landed within END_STALE_MS (shorter), so after p existed, and every
+    // poll runs settleEndPending, which set sawExiting and re-armed. Exiting
+    // still showing here is a head stuck past its own exit wait.
     if (!p.refreshed && Date.now() - S.queueAt > END_FRESH_MS) {
       p.refreshed = true;
       armEndFollowup(name, p, END_FRESH_MS);

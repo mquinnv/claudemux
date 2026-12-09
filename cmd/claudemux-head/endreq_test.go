@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -750,18 +751,75 @@ func TestClaudeWorkingUpUnderTodos(t *testing.T) {
 	}
 }
 
-// An `end` commit clears a note left on the chip from an earlier attempt, as
-// a force commit does.
-func TestHandleEndRequestEndClearsNote(t *testing.T) {
-	now := time.Unix(1754700000, 0).Add(10 * time.Minute)
+// An `end` or force commit clears a note left on the chip from an earlier
+// attempt (a refusal), but keeps a live "left typed in prompt" warning:
+// remoteExitCmd may refuse before its C-u, leaving /exit typed. The warning
+// goes only when a send's success answer shows the C-u ran; a failure answer
+// aborts with the warning still ahead of its own note.
+func TestHandleEndRequestCommitKeepsLeftTypedWarning(t *testing.T) {
+	const left = "/exit left typed in prompt"
+	// The real clock: the send answer's handler judges the warning's TTL
+	// against time.Now().
+	now := time.Now()
 	for _, verb := range []endVerb{endVerbEnd, endVerbForce} {
-		m := endReqTestModel(teardownReady, StateIdle)
-		m.teardownNote = "/exit left typed in prompt"
-		m.teardownNoteAt = now.Add(-time.Second)
-		m.teardownNoteLeftTyped = true
-		m, _ = m.handleEndRequest(endRequestValue(verb, now), now)
-		if m.teardown != teardownExiting || m.teardownNote != "" || m.teardownNoteLeftTyped {
-			t.Errorf("%s: phase=%v note=%q leftTyped=%v, want committed with the note cleared", verb, m.teardown, m.teardownNote, m.teardownNoteLeftTyped)
+		t.Run(string(verb)+" refusal note cleared", func(t *testing.T) {
+			m := endReqTestModel(teardownReady, StateIdle)
+			m.teardownNote = "remote end refused: not ready"
+			m.teardownNoteAt = now.Add(-time.Second)
+			m, _ = m.handleEndRequest(endRequestValue(verb, now), now)
+			if m.teardown != teardownExiting || m.teardownNote != "" || m.teardownNoteLeftTyped {
+				t.Errorf("phase=%v note=%q leftTyped=%v, want committed with the note cleared", m.teardown, m.teardownNote, m.teardownNoteLeftTyped)
+			}
+		})
+		commit := func(t *testing.T) model {
+			t.Helper()
+			m := endReqTestModel(teardownReady, StateIdle).setLeftTypedNote(left, now.Add(-time.Second))
+			// A refusal joined the warning; the commit drops it, not the warning.
+			m = m.setTeardownNote("remote end refused: not ready", now.Add(-time.Second))
+			m, _ = m.handleEndRequest(endRequestValue(verb, now), now)
+			if m.teardown != teardownExiting || m.teardownNote != left || !m.teardownNoteLeftTyped {
+				t.Fatalf("phase=%v note=%q leftTyped=%v, want committed with only the warning kept", m.teardown, m.teardownNote, m.teardownNoteLeftTyped)
+			}
+			return m
 		}
+		t.Run(string(verb)+" warning kept until the C-u", func(t *testing.T) {
+			m := commit(t)
+			next, _ := m.update(teardownSentMsg{pane: "%1", gen: m.teardownGen})
+			got := next.(model)
+			if got.teardownNote != "" || got.teardownNoteLeftTyped || got.teardownNoteWarning != "" {
+				t.Errorf("note=%q leftTyped=%v warning=%q, want cleared by the send's success", got.teardownNote, got.teardownNoteLeftTyped, got.teardownNoteWarning)
+			}
+		})
+		t.Run(string(verb)+" refused send keeps the warning", func(t *testing.T) {
+			m := commit(t)
+			next, _ := m.update(teardownSentMsg{note: "a dialog is still open", keepNote: true, gen: m.teardownGen})
+			got := next.(model)
+			if want := left + "; a dialog is still open"; got.teardown != teardownIdle || got.teardownNote != want || !got.teardownNoteLeftTyped {
+				t.Errorf("phase=%v note=%q leftTyped=%v, want aborted showing %q, still flagged", got.teardown, got.teardownNote, got.teardownNoteLeftTyped, want)
+			}
+		})
+	}
+}
+
+// Repeated refusals while a left-typed warning is shown keep only the warning
+// and the latest note; the note does not grow with each refusal.
+func TestSetTeardownNoteDoesNotGrow(t *testing.T) {
+	const left = "/exit may be left typed in prompt"
+	base := time.Unix(1754700000, 0)
+	m := teardownTestModel().setLeftTypedNote(left, base)
+	for i := 1; i <= 5; i++ {
+		m = m.setTeardownNote(fmt.Sprintf("remote end refused: try %d", i), base.Add(time.Duration(i)*time.Second))
+	}
+	if want := left + "; remote end refused: try 5"; m.teardownNote != want || !m.teardownNoteLeftTyped {
+		t.Errorf("note=%q leftTyped=%v, want %q still flagged", m.teardownNote, m.teardownNoteLeftTyped, want)
+	}
+	// A flagged note set directly (no separate warning) is taken as the
+	// warning once, and does not grow either.
+	m = teardownTestModel()
+	m.teardownNote, m.teardownNoteAt, m.teardownNoteLeftTyped = left, base, true
+	m = m.setTeardownNote("a", base.Add(time.Second))
+	m = m.setTeardownNote("b", base.Add(2*time.Second))
+	if want := left + "; b"; m.teardownNote != want {
+		t.Errorf("note = %q, want %q", m.teardownNote, want)
 	}
 }

@@ -84,14 +84,30 @@ const (
 // session-scoped listPanes listing for any head, plus the session name its
 // lineage needs, the defer mark its poll reads and the end request the remote
 // may have written. The path is last because it is the one field that may
-// contain a tab; the free text this tool writes into the row (the defer
-// reason) has its tabs flattened by sanitizeDeferReason, and the end request,
-// as handleEnd writes it, is "<verb> <nanos>" with no tab (a value someone
-// else wrote could hold one). SplitN keeps any tabs in the path.
+// contain a tab of its own, which SplitN keeps; the free text this tool
+// writes into the row (the defer reason) has its tabs flattened by
+// sanitizeDeferReason. The end request is the other field a tab could reach:
+// handleEnd writes "<verb> <nanos>", with no tab, but a value someone else
+// wrote could hold one, and that tab would split the row one field early and
+// shift the path. So tmux itself turns every tab in it into '_'
+// (snapEndRequestFormat) before the row is printed: the path stays where it
+// belongs, and the mangled value is one parseEndRequest rejects and
+// handleEndRequest consumes as unreadable (with the plain unset, since '_'
+// fails endRequestRawSafe).
+//
+// Moving the end request last instead was considered and rejected: it only
+// moves the hazard, since a path with a tab would then spill into the end
+// request and lose its tail.
 func snapPaneFormat() string {
 	return snapTagPane + "#{pane_id}\t#{session_id}\t#{session_name}\t#{pane_dead}\t#{window_id}\t#{pane_current_command}\t" +
-		deferMarkFormat() + "\t#{" + endRequestOption + "}\t#{pane_current_path}"
+		deferMarkFormat() + "\t" + snapEndRequestFormat + "\t#{pane_current_path}"
 }
+
+// snapEndRequestFormat reads endRequestOption with every tab replaced by '_'
+// (tmux's s/// modifier replaces each match; the pattern is a literal tab
+// character, passed as is in the argv with no shell in between). Pinned
+// against a real server by TestSnapshotArgsAgainstRealTmux.
+const snapEndRequestFormat = "#{s/\t/_/:" + endRequestOption + "}"
 
 // snapshotArgs is the single batched tmux invocation. A bare ";" argument
 // separates commands exactly as `\;` does on a shell command line.
@@ -152,7 +168,8 @@ func parseSnapshot(out string) parsedSnapshot {
 		case strings.HasPrefix(line, snapTagPane):
 			// id, session_id, session_name, dead, window, command, 5 defer
 			// fields, end request, path: 13 fields, the path keeping any tabs
-			// of its own.
+			// of its own. The end request never holds a tab (tmux replaced
+			// them, see snapEndRequestFormat), so it cannot shift the path.
 			f := strings.SplitN(strings.TrimPrefix(line, snapTagPane), "\t", 13)
 			if len(f) < 13 || f[0] == "" {
 				continue

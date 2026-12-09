@@ -1235,23 +1235,82 @@ func killExitingModel(t *testing.T, killAt, remoteAt time.Time) model {
 
 // A kill that has neither landed nor failed by teardownKillTimeout (a
 // kill-session that exited 0 and left the head standing) aborts the way a
-// killFailedMsg does: idle with killFailedNote, a failed verdict for the
-// remote commit, and the record written back with one retry owed.
+// killFailedMsg does: idle with killFailedNote and a failed verdict for the
+// remote commit. The kill may still land, though, so the record is written
+// back only once has-session confirms the session stands, and no retry is
+// owed (a surviving head's heartbeat rewrites it anyway).
 func TestTeardownKillDeadlineAborts(t *testing.T) {
+	for _, survives := range []bool{false, true} {
+		name := "session gone"
+		if survives {
+			name = "session stands"
+		}
+		t.Run(name, func(t *testing.T) {
+			now := time.Now()
+			remoteAt := now.Add(-time.Minute)
+			m := killExitingModel(t, now.Add(-teardownKillTimeout-time.Second), remoteAt)
+			log := fakeEndTmux(t, "") // a fresh log, ahead of killExitingModel's on PATH
+			if survives {
+				t.Setenv("FAKE_KILL_SURVIVES", "1")
+			}
+			next, cmd := m.update(tickMsg(now))
+			got := next.(model)
+			if got.teardown != teardownIdle || got.teardownNote != killFailedNote || got.teardownKilling {
+				t.Fatalf("phase=%v note=%q killing=%v, want idle with %q", got.teardown, got.teardownNote, got.teardownKilling, killFailedNote)
+			}
+			want := []string{endResultValue(remoteAt, endVerdictFailed, killFailedNote)}
+			if !reflect.DeepEqual(got.endResults, want) {
+				t.Errorf("published %q, want %q", got.endResults, want)
+			}
+			if got.recordRetry || cmd == nil {
+				t.Fatalf("recordRetry=%v cmd=%v, want the checked rewrite issued and no retry owed", got.recordRetry, cmd != nil)
+			}
+			// The tick's batch also holds the poll; run the deadline's own
+			// record cmd, as abortKillFailed builds it for this model.
+			_, rec := m.abortKillFailed(now, true)
+			if rec == nil {
+				t.Fatal("abortKillFailed(deadline) issued no record cmd")
+			}
+			if msg := rec(); msg != nil && !survives {
+				t.Errorf("record cmd answered %#v for a gone session, want nothing", msg)
+			}
+			b, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := string(b)
+			if !strings.Contains(calls, "has-session -t 0") {
+				t.Fatalf("no has-session check before the rewrite, log:\n%s", calls)
+			}
+			// writeRecordCmd's own lookup asks for the session name.
+			wrote := strings.Contains(calls, "#{session_name}")
+			if wrote != survives {
+				t.Errorf("record write attempted=%v, want %v; log:\n%s", wrote, survives, calls)
+			}
+		})
+	}
+}
+
+// A session rotation while the kill is in flight does not abort the exit:
+// the kill usually still lands, and an abort would publish "failed" to the
+// phone and rewrite the record. Before the kill starts, a rotation still
+// aborts.
+func TestRotationDuringKillDoesNotAbort(t *testing.T) {
 	now := time.Now()
-	remoteAt := now.Add(-time.Minute)
-	m := killExitingModel(t, now.Add(-teardownKillTimeout-time.Second), remoteAt)
-	next, cmd := m.update(tickMsg(now))
-	got := next.(model)
-	if got.teardown != teardownIdle || got.teardownNote != killFailedNote || got.teardownKilling {
-		t.Fatalf("phase=%v note=%q killing=%v, want idle with %q", got.teardown, got.teardownNote, got.teardownKilling, killFailedNote)
+	m := killExitingModel(t, now, now.Add(-time.Minute))
+	next := filepath.Join(t.TempDir(), "11111111-2222-3333-4444-555555555555.jsonl")
+	if err := os.WriteFile(next, nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	want := []string{endResultValue(remoteAt, endVerdictFailed, killFailedNote)}
-	if !reflect.DeepEqual(got.endResults, want) {
-		t.Errorf("published %q, want %q", got.endResults, want)
+	got := m
+	got.switchSession(next, now)
+	if got.teardown != teardownExiting || !got.teardownKilling || len(got.endResults) != 0 || got.teardownNote != "" {
+		t.Errorf("phase=%v killing=%v results=%q note=%q, want the kill left running", got.teardown, got.teardownKilling, got.endResults, got.teardownNote)
 	}
-	if !got.recordRetry || cmd == nil {
-		t.Errorf("recordRetry=%v cmd=%v, want the record rewrite issued and one retry owed", got.recordRetry, cmd != nil)
+	m.teardownKilling = false
+	m.switchSession(next, now)
+	if m.teardown != teardownIdle || m.teardownNote != "session rotated" || len(m.endResults) != 1 {
+		t.Errorf("phase=%v note=%q results=%q, want a rotation before the kill to abort", m.teardown, m.teardownNote, m.endResults)
 	}
 }
 

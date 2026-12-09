@@ -45,6 +45,10 @@ const (
 // the head's own start (model.startedAt; see handleEndRequest). It stays
 // under the page's 25s "did not end" follow-up (END_FOLLOWUP_MS), so no
 // commit can start after the page has already said the session stayed up.
+// That guarantee depends on the page starting its follow-up timer only after
+// the request is stamped (once handleEnd has answered with the stamp): a
+// timer started earlier, or a page clock that drifts from the stamp, would
+// eat into the 5s margin.
 const endRequestMaxAge = 20 * time.Second
 
 // endRequestValue is "<verb> <unix-nanos>". Nanoseconds because the value is
@@ -152,7 +156,8 @@ func endRequestRawSafe(v string) bool {
 
 // endRequestClearCmd consumes the request raw in tmux, only if the option
 // still holds it (see endRequestClearArgs): fire-and-forget under the usual
-// tmux deadline. A failed unset is logged and otherwise safe: endRequestSeen
+// tmux deadline. A failed unset goes to the always-on warning log (warnLogf)
+// and is otherwise safe: endRequestSeen
 // already stops this head re-judging the value, and a later head refuses it
 // as older than its own start. nil outside tmux.
 func endRequestClearCmd(pane, raw string) tea.Cmd {
@@ -162,7 +167,7 @@ func endRequestClearCmd(pane, raw string) tea.Cmd {
 	}
 	return func() tea.Msg {
 		if err := (execRemoteTmux{}).run(args); err != nil {
-			teardownLogf("remote end: unsetting the request failed (endRequestSeen still holds it): %v", err)
+			warnLogf("remote end: unsetting the request failed (endRequestSeen still holds it): %v", err)
 		}
 		return nil
 	}
@@ -240,8 +245,8 @@ func endResultArgs(pane, value string) ([]string, bool) {
 
 // endResultCmd publishes one verdict, fire-and-forget under the usual tmux
 // deadline. A failed write leaves the phone with its own backstop ("did not
-// end; check its status pane"), so it is logged, not retried. nil outside
-// tmux.
+// end; check its status pane"), so it goes to the always-on warning log
+// (warnLogf) and is not retried. nil outside tmux.
 func endResultCmd(pane, value string) tea.Cmd {
 	args, ok := endResultArgs(pane, value)
 	if !ok {
@@ -249,7 +254,7 @@ func endResultCmd(pane, value string) tea.Cmd {
 	}
 	return func() tea.Msg {
 		if err := (execRemoteTmux{}).run(args); err != nil {
-			teardownLogf("remote end: publishing result %q failed: %v", value, err)
+			warnLogf("remote end: publishing result %q failed: %v", value, err)
 		}
 		return nil
 	}
@@ -541,7 +546,7 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		teardownLogf("remote end: dropped stale request %q age=%v", raw, age)
 		// Only just stale (a slow poll, a busy head): the phone may still be
 		// waiting, so say why. Older, future-stamped, or from before this
-		// head started, nobody is: those are only logged.
+		// head started, nobody is: those only go to the debug log.
 		if age <= 2*endRequestMaxAge && age > 0 && !at.Before(m.startedAt) {
 			return m.refuseEndRequest("request expired", raw, at, now), consume
 		}
@@ -580,12 +585,11 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		// that did not come through the keys must disarm it, or a later `c`
 		// would respawn claude mid-exit.
 		m.claudeRestartArmed = false
-		// The same clearing force (and every key arm) does: a note still on
-		// the chip (an earlier refusal, a left-typed warning that
-		// remoteExitCmd's C-u is about to clear) belongs to an earlier
-		// attempt, not to this commit.
-		m.teardownNote = ""
-		m.teardownNoteLeftTyped = false
+		// The same clearing force does: a note still on the chip (an earlier
+		// refusal) belongs to an earlier attempt, not to this commit. A live
+		// left-typed warning stays until a send shows its C-u ran (see
+		// clearNoteForRemoteCommit).
+		m = m.clearNoteForRemoteCommit(now)
 		// remoteExitCmd, not the keys' send: it reads the screen before
 		// typing, since a dialog may have opened since the last poll.
 		var exit tea.Cmd
@@ -615,9 +619,8 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		m.teardownBlocked = false
 		m.teardownBlockReason = ""
 		m.teardownAuto = false
-		m.teardownNote = ""
-		m.teardownNoteLeftTyped = false
-		m.claudeRestartArmed = false // see the end case
+		m = m.clearNoteForRemoteCommit(now) // see the end case
+		m.claudeRestartArmed = false        // see the end case
 		// A dialog open on the pane (the blocked wrap-up's question is the
 		// common case) is closed before /exit is typed, and the screen is
 		// checked before typing; see remoteExitCmd.
@@ -668,16 +671,12 @@ func (m model) refuseEndRequest(reason, raw string, at, now time.Time) model {
 // setTeardownNote puts note on the chip for teardownNoteTTL. A "left typed in
 // prompt" warning still on the chip guards the next Enter at the desk, so the
 // note joins it rather than replacing it (and the warning's flag stays);
-// otherwise the note replaces whatever was there and clears the flag.
-// abortTeardown sets its reason directly: it is the outcome of the teardown,
-// and its caller decides whether a left-typed warning survives.
+// otherwise the note replaces whatever was there and clears the flag. Only
+// the warning and the latest note are shown: the note is rebuilt from the
+// warning each time, so repeated refusals do not pile up behind it.
+// abortTeardown keeps a live warning the same way.
 func (m model) setTeardownNote(note string, now time.Time) model {
-	if m.teardownNoteLeftTyped && m.teardownNote != "" && now.Sub(m.teardownNoteAt) < teardownNoteTTL {
-		m.teardownNote += "; " + note
-	} else {
-		m.teardownNote = note
-		m.teardownNoteLeftTyped = false
-	}
+	m = m.withLeftTypedWarning(m.leftTypedWarning(now), note)
 	m.teardownNoteAt = now
 	return m
 }
@@ -688,5 +687,56 @@ func (m model) setLeftTypedNote(note string, now time.Time) model {
 	m.teardownNote = note
 	m.teardownNoteAt = now
 	m.teardownNoteLeftTyped = true
+	m.teardownNoteWarning = note
 	return m
+}
+
+// leftTypedWarning is the "left typed in prompt" warning still live on the
+// chip at now, "" when there is none or it has outlived teardownNoteTTL.
+// teardownNoteWarning holds it; a flagged note without one (set directly)
+// counts as the warning itself.
+func (m model) leftTypedWarning(now time.Time) string {
+	if !m.teardownNoteLeftTyped || m.teardownNote == "" || now.Sub(m.teardownNoteAt) >= teardownNoteTTL {
+		return ""
+	}
+	if m.teardownNoteWarning != "" {
+		return m.teardownNoteWarning
+	}
+	return m.teardownNote
+}
+
+// withLeftTypedWarning sets the chip's note to note, after warn when warn (a
+// live left-typed warning) is not "", keeping the warning flagged; with no
+// warning it is note alone and the flag is cleared. teardownNoteAt is the
+// caller's to set.
+func (m model) withLeftTypedWarning(warn, note string) model {
+	if warn == "" {
+		m.teardownNote = note
+		m.clearLeftTyped()
+		return m
+	}
+	m.teardownNote = warn
+	if note != "" && note != warn {
+		m.teardownNote = warn + "; " + note
+	}
+	m.teardownNoteLeftTyped = true
+	m.teardownNoteWarning = warn
+	return m
+}
+
+// clearLeftTyped drops the left-typed mark: the text it warned about is known
+// to be gone (a send's C-u went through), or a desk arm owns the prompt now.
+func (m *model) clearLeftTyped() {
+	m.teardownNoteLeftTyped = false
+	m.teardownNoteWarning = ""
+}
+
+// clearNoteForRemoteCommit clears the chip for a remote commit: a note from
+// an earlier attempt (a refusal) does not belong to it. A live left-typed
+// warning stays, alone: remoteExitCmd may refuse before its C-u (a dialog, a
+// running turn, no pane), and then /exit may still sit typed in the prompt.
+// It is dropped only when a send's success answer shows the C-u ran (the
+// teardownSentMsg handler).
+func (m model) clearNoteForRemoteCommit(now time.Time) model {
+	return m.withLeftTypedWarning(m.leftTypedWarning(now), "")
 }

@@ -104,9 +104,25 @@ func writeSessionRecord(dir string, r sessionRecord) error {
 		return err
 	}
 	path := sessionRecordFile(dir, r.SessionName)
-	tmp := fmt.Sprintf("%s.tmp.%d", path, os.Getpid())
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+	// A unique temp per write: the heartbeat and a teardown's rewrite can
+	// run concurrently in one process, and a shared path.tmp.<pid> would let
+	// one write's rename publish the other's half-written bytes. The name
+	// keeps ".json" inside it, so pruneSessionRecords still sweeps strays.
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".tmp.*")
+	if err != nil {
 		return err
+	}
+	tmp := f.Name()
+	_, werr := f.Write(append(data, '\n'))
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(tmp, 0o644)
+	}
+	if werr != nil {
+		_ = os.Remove(tmp)
+		return werr
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
@@ -206,13 +222,13 @@ func archiveSessionRecords(dir string, cutoff int64, paths []string) error {
 
 // removeSessionRecord deletes a session's record — called when a session is
 // ended on purpose, so it is never offered back. Missing is fine; any other
-// failure is logged, since a record left behind is offered back after a
-// reboot.
+// failure goes to the always-on warning log (warnLogf), since a record left
+// behind is offered back after a reboot.
 func removeSessionRecord(dir, name string) {
 	if dir == "" || name == "" {
 		return
 	}
 	if err := os.Remove(sessionRecordFile(dir, name)); err != nil && !os.IsNotExist(err) {
-		teardownLogf("session record: removing %s's record failed: %v", name, err)
+		warnLogf("session record: removing %s's record failed: %v", name, err)
 	}
 }
