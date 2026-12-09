@@ -340,13 +340,17 @@ var (
 )
 
 // swDeferBadgeText is the lobby row's DEFER badge (WAIT for a handoff's
-// mark), leading separator space included — the exact text the row loop
-// appends after the model column. Extracted so swTopicW's reserve calculation
-// (switchboardtui.go) and the per-row render measure and emit the identical
-// string; if they drifted, a too-small reserve would let clipLine truncate
-// the badge again. The reserve measures DEFER, the wider of the two.
-func swDeferBadgeText(wait bool) string {
-	if wait {
+// mark, SLEEP for a sleeping session whatever its mark), leading separator
+// space included — the exact text the row loop appends after the model
+// column. Extracted so swTopicW's reserve calculation (switchboardtui.go) and
+// the per-row render measure and emit the identical string; if they drifted,
+// a too-small reserve would let clipLine truncate the badge again. The
+// reserve measures DEFER, the widest of the three (SLEEP ties it).
+func swDeferBadgeText(sess swSession) string {
+	if sess.Sleeping {
+		return " " + swBadgeDeferStyle.Render(" SLEEP ")
+	}
+	if sess.DeferWait {
 		return " " + swBadgeDeferStyle.Render(" WAIT ")
 	}
 	return " " + swBadgeDeferStyle.Render(" DEFER ")

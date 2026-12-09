@@ -161,6 +161,11 @@ type swSnapshotMsg struct {
 	// error: standby is a local flag, and a wedged tmux is no reason to drop a
 	// key the user pressed.
 	conductReq string
+	// sleepers are the sleep records on disk and liveIDs each live session's
+	// claude session id (from the pane map), read alongside the listings so
+	// Update can merge them (mergeSleepers). Left empty on a listing error.
+	sleepers []sleepRecord
+	liveIDs  map[string]string
 }
 
 var (
@@ -461,6 +466,12 @@ type swModel struct {
 	// remoteErr is why the glasses' remote is off although remote.enabled
 	// asked for it (no token); shown beside the page's address.
 	remoteErr string
+	// sleepers is the last poll's shown sleep records by session name (not
+	// the hidden, colliding ones); the wake keys read it. sleepCollisions
+	// names records hidden because a live session now has their name, for
+	// the status line.
+	sleepers        map[string]sleepRecord
+	sleepCollisions []string
 }
 
 func newSwModel(selfPane string) swModel {
@@ -863,6 +874,10 @@ func swPollCmd(selfPane string, rlPaths map[string]string) tea.Cmd {
 		// Read ahead of the listings so a head's toggle still lands on a poll
 		// whose fleet listing fails — see swSnapshotMsg.conductReq.
 		msg := swSnapshotMsg{at: time.Now(), rl: rls, rlErr: rlErrs, conductReq: readConductRequestOption(ctx)}
+		// Sleep records before the listings: sleepCmd writes the record and
+		// then kills, so a record seen here was written before the listing
+		// that may still show its session (see swSleepStaleGrace).
+		sleepers := readSleepRecords(sleepDirFn())
 		sessOut, err := swTmux(ctx, "list-sessions", "-F",
 			"#{session_name}	#{"+statePublishOption+"}	#{"+statePublishSinceOption+"}	#{"+infoContextOption+"}	#{"+infoSummaryOption+"}	#{"+infoPromptOption+"}	#{"+infoModelOption+"}	#{"+infoColorOption+"}	#{"+deferOption+"}	#{"+deferReasonOption+"}	#{"+infoEmojiOption+"}	#{"+stayMarkerOption+"}	#{"+infoDescriptionOption+"}	#{"+closingOption+"}	#{session_created}	#{"+parentOption+"}	#{"+parentCreatedOption+"}	#{"+infoPROption+"}	#{"+accountOption+"}	#{session_path}	#{"+priorityOption+"}")
 		if err != nil {
@@ -883,6 +898,10 @@ func swPollCmd(selfPane string, rlPaths map[string]string) tea.Cmd {
 		}
 		msg.snap = buildSwSnapshot(sessOut, paneOut, clientOut, selfPane)
 		attachPRStatuses(msg.snap.Sessions, msg.at)
+		msg.sleepers = sleepers
+		if len(sleepers) > 0 {
+			msg.liveIDs = swLiveSessionIDs(msg.snap.Sessions, paneMapDir())
+		}
 		return msg
 	}
 }
@@ -1079,7 +1098,8 @@ type swFleetRestartMsg struct{}
 func swFleetRestartArgs(sessions []swSession) [][]string {
 	var argvs [][]string
 	for _, sess := range sessions {
-		if sess.HeadPane == "" {
+		// A sleeper has no head to restart.
+		if sess.HeadPane == "" || sess.Sleeping {
 			continue
 		}
 		argvs = append(argvs, []string{"send-keys", "-t", sess.HeadPane, "R"})
@@ -1152,6 +1172,24 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(swNextTick(), pub, creditCmd)
 		}
 		m.lastErr = ""
+		// Sleepers join the fleet before anything reads it, so the
+		// selection, the conductor and the web page all see one list.
+		merged, stale, collisions := mergeSleepers(msg.snap, msg.sleepers, msg.liveIDs)
+		msg.snap = merged
+		m.sleepCollisions = collisions
+		m.sleepers = map[string]sleepRecord{}
+		for _, r := range msg.sleepers {
+			// Only the records shown as rows; a hidden one's name is a live row.
+			if s, ok := merged.session(r.SessionName); ok && s.Sleeping {
+				m.sleepers[r.SessionName] = r
+			}
+		}
+		// A stale record's session is running again with the same claude, so
+		// the record is only a leftover. Unlinking a few small files is
+		// cheap enough to do here rather than round-trip through a Cmd.
+		for _, n := range stale {
+			removeSleepRecord(sleepDirFn(), n)
+		}
 		// The selection follows the session, not the index it used to sit at:
 		// deferring a row sinks it below the others (swArrangeFamilies), and an
 		// index kept through that reshuffle would silently leave the cursor —
@@ -1499,8 +1537,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "d":
 			// Guard like the other row keys: a no-op when the list is empty.
 			// Both directions ask first: deferring for the blocker, clearing
-			// for what unblocked it (so the session can be told).
-			if m.sel < len(m.snap.Sessions) {
+			// for what unblocked it (so the session can be told). A sleeper
+			// has no tmux session to set or clear the mark on.
+			if m.sel < len(m.snap.Sessions) && !m.snap.Sessions[m.sel].Sleeping {
 				sess := m.snap.Sessions[m.sel]
 				m.deferring = true
 				m.deferInput = ""
@@ -1521,8 +1560,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// now, so a blocker that moved on ("waiting on Ana" → "waiting
 			// on CI") can be corrected in place instead of cleared and
 			// re-typed. On a row that isn't deferred there is nothing to
-			// edit, so this is `d`'s prompt with an empty line.
-			if m.sel < len(m.snap.Sessions) {
+			// edit, so this is `d`'s prompt with an empty line. Not on a
+			// sleeper, which has no tmux session to write to.
+			if m.sel < len(m.snap.Sessions) && !m.snap.Sessions[m.sel].Sleeping {
 				sess := m.snap.Sessions[m.sel]
 				m.deferring = true
 				m.deferInput = ""
@@ -1544,8 +1584,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "p":
 			// Put the selected session first in the conductor's queue, or take
 			// it back out. The row flips at once rather than on the next poll,
-			// so the badge and the queue track the keypress.
-			if m.sel < len(m.snap.Sessions) {
+			// so the badge and the queue track the keypress. A sleeper has no
+			// tmux session to hold the mark.
+			if m.sel < len(m.snap.Sessions) && !m.snap.Sessions[m.sel].Sleeping {
 				sess := &m.snap.Sessions[m.sel]
 				sess.Priority = !sess.Priority
 				return m, setPriorityCmd(swDeferTarget(*sess), sess.Priority)
@@ -1586,7 +1627,8 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// A manual jump; the conductor notices the client moved on the
 			// next poll and pauses — no special bookkeeping here. No banner
 			// either: the user chose this destination themselves.
-			if m.sel < len(m.snap.Sessions) && m.cond.client != "" {
+			// A sleeper has no tmux session to switch to.
+			if m.sel < len(m.snap.Sessions) && m.cond.client != "" && !m.snap.Sessions[m.sel].Sleeping {
 				return m, swSwitchCmd(m.cond.client, m.snap.Sessions[m.sel].Name, nil)
 			}
 		case "esc":
@@ -1790,7 +1832,7 @@ func (m swModel) rowTopicW() int {
 	reserve := 0
 	for _, sess := range m.snap.Sessions {
 		if sess.Deferred || sess.Closing != "" {
-			reserve = max(lipgloss.Width(swDeferBadgeText(false)), swCloseBadgeW)
+			reserve = max(lipgloss.Width(swDeferBadgeText(swSession{})), swCloseBadgeW)
 			break
 		}
 	}
@@ -1907,7 +1949,7 @@ func swInlineReason(sess swSession, width, topicW int) string {
 		return ""
 	}
 	// Line 1 is exactly swRowChromeW, the topic column, and the badge.
-	used := swRowChromeW + topicW + lipgloss.Width(swDeferBadgeText(sess.DeferWait))
+	used := swRowChromeW + topicW + lipgloss.Width(swDeferBadgeText(sess))
 	if used+1+lipgloss.Width(reason) > width {
 		return ""
 	}
@@ -1992,17 +2034,7 @@ func (m swModel) View() string {
 			b.WriteString(rule + "\n")
 		}
 		gutter := swGutter(sess)
-		state, style := swStateText(sess.State), swBusyStyle
-		switch {
-		case sess.State == "":
-			style = swUnknownStyle
-		case isWaiting(sess.State) && m.cond.isSnoozed(sess, now):
-			// Snoozed: still waiting, but the user said "not now", so it
-			// drops the orange that says "your turn".
-			style = swUnknownStyle
-		case isWaiting(sess.State):
-			style = swWaitStyle
-		}
+		state, style := swRowState(sess, now, m.cond.isSnoozed(sess, now))
 		age := ""
 		if !sess.Since.IsZero() {
 			age = formatDuration(now.Sub(sess.Since))
@@ -2045,7 +2077,7 @@ func (m swModel) View() string {
 		case swGroupClosing:
 			badge = swCloseBadgeText(sess.Closing, sess.State)
 		case swGroupDeferred:
-			badge = swDeferBadgeText(sess.DeferWait)
+			badge = swDeferBadgeText(sess)
 		}
 		if sess.Priority {
 			badge = swPriorityBadgeText() + badge
@@ -2126,6 +2158,9 @@ func (m swModel) View() string {
 	if lay.Show && len(m.snap.Sessions) > 0 {
 		var lines []string
 		switch {
+		case m.snap.Sessions[m.sel].Sleeping:
+			// No pane to capture: the record's summary and blocker instead.
+			lines = swSleeperPreviewLines(m.snap.Sessions[m.sel])
 		case m.selectedPane() == "":
 			lines = []string{swStatusStyle.Render("no claude pane")}
 		case m.previewErr:
@@ -2157,6 +2192,9 @@ func (m swModel) View() string {
 	if m.standby {
 		status = fmt.Sprintf("standby · %d waiting — space to conduct",
 			len(m.snap.waitingQueue(m.cond.snoozed, now)))
+	}
+	if c := swSleepCollisionText(m.sleepCollisions); c != "" {
+		status += " · " + c
 	}
 	// The create flow borrows the status line rather than adding one, so the
 	// layout (and computePreviewLayout's accounting of it) never shifts.

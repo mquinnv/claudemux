@@ -110,6 +110,12 @@ type swSession struct {
 	// a worktree session groups with its checkout. "" when the listing
 	// predates the field.
 	Project string
+	// Sleeping marks a row built from a sleep record (sleeperSession), not
+	// from tmux: the session's tmux session was shut down and it has no
+	// panes. Always Deferred too, so every deferred-row rule applies. SleptAt
+	// is when it went to sleep (unix seconds), the age its state column shows.
+	Sleeping bool
+	SleptAt  int64
 	// The fields below are derived by swArrangeFamilies, never parsed.
 	// Depth is 0 for a top-level row; TreePrefix is the tree-glyph string drawn
 	// before the name ("" at depth 0, 2 cells per level); DetailPrefix is the

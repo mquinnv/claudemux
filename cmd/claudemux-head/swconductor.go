@@ -413,7 +413,8 @@ func (c *conductor) statusLine(s swSnapshot, now time.Time) string {
 		if c.isSnoozed(sess, now) {
 			z++
 		}
-		if sess.Deferred && isWaiting(sess.State) {
+		// A sleeper has no state, but it is deferred and its turn is over.
+		if sess.Deferred && (isWaiting(sess.State) || sess.Sleeping) {
 			d++
 		}
 		// Every closing session, busy or not: unlike the two counts above this
