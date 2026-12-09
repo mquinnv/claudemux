@@ -180,7 +180,7 @@ func restoreArgs(l lostSession, cfg ClaudeConfig, dirExists func(string) bool) (
 		return nil, fmt.Errorf("bad session id %q", r.SessionID)
 	}
 	if r.LaunchDir == "" || !dirExists(r.LaunchDir) {
-		return nil, errors.New("launch dir gone")
+		return nil, errLaunchDirGone
 	}
 	args := []string{"-d", "-W", "-N", r.SessionName, "-r", r.SessionID}
 	if r.ClaudeCwd != "" && r.ClaudeCwd != r.LaunchDir && dirExists(r.ClaudeCwd) {
@@ -199,6 +199,10 @@ func restoreArgs(l lostSession, cfg ClaudeConfig, dirExists func(string) bool) (
 	}
 	return append(args, "--", r.LaunchDir), nil
 }
+
+// errLaunchDirGone is restoreArgs' refusal for a record whose launch dir no
+// longer exists: such a session can never relaunch.
+var errLaunchDirGone = errors.New("launch dir gone")
 
 func dirExists(p string) bool {
 	info, err := os.Stat(p)

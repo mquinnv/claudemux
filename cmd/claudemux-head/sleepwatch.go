@@ -52,8 +52,10 @@ func sleepRecordMark(r sleepRecord) deferMark {
 // snapshot. recs is every record the poll read, hidden ones included: a
 // record hidden by a live session of its name still holds its own waiters
 // until the reconcile relinks them. A sleeper whose wake is in flight is
-// skipped. A wake that fails to launch leaves the record, so the watch starts
-// a fresh grace and tries again once it runs out.
+// skipped. A wake of the watch's own that fails to launch leaves the record,
+// and would fail the same way every grace (a launch dir gone stays gone), so
+// that sleep is backed off (autoWakeFailed): the watch holds it until a
+// manual wake or a new record of the name.
 func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 	if m.sleepWatch == nil {
 		m.sleepWatch = map[string]*deferWatch{}
@@ -61,6 +63,11 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 	for name := range m.sleepWatch {
 		if _, ok := m.sleepers[name]; !ok {
 			delete(m.sleepWatch, name)
+		}
+	}
+	for name := range m.autoWakeFailed {
+		if _, ok := m.sleepers[name]; !ok {
+			delete(m.autoWakeFailed, name)
 		}
 	}
 	if len(m.sleepers) == 0 {
@@ -90,6 +97,13 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 			continue
 		}
 		r := m.sleepers[name]
+		if slept, ok := m.autoWakeFailed[name]; ok {
+			if slept == r.SleptAt {
+				m.sleepWatch[name] = &deferWatch{}
+				continue
+			}
+			delete(m.autoWakeFailed, name)
+		}
 		w := m.sleepWatch[name]
 		if w == nil {
 			w = &deferWatch{}
@@ -107,9 +121,9 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 		case act == watchClearNudge:
 			link := deferLink{On: r.DeferOn, Created: r.DeferOnCreated}
 			gone := judgeBlocker(link, r.DeferOnSeen, rows, true, asleep) == blockerGone
-			cmds = append(cmds, m.wakeStart(name, wakeNudge, deferNudgeText(r.DeferOn, gone, r.DeferReason)))
+			cmds = append(cmds, m.autoWakeStart(name, wakeNudge, deferNudgeText(r.DeferOn, gone, r.DeferReason)))
 		case act == watchClear:
-			cmds = append(cmds, m.wakeStart(name, wakeUndefer, ""))
+			cmds = append(cmds, m.autoWakeStart(name, wakeUndefer, ""))
 		}
 	}
 	if len(cmds) == 0 {

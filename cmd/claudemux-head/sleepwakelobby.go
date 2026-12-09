@@ -28,6 +28,62 @@ func lobbySleepCmd(sess swSession, reason string, typed deferLink, editValue str
 	}
 }
 
+// sleepForgetWindow is how long the first `X` on a sleeper stays armed for
+// the second. The head's direct close has no timed window (it stays armed
+// until another key), so this is the lobby's own, and short: forgetting
+// throws away the only way back into that conversation from claudemux.
+const sleepForgetWindow = 5 * time.Second
+
+// sleepForgetKey is `X` on a sleeper's row. armed/armedAt are the arm the
+// key found (the key handler has already disarmed it): the first press arms,
+// a second on the same sleeper inside sleepForgetWindow forgets it. A sleeper
+// whose wake is in flight is left alone: the wake owns its record.
+func (m *swModel) sleepForgetKey(name, armed string, armedAt, now time.Time) {
+	if m.waking[name] {
+		m.undeferNote = name + " is waking"
+		return
+	}
+	if armed != name || now.Sub(armedAt) > sleepForgetWindow {
+		m.forgetArm, m.forgetArmAt = name, now
+		m.undeferNote = "X again to forget " + name
+		return
+	}
+	m.forgetSleeper(name)
+}
+
+// forgetSleeper deletes a sleeper's record and drops its row at once, so the
+// list does not wait for the next poll. Sessions deferred on it read their
+// blocker as gone from then on, as for any blocker that closed.
+func (m *swModel) forgetSleeper(name string) {
+	removeSleepRecord(sleepDirFn(), name)
+	delete(m.sleepers, name)
+	delete(m.sleepWatch, name)
+	delete(m.autoWakeFailed, name)
+	for i, s := range m.snap.Sessions {
+		if s.Name == name && s.Sleeping {
+			m.snap.Sessions = append(m.snap.Sessions[:i:i], m.snap.Sessions[i+1:]...)
+			break
+		}
+	}
+	if m.sel >= len(m.snap.Sessions) {
+		m.sel = len(m.snap.Sessions) - 1
+	}
+	if m.sel < 0 {
+		m.sel = 0
+	}
+	m.undeferNote = "forgot " + name
+}
+
+// wakeFailText is a failed wake's error as the lobby's note and the phone
+// show it. A launch dir that is gone never comes back, so it says how to
+// drop the sleeper.
+func wakeFailText(err error) string {
+	if errors.Is(err, errLaunchDirGone) {
+		return err.Error() + " · X X to forget"
+	}
+	return err.Error()
+}
+
 // sleepInFlightText is the note for a second sleep of a session whose first
 // has not come back yet.
 func sleepInFlightText(name string) string {
@@ -83,7 +139,24 @@ func (m *swModel) wakeStart(name string, then wakeThen, note string) tea.Cmd {
 		m.waking = map[string]bool{}
 	}
 	m.waking[name] = true
+	// A wake asked for by hand (the keys, the phone) ends an auto-wake
+	// backoff; the blocker watch marks its own wakes after this returns.
+	delete(m.autoWakeFailed, name)
+	delete(m.autoWaking, name)
 	return swWakeCmd(rec, m.claude, then, note)
+}
+
+// autoWakeStart is wakeStart for the blocker watch: the wake is marked as
+// the watch's, so a launch failure backs the watch off (woke).
+func (m *swModel) autoWakeStart(name string, then wakeThen, note string) tea.Cmd {
+	cmd := m.wakeStart(name, then, note)
+	if cmd != nil {
+		if m.autoWaking == nil {
+			m.autoWaking = map[string]bool{}
+		}
+		m.autoWaking[name] = true
+	}
+	return cmd
 }
 
 // woke handles a finished wake: switch to it, or hold its note until its
@@ -91,10 +164,20 @@ func (m *swModel) wakeStart(name string, then wakeThen, note string) tea.Cmd {
 // (live) still does what it was for; the note says what went wrong.
 func (m *swModel) woke(msg swWokeMsg) tea.Cmd {
 	delete(m.waking, msg.name)
+	auto := m.autoWaking[msg.name]
+	delete(m.autoWaking, msg.name)
 	m.answerWakeWaiters(msg)
 	if msg.err != nil {
-		m.undeferNote = "wake " + msg.name + ": " + msg.err.Error()
+		m.undeferNote = "wake " + msg.name + ": " + wakeFailText(msg.err)
 		if !msg.live {
+			// A watch wake that could not launch would fail the same way
+			// every grace: the watch leaves this sleep alone from now on.
+			if r, ok := m.sleepers[msg.name]; ok && auto {
+				if m.autoWakeFailed == nil {
+					m.autoWakeFailed = map[string]int64{}
+				}
+				m.autoWakeFailed[msg.name] = r.SleptAt
+			}
 			return nil
 		}
 	}

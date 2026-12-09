@@ -499,6 +499,17 @@ type swModel struct {
 	// sleptMsg or sleepFailedMsg, so a second sleep of the same session
 	// cannot race the first.
 	sleeping map[string]bool
+	// forgetArm is the sleeper the first `X` armed (sleepForgetKey), "" when
+	// none; forgetArmAt is when, for sleepForgetWindow. Any other key
+	// disarms it.
+	forgetArm   string
+	forgetArmAt time.Time
+	// autoWaking names the wakes in flight that the blocker watch started.
+	// autoWakeFailed is each sleeper whose auto-wake failed to launch, keyed
+	// to the record's SleptAt: the watch leaves it alone until a manual wake
+	// or a new record of that name.
+	autoWaking     map[string]bool
+	autoWakeFailed map[string]int64
 }
 
 func newSwModel(selfPane string) swModel {
@@ -1445,8 +1456,11 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		// Any key acknowledges the undefer note.
+		// Any key acknowledges the undefer note, and disarms a forget: only
+		// an `X` straight after the first counts (sleepForgetKey).
 		m.undeferNote = ""
+		forgetArm, forgetArmAt := m.forgetArm, m.forgetArmAt
+		m.forgetArm, m.forgetArmAt = "", time.Time{}
 		if m.helpVisible {
 			return m.switchboardHelpKey(msg)
 		}
@@ -1652,6 +1666,12 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// has already taken `s` above.
 			if m.sel < len(m.snap.Sessions) {
 				m.openSleepPrompt(m.snap.Sessions[m.sel], msg.String() == "S")
+			}
+		case "X":
+			// Forget a sleeper (press twice): drop its record, for one that
+			// can no longer wake.
+			if m.sel < len(m.snap.Sessions) && m.snap.Sessions[m.sel].Sleeping {
+				m.sleepForgetKey(m.snap.Sessions[m.sel].Name, forgetArm, forgetArmAt, time.Now())
 			}
 		case "p":
 			// Put the selected session first in the conductor's queue, or take

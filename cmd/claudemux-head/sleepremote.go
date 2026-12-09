@@ -384,7 +384,7 @@ func (m *swModel) addWakeWaiter(name string, done chan error) {
 func (m *swModel) answerWakeWaiters(msg swWokeMsg) {
 	var err error
 	if msg.err != nil && !msg.live {
-		err = &remoteLobbyError{code: "launch", msg: "not woken: " + msg.err.Error()}
+		err = &remoteLobbyError{code: "launch", msg: "not woken: " + wakeFailText(msg.err)}
 	}
 	for _, done := range m.wakeWaiters[msg.name] {
 		done <- err

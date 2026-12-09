@@ -665,8 +665,11 @@ pre-filled. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes i
 (relaunched on the same conversation, still deferred) and then jumps to it; `s`
 asks what unblocked it, wakes it, and once its prompt is ready sends the note and
 clears the defer (an empty line wakes it and clears the defer silently); `S` edits
-its blocker without waking it. Sessions deferred on a sleeper keep waiting, and
-follow it when it wakes.
+its blocker without waking it; `X` twice (within five seconds) forgets it, deleting
+its sleep record, for a sleeper that can no longer wake (its launch directory is
+gone, say). Sessions deferred on a sleeper keep waiting, and follow it when it
+wakes. When a sleeper's blocker finishes, the lobby wakes it on its own; if that
+wake fails to launch, the lobby stops retrying it until you wake it by hand.
 
 `p` marks the selected session **first**: whenever it is waiting, the conductor
 takes you there before any other waiting session, including ones about to close.
