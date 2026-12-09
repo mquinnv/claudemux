@@ -281,7 +281,12 @@ func relinkArgs(restored []lostSession, created map[string]int64) [][]string {
 // can read as finished. The relink is best-effort like relinkArgs; if it
 // fails the defer stays a plain one, and the head's next record write drops
 // the persisted link.
-func deferRelinkArgs(restored []lostSession, created map[string]int64) [][]string {
+//
+// A blocker that is asleep (asleep, from the sleep records) did not die in
+// the reboot: it had no tmux session to lose, and its record keeps its
+// stamp. A link to it is kept with that stamp, so the sleeper's wake relinks
+// the waiter like any other.
+func deferRelinkArgs(restored []lostSession, created map[string]int64, asleep sleepingSet) [][]string {
 	names := make(map[string]bool, len(restored))
 	for _, l := range restored {
 		names[l.Rec.SessionName] = true
@@ -289,22 +294,59 @@ func deferRelinkArgs(restored []lostSession, created map[string]int64) [][]strin
 	var out [][]string
 	for _, l := range restored {
 		child, on := l.Rec.SessionName, l.Rec.DeferOn
-		if !l.Rec.Deferred || on == "" || !names[on] {
+		if !l.Rec.Deferred || on == "" {
 			continue
 		}
-		c, ok := created[on]
-		if !ok {
+		var stamp string
+		if names[on] {
+			c, ok := created[on]
+			if !ok {
+				continue
+			}
+			stamp = strconv.FormatInt(c, 10)
+		} else if c, ok := asleep[on]; ok && c != "" && c != "0" {
+			stamp = c
+		} else {
 			continue
 		}
 		out = append(out, []string{
 			"set-option", "-t", child + ":", deferOnOption, on, ";",
-			"set-option", "-t", child + ":", deferOnCreatedOption, strconv.FormatInt(c, 10)})
+			"set-option", "-t", child + ":", deferOnCreatedOption, stamp})
 	}
 	return out
 }
 
+// relinkRestoredSleepRecords is deferRelinkArgs for the sleepers: a sleeper
+// linked to a session the reboot killed and restore relaunched is moved onto
+// its new stamp, unseen (it must be seen working again, as for a live
+// waiter). The old stamp is not checked: it named the session before the
+// reboot, and the name is all a restore can match on, as relinkArgs does.
+// It returns how many records failed to write.
+func relinkRestoredSleepRecords(dir string, restored []lostSession, created map[string]int64) (failed int) {
+	names := make(map[string]bool, len(restored))
+	for _, l := range restored {
+		names[l.Rec.SessionName] = true
+	}
+	for _, r := range readSleepRecords(dir) {
+		if r.DeferOn == "" || r.DeferOn == r.SessionName || !names[r.DeferOn] {
+			continue
+		}
+		c, ok := created[r.DeferOn]
+		if !ok {
+			continue
+		}
+		r.DeferOnCreated = strconv.FormatInt(c, 10)
+		r.DeferOnSeen = false
+		if writeSleepRecord(dir, r) != nil {
+			failed++
+		}
+	}
+	return failed
+}
+
 // swRelinkCmd re-stamps handoff parent links and defer links on the
-// relaunched sessions, from one listing of their new creation times.
+// relaunched sessions, from one listing of their new creation times, and
+// moves the sleepers linked to a relaunched blocker onto its new stamp.
 // Best-effort: a failure leaves a child unlinked (it shows as a root, or its
 // defer stays a plain one), which is not worth failing the restore over.
 func swRelinkCmd(restored []lostSession) tea.Cmd {
@@ -329,9 +371,10 @@ func swRelinkCmd(restored []lostSession) tea.Cmd {
 		for _, args := range relinkArgs(restored, created) {
 			_ = exec.CommandContext(ctx, "tmux", args...).Run()
 		}
-		for _, args := range deferRelinkArgs(restored, created) {
+		for _, args := range deferRelinkArgs(restored, created, sleepingSetOf(readSleepRecords(sleepDirFn()))) {
 			_ = exec.CommandContext(ctx, "tmux", args...).Run()
 		}
+		relinkRestoredSleepRecords(sleepDirFn(), restored, created)
 		return nil
 	}
 }

@@ -66,6 +66,17 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 	if len(m.sleepers) == 0 {
 		return nil
 	}
+	// A pending restore offer (shown, picking, or relaunching) means a
+	// reboot killed every blocker, and the restore is about to bring some
+	// back on new stamps (swRelinkCmd relinks the sleepers then). Until it
+	// is settled a missing blocker is not evidence it is gone: hold, as
+	// judgeBlocker does for an unreadable listing, and start no grace.
+	if m.restore != nil {
+		for name := range m.sleepers {
+			m.sleepWatch[name] = &deferWatch{}
+		}
+		return nil
+	}
 	rows := fleetFromSnapshot(m.snap.Sessions)
 	asleep := sleepingSetOf(recs)
 	names := make([]string, 0, len(m.sleepers))
