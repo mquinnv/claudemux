@@ -543,24 +543,45 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 	}
 	if at, verdict, reason, ok := parseEndResult(s.EndResult); ok {
 		rs.EndResult = &remoteEndResult{At: at, Verdict: verdict, Reason: reason}
+		forgetBadEndResult(s.Name)
 	} else if s.EndResult != "" {
-		if _, seen := badEndResultsLogged.LoadOrStore(s.EndResult, true); !seen {
+		if firstBadEndResult(s.Name, s.EndResult) {
 			teardownLogf("remote: %s has an unreadable end result %q; not shown", s.Name, s.EndResult)
 		}
+	} else {
+		forgetBadEndResult(s.Name)
 	}
 	return rs
 }
 
-// badEndResultsLogged holds each malformed end result already logged, so a
-// value the lobby lists on every poll is logged once.
-var badEndResultsLogged sync.Map
+// badEndResults holds, per session name, the last malformed end result
+// logged, so a value the lobby lists on every poll is logged once. Keeping
+// only the last value per session bounds it by the sessions that have had
+// one, and a readable or empty result clears the session's entry.
+var badEndResults sync.Map
+
+// firstBadEndResult records raw as name's malformed end result and reports
+// whether it differs from the one last recorded (so it should be logged).
+func firstBadEndResult(name, raw string) bool {
+	prev, loaded := badEndResults.Swap(name, raw)
+	return !loaded || prev != raw
+}
+
+// forgetBadEndResult drops name's entry, if any. The Load first keeps the
+// common case (no entry) off the map's lock.
+func forgetBadEndResult(name string) {
+	if _, ok := badEndResults.Load(name); ok {
+		badEndResults.Delete(name)
+	}
+}
 
 // remoteQueueView is GET /api/remote/queue: every session, the conduct queue
 // as names in order, and the canned replies.
 type remoteQueueView struct {
 	Sessions []remoteSession `json:"sessions"`
-	// Headless names tmux sessions left out of Sessions because their head
-	// pane is gone or their listing row was unreadable (swSnapshot.Headless).
+	// Headless names tmux sessions left out of Sessions because they have no
+	// head pane (lost, or never had one) or their listing row was unreadable
+	// (swSnapshot.Headless).
 	// The page checks it before calling a pending end's vanished session
 	// ended.
 	Headless []string `json:"headless,omitempty"`

@@ -143,14 +143,100 @@ func TestApplyHeadPollCarriesEndRequest(t *testing.T) {
 	}
 }
 
+// The unset is conditional on the option still holding the value read, so a
+// newer request written since the poll survives it; a value that cannot be
+// spliced into a tmux format safely is unset unconditionally.
 func TestEndRequestClearArgs(t *testing.T) {
-	got, ok := endRequestClearArgs("%7")
-	want := []string{"set-option", "-t", "%7", "-u", "@claudemux_end_request"}
+	raw := "end 1754700000000000000"
+	got, ok := endRequestClearArgs("%7", raw)
+	want := []string{"if-shell", "-F", "-t", "%7",
+		"#{==:#{@claudemux_end_request},end 1754700000000000000}",
+		"set-option -t %7 -u @claudemux_end_request"}
 	if !ok || !reflect.DeepEqual(got, want) {
-		t.Errorf("endRequestClearArgs = %v, %v; want %v", got, ok, want)
+		t.Errorf("endRequestClearArgs = %q, %v; want %q", got, ok, want)
 	}
-	if a, ok := endRequestClearArgs(""); ok || a != nil {
+	plain := []string{"set-option", "-t", "%7", "-u", "@claudemux_end_request"}
+	for _, garbage := range []string{"kill#{1}", "end 1,2", "x;y", "a'b", ""} {
+		if got, ok := endRequestClearArgs("%7", garbage); !ok || !reflect.DeepEqual(got, plain) {
+			t.Errorf("endRequestClearArgs(%q) = %q, %v; want the plain unset %q", garbage, got, ok, plain)
+		}
+	}
+	if a, ok := endRequestClearArgs("", raw); ok || a != nil {
 		t.Errorf("endRequestClearArgs with no pane = %v, %v; want nil, false", a, ok)
+	}
+}
+
+// The conditional unset against a private tmux server: it removes the value
+// it was built for, leaves a newer request written since untouched, and does
+// not fail when the option is already gone. The plain fallback still unsets.
+func TestEndRequestClearArgsAgainstRealTmux(t *testing.T) {
+	tmuxBin, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux not installed")
+	}
+	sock := filepath.Join(t.TempDir(), "s")
+	tm := func(args ...string) (string, error) {
+		t.Helper()
+		cmd := exec.Command(tmuxBin, append([]string{"-S", sock}, args...)...)
+		cmd.Env = append(os.Environ(), "TMUX=")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	must := func(args ...string) string {
+		t.Helper()
+		out, err := tm(args...)
+		if err != nil {
+			t.Fatalf("tmux %v: %v: %s", args, err, out)
+		}
+		return out
+	}
+	must("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-x", "80", "-y", "24", "sleep 600")
+	t.Cleanup(func() { exec.Command(tmuxBin, "-S", sock, "kill-server").Run() })
+	pane := strings.TrimSpace(must("display-message", "-p", "-t", "alpha:0.0", "#{pane_id}"))
+
+	bin := t.TempDir()
+	shim := "#!/bin/sh\nexec '" + tmuxBin + "' -S '" + sock + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMUX", "")
+
+	show := func() string {
+		t.Helper()
+		out, err := tm("show-options", "-v", "-t", pane, endRequestOption)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(out)
+	}
+	clear := func(raw string) {
+		t.Helper()
+		args, ok := endRequestClearArgs(pane, raw)
+		if !ok {
+			t.Fatal("endRequestClearArgs refused a pane")
+		}
+		if err := (execRemoteTmux{}).run(args); err != nil {
+			t.Fatalf("run(%q): %v", args, err)
+		}
+	}
+
+	old := endRequestValue(endVerbEnd, time.Unix(1754700000, 0))
+	newer := endRequestValue(endVerbForce, time.Unix(1754700001, 0))
+	must("set-option", "-t", pane, endRequestOption, newer)
+	clear(old)
+	if got := show(); got != newer {
+		t.Errorf("after clearing the older value: %s = %q, want the newer %q kept", endRequestOption, got, newer)
+	}
+	clear(newer)
+	if got := show(); got != "" {
+		t.Errorf("after clearing the value it holds: %s = %q, want unset", endRequestOption, got)
+	}
+	clear(newer) // already gone: still no error
+	must("set-option", "-t", pane, endRequestOption, "kill#{1}")
+	clear("kill#{1}")
+	if got := show(); got != "" {
+		t.Errorf("after the plain unset of garbage: %s = %q, want unset", endRequestOption, got)
 	}
 }
 
@@ -239,6 +325,11 @@ func TestHandleEndRequest(t *testing.T) {
 		{name: "garbage consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: "kill 1", wantPhase: teardownReady, wantSeen: true, wantCmd: true},
 		{name: "repeated value ignored", phase: teardownReady, kind: StateIdle, repeated: true, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantSeen: true},
 		{name: "no pane does nothing", phase: teardownReady, kind: StateIdle, noPane: true, raw: fresh(endVerbForce), wantPhase: teardownReady, wantSeen: true},
+		// The no-pane check comes first: no verdict is queued for a request
+		// that would otherwise be refused, since none could be written.
+		{name: "no pane: just-stale request queues no verdict", phase: teardownReady, kind: StateIdle, noPane: true, raw: endRequestValue(endVerbForce, now.Add(-endRequestMaxAge-time.Second)), wantPhase: teardownReady, wantSeen: true},
+		{name: "no pane: pre-start request queues no verdict", phase: teardownReady, kind: StateIdle, noPane: true, started: now, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantSeen: true},
+		{name: "no pane: exiting queues no verdict", phase: teardownExiting, kind: StateIdle, noPane: true, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantSeen: true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -445,6 +536,9 @@ func TestRemoteExitScreenNote(t *testing.T) {
 		{"unrecognised select dialog", "Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n\nEnter to confirm · Esc to cancel\n", nil, "a dialog is still open"},
 		// A turn started since the poll: claude's working indicator.
 		{"working", permitRunningCapture, nil, "claude is working"},
+		// The indicator above a ten-item todo list, the prompt box and a
+		// two-line statusline is still the bottom of the screen.
+		{"working above a todo list", workingWithTodos, nil, "claude is working"},
 		// The same words scrolled well up into the conversation are not.
 		{"working words in scrollback", "(12s · esc to interrupt)\n" + strings.Repeat("output\n", remoteWorkingTailLines) + readFixture(t, "prompt_empty.txt"), nil, ""},
 	}
@@ -612,4 +706,62 @@ func TestEndRequestWhileExitingKeepsLeftTypedWarning(t *testing.T) {
 			t.Errorf("note=%q leftTyped=%v, want %q unflagged", got.teardownNote, got.teardownNoteLeftTyped, refusedNote)
 		}
 	})
+}
+
+// workingWithTodos is a running turn laid out the way claude draws it: the
+// indicator, a ten-item todo list under it, the effort line, the prompt box,
+// the mode line and a two-line statusline (18 non-blank lines from the
+// indicator down).
+var workingWithTodos = "⏺ Reading the config\n\n" +
+	"✻ Cogitating… (42s · ↓ 1.2k tokens · esc to interrupt)\n" +
+	"  ⎿  ☒ Read the teardown code\n" +
+	"     ☒ Find where the kill starts\n" +
+	"     ☐ Add the kill deadline\n" +
+	"     ☐ Factor the abort helper\n" +
+	"     ☐ Ignore esc during the kill\n" +
+	"     ☐ Add the lookup failure tests\n" +
+	"     ☐ Fix the record retry docs\n" +
+	"     ☐ Log unparseable rows\n" +
+	"     ☐ Log record removal errors\n" +
+	"     ☐ Run the full test suite\n" +
+	"\n" +
+	"                                                  ◐ medium · /effort\n" +
+	"────────────────────────────────────────────────────────────────────\n" +
+	"❯ \n" +
+	"────────────────────────────────────────────────────────────────────\n" +
+	"  ⏵⏵ auto mode on (shift+tab to cycle)\n" +
+	"  opus 5.5 · ctx 41%\n" +
+	"  main · 3 changed\n" +
+	"\n\n\n"
+
+func TestClaudeWorkingUpUnderTodos(t *testing.T) {
+	if !claudeWorkingUp(workingWithTodos) {
+		t.Error("the working indicator above a ten-item todo list was not seen")
+	}
+	n := 0
+	for _, l := range strings.Split(workingWithTodos, "\n") {
+		if strings.TrimSpace(l) != "" {
+			n++
+		}
+	}
+	// Everything from the indicator down, plus the two lines above it.
+	if below := n - 2; below > remoteWorkingTailLines {
+		t.Errorf("fixture has %d lines from the indicator down, over the bound %d", below, remoteWorkingTailLines)
+	}
+}
+
+// An `end` commit clears a note left on the chip from an earlier attempt, as
+// a force commit does.
+func TestHandleEndRequestEndClearsNote(t *testing.T) {
+	now := time.Unix(1754700000, 0).Add(10 * time.Minute)
+	for _, verb := range []endVerb{endVerbEnd, endVerbForce} {
+		m := endReqTestModel(teardownReady, StateIdle)
+		m.teardownNote = "/exit left typed in prompt"
+		m.teardownNoteAt = now.Add(-time.Second)
+		m.teardownNoteLeftTyped = true
+		m, _ = m.handleEndRequest(endRequestValue(verb, now), now)
+		if m.teardown != teardownExiting || m.teardownNote != "" || m.teardownNoteLeftTyped {
+			t.Errorf("%s: phase=%v note=%q leftTyped=%v, want committed with the note cleared", verb, m.teardown, m.teardownNote, m.teardownNoteLeftTyped)
+		}
+	}
 }

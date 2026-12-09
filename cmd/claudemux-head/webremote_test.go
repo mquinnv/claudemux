@@ -3088,6 +3088,43 @@ func TestRemoteQueueCarriesEndResult(t *testing.T) {
 	}
 }
 
+// A malformed end result is logged once per value per session: the same
+// value on the next poll is not, a new value is, and a readable or empty
+// result clears the entry so the map holds only sessions still showing one.
+func TestBadEndResultLoggedOnce(t *testing.T) {
+	const n = "bad-end-result-test"
+	t.Cleanup(func() { forgetBadEndResult(n) })
+	steps := []struct {
+		raw  string
+		want bool
+	}{
+		{"nonsense", true},
+		{"nonsense", false},
+		{"other", true},
+		{"other", false},
+	}
+	for i, st := range steps {
+		if got := firstBadEndResult(n, st.raw); got != st.want {
+			t.Errorf("step %d (%q): log = %v, want %v", i, st.raw, got, st.want)
+		}
+	}
+	s := idleSession()
+	s.Name = n
+	s.EndResult = "1754700000123456789 refused fine"
+	toRemoteSession(s, 0)
+	if _, ok := badEndResults.Load(n); ok {
+		t.Error("a readable end result left the entry in place")
+	}
+	if !firstBadEndResult(n, "other") {
+		t.Error("the value logged before the readable one was not logged again")
+	}
+	s.EndResult = ""
+	toRemoteSession(s, 0)
+	if _, ok := badEndResults.Load(n); ok {
+		t.Error("an empty end result left the entry in place")
+	}
+}
+
 func TestRemoteEndTmuxFailure(t *testing.T) {
 	s := idleSession()
 	s.Closing = "ready"

@@ -21,7 +21,10 @@ import (
 // FAKE_FAIL_RECLEAR (a C-u sent after the literal or the Enter failed),
 // FAKE_FAIL_CLEAR (a C-u sent after the literal landed, such as the clear
 // after a cancel before the Enter), FAKE_FAIL_FIRST_CLEAR (the C-u sent
-// before any text) and FAKE_FAIL_KILL (kill-session). FAKE_AFTER_ESC names a
+// before any text) and FAKE_FAIL_KILL (kill-session). The kill's session
+// lookup (display-message of #{session_id}) fails with FAKE_FAIL_LOOKUP and
+// answers nothing with FAKE_EMPTY_LOOKUP; has-session (the kill's re-check)
+// reports the session gone unless FAKE_KILL_SURVIVES. FAKE_AFTER_ESC names a
 // file whose contents become the screen once an Escape lands, so a test can
 // show a dialog that closes, FAKE_ESC_MARK a file created once an Escape
 // lands, and FAKE_TEXT_MARK a file created once the literal text is sent.
@@ -43,8 +46,16 @@ list-panes)
 	[ -n "$FAKE_NO_PANES" ] || printf '%%0 @1 claudemux-head /tmp\n%%1 @1 claude /tmp\n'
 	exit 0 ;;
 display-message)
+	case "$*" in *session_id*)
+		[ -n "$FAKE_FAIL_LOOKUP" ] && { echo "fake: lookup refused" >&2; exit 1; }
+		[ -n "$FAKE_EMPTY_LOOKUP" ] && exit 0 ;;
+	esac
 	echo 0
 	exit 0 ;;
+has-session)
+	[ -n "$FAKE_KILL_SURVIVES" ] && exit 0
+	echo "fake: can't find session" >&2
+	exit 1 ;;
 capture-pane)
 	cat "` + screenFile + `"
 	exit 0 ;;
@@ -77,7 +88,7 @@ exit 0
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	for _, env := range []string{"FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_ESC_MARK", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR"} {
+	for _, env := range []string{"FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_ESC_MARK", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR", "FAKE_FAIL_LOOKUP", "FAKE_EMPTY_LOOKUP", "FAKE_KILL_SURVIVES"} {
 		t.Setenv(env, "")
 	}
 	return log
@@ -169,6 +180,10 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 			wantCalls: []string{capture, clear, exit, enter, clear}, wantMsg: teardownSentMsg{note: "/exit typed but not submitted", keepNote: true, leftTyped: true}},
 		{name: "no claude pane", kind: StateIdle, screen: prompt, env: []string{"FAKE_NO_PANES"},
 			wantCalls: nil, wantMsg: teardownSentMsg{note: "no claude pane", keepNote: true}},
+		// The C-u ahead of the text fails: nothing was typed, so nothing is
+		// cleared and the note says /exit never went in.
+		{name: "first clear failure types nothing", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_FIRST_CLEAR"},
+			wantCalls: []string{capture, clear}, wantMsg: teardownSentMsg{note: "couldn't type /exit", keepNote: true}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -377,7 +392,7 @@ func TestForceOnBlockedWrapUpPassesCurrentKind(t *testing.T) {
 	}
 	var calls []string
 	for _, c := range tmuxCalls(t, log) {
-		if !strings.HasPrefix(c, "set-option") { // the request's consume
+		if !strings.HasPrefix(c, "if-shell") { // the request's consume
 			calls = append(calls, c)
 		}
 	}
@@ -447,7 +462,8 @@ func TestKillFailedIgnoredOutsideExitingOrStale(t *testing.T) {
 // session record back (it was removed ahead of the kill). lastRecordAt only
 // advances once recordWrittenMsg confirms the write: a rewrite that fails
 // (here the fake's display-message answers nothing usable) leaves the
-// heartbeat due, so the next poll retries it.
+// heartbeat due, so the next poll retries it, once: that poll clears
+// recordRetry as it issues its write, and the normal cadence resumes.
 func TestKillFailedTaggedAndRecordRewritten(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	fakeEndTmux(t, "")
@@ -520,7 +536,8 @@ func TestKillFailedTaggedAndRecordRewritten(t *testing.T) {
 }
 
 // The wrap-up arm's send is gen-tagged, so its failure is accepted: the arm
-// aborts to idle saying the wrap-up didn't submit.
+// aborts to idle saying the wrap-up could not be typed (its literal send
+// failed).
 func TestTeardownArmSendFailureAborts(t *testing.T) {
 	fakeEndTmux(t, "")
 	t.Setenv("FAKE_FAIL_SEND", "1")
@@ -536,8 +553,8 @@ func TestTeardownArmSendFailureAborts(t *testing.T) {
 		t.Fatalf("msg = %#v, want tagged with gen %d", msg, m.teardownGen)
 	}
 	next, _ := m.Update(msg)
-	if got := next.(model); got.teardown != teardownIdle || got.teardownNote != "wrap-up didn't submit" {
-		t.Errorf("phase=%v note=%q, want idle and \"wrap-up didn't submit\"", got.teardown, got.teardownNote)
+	if got := next.(model); got.teardown != teardownIdle || got.teardownNote != "couldn't type wrap-up" {
+		t.Errorf("phase=%v note=%q, want idle and \"couldn't type wrap-up\"", got.teardown, got.teardownNote)
 	}
 }
 
@@ -569,16 +586,20 @@ func TestTeardownSendCmdEnterFailure(t *testing.T) {
 }
 
 // A wrap-up send whose literal text fails is cleared too (a killed
-// send-keys -l can leave part of it typed); a failed clear says so.
+// send-keys -l can leave part of it typed); a failed clear says so. One whose
+// first C-u fails types nothing. Either way the wrap-up was never typed, so
+// the note says that rather than "didn't submit" (the Enter's failure).
 func TestTeardownSendCmdTextFailure(t *testing.T) {
-	want := []string{"send-keys -t %1 C-u", "send-keys -t %1 -l -- /done", "send-keys -t %1 C-u"}
+	typed := []string{"send-keys -t %1 C-u", "send-keys -t %1 -l -- /done", "send-keys -t %1 C-u"}
 	for _, c := range []struct {
-		name string
-		env  []string
-		msg  teardownSentMsg
+		name  string
+		env   []string
+		msg   teardownSentMsg
+		calls []string
 	}{
-		{"clear lands", []string{"FAKE_FAIL_SEND"}, teardownSentMsg{note: "wrap-up didn't submit"}},
-		{"clear fails", []string{"FAKE_FAIL_SEND", "FAKE_FAIL_RECLEAR"}, teardownSentMsg{note: "wrap-up left typed in prompt", keepNote: true, leftTyped: true}},
+		{"clear lands", []string{"FAKE_FAIL_SEND"}, teardownSentMsg{note: "couldn't type wrap-up"}, typed},
+		{"clear fails", []string{"FAKE_FAIL_SEND", "FAKE_FAIL_RECLEAR"}, teardownSentMsg{note: "wrap-up left typed in prompt", keepNote: true, leftTyped: true}, typed},
+		{"first clear fails", []string{"FAKE_FAIL_FIRST_CLEAR"}, teardownSentMsg{note: "couldn't type wrap-up"}, []string{"send-keys -t %1 C-u"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			log := fakeEndTmux(t, "")
@@ -588,7 +609,7 @@ func TestTeardownSendCmdTextFailure(t *testing.T) {
 			if got := teardownSendCmd("%0", t.TempDir(), "/done")(); got != c.msg {
 				t.Errorf("msg = %#v, want %#v", got, c.msg)
 			}
-			if got := tmuxCalls(t, log); !reflect.DeepEqual(got, want) {
+			if got, want := tmuxCalls(t, log), c.calls; !reflect.DeepEqual(got, want) {
 				t.Errorf("tmux calls = %q, want %q", got, want)
 			}
 		})
@@ -1135,5 +1156,132 @@ func TestTeardownKillingClearedByAbortAndCommit(t *testing.T) {
 	m.teardown = teardownReady
 	if got, _ := m.commitTeardownExit(time.Now()); got.teardownKilling {
 		t.Error("a new commit inherited teardownKilling")
+	}
+}
+
+// The kill's session lookup failing (display-message exits 1) or answering
+// nothing is a failed kill: killSessionCmd reports killFailedMsg with the
+// error and never reaches kill-session, and an exiting model with the kill in
+// flight aborts to idle saying the session could not be closed.
+func TestKillSessionLookupFailure(t *testing.T) {
+	for _, env := range []string{"FAKE_FAIL_LOOKUP", "FAKE_EMPTY_LOOKUP"} {
+		t.Run(env, func(t *testing.T) {
+			log := fakeEndTmux(t, "")
+			t.Setenv(env, "1")
+			msg := killSessionCmd("%0")()
+			kf, ok := msg.(killFailedMsg)
+			if !ok || kf.err == nil {
+				t.Fatalf("msg = %#v, want killFailedMsg with an error", msg)
+			}
+			b, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(b), "kill-session") {
+				t.Errorf("kill-session was called after a failed lookup:\n%s", b)
+			}
+			m := teardownTestModel()
+			m.teardown = teardownExiting
+			m.teardownKilling = true
+			m.teardownKillAt = time.Now()
+			kf.gen = m.teardownGen
+			next, _ := m.update(kf)
+			got := next.(model)
+			if got.teardown != teardownIdle || got.teardownNote != killFailedNote || got.teardownKilling {
+				t.Errorf("phase=%v note=%q killing=%v, want idle with %q", got.teardown, got.teardownNote, got.teardownKilling, killFailedNote)
+			}
+		})
+	}
+}
+
+// A kill-session that exits 0 but leaves the session answering has-session
+// is a failed kill; one whose session is gone afterwards returns nothing.
+func TestKillSessionRecheck(t *testing.T) {
+	log := fakeEndTmux(t, "")
+	if msg := killSessionCmd("%0")(); msg != nil {
+		t.Fatalf("kill with the session gone returned %#v, want nil", msg)
+	}
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "kill-session -t 0\nhas-session -t 0") {
+		t.Errorf("want kill-session then the has-session re-check, log:\n%s", b)
+	}
+	t.Setenv("FAKE_KILL_SURVIVES", "1")
+	msg := killSessionCmd("%0")()
+	if kf, ok := msg.(killFailedMsg); !ok || kf.err == nil {
+		t.Errorf("msg = %#v, want killFailedMsg for a session that outlived its kill", msg)
+	}
+}
+
+// killExitingModel is an exit whose kill started at killAt: a remote commit
+// stamped remoteAt, with a pane and a session id so a failed kill writes the
+// record back.
+func killExitingModel(t *testing.T, killAt, remoteAt time.Time) model {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	fakeEndTmux(t, "")
+	m := teardownTestModel()
+	m.selfPane = "%0"
+	m.sessionID = "sess-1"
+	m.teardown = teardownReady
+	m, _ = m.commitTeardownExitWith(killAt, remoteAt, nil, nil)
+	m.teardownExitPane = "%1"
+	m.teardownKilling = true
+	m.teardownKillAt = killAt
+	return m
+}
+
+// A kill that has neither landed nor failed by teardownKillTimeout (a
+// kill-session that exited 0 and left the head standing) aborts the way a
+// killFailedMsg does: idle with killFailedNote, a failed verdict for the
+// remote commit, and the record written back with one retry owed.
+func TestTeardownKillDeadlineAborts(t *testing.T) {
+	now := time.Now()
+	remoteAt := now.Add(-time.Minute)
+	m := killExitingModel(t, now.Add(-teardownKillTimeout-time.Second), remoteAt)
+	next, cmd := m.update(tickMsg(now))
+	got := next.(model)
+	if got.teardown != teardownIdle || got.teardownNote != killFailedNote || got.teardownKilling {
+		t.Fatalf("phase=%v note=%q killing=%v, want idle with %q", got.teardown, got.teardownNote, got.teardownKilling, killFailedNote)
+	}
+	want := []string{endResultValue(remoteAt, endVerdictFailed, killFailedNote)}
+	if !reflect.DeepEqual(got.endResults, want) {
+		t.Errorf("published %q, want %q", got.endResults, want)
+	}
+	if !got.recordRetry || cmd == nil {
+		t.Errorf("recordRetry=%v cmd=%v, want the record rewrite issued and one retry owed", got.recordRetry, cmd != nil)
+	}
+}
+
+// A kill still inside teardownKillTimeout keeps waiting, even well past the
+// exit timeout.
+func TestTeardownKillWithinDeadlineWaits(t *testing.T) {
+	now := time.Now()
+	m := killExitingModel(t, now.Add(-teardownKillTimeout+time.Second), now.Add(-time.Minute))
+	m.teardownAt = now.Add(-2 * teardownExitTimeout)
+	next, _ := m.update(tickMsg(now))
+	got := next.(model)
+	if got.teardown != teardownExiting || !got.teardownKilling || len(got.endResults) != 0 {
+		t.Errorf("phase=%v killing=%v results=%q, want still exiting with the kill in flight", got.teardown, got.teardownKilling, got.endResults)
+	}
+}
+
+// esc while the kill is in flight is ignored: claude is gone and the kill
+// cannot be called back, so nothing aborts, nothing is published, and the
+// head does not quit. Before the kill starts, esc still aborts the exit.
+func TestEscIgnoredDuringKill(t *testing.T) {
+	now := time.Now()
+	m := killExitingModel(t, now, now.Add(-time.Minute))
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	got := next.(model)
+	if got.teardown != teardownExiting || !got.teardownKilling || len(got.endResults) != 0 || cmd != nil {
+		t.Errorf("phase=%v killing=%v results=%q cmd=%v, want the kill left running", got.teardown, got.teardownKilling, got.endResults, cmd != nil)
+	}
+	m.teardownKilling = false
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if got := next.(model); got.teardown != teardownIdle {
+		t.Errorf("phase=%v, want esc before the kill to abort the exit", got.teardown)
 	}
 }

@@ -85,8 +85,9 @@ const (
 // lineage needs, the defer mark its poll reads and the end request the remote
 // may have written. The path is last because it is the one field that may
 // contain a tab; the free text this tool writes into the row (the defer
-// reason) has its tabs flattened by sanitizeDeferReason, and the end request is
-// "<verb> <nanos>" with no tab. SplitN keeps any tabs in the path.
+// reason) has its tabs flattened by sanitizeDeferReason, and the end request,
+// as handleEnd writes it, is "<verb> <nanos>" with no tab (a value someone
+// else wrote could hold one). SplitN keeps any tabs in the path.
 func snapPaneFormat() string {
 	return snapTagPane + "#{pane_id}\t#{session_id}\t#{session_name}\t#{pane_dead}\t#{window_id}\t#{pane_current_command}\t" +
 		deferMarkFormat() + "\t#{" + endRequestOption + "}\t#{pane_current_path}"

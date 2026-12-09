@@ -92,7 +92,7 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 	for _, name := range []string{
 		"endMode", "sessionVanished", "pollQueue", "pollDetail", "endUnavailable", "endAtConfirm", "sendEnd",
 		"handleWriteFailure", "watchEnd", "noteEndStamp", "endVerdictMatches", "armEndFollowup", "endFailed",
-		"endedToast", "settleEndPending",
+		"endedToast", "settleEndPending", "renderEndBtn",
 	} {
 		src.WriteString(jsFunction(t, page, name) + "\n")
 	}
@@ -140,6 +140,19 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 		"e.unjudged": list("e3 ended"),
 		// (f) Exiting, then not exiting with no verdict: one more poll first.
 		"f": []any{list(), list(), list("! f did not end; check its status pane.")},
+		// The same, but the verdict lands on the poll after: its reason, once.
+		"f.verdict": []any{list(), list(), list("! f did not end: claude didn't exit.")},
+		// A pending end's session vanishes on a dropped write: the
+		// nothing-sent note now, then the queue poll that no longer lists it
+		// says ended, repeating the note.
+		"vanished.dropped": list("! x is gone; nothing was sent", "x ended; nothing was sent."),
+		// The End button (renderEndBtn): End session once ready, Force end on
+		// a resting Error, hidden mid-turn.
+		"endBtn": []any{
+			map[string]any{"hidden": false, "danger": false, "text": "End session", "title": "Exit claude and close the tmux session"},
+			map[string]any{"hidden": false, "danger": true, "text": "Force end…", "title": "Exit claude and close the tmux session, skipping the wrap-up check"},
+			map[string]any{"hidden": true, "danger": false, "text": "End session", "title": "Exit claude and close the tmux session"},
+		},
 		// (g) A stale queue warns once and gives up END_GIVEUP_MS after the tap.
 		"g": []any{
 			list("! Couldn't confirm g ended; the lobby is not answering."),
@@ -349,6 +362,38 @@ const endHarnessScenarios = `
   await poll([sess('f')]); f.push(take());
   await poll([sess('f')]); f.push(take());
   out.f = f;
+  // The same, the verdict listed one poll after exiting ended.
+  reset();
+  watchEnd('f', '1', 0n, '');
+  const fv = [];
+  await poll([sess('f', { closing: 'exiting' })]); fv.push(take());
+  await poll([sess('f')]); fv.push(take());
+  await poll([sess('f', { end_result: { at: '1', verdict: 'failed', reason: "claude didn't exit" } })]); fv.push(take());
+  out['f.verdict'] = fv;
+
+  // A dropped write finds the pending end's session gone (sessionVanished),
+  // then the queue poll no longer lists it.
+  reset();
+  await poll([sess('x')]);
+  S.current = 'x';
+  watchEnd('x', '1', 0n, '');
+  advance(1);
+  sessionVanished('x', true);
+  await poll([]);
+  advance(300000);
+  out['vanished.dropped'] = take();
+
+  // renderEndBtn against a fake button whose classList records toggles.
+  const fakeBtn = () => {
+    const cls = new Set();
+    return { cls, textContent: '', title: '', classList: { toggle(c, on) { if (on) cls.add(c); else cls.delete(c); } } };
+  };
+  out.endBtn = [sess('b1', { closing: 'ready' }), sess('b2', { state: 'Error', waiting: false }),
+    sess('b3', { state: 'Thinking', waiting: false })].map(s => {
+    const b = fakeBtn();
+    renderEndBtn(b, s);
+    return { hidden: b.cls.has('hidden'), danger: b.cls.has('danger'), text: b.textContent, title: b.title };
+  });
 
   // (g) No poll ever comes back after the tap.
   reset();

@@ -1791,17 +1791,21 @@ function renderComposer(s) {
     $('doneBtn').textContent = S.doneCommand;
     $('doneBtn').title = 'Wrap up: run ' + S.doneCommand + ' in this session';
   }
-  // End session only once the wrap-up says ready; Force end for anything
-  // else not mid-turn. Never both, and nothing once the head is exiting.
+  renderEndBtn($('endBtn'), s);
+  $('escBtn').classList.toggle('hidden', s.waiting && !s.dialog);
+  $('escBtn').textContent = s.waiting ? 'Esc' : 'Interrupt';
+  setComposerHeight();
+}
+
+// renderEndBtn shows End session only once the wrap-up says ready, and
+// Force end for anything else not mid-turn. Never both, and nothing once the
+// head is exiting or its state isn't recognised.
+function renderEndBtn(endBtn, s) {
   const mode = endMode(s);
-  const endBtn = $('endBtn');
   endBtn.classList.toggle('hidden', !mode);
   endBtn.classList.toggle('danger', mode === 'force');
   endBtn.textContent = mode === 'force' ? 'Force end…' : 'End session';
   endBtn.title = mode === 'force' ? 'Exit claude and close the tmux session, skipping the wrap-up check' : 'Exit claude and close the tmux session';
-  $('escBtn').classList.toggle('hidden', s.waiting && !s.dialog);
-  $('escBtn').textContent = s.waiting ? 'Esc' : 'Interrupt';
-  setComposerHeight();
 }
 
 function setComposerHeight() {

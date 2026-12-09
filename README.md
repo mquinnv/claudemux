@@ -562,16 +562,19 @@ what the second `x` does in the status pane, with a fresh check of the screen fi
 **Force end…** shows for any session that
 isn't mid-turn (stuck at `closing · blocked`, errored, or with a question open) and skips the
 wrap-up check, like `X X`; uncommitted or unpushed work stays on disk. A session still
-starting can't be force-ended. Neither kills anything itself: the remote leaves a request
+starting can't be force-ended, and Force end… stays hidden for a session whose state the
+remote doesn't recognise (end that one from its status pane). Neither kills anything itself: the remote leaves a request
 on the session, and its own head picks it up within about a second, reads the screen,
 presses Esc for a force end stopped on a question or permission prompt, checks the screen
 again, sends `/exit`, and kills the tmux session once claude quits. End refuses if claude
 has started something since the button showed or a dialog has opened. If the head refuses
 the request (claude got busy, the wrap-up isn't ready or is just starting, a startup prompt
-is open) or the exit fails (a dialog is still on screen, `/exit` couldn't be typed or
-submitted, claude hasn't exited after 15 seconds, the tmux session couldn't be closed, or
-someone pressed esc at the status pane), the session is left alive and the page says it
-did not end and why. Requests older than about 20 seconds, or from before the status pane
+is open) or the exit fails (a dialog is still on screen, a keystroke couldn't be sent,
+claude hasn't exited after 15 seconds, the tmux session couldn't be closed, or someone
+pressed esc at the status pane), the session is left alive and the page says it did not
+end, with the head's reason. If no reason arrives (an older head, say), the page says it
+did not end and points at its status pane; if the session drops off the list because its
+status pane died, the page says so rather than calling it ended. Requests older than about 20 seconds, or from before the status pane
 restarted, are not acted on, and the page says so when it can. A session needs its status
 pane (head) to be ended this way. Both need `web.control`.
 

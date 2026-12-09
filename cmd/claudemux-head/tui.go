@@ -170,10 +170,14 @@ type model struct {
 	lastRecordAt    time.Time
 	lastRecordState string
 	lastRecordDefer string
-	// recordRetry keeps recordDue true until a recordWrittenMsg lands. Set
-	// by the kill-failure rewrite, whose record was deleted ahead of the
-	// kill, so a failed rewrite is retried by the next poll; the poll's own
-	// write clears it, falling back to the normal heartbeat cadence.
+	// recordRetry makes recordDue true for one more write. Set by the
+	// kill-failure rewrite (abortKillFailed), whose record was deleted ahead
+	// of the kill and whose own write may fail without a message: it buys one
+	// immediate retry, by the next poll, rather than waiting out
+	// sessionRecordInterval. It is one-shot, not "until a write lands": the
+	// poll clears it as it issues that retry (and a recordWrittenMsg clears it
+	// if the rewrite landed first), so a retry that fails too falls back to
+	// the normal heartbeat cadence.
 	recordRetry bool
 
 	// publishedSince is the Since of the last publish. Paired with
@@ -470,14 +474,21 @@ type model struct {
 	teardownProbing     bool
 	// teardownKilling marks the kill in flight: claudeGoneMsg reported claude
 	// gone and started killSessionCmd. While it is set the exit wait neither
-	// re-probes (each probe would start another kill) nor times out (a "claude
-	// didn't exit" abort would publish a false failed verdict while the kill
-	// is still running). Only a killFailedMsg (via abortTeardown) or a new
-	// commit clears it; a kill that lands takes the head with the session.
-	// killSessionCmd cannot hang: each of its tmux calls has its own
-	// teardownTmuxTimeout, and every path out of it either kills the session
-	// or reports a killFailedMsg.
+	// re-probes (each probe would start another kill) nor applies
+	// teardownExitTimeout (a "claude didn't exit" abort would publish a false
+	// failed verdict while the kill is still running), and esc is ignored
+	// (claude is already gone and the kill cannot be called back). Any
+	// abortTeardown clears it (a killFailedMsg, the teardownKillTimeout
+	// deadline, a rotation), and so does a new commit; a kill that lands
+	// takes the head with the session.
 	teardownKilling bool
+	// teardownKillAt stamps the start of the kill (teardownKilling). A kill
+	// still unresolved teardownKillTimeout later aborts as a failed kill (see
+	// abortKillFailed): kill-session can exit 0 and leave the head standing
+	// (a grouped session whose windows live on), and without a deadline the
+	// head would sit in Exiting forever, publishing no verdict and refusing
+	// every later request as "already exiting".
+	teardownKillAt time.Time
 	// teardownExitPane is the pane /exit was typed into, reported by its
 	// teardownSentMsg. The exit wait watches this pane and no other (see
 	// paneExited); until it is known there is nothing to probe.
@@ -1668,6 +1679,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// for teardownChip's TTL branch, so this doesn't leave a stray
 			// abort reason on the status line.
 			if m.teardown != teardownIdle {
+				if m.teardownKilling {
+					// claude is already gone and the kill is running: it
+					// cannot be called back, and an abort here would only
+					// publish a false verdict. The kill lands (taking the
+					// head) or fails and aborts on its own, bounded by
+					// teardownKillTimeout. No note: the Exiting chip
+					// ("exiting claude…", no esc hint) shows none, and it
+					// already says what is happening.
+					teardownLogf("esc ignored: the kill is in flight gen=%d", m.teardownGen)
+					return m, nil
+				}
 				return m.abortTeardown("", time.Now()), nil
 			}
 			return m, tea.Quit
@@ -1900,7 +1922,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case teardownExiting:
 			if m.teardownKilling {
 				// claude is gone and the kill is running; its failure, if
-				// any, aborts through killFailedMsg.
+				// any, aborts through killFailedMsg. A kill that has neither
+				// landed nor failed by teardownKillTimeout counts as failed:
+				// the session (or the head's pane) outlived it.
+				if now.Sub(m.teardownKillAt) >= teardownKillTimeout {
+					teardownLogf("kill unresolved after %v gen=%d; aborting", now.Sub(m.teardownKillAt), m.teardownGen)
+					var rec tea.Cmd
+					m, rec = m.abortKillFailed(now)
+					return m, tea.Batch(append(cmds, rec)...)
+				}
 				break
 			}
 			if now.Sub(m.teardownAt) >= teardownExitTimeout {
@@ -2288,6 +2318,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		removeSessionRecord(sessionRecordDir(), m.recordName)
 		kill := tagKillFailed(m.teardownGen, killSessionCmd(m.selfPane))
 		m.teardownKilling = kill != nil
+		m.teardownKillAt = time.Now()
 		return m, kill
 
 	case killFailedMsg:
@@ -2301,20 +2332,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// claude has exited but the session still stands: say so, rather
 		// than let the exit wait time out as "claude didn't exit".
-		now := time.Now()
-		m = m.abortTeardown("couldn't close the tmux session", now)
-		// The record was removed ahead of the kill; the session outlived
-		// it, so write it back now rather than at the next heartbeat. None
-		// of recordDue's bookkeeping is advanced here: recordRetry keeps the
-		// heartbeat due until a recordWrittenMsg confirms a write, so one
-		// that fails (writeRecordCmd then returns no message) is retried by
-		// the next poll instead of waiting out sessionRecordInterval.
-		var rec tea.Cmd
-		if m.selfPane != "" && m.sessionID != "" {
-			m.recordRetry = true
-			rec = writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
-		}
-		return m, rec
+		return m.abortKillFailed(time.Now())
 
 	case creditMsg:
 		m.credits = mergeCreditResult(m.credits, msg.credits, time.Now())
@@ -3496,6 +3514,7 @@ func (m model) commitTeardownExitWith(now, remoteAt time.Time, cancel *atomic.Bo
 	m.endRemoteAt = remoteAt
 	m.endExitCancel = cancel
 	m.teardownKilling = false
+	m.teardownKillAt = time.Time{}
 	return m, tagTeardownSent(m.teardownGen, send)
 }
 
@@ -3816,6 +3835,34 @@ func (m model) reopenTeardownGate(now time.Time) model {
 	return m
 }
 
+// killFailedNote is the abort reason for a kill that left the session (or the
+// head's pane) standing, whether it failed outright (killFailedMsg) or never
+// resolved within teardownKillTimeout.
+const killFailedNote = "couldn't close the tmux session"
+
+// abortKillFailed is the one abort for a failed kill: killFailedMsg and the
+// teardownKillTimeout deadline both come here. claude has exited but the
+// session outlived the kill, so the teardown returns to idle with
+// killFailedNote (published back to the phone as a failed verdict for a
+// remote commit, see abortTeardown), and the session record, removed ahead
+// of the kill, is written back now rather than at the next heartbeat.
+//
+// None of recordDue's bookkeeping is advanced here; lastRecordAt moves only
+// once a recordWrittenMsg confirms the write. recordRetry buys one immediate
+// retry: if this write fails (writeRecordCmd then returns no message), the
+// next poll writes again instead of waiting out sessionRecordInterval. That
+// poll clears recordRetry as it issues its write, so it is one retry, after
+// which the normal cadence resumes.
+func (m model) abortKillFailed(now time.Time) (model, tea.Cmd) {
+	m = m.abortTeardown(killFailedNote, now)
+	var rec tea.Cmd
+	if m.selfPane != "" && m.sessionID != "" {
+		m.recordRetry = true
+		rec = writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
+	}
+	return m, rec
+}
+
 // abortTeardown returns to idle with a reason on the status line. Nothing that
 // already happened is undone — the wrap-up command has run, and only this
 // program's own sequencing stops.
@@ -3844,6 +3891,7 @@ func (m model) abortTeardown(note string, now time.Time) model {
 	m.teardownBlockReason = ""
 	m.teardownProbing = false
 	m.teardownKilling = false
+	m.teardownKillAt = time.Time{}
 	m.teardownExitPane = ""
 	m.teardownSubmitted = false
 	m.teardownArmedBusy = false

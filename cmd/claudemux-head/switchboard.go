@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -194,6 +195,23 @@ const (
 	swClaudeShimCommand = "node"
 )
 
+// badSwRowsLogged holds a key per session name and field count whose
+// unparseable listing row has already been logged, so a row the listing
+// repeats every poll is logged once. Bounded by the sessions that have had
+// one times the distinct field counts they showed.
+var badSwRowsLogged sync.Map
+
+// logBadSwRow logs, once per name and field count, a session listing row
+// buildSwSnapshot could not parse (a head and lobby built from different
+// versions disagreeing on the format is the usual cause).
+func logBadSwRow(name string, fields int) {
+	key := name + "\t" + strconv.Itoa(fields)
+	if _, seen := badSwRowsLogged.LoadOrStore(key, struct{}{}); seen {
+		return
+	}
+	teardownLogf("switchboard: unparseable session row for %q: %d fields", name, fields)
+}
+
 // buildSwSnapshot assembles a snapshot from the raw output of the three tmux
 // calls (see swPollCmd). Malformed lines are skipped, not fatal: a snapshot
 // built from whatever parsed keeps the lobby rendering through transient
@@ -258,14 +276,20 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 			// Unreadable, but a session with panes (a head pane included)
 			// still exists: list it as headless rather than drop it, or the
 			// page would read a pending end on it as the session having
-			// ended. Not logged: this runs every poll.
+			// ended. Logged once per name and field count, since this runs
+			// every poll (see logBadSwRow).
+			logBadSwRow(f[0], len(f))
 			if hasPane[f[0]] {
 				snap.Headless = append(snap.Headless, f[0])
 			}
 			continue
 		}
 		if !heads[f[0]] {
-			// No panes: killed between the two tmux calls, so it ended.
+			// No head pane. With panes, the session is headless (its head
+			// quit or never started): listed as such, so a pending end on
+			// it is not read as the session having ended. With no panes at
+			// all, it was killed between the two tmux calls: it ended, and
+			// is dropped.
 			if hasPane[f[0]] {
 				snap.Headless = append(snap.Headless, f[0])
 			}

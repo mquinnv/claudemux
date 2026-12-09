@@ -205,10 +205,14 @@ func archiveSessionRecords(dir string, cutoff int64, paths []string) error {
 }
 
 // removeSessionRecord deletes a session's record — called when a session is
-// ended on purpose, so it is never offered back. Missing is fine.
+// ended on purpose, so it is never offered back. Missing is fine; any other
+// failure is logged, since a record left behind is offered back after a
+// reboot.
 func removeSessionRecord(dir, name string) {
 	if dir == "" || name == "" {
 		return
 	}
-	_ = os.Remove(sessionRecordFile(dir, name))
+	if err := os.Remove(sessionRecordFile(dir, name)); err != nil && !os.IsNotExist(err) {
+		teardownLogf("session record: removing %s's record failed: %v", name, err)
+	}
 }

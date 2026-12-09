@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -577,6 +578,24 @@ const teardownKeyDelay = 250 * time.Millisecond
 // TUI.
 const teardownTmuxTimeout = 2 * time.Second
 
+// teardownKillTimeout bounds the kill (model.teardownKilling): a kill that
+// has neither taken the head down nor reported killFailedMsg this long after
+// it started is aborted as failed (model.abortKillFailed). kill-session can
+// exit 0 and leave the head standing (a grouped session whose windows live
+// on, beyond what killSessionCmd's has-session re-check sees), and without
+// this the head would sit in Exiting forever.
+//
+// Sized from killSessionCmd's worst case, every call running out its own
+// teardownTmuxTimeout: the session lookup, the client listing, the
+// kill-session and the has-session re-check (4 calls, 8s), plus two
+// rescueSwitches attempts per attached client (4s each), which leaves room
+// for three clients. Real calls take milliseconds, so this only fires when
+// the kill really did not take the head with it, or tmux is wedged. A kill
+// slower still (more clients, all wedged) is aborted while it runs; if it
+// then lands, the head goes with the session regardless, after a failed
+// verdict the phone has already shown.
+const teardownKillTimeout = 20 * time.Second
+
 // teardownSentMsg reports the outcome of typing the wrap-up command. note is
 // empty on success and an abort reason otherwise — it is rendered verbatim in
 // the status chip. pane is the pane the text was typed into, set on success:
@@ -585,9 +604,12 @@ const teardownTmuxTimeout = 2 * time.Second
 // keepNote marks a note that already names why the send failed: every
 // failure remoteExitCmd reports (no pane, a dialog that didn't close, the
 // screen check refusing, /exit not typed or not submitted, and the cancel
-// note remoteExitCancelledNote), and teardownSendCmd's left-typed notes, its
-// "couldn't submit /exit" and its "couldn't type /exit"; the Exiting handler
-// shows it as is instead of its generic "claude didn't exit".
+// note remoteExitCancelledNote), and teardownSendCmd's "no claude pane", its
+// left-typed notes, its "couldn't submit /exit" and its "couldn't type
+// /exit"; the Exiting handler shows it as is instead of its generic "claude
+// didn't exit". The wrap-up's own notes ("couldn't type wrap-up", "wrap-up
+// didn't submit") are only ever answered in teardownSent, which shows every
+// note as is, so they carry no keepNote.
 //
 // gen is the teardownGen of the arm or commit whose send this answers (set
 // by tagTeardownSent); the handler ignores a message whose gen is not the
@@ -771,7 +793,11 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 	return func() tea.Msg {
 		_, _, pane, ok := mappedTranscript(selfPane, paneDir)
 		if !ok || pane == "" {
-			return teardownSentMsg{note: "no claude pane"}
+			// keepNote: for the desk's /exit, "no claude pane" says why
+			// better than the Exiting handler's generic "claude didn't
+			// exit" (as remoteExitCmd's does); the wrap-up's teardownSent
+			// handler shows it as is either way.
+			return teardownSentMsg{note: "no claude pane", keepNote: true}
 		}
 		if err := sendPromptKeys(pane, text, nil); err != nil {
 			teardownLogf("typing %q into %s failed: %v", text, pane, err)
@@ -798,7 +824,14 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 				// submit" nor the handler's "claude didn't exit" fits.
 				return teardownSentMsg{note: "couldn't type /exit", keepNote: true}
 			}
-			return teardownSentMsg{note: "wrap-up didn't submit"}
+			if stage == promptStageEnter {
+				// Typed (and cleared again), but the Enter never went in.
+				return teardownSentMsg{note: "wrap-up didn't submit"}
+			}
+			// The first C-u or the literal text failed (a partial text was
+			// cleared): the wrap-up was never typed, so "didn't submit"
+			// would point at the wrong step.
+			return teardownSentMsg{note: "couldn't type wrap-up"}
 		}
 		// Success here means the keystrokes were delivered, NOT that claude
 		// accepted them. The model separately watches the transcript for
@@ -967,8 +1000,28 @@ func killSessionCmd(selfPane string) tea.Cmd {
 			teardownLogf("kill: kill-session %s failed: %v", session, err)
 			return killFailedMsg{err: err}
 		}
+		// kill-session exited 0. Normally the head is already going down
+		// with its pane and this never runs to completion; if it does, a
+		// session that still answers has-session was not killed (see
+		// killSessionStillThere). A head that survives some other way (a
+		// grouped session whose windows live on) is caught by the model's
+		// teardownKillTimeout instead.
+		if killSessionStillThere(session) {
+			teardownLogf("kill: session %s still exists after kill-session", session)
+			return killFailedMsg{err: fmt.Errorf("session %s still exists after kill-session", session)}
+		}
 		return nil
 	}
+}
+
+// killSessionStillThere reports whether session (an id, as killSessionCmd
+// resolves it) still answers has-session after a kill-session that exited 0.
+// Only a has-session that succeeds counts: an error (the session is gone, or
+// tmux could not answer) reports false, so a doubtful re-check never turns a
+// kill that worked into a failure; the model's teardownKillTimeout covers a
+// kill that did not.
+func killSessionStillThere(session string) bool {
+	return (execRemoteTmux{}).run([]string{"has-session", "-t", session}) == nil
 }
 
 // teardownTmuxOutput runs one tmux query under its own teardownTmuxTimeout and

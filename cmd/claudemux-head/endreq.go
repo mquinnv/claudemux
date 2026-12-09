@@ -39,10 +39,12 @@ const (
 
 // endRequestMaxAge bounds how long a written request stays live. The head
 // polls about once a second, so anything older is a request nobody is waiting
-// on — most importantly a leftover from before a head restart, which must never
-// end a session the user has since resumed. It stays under the page's 25s
-// "did not end" follow-up (END_FOLLOWUP_MS), so no commit can start after
-// the page has already said the session stayed up.
+// on. A leftover from before a head restart, which must never end a session
+// the user has since resumed, is not this bound's job: it can be younger than
+// endRequestMaxAge (a quick restart), and is refused by its stamp predating
+// the head's own start (model.startedAt; see handleEndRequest). It stays
+// under the page's 25s "did not end" follow-up (END_FOLLOWUP_MS), so no
+// commit can start after the page has already said the session stayed up.
 const endRequestMaxAge = 20 * time.Second
 
 // endRequestValue is "<verb> <unix-nanos>". Nanoseconds because the value is
@@ -96,21 +98,65 @@ func endRequestArgs(pane string, verb endVerb, now time.Time) ([]string, bool) {
 	}, true
 }
 
-// endRequestClearArgs is the tmux argv consuming a request, so a handled (or
-// refused) one is not re-read on the next poll or after a head restart.
-func endRequestClearArgs(pane string) ([]string, bool) {
+// endRequestClearArgs is the tmux argv consuming the request raw, so a
+// handled (or refused) one is not re-read on the next poll or after a head
+// restart.
+//
+// The unset lands asynchronously, after the poll that read raw, and the
+// phone may have written a newer request in between; an unconditional unset
+// would wipe that one out unread. So the unset is conditional on the option
+// still holding raw: tmux's if-shell -F evaluates
+// #{==:#{@claudemux_end_request},<raw>} in the pane's context, without a
+// shell, and runs the unset only on a match (pinned against a real server by
+// TestEndRequestClearArgsAgainstRealTmux).
+//
+// raw is spliced into a tmux format, so the conditional form is used only
+// for a value made of nothing a format or tmux's command parser treats
+// specially (endRequestRawSafe): every value endRequestValue writes. Any
+// other value (garbage someone else wrote) is unset unconditionally, and for
+// it the race above remains; it is only reachable if a garbage write and a
+// real request land within one poll of each other.
+func endRequestClearArgs(pane, raw string) ([]string, bool) {
 	if pane == "" {
 		return nil, false
 	}
-	return []string{"set-option", "-t", pane, "-u", endRequestOption}, true
+	unset := []string{"set-option", "-t", pane, "-u", endRequestOption}
+	if !endRequestRawSafe(raw) || !endRequestRawSafe(pane) {
+		return unset, true
+	}
+	return []string{
+		"if-shell", "-F", "-t", pane,
+		"#{==:#{" + endRequestOption + "}," + raw + "}",
+		strings.Join(unset, " "),
+	}, true
 }
 
-// endRequestClearCmd consumes the request in tmux: fire-and-forget under the
-// usual tmux deadline. A failed unset is logged and otherwise safe: endRequestSeen
+// endRequestRawSafe reports whether v (the request value, or the pane id)
+// can be spliced into endRequestClearArgs' format and command string as is:
+// non-empty, and only ASCII letters, digits, spaces and '%' (a pane id).
+// That excludes the format's '#', ',', '{' and '}', and the command parser's
+// quotes, ';', '\', '$' and '~'.
+func endRequestRawSafe(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, r := range v {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == ' ', r == '%':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// endRequestClearCmd consumes the request raw in tmux, only if the option
+// still holds it (see endRequestClearArgs): fire-and-forget under the usual
+// tmux deadline. A failed unset is logged and otherwise safe: endRequestSeen
 // already stops this head re-judging the value, and a later head refuses it
 // as older than its own start. nil outside tmux.
-func endRequestClearCmd(pane string) tea.Cmd {
-	args, ok := endRequestClearArgs(pane)
+func endRequestClearCmd(pane, raw string) tea.Cmd {
+	args, ok := endRequestClearArgs(pane, raw)
 	if !ok {
 		return nil
 	}
@@ -314,9 +360,15 @@ func claudeWorkingUp(capture string) bool {
 	return false
 }
 
-// remoteWorkingTailLines bounds claudeWorkingUp's search: the prompt box,
-// the statusline and a todo list under the indicator fit well inside it.
-const remoteWorkingTailLines = 20
+// remoteWorkingTailLines bounds claudeWorkingUp's search. What sits under the
+// indicator while a turn runs: a todo list (ten items is ordinary), the
+// effort line, the prompt box (two rules around the input, which a typed
+// draft makes taller), the mode line and a statusline of one or more lines.
+// Ten todos and a two-line statusline already come to 18 non-blank lines,
+// leaving 20 no room for a longer list or a draft, so the bound is 30. A
+// larger bound only risks reading the words scrolled up into the
+// conversation as a running turn, which refuses (the safe direction).
+const remoteWorkingTailLines = 30
 
 // remoteExitCancelledNote is what a remote /exit send reports when the
 // commit it serves was aborted (esc at the pane, a rotation) before its
@@ -452,22 +504,32 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 // session is already exiting ("already exiting"). No verdict is published
 // for:
 //
+//   - one read by a head with no pane (there is nowhere to write it, nor any
+//     session to end), checked before anything else, so no verdict is ever
+//     queued only to be dropped;
 //   - an unreadable request;
 //   - one more than 2×endRequestMaxAge old, or stamped in the future beyond
 //     endRequestMaxAge;
-//   - one past the window that also predates this head's start;
-//   - one read by a head with no pane (there is nowhere to write it).
+//   - one past the window that also predates this head's start.
 //
 // Every new non-empty value is consumed whether or not it is acted on,
 // garbage included: this path ends sessions, so a mark the head cannot read,
 // or one too old to be what anyone is waiting on, is dropped rather than left
-// for a later phase or a later head to act on.
+// for a later phase or a later head to act on. (A head with no pane cannot
+// consume anything; it only records the value as seen.)
 func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 	if raw == "" || raw == m.endRequestSeen {
 		return m, nil
 	}
 	m.endRequestSeen = raw
-	consume := endRequestClearCmd(m.selfPane)
+	if m.selfPane == "" {
+		// No verdict and no unset: without a pane there is nowhere to write
+		// either. First, so none of the checks below queues a verdict that
+		// could never be published.
+		teardownLogf("remote end: ignored %q phase=%v: no pane", raw, m.teardown)
+		return m, nil
+	}
+	consume := endRequestClearCmd(m.selfPane, raw)
 	verb, at, ok := parseEndRequest(raw)
 	if !ok {
 		teardownLogf("remote end: dropped unreadable request %q", raw)
@@ -489,11 +551,6 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		// In window, so the phone may still be waiting: say why.
 		teardownLogf("remote end: dropped request %q from before this head started at %v", raw, m.startedAt)
 		return m.publishEndResult(at, endVerdictRefused, "its status pane restarted"), consume
-	}
-	if m.selfPane == "" {
-		// No verdict: without a pane there is nowhere to write one.
-		teardownLogf("remote end: ignored %q phase=%v: no pane", raw, m.teardown)
-		return m, consume
 	}
 	if m.teardown == teardownExiting {
 		// The exit already in flight reports its own outcome under its own
@@ -523,6 +580,12 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		// that did not come through the keys must disarm it, or a later `c`
 		// would respawn claude mid-exit.
 		m.claudeRestartArmed = false
+		// The same clearing force (and every key arm) does: a note still on
+		// the chip (an earlier refusal, a left-typed warning that
+		// remoteExitCmd's C-u is about to clear) belongs to an earlier
+		// attempt, not to this commit.
+		m.teardownNote = ""
+		m.teardownNoteLeftTyped = false
 		// remoteExitCmd, not the keys' send: it reads the screen before
 		// typing, since a dialog may have opened since the last poll.
 		var exit tea.Cmd
