@@ -262,10 +262,11 @@ func unknownDialogScreen(cursor int) string {
 // cursor moves included. It is refused as "moved" once a recognised question
 // has replaced it (that question was never on the page) or the dialog has
 // gone (a bare prompt would take the digit as typed text), and as "blocked"
-// when the account-mismatch dialog is up. Every digit reads the pane once
-// first: one with no question and no label (an un-offered digit, or an old
-// page) is still pressed on a normal screen, but refused as "blocked" over
-// the account dialog, as is a labelled digit with no question.
+// when the account-mismatch dialog is up. Every digit for a session not
+// published Blocked reads the pane once first: one with no question and no
+// label (an un-offered digit, or an old page) is still pressed on a normal
+// screen, but refused as "blocked" over the account dialog, as is a
+// labelled digit with no question.
 func TestRemoteKeyFromUnknownDialog(t *testing.T) {
 	s := idleSession()
 	s.State = "Awaiting"
@@ -393,9 +394,11 @@ func TestRemoteKeyDigitRefusedWhenBlocked(t *testing.T) {
 	}
 }
 
-// The page's half of the question contract: doKey sends "" (not nothing)
-// for an offer with no question, and digit offers carry the question the
-// page parsed from the dialog (dialogFocusQuestion), not the focus block's
+// The page's half of the question contract: doKey passes the offer's
+// question through as given, so the "" offeredQuestion gives for an
+// unrecognised dialog reaches the lobby instead of being dropped; an offer
+// with no question sends none. Digit offers carry the question the page
+// parsed from the dialog (dialogFocusQuestion), not the focus block's
 // raw text, which moves with the cursor. The reply chip is marked stale only
 // when the page has a question and it differs from the one asked.
 func TestRemotePageSendsKeyQuestion(t *testing.T) {
@@ -404,6 +407,8 @@ func TestRemotePageSendsKeyQuestion(t *testing.T) {
 		"question: offer ? offer.question : undefined",
 		// A key chip always carries an offer, so its digit is checked too.
 		"offer = { label, question: question || offeredQuestion(fc) };",
+		// A key chip whose question no longer matches the dialog is dropped.
+		"if ((question || '') !== dialogFocusQuestion(fc)) return null;",
 		// Labelled and bare digit buttons both carry the parsed question.
 		"{ label: o.label, question: offeredQuestion(fc) }",
 		"undefined, { question: offeredQuestion(fc) }",

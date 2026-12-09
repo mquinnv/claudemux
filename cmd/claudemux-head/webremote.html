@@ -1403,8 +1403,8 @@ function renderDetail() {
   if (ds.dialog) {
     after.append(el('div', 'section-label', 'Answer'));
     // With the dialog's rows read, each choice is a labelled button that
-    // presses its digit; otherwise the bare 1-4 keys. Until the first detail
-    // poll returns (no d) neither, just a note: the page has not looked at
+    // presses its digit; otherwise the bare 1-4 keys. Until a detail poll
+    // has succeeded (no d) neither, just a note: the page has not looked at
     // the screen yet, so it has no question to send.
     const rows = (fc && fc.options || []).filter(o => !o.free && o.n >= 1 && o.n <= 9);
     if (rows.length) {
@@ -1577,17 +1577,20 @@ function dialogFocusQuestion(fc) {
 }
 
 // The question a digit's offer carries: the dialog's question, '' for a
-// dialog the page sees but can't read (the lobby refuses the digit once
-// no dialog is on screen), or undefined when the page sees no dialog at
-// all, so the lobby doesn't check the question (it still checks the
-// pane for a blocked session and the account dialog).
+// dialog the page sees but can't read (the lobby refuses the digit once a
+// recognised question has replaced it or no dialog is on screen), or
+// undefined when the page has no question for it (no dialog in view, or a
+// recognised one with no prompt text), so the lobby doesn't check the
+// question (it still checks the pane for a blocked session and the
+// account dialog).
 function offeredQuestion(fc) {
   return fc && fc.kind === 'dialog' ? '' : dialogFocusQuestion(fc) || undefined;
 }
 
 // A key chip is shown only while the dialog asks the question it was
 // drafted for (question, from the suggestions), and carries that question
-// and the option at its digit, so the lobby's "moved" guard checks it
+// (or, for a chip drafted with no question, what offeredQuestion(fc)
+// gives) and the option at its digit, so the lobby's "moved" guard checks it
 // against what the chip was written for, not against the page. A chip for
 // an earlier question, or whose digit names no button row (or a free-text
 // row), is dropped (null).

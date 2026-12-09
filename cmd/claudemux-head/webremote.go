@@ -931,11 +931,12 @@ func dialogQuestion(plain string) string {
 // offers label at row n under question; "" means it still does. The
 // question is compared as dialogQuestion reads it (the page's focus text, or
 // the question a suggestion was drafted for). A nil question skips the
-// question check; an empty one ("" means the page saw an unrecognised
-// dialog) passes only while a dialog is still on screen: one with a
-// recognised question in its place is refused by the question comparison,
-// and once the dialog is gone the digit is refused, as it would be typed
-// into the prompt. An empty label skips the row check (a bare key, or a
+// question check. An empty one passes only while the screen has a dialog
+// with no readable question: an unrecognised dialog, or rarely a
+// recognised one with an empty prompt (dialogQuestion returns "" for
+// both). Once a recognised question has replaced it, the question
+// comparison refuses the digit; once no dialog is on screen, it is
+// refused too, as it would be typed into the prompt. An empty label skips the row check (a bare key, or a
 // suggestion chip over a dialog whose rows weren't read). Questions of one
 // dialog often share labels (Yes/No on every tab), so the label alone
 // can't tell them apart. A free-text row is refused: pressing it opens
@@ -1085,13 +1086,17 @@ type remoteKeyReq struct {
 	// refuses the key when the dialog's question (dialogQuestion) differs.
 	// It is checked even without Label (a bare key over unread rows).
 	//   - nil (absent): no offer. Old pages and API clients send none, and
-	//     neither does a page that saw no dialog. The question is not
-	//     checked, though every digit is still refused for a Blocked
-	//     session, a blank or unreadable pane and the account dialog.
-	//   - "": the page saw an unrecognised dialog. The digit passes only
-	//     while an unrecognised dialog (no recognised question) is still on
-	//     screen; once it has closed or a recognised dialog replaced it, the
-	//     digit is refused.
+	//     neither does a page whose focus shows no readable question: no
+	//     dialog in view, or a recognised dialog with no prompt text. The
+	//     question is not checked, though every digit is still refused for
+	//     a Blocked session, a blank or unreadable pane and the account
+	//     dialog.
+	//   - "": the screen had a dialog with no readable question (an
+	//     unrecognised dialog, or rarely a recognised one with an empty
+	//     prompt; dialogQuestion returns "" for both). The digit passes
+	//     only while such a dialog is still on screen; once a recognised
+	//     question has replaced it or no dialog is on screen, it is
+	//     refused.
 	//   - text: that exact question; refused when the dialog's differs.
 	Question *string `json:"question,omitempty"`
 }
