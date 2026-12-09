@@ -1201,6 +1201,14 @@ create_session() {
       shell_pane="$(tmux split-window -h -l "$shell_size" -t "$claude_pane" -c "$work_dir" -P -F '#{pane_id}')"
       ;;
   esac
+  # A copy of claude's command (see @claudemux_claude_cmd on claude's pane
+  # below) on the head's pane, set before the head starts so its startup read
+  # of its pane options cannot miss it. A clean exit closes claude's pane
+  # (remain-on-exit=failed keeps only failures), taking its option with it;
+  # the head's pane outlives it, and `c` recreates claude's pane from this
+  # copy (cmd/claudemux-head/clauderecreate.go). A head that follows the
+  # session (the default; not one pinned with --session) keeps it current.
+  tmux set -p -t "$head_pane" @claudemux_claude_cmd "$claude_cmd"
   run_in_pane "$head_pane" "${acct_prefix}${worktree_env}$(printf '%q' "$head_bin")"
 
   # Record claude's exact command on its pane so claudemux-head can respawn
@@ -1211,12 +1219,6 @@ create_session() {
   # head does not try to reverse tmux's own re-quoting of pane_start_command
   # except for sessions launched before this line existed.
   tmux set -p -t "$claude_pane" @claudemux_claude_cmd "$claude_cmd"
-  # And a copy on the head's pane. A clean exit closes claude's pane
-  # (remain-on-exit=failed keeps only failures), taking its option with it;
-  # the head's pane outlives it, and `c` recreates claude's pane from this
-  # copy (cmd/claudemux-head/clauderecreate.go). A head that follows the
-  # session (the default; not one pinned with --session) keeps it current.
-  tmux set -p -t "$head_pane" @claudemux_claude_cmd "$claude_cmd"
 
   # With an op_env, claude's launch is handed to a background injector so the
   # attach below happens NOW rather than after the 1Password prompt and read

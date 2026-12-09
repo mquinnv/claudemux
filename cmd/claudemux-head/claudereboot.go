@@ -10,8 +10,10 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// Restarting claude from the head: `c` arms, then `c` resumes the session the
-// head is following (`claude --resume <id>`) or `n` starts a fresh one. Either
+// Restarting claude from the head: `c` arms, then `c` resumes
+// resumableSession() — the session the head is following, or the launch
+// record's once its claude is gone — (`claude --resume <id>`) or `n` starts a
+// fresh one. Either
 // way the claude pane is respawned with the command bin/claudemux launched it
 // with, so the permission mode, project name, color prompt and worktree
 // marker all come back exactly as they were.
@@ -32,9 +34,18 @@ import (
 // outlives a claude pane that closed (clauderecreate.go).
 const claudeCmdOption = "@claudemux_claude_cmd"
 
-// claudeRestartMsg reports the outcome of a respawn. note is rendered on the
-// chip either way — a success says what was started, a failure says why not.
-type claudeRestartMsg struct{ note string }
+// claudeRestartMsg reports the outcome of a respawn or recreate. note is
+// rendered on the chip either way — a success says what was started, a
+// failure says why not. pane is the claude pane a success started claude in,
+// "" on failure: a recreate's is a new pane the poll has not seen yet, and if
+// that claude dies at once (a bad --resume, an auth failure) remain-on-exit
+// keeps it dead, where the poll never lists it. Without the id the head would
+// still name the removed pane, and the next `c` would split another claude
+// beside the corpse.
+type claudeRestartMsg struct {
+	note string
+	pane string
+}
 
 // claudeCommandFromStart recovers the launcher's command from tmux's
 // #{pane_start_command}, for panes launched before the launcher recorded it
@@ -123,22 +134,32 @@ func claudeRestartChip(armed, canResume bool, note string, noteAt, now time.Time
 // readClaudeCommand returns the command to respawn pane with: the launcher's
 // recorded option, or, for a pane launched before the launcher recorded one,
 // the command tmux itself remembers starting the pane with.
-func readClaudeCommand(pane string) string {
+//
+// ("", nil) means tmux answered and the pane has no command to recover; a
+// non-nil error means tmux did not answer, which says nothing about the pane
+// (mirrorLaunchRecord asks again next poll rather than writing the pane off).
+func readClaudeCommand(pane string) (string, error) {
 	optCtx, cancelOpt := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-	out, err := exec.CommandContext(optCtx, "tmux", "show-option", "-t", pane, "-pqv", claudeCmdOption).Output()
+	out, optErr := exec.CommandContext(optCtx, "tmux", "show-option", "-t", pane, "-pqv", claudeCmdOption).Output()
 	cancelOpt()
-	if err == nil {
+	if optErr == nil {
 		if cmd := strings.TrimSpace(string(out)); cmd != "" {
-			return cmd
+			return cmd, nil
 		}
 	}
 	startCtx, cancelStart := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancelStart()
-	out, err = exec.CommandContext(startCtx, "tmux", "display-message", "-p", "-t", pane, "#{pane_start_command}").Output()
+	out, err := exec.CommandContext(startCtx, "tmux", "display-message", "-p", "-t", pane, "#{pane_start_command}").Output()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return claudeCommandFromStart(string(out))
+	cmd := claudeCommandFromStart(string(out))
+	if cmd == "" && optErr != nil {
+		// The option read failed and the fallback found nothing: the option
+		// may well hold one.
+		return "", optErr
+	}
+	return cmd, nil
 }
 
 // restartClaudeCmd respawns the session's claude pane, resuming resumeID
@@ -156,8 +177,10 @@ func readClaudeCommand(pane string) string {
 // pane is split into the head's window from rec, the launch record the head
 // keeps on its own pane (see clauderecreate.go). That is the one path that
 // adds a claude rather than replacing one, so it is taken only on positive
-// evidence: tmux answered, listed no live claude, said lastPane is gone, and
-// a claude has run here (claudeGoneFrom). A tmux that did not answer, or a
+// evidence: tmux answered, listed no live claude, said lastPane is gone (or
+// there is no lastPane: a head re-executed after the pane closed never saw
+// it), and a claude has run here (claudeGoneFrom — with no lastPane, the
+// launch record must name a session). A tmux that did not answer, or a
 // session whose claude has not started yet (a shell or the op_env `boot`
 // holder), gets a note instead of a second claude.
 //
@@ -170,10 +193,13 @@ func restartClaudeCmd(selfPane, paneDir, launchDir, lastPane, resumeID string, r
 			return claudeRestartMsg{note: "no claude pane"}
 		}
 		// listPanes always lists the head itself, so empty is a failed read.
-		listing := listPanes(selfPane)
+		listing, err := listPanesErr(selfPane)
 		if listing == "" {
+			teardownLogf("claude-restart list-panes self=%s err=%v stderr=%q", selfPane, err, tmuxStderr(err))
 			return claudeRestartMsg{note: "tmux not answering"}
 		}
+		// Any live claude pane, mapped or not: bindCandidates reports the
+		// preferred candidate's id even before the hook has mapped it.
 		if _, _, p, ok := mappedTranscriptFrom(listing, selfPane, paneDir); ok && p != "" {
 			return respawnClaude(p, resumeID, rec)
 		}
@@ -182,7 +208,10 @@ func restartClaudeCmd(selfPane, paneDir, launchDir, lastPane, resumeID string, r
 			case panePresent:
 				// A dead pane remain-on-exit kept: respawn into it.
 				return respawnClaude(lastPane, resumeID, rec)
-			case paneUnknown:
+			case paneAbsent:
+				// Removed: fall through to the recreate.
+			default:
+				// paneStateOf has logged what tmux said.
 				return claudeRestartMsg{note: "tmux not answering"}
 			}
 		}
@@ -195,10 +224,14 @@ func restartClaudeCmd(selfPane, paneDir, launchDir, lastPane, resumeID string, r
 }
 
 // respawnClaude replaces pane's program with its claude command: the one
-// recorded on the pane, else rec's (the head pane's copy, which outlives a
-// pane whose option was lost).
+// recorded on the pane (its @claudemux_claude_cmd option, else the
+// pane_start_command tmux remembers — see readClaudeCommand), else rec's (the
+// head pane's copy, which outlives a pane whose option was lost).
 func respawnClaude(pane, resumeID string, rec launchRecord) claudeRestartMsg {
-	cmd := readClaudeCommand(pane)
+	cmd, err := readClaudeCommand(pane)
+	if err != nil {
+		teardownLogf("claude-restart cmd-read pane=%s err=%v stderr=%q", pane, err, tmuxStderr(err))
+	}
 	src := "pane"
 	if cmd == "" {
 		cmd, src = rec.cmd, "head-record"
@@ -213,12 +246,18 @@ func respawnClaude(pane, resumeID string, rec launchRecord) claudeRestartMsg {
 	teardownLogf("claude-restart pane=%s resume=%q src=%s cmd=%q", pane, resumeID, src, cmd)
 	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancel()
-	if err := exec.CommandContext(ctx, "tmux", args...).Run(); err != nil {
+	// Output, not Run: only Output fills ExitError.Stderr for tmuxStderr.
+	if _, err := exec.CommandContext(ctx, "tmux", args...).Output(); err != nil {
 		teardownLogf("claude-restart respawn pane=%s err=%v stderr=%q", pane, err, tmuxStderr(err))
 		return claudeRestartMsg{note: "restart failed"}
 	}
+	return restartedMsg(pane, resumeID)
+}
+
+// restartedMsg is the success outcome for claude started in pane.
+func restartedMsg(pane, resumeID string) claudeRestartMsg {
 	if resumeID != "" {
-		return claudeRestartMsg{note: "resuming claude…"}
+		return claudeRestartMsg{note: "resuming claude…", pane: pane}
 	}
-	return claudeRestartMsg{note: "restarting claude…"}
+	return claudeRestartMsg{note: "restarting claude…", pane: pane}
 }

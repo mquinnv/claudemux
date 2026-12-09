@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -324,6 +325,11 @@ type restartTmux struct {
 	startCmd    string // #{pane_start_command} of a claude pane
 	failRespawn bool
 	failKill    bool
+	failList    bool // list-panes -t %1 (the recreate's geometry read) fails
+	failSplit   bool
+	splitNoID   bool // split-window succeeds but prints no pane id
+	failRemain  bool // set-option remain-on-exit on the new pane fails
+	failSetHead bool // set-option on the head pane (the launch-record write) fails
 }
 
 func (f restartTmux) install(t *testing.T) string {
@@ -342,23 +348,33 @@ func (f restartTmux) install(t *testing.T) string {
 	case "error":
 		lastPane = `echo 'server exited unexpectedly' >&2; exit 1`
 	}
-	respawn, kill := "exit 0", "exit 0"
-	if f.failRespawn {
-		respawn = `echo 'create pane failed' >&2; exit 1`
+	fail := func(on bool, ok string) string {
+		if on {
+			return `echo 'tmux says no' >&2; exit 1`
+		}
+		return ok
 	}
-	if f.failKill {
-		kill = `exit 1`
+	respawn := fail(f.failRespawn, "exit 0")
+	kill := fail(f.failKill, "exit 0")
+	geometry := fail(f.failList, lit(f.geometry))
+	split := fail(f.failSplit, "echo %42")
+	if f.splitNoID {
+		split = "exit 0"
 	}
+	remain := fail(f.failRemain, "exit 0")
+	setHead := fail(f.failSetHead, "exit 0")
 	script := `#!/bin/sh
 printf '%s\n' "$*" >> '` + log + `'
 case "$*" in
   "list-panes -s "*) ` + listing + ` ;;
   "list-panes -t %5 "*) ` + lastPane + ` ;;
-  "list-panes -t %1 "*) ` + lit(f.geometry) + ` ;;
+  "list-panes -t %1 "*) ` + geometry + ` ;;
   "show-option "*) ` + lit(f.paneCmd+`\n`) + ` ;;
   *"#{pane_start_command}") ` + lit(f.startCmd+`\n`) + ` ;;
   *"#{@claudemux_claude_cmd}"*) ` + lit(f.record+`\n`) + ` ;;
-  "split-window "*) echo %42 ;;
+  "split-window "*) ` + split + ` ;;
+  "set-option -p -t %42 remain-on-exit "*) ` + remain + ` ;;
+  "set-option -p -t %1 "*) ` + setHead + ` ;;
   "respawn-pane "*) ` + respawn + ` ;;
   "kill-pane "*) ` + kill + ` ;;
 esac
@@ -670,5 +686,372 @@ func TestRestartChipOutranksClaudeGone(t *testing.T) {
 	m.claudeRestartNote, m.claudeRestartNoteAt = "restart failed", time.Now()
 	if chip := m.statusChip(time.Now()); chip != "↻ restart failed" {
 		t.Errorf("fresh note: chip = %q", chip)
+	}
+}
+
+// A session change does not carry the old session's cwd, wherever the merge
+// happens: an unknown cwd beats one that belonged to a different claude.
+func TestMergeLaunchRecordDropsCwdAcrossSessions(t *testing.T) {
+	prev := launchRecord{cmd: "claude", cwd: "/old", session: "s1"}
+	if got := mergeLaunchRecord(prev, launchRecord{session: "s2"}); got != (launchRecord{cmd: "claude", session: "s2"}) {
+		t.Errorf("new session: %+v", got)
+	}
+	if got := mergeLaunchRecord(prev, launchRecord{session: "s1"}); got != prev {
+		t.Errorf("same session: %+v", got)
+	}
+	if got := mergeLaunchRecord(prev, launchRecord{cwd: "/new", session: "s2"}); got.cwd != "/new" {
+		t.Errorf("new session with its own cwd: %+v", got)
+	}
+}
+
+// The model's dataMsg merge must not bring back a cwd the mirror cleared on a
+// session change, and a poll that carries no record keeps the one held.
+func TestDataMsgMergeKeepsClearedCwd(t *testing.T) {
+	m := teardownTestModel()
+	m.launchRec = launchRecord{cmd: "claude", cwd: "/old", session: "s1"}
+	next, _ := m.Update(dataMsg{time: time.Now(), launchRec: launchRecord{cmd: "claude", session: "s2"}})
+	if got := next.(model).launchRec; got != (launchRecord{cmd: "claude", session: "s2"}) {
+		t.Errorf("launchRec = %+v, want the old cwd gone", got)
+	}
+	next, _ = m.Update(dataMsg{time: time.Now()})
+	if got := next.(model).launchRec; got != m.launchRec {
+		t.Errorf("a poll without a record changed it: %+v", got)
+	}
+}
+
+// `claude --resume` finds an id only under its own cwd's project dir, so a
+// resume starts where the transcript lives, not wherever the pane was left.
+func TestResumeDirFor(t *testing.T) {
+	const repo = "/r/proj"
+	wt := repo + "/.claude/worktrees/feat"
+	in := func(dir string) string {
+		return filepath.Join("/h/.claude/projects", claudeProjectDirName(dir), "sess-1.jsonl")
+	}
+	cases := []struct {
+		name                         string
+		sessionCwd, cwd, work, jsonl string
+		want                         string
+	}{
+		{"no transcript known: the pane's cwd", wt, repo, repo, "", repo},
+		{"waiting placeholder: the pane's cwd", wt, repo, repo, waitingTranscript("/h/.claude/projects/x"), repo},
+		{"claude never chdir'd into the worktree it entered", wt + "/cmd/x", repo, repo, in(wt), wt},
+		{"a tool cd left the pane in a subdirectory", "", repo + "/cmd/x", repo, in(repo), repo},
+		{"only the launch dir matches", "/elsewhere", "/other", repo, in(repo), repo},
+		{"nothing matches: the pane's cwd, then recreateDir's fallback", "/a", "/b", "/c", in(wt), "/b"},
+		{"nothing known at all", "", "", "/c", in(wt), ""},
+	}
+	for _, c := range cases {
+		if got := resumeDirFor(c.sessionCwd, c.cwd, c.work, c.jsonl); got != c.want {
+			t.Errorf("%s: resumeDirFor = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// no-shell never had a shell, so a pane that took claude's space is the
+// user's own: the head is split, never it.
+func TestPlanRecreateSplitNoShellIgnoresUserPane(t *testing.T) {
+	panes := []paneGeom{{id: "%1", height: 5, width: 120, atTop: true}, {id: "%7", height: 34, width: 120}}
+	got := planRecreateSplit("%1", panes, headShape{rows: 5, layout: layoutNoShell})
+	if want := (recreateSplit{target: "%1", resizeHead: true}); got != want {
+		t.Errorf("plan = %+v, want %+v", got, want)
+	}
+}
+
+func TestLaunchLayoutOf(t *testing.T) {
+	for in, want := range map[string]string{
+		"":             "shell-right",
+		"bogus":        "shell-right",
+		"no-shell":     "no-shell",
+		"shell-bottom": "shell-bottom",
+		"head-bottom":  "head-bottom",
+	} {
+		if got := launchLayoutOf(in); got != want {
+			t.Errorf("launchLayoutOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestClaudeShareEdges(t *testing.T) {
+	cases := []struct {
+		name  string
+		shape headShape
+		dim   int
+		want  string
+	}{
+		{"0% is not a size", headShape{shellSize: "0%"}, 120, "70%"},
+		{"100% leaves claude nothing", headShape{shellSize: "100%"}, 120, "70%"},
+		{"not a number", headShape{shellSize: "abc"}, 120, "70%"},
+		{"absolute as wide as the pane", headShape{shellSize: "120"}, 120, "70%"},
+		{"absolute leaving only the separator", headShape{shellSize: "119"}, 120, "70%"},
+		{"shell-bottom default", headShape{layout: layoutShellBottom, shellSize: "abc"}, 34, "80%"},
+		{"shell-bottom absolute is rows", headShape{layout: layoutShellBottom, shellSize: "10"}, 34, "23"},
+	}
+	for _, c := range cases {
+		if got := claudeShare(c.shape, c.dim); got != c.want {
+			t.Errorf("%s: claudeShare = %q, want %q", c.name, got, c.want)
+		}
+	}
+	// shell-bottom sizes by the target's height, not its width.
+	panes := []paneGeom{{id: "%1", height: 5, width: 120, atTop: true}, {id: "%3", height: 34, width: 120}}
+	got := planRecreateSplit("%1", panes, headShape{rows: 5, layout: layoutShellBottom, shellSize: "10"})
+	if want := (recreateSplit{target: "%3", before: true, size: "23"}); got != want {
+		t.Errorf("shell-bottom absolute: plan = %+v, want %+v", got, want)
+	}
+}
+
+func TestDeclaredShellSize(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) string {
+		p := filepath.Join(dir, ".claudemux.yml")
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if got := declaredShellSize(write("shell_size: \"25%\"\n"), "40%"); got != "25%" {
+		t.Errorf("project override: %q, want 25%%", got)
+	}
+	if got := declaredShellSize(write("shell_size: \"0%\"\n"), "40%"); got != "40%" {
+		t.Errorf("illegal project size: %q, want config's 40%%", got)
+	}
+	if got := declaredShellSize(write("shell_size: \"0%\"\n"), "wide"); got != "" {
+		t.Errorf("both illegal: %q, want none", got)
+	}
+	if got := declaredShellSize("", ""); got != "" {
+		t.Errorf("neither set: %q", got)
+	}
+	if got := shellSplitSize("", ""); got != defaultShellSplitSize {
+		t.Errorf("shellSplitSize default: %q", got)
+	}
+}
+
+// A session whose claude is gone but whose transcript was continued elsewhere
+// still follows the continuation: only the MRU guess is skipped.
+func TestFollowTargetClaudeGoneStillFollowsContinuation(t *testing.T) {
+	projects := t.TempDir()
+	dir := filepath.Join(projects, "-p")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, "old.jsonl")
+	next := filepath.Join(dir, "new.jsonl")
+	if err := os.WriteFile(old, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(next, []byte(`{"type":"user"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, via := followTarget("", false, true, old, time.Time{}, map[string]string{"old": "new"}, projects)
+	if got != next || via != "continued-in" {
+		t.Errorf("followTarget = (%q, %q), want (%q, continued-in)", got, via, next)
+	}
+}
+
+// The first capture writes the whole record in one tmux call and returns it;
+// a write tmux refuses leaves the head holding what it had.
+func TestMirrorLaunchRecordWrites(t *testing.T) {
+	log := restartTmux{paneCmd: "claude -n x"}.install(t)
+	got, miss := mirrorLaunchRecord("%1", "%2", "/a", "s1", launchRecord{}, "")
+	if want := (launchRecord{cmd: "claude -n x", cwd: "/a", session: "s1"}); got != want || miss != "" {
+		t.Errorf("first capture = (%+v, %q), want (%+v, \"\")", got, miss, want)
+	}
+	calls := readCalls(t, log)
+	sets := 0
+	for _, line := range strings.Split(calls, "\n") {
+		if strings.HasPrefix(line, "set-option") {
+			sets++
+		}
+	}
+	want := "set-option -p -t %1 " + claudeCmdOption + " claude -n x ; set-option -p -t %1 " + claudeCwdOption +
+		" /a ; set-option -p -t %1 " + claudeSessionOption + " s1\n"
+	if sets != 1 || !strings.Contains(calls, want) {
+		t.Errorf("want exactly one call %q, got %d set-option calls:\n%s", want, sets, calls)
+	}
+
+	restartTmux{paneCmd: "claude -n x", failSetHead: true}.install(t)
+	have := launchRecord{cmd: "claude -n x", cwd: "/a", session: "s1"}
+	if got, _ := mirrorLaunchRecord("%1", "%2", "/b", "s1", have, ""); got != have {
+		t.Errorf("failed write returned %+v, want %+v", got, have)
+	}
+}
+
+// A command read tmux did not answer is not "this pane has no command": the
+// pane is asked again next poll.
+func TestMirrorLaunchRecordTransientReadNotAMiss(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho 'server exited unexpectedly' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":/bin:/usr/bin")
+	if _, miss := mirrorLaunchRecord("%1", "%2", "/a", "s1", launchRecord{cwd: "/a", session: "s1"}, ""); miss != "" {
+		t.Errorf("miss = %q after a failed read, want none", miss)
+	}
+}
+
+// fireClaudeRestart wired through the model: the record, the launch dir, the
+// head's configured rows and the claude pane the model holds all reach the
+// recreate, and the outcome comes back into the model.
+func TestFireClaudeRestartRecreatesThroughModel(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		sessionCwd bool // a known, existing session cwd fills the record's
+	}{
+		{"launch dir", false},
+		{"session cwd", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			log := restartTmux{
+				listing:  headOnlyListing,
+				geometry: `%1 40 120 1 0\n`,
+				record:   `\t\t`,
+			}.install(t)
+			m := teardownTestModel()
+			m.workDir = t.TempDir()
+			m.paneDir = "/panes"
+			m.sessionCwd = ""
+			wantDir := m.workDir
+			if tt.sessionCwd {
+				m.sessionCwd = t.TempDir()
+				wantDir = m.sessionCwd
+			}
+			m.claudeGone = true
+			m.claudePane = "%5"
+			m.launchRec = launchRecord{cmd: "claude -n x", session: "s1"}
+			m, _ = pressKey(m, "c")
+			m, cmd := pressKey(m, "c")
+			if cmd == nil {
+				t.Fatal("c c did not fire")
+			}
+			if !m.claudeRestartBusy {
+				t.Error("fired restart not marked busy")
+			}
+			msg := cmd()
+			calls := readCalls(t, log)
+			for _, want := range []string{
+				"split-window -d -v -t %1 -c " + wantDir + " -P -F #{pane_id}",
+				"respawn-pane -k -t %42 -c " + wantDir + " cd '" + wantDir + "' && exec claude -n x --resume s1",
+				"resize-pane -t %1 -y " + strconv.Itoa(HeadConfig{}.Rows()),
+			} {
+				if !strings.Contains(calls, want+"\n") {
+					t.Errorf("missing %q in:\n%s", want, calls)
+				}
+			}
+			next, _ := m.Update(msg)
+			m = next.(model)
+			if m.claudePane != "%42" || m.claudeRestartBusy {
+				t.Errorf("after the outcome: claudePane=%q busy=%v, want %%42 and idle", m.claudePane, m.claudeRestartBusy)
+			}
+		})
+	}
+}
+
+// Resuming the followed session from a pane that never chdir'd into the
+// worktree it entered: the recreate starts in the worktree, where the
+// transcript is.
+func TestFireClaudeRestartResumesInTranscriptDir(t *testing.T) {
+	repo := t.TempDir()
+	wt := filepath.Join(repo, "wt")
+	if err := os.Mkdir(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := restartTmux{listing: headOnlyListing, geometry: `%1 40 120 1 0\n`, record: `\t\t`}.install(t)
+	m := teardownTestModel()
+	m.workDir = repo
+	m.sessionID = "sess-1"
+	m.jsonlPath = filepath.Join("/h/.claude/projects", claudeProjectDirName(wt), "sess-1.jsonl")
+	m.sessionCwd = wt
+	m.claudePane = "%5"
+	m.launchRec = launchRecord{cmd: "claude", cwd: repo, session: "sess-1"}
+	m, _ = pressKey(m, "c")
+	_, cmd := pressKey(m, "c")
+	if cmd == nil {
+		t.Fatal("c c did not fire")
+	}
+	cmd()
+	if calls := readCalls(t, log); !strings.Contains(calls, "split-window -d -v -t %1 -c "+wt+" -P") {
+		t.Errorf("did not start in the transcript's dir %q:\n%s", wt, calls)
+	}
+}
+
+// The model's record wins over a stale one left on the head pane, and the
+// stale record's cwd (another session's) is not used.
+func TestRestartClaudeCmdModelRecordBeatsStaleHeadRecord(t *testing.T) {
+	launch := t.TempDir()
+	old := t.TempDir()
+	log := restartTmux{
+		listing:  headOnlyListing,
+		geometry: `%1 40 120 1 0\n`,
+		record:   `old-claude\t` + old + `\told-sess`,
+	}.install(t)
+	rec := launchRecord{cmd: "new-claude", session: "s2"}
+	restartClaudeCmd("%1", "/panes", launch, "%5", "s2", rec, headShape{rows: 5})()
+	calls := readCalls(t, log)
+	if !strings.Contains(calls, "exec new-claude --resume s2\n") {
+		t.Errorf("model command not used:\n%s", calls)
+	}
+	if strings.Contains(calls, old) || !strings.Contains(calls, "-c "+launch+" ") {
+		t.Errorf("stale cwd used, or launch dir not:\n%s", calls)
+	}
+}
+
+// A head re-executed after the pane closed never saw it (lastPane ""), and the
+// head pane holds nothing; the model's record alone is enough to recreate.
+func TestRestartClaudeCmdRecreatesFromModelRecordAlone(t *testing.T) {
+	log := restartTmux{listing: headOnlyListing, geometry: `%1 40 120 1 0\n`, record: `\t\t`}.install(t)
+	msg := restartClaudeCmd("%1", "/panes", "/launch", "", "s1", launchRecord{cmd: "claude", session: "s1"}, headShape{rows: 5})()
+	if got, _ := msg.(claudeRestartMsg); got.note != "resuming claude…" || got.pane != "%42" {
+		t.Fatalf("msg = %#v", msg)
+	}
+	if calls := readCalls(t, log); !strings.Contains(calls, "split-window ") {
+		t.Errorf("no split:\n%s", calls)
+	}
+}
+
+// Every way a recreate can fail before claude runs: what the chip says, and
+// what must not have happened.
+func TestRestartClaudeCmdRecreateFailures(t *testing.T) {
+	base := restartTmux{listing: headOnlyListing, geometry: `%1 40 120 1 0\n`, record: `claude\t\tsess-1`}
+	cases := []struct {
+		name     string
+		mod      func(*restartTmux)
+		resumeID string
+		want     string
+		must     []string
+		mustNot  []string
+	}{
+		{"geometry read fails: no blind split", func(f *restartTmux) { f.failList = true }, "",
+			"tmux not answering", nil, []string{"split-window"}},
+		{"split fails", func(f *restartTmux) { f.failSplit = true }, "",
+			"restart failed", nil, []string{"respawn-pane", "set-option -p -t %42"}},
+		{"split prints no pane id", func(f *restartTmux) { f.splitNoID = true }, "",
+			"restart failed (check for a stray pane)", nil, []string{"respawn-pane", "kill-pane"}},
+		{"remain-on-exit refused", func(f *restartTmux) { f.failRemain = true }, "",
+			"restart failed", []string{"kill-pane -t %42"}, []string{"respawn-pane"}},
+		{"bad resume id", func(*restartTmux) {}, "bad;id",
+			"restart refused", nil, []string{"split-window", "respawn-pane"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := base
+			c.mod(&f)
+			log := f.install(t)
+			msg := restartClaudeCmd("%1", "/panes", "/launch", "%5", c.resumeID, launchRecord{}, headShape{rows: 5})()
+			got, _ := msg.(claudeRestartMsg)
+			if got.note != c.want || got.pane != "" {
+				t.Errorf("msg = %#v, want note %q and no pane", got, c.want)
+			}
+			calls := readCalls(t, log)
+			for _, s := range c.must {
+				if !strings.Contains(calls, s) {
+					t.Errorf("missing %q in:\n%s", s, calls)
+				}
+			}
+			for _, s := range c.mustNot {
+				if strings.Contains(calls, s) {
+					t.Errorf("unexpected %q in:\n%s", s, calls)
+				}
+			}
+		})
 	}
 }

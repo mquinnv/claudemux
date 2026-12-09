@@ -506,6 +506,10 @@ type model struct {
 	// shown on the chip for teardownNoteTTL.
 	claudeRestartNote   string
 	claudeRestartNoteAt time.Time
+	// claudeRestartBusy: a fired restart has not reported back yet. `c` does
+	// not arm meanwhile, so a second press cannot split a second claude
+	// before the first restart's pane id reaches claudePane.
+	claudeRestartBusy bool
 	// shellSplitSize is how wide `t` opens its shell pane, resolved once at
 	// startup (see shellSplitSize). shellSplitNote / shellSplitNoteAt are a
 	// failed split's reason, shown on the chip for teardownNoteTTL.
@@ -517,7 +521,8 @@ type model struct {
 	// listPanes filters out but that a restart still needs to respawn into.
 	// After a clean exit it names a pane tmux has already removed; it still
 	// marks that a claude ran here (claudeGoneFrom), and restartClaudeCmd
-	// asks tmux whether the pane exists before using it.
+	// asks tmux whether the pane exists before using it. A restart that
+	// started claude sets it too (claudeRestartMsg.pane).
 	claudePane string
 	// claudeGone: the last poll's tmux read succeeded, found no live claude
 	// pane in this session, and a claude had run here (see claudeGoneFrom).
@@ -525,17 +530,18 @@ type model struct {
 	// it as it was.
 	claudeGone bool
 	// launchRec is the launch record kept on the head's own pane (command,
-	// cwd, session), read at startup and refreshed by the poll; it is what
-	// `c` relaunches from when tmux removed the claude pane. See
-	// clauderecreate.go.
+	// cwd, session), read at startup and refreshed by the poll while it
+	// follows a live claude with a transcript; it is what `c` relaunches from
+	// when tmux removed the claude pane. See clauderecreate.go.
 	launchRec launchRecord
-	// launchCmdMissPane is the claude pane whose command the poll could not
+	// cmdMissPane is the claude pane whose command the poll could not
 	// recover, so it does not ask again until the pane changes (see
 	// mirrorLaunchRecord).
-	launchCmdMissPane string
-	// launchLayout / launchShellSize are the launcher's launch.layout and
-	// shell size (project override included, "" for the launcher's default),
-	// so a recreated claude pane goes back where the layout had it.
+	cmdMissPane string
+	// launchLayout is the launcher's launch.layout, normalised
+	// (launchLayoutOf); launchShellSize its shell size, "" for the layout's
+	// default — of the two, only the shell size has a project override. A
+	// recreated claude pane goes back where the layout had it.
 	launchLayout    string
 	launchShellSize string
 
@@ -669,7 +675,7 @@ func newModel(cfg Config, jsonlPath, sessionID string, followActive bool) model 
 		teardownCmdText:    cfg.Teardown.Command,
 		deferAutoNudge:     cfg.Defer.AutoNudge,
 		shellSplitSize:     shellSplitSize("", cfg.Launch.ShellSize),
-		launchLayout:       cfg.Launch.Layout,
+		launchLayout:       launchLayoutOf(cfg.Launch.Layout),
 		launchShellSize:    declaredShellSize("", cfg.Launch.ShellSize),
 		// Init fires the seed summarize call when summarizer != nil and a
 		// session is actually bound (see Init below); this flag must already
@@ -1257,7 +1263,7 @@ func (m model) pollData() tea.Cmd {
 	selfPane := m.selfPane
 	paneDir := m.paneDir
 	launchRec := m.launchRec
-	noCmdPane := m.launchCmdMissPane
+	cmdMissPane := m.cmdMissPane
 	lastPane := m.claudePane
 	superseded := make(map[string]string, len(m.superseded))
 	for k, v := range m.superseded {
@@ -1292,7 +1298,7 @@ func (m model) pollData() tea.Cmd {
 			// Keep the head pane's launch record current while there is a
 			// live claude to copy it from; see clauderecreate.go.
 			if ok && mapped != "" && !isWaitingTranscript(mapped) {
-				rec, noCmdPane = mirrorLaunchRecord(selfPane, pane, cwd, transcriptSessionID(mapped), launchRec, noCmdPane)
+				rec, cmdMissPane = mirrorLaunchRecord(selfPane, pane, cwd, transcriptSessionID(mapped), launchRec, cmdMissPane)
 			}
 		}
 		newEvents, _ := reader.Tail()
@@ -1308,7 +1314,7 @@ func (m model) pollData() tea.Cmd {
 			claudeGone:   claudeGone,
 			claudeGoneOK: hp.ok,
 			launchRec:    rec,
-			noCmdPane:    noCmdPane,
+			cmdMissPane:  cmdMissPane,
 		}
 		applyHeadPoll(hp, &msg)
 		return msg
@@ -1356,7 +1362,7 @@ type dataMsg struct {
 	claudeGone    bool         // tmux answered, the session has no live claude pane, and a claude had run here (claudeGoneFrom); valid when claudeGoneOK
 	claudeGoneOK  bool         // the tmux read behind claudeGone succeeded; false keeps the last value
 	launchRec     launchRecord // the launch record on the head pane after this poll
-	noCmdPane     string       // the claude pane whose command could not be recovered, "" when none (see mirrorLaunchRecord)
+	cmdMissPane   string       // the claude pane whose command could not be recovered, "" when none (see mirrorLaunchRecord)
 	sessionName   string       // this head's tmux session, valid when lineageOK
 	lineage       []crumb      // handoff ancestors, root first, valid when lineageOK
 	lineageOK     bool         // the lineage read succeeded; false keeps the last chain
@@ -1898,9 +1904,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.claudeGone = msg.claudeGone
 		}
 		// Defensive: the poll's record already starts from m.launchRec, but a
-		// producer that sends a partial one must not erase known fields.
+		// producer that sends a partial one must not erase known fields. Nor
+		// does it resurrect a cwd the mirror cleared on a session change:
+		// mergeLaunchRecord never carries a cwd across sessions.
 		m.launchRec = mergeLaunchRecord(m.launchRec, msg.launchRec)
-		m.launchCmdMissPane = msg.noCmdPane
+		m.cmdMissPane = msg.cmdMissPane
 		if msg.lineageOK {
 			m.sessionName, m.lineage = msg.sessionName, msg.lineage
 		}
@@ -2098,6 +2106,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case claudeRestartMsg:
 		m.claudeRestartNote = msg.note
 		m.claudeRestartNoteAt = time.Now()
+		m.claudeRestartBusy = false
+		// The pane claude now runs in: a recreated one the poll has not seen,
+		// and may never list if that claude dies at once (see
+		// claudeRestartMsg). The next `c` then respawns it in place.
+		if msg.pane != "" {
+			m.claudePane = msg.pane
+		}
 
 	case shellSplitMsg:
 		m.shellSplitNote = msg.note
@@ -3434,8 +3449,12 @@ func (m model) teardownDirectKey() (model, tea.Cmd) {
 // ladder. Only inside tmux (there is no pane to respawn otherwise) and only
 // from a quiet head — the two ladders never cross, the same way `x` and `X`
 // never do, so a restart can never be armed under a teardown mid-sequence.
+//
+// Nor while a fired restart is still in flight (claudeRestartBusy): until it
+// reports back, claudePane may still name a removed pane, and a second
+// restart would split a second claude.
 func (m model) claudeRestartKey() (model, tea.Cmd) {
-	if m.selfPane == "" || m.teardown != teardownIdle {
+	if m.selfPane == "" || m.teardown != teardownIdle || m.claudeRestartBusy {
 		return m, nil
 	}
 	m.claudeRestartArmed = true
@@ -3493,9 +3512,16 @@ func (m model) resumableSession() string {
 // when it is non-empty.
 func (m model) fireClaudeRestart(resumeID string) (model, tea.Cmd) {
 	m.claudeRestartArmed = false
+	m.claudeRestartBusy = true
 	rec := m.launchRec
 	if m.sessionCwd != "" && rec.cwd == "" {
 		rec.cwd = m.sessionCwd
+	}
+	// Resuming the followed session: start where `claude --resume` finds its
+	// transcript, which is not always the pane's last cwd (resumeDirFor).
+	// Only a recreate uses the dir; a respawn keeps its pane's.
+	if resumeID != "" && resumeID == m.sessionID {
+		rec.cwd = resumeDirFor(m.sessionCwd, rec.cwd, m.workDir, m.jsonlPath)
 	}
 	shape := headShape{
 		rows:      HeadConfig{ShowLast: m.showLast, ShowFirst: m.showFirst}.Rows(),

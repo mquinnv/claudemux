@@ -3,9 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // A claude pane tmux removed entirely.
@@ -92,12 +96,17 @@ func readLaunchRecord(selfPane string) launchRecord {
 }
 
 // mergeLaunchRecord fills next's empty fields from prev: a read that could not
-// get the command, say, must not erase the one already kept.
+// get the command, say, must not erase the one already kept. The cwd is the
+// exception when next names a different session than prev: prev's cwd
+// belonged to a different claude, and an unknown cwd (the launch dir, at
+// recreate time) beats a wrong one. Every merge goes through here — the
+// poll's mirror, the model's dataMsg merge, the restart's read of the head
+// pane — so none of them can bring an old session's cwd back.
 func mergeLaunchRecord(prev, next launchRecord) launchRecord {
 	if next.cmd == "" {
 		next.cmd = prev.cmd
 	}
-	if next.cwd == "" {
+	if next.cwd == "" && (next.session == "" || next.session == prev.session) {
 		next.cwd = prev.cwd
 	}
 	if next.session == "" {
@@ -137,39 +146,65 @@ func launchRecordStale(have launchRecord, cwd, session string, cmdMissed bool) b
 		(session != "" && session != have.session)
 }
 
+// launchRecordLog dedups mirrorLaunchRecord's failure lines. The mirror runs
+// on every poll that finds the record stale, and a write that keeps failing
+// keeps it stale: one line per distinct failure, not one a second.
+var launchRecordLog struct {
+	sync.Mutex
+	last string
+}
+
+// launchRecordLogf logs a mirror failure unless it is the line logged last.
+func launchRecordLogf(format string, args ...any) {
+	line := fmt.Sprintf(format, args...)
+	launchRecordLog.Lock()
+	defer launchRecordLog.Unlock()
+	if line == launchRecordLog.last {
+		return
+	}
+	launchRecordLog.last = line
+	teardownLogf("%s", line)
+}
+
+// launchRecordLogReset forgets the last failure after a write that worked, so
+// the same failure coming back is logged again.
+func launchRecordLogReset() {
+	launchRecordLog.Lock()
+	launchRecordLog.last = ""
+	launchRecordLog.Unlock()
+}
+
 // mirrorLaunchRecord copies the live claude pane's command, cwd and session
 // onto the head's pane when they differ from what it already holds (have),
 // and returns the record the head pane holds afterwards. It runs inside the
 // poll's goroutine and costs tmux calls only when something moved.
 //
-// noCmdPane is the claude pane whose command a previous call could not
+// cmdMissPane is the claude pane whose command a previous call could not
 // recover (see launchRecordStale); the returned one replaces it: claudePane
-// again when this read also came back empty, "" otherwise.
-func mirrorLaunchRecord(selfPane, claudePane, cwd, session string, have launchRecord, noCmdPane string) (launchRecord, string) {
+// again when tmux answered this read and there was still nothing, "" otherwise
+// (a read tmux did not answer is asked again next poll).
+func mirrorLaunchRecord(selfPane, claudePane, cwd, session string, have launchRecord, cmdMissPane string) (launchRecord, string) {
 	if selfPane == "" || claudePane == "" {
-		return have, noCmdPane
+		return have, cmdMissPane
 	}
-	cmdMissed := have.cmd == "" && noCmdPane == claudePane
+	cmdMissed := have.cmd == "" && cmdMissPane == claudePane
 	if !launchRecordStale(have, cwd, session, cmdMissed) {
-		return have, noCmdPane
+		return have, cmdMissPane
 	}
 	// The command is re-read whenever anything moved: a respawn or a
 	// different pane may carry a different one.
-	cmd := readClaudeCommand(claudePane)
-	nextNoCmd := ""
-	if cmd == "" {
-		nextNoCmd = claudePane
+	cmd, err := readClaudeCommand(claudePane)
+	nextMiss := ""
+	if err != nil {
+		launchRecordLogf("launch-record cmd-read pane=%s err=%v stderr=%q", claudePane, err, tmuxStderr(err))
+	} else if cmd == "" {
+		nextMiss = claudePane
 	}
 	// A new session replaces the cwd outright rather than inheriting the old
-	// session's: that cwd belonged to a different claude.
-	prev := have
-	newSession := session != "" && session != have.session
-	if newSession {
-		prev.cwd = ""
-	}
-	want := mergeLaunchRecord(prev, launchRecord{cmd: cmd, cwd: cwd, session: session})
+	// session's (mergeLaunchRecord).
+	want := mergeLaunchRecord(have, launchRecord{cmd: cmd, cwd: cwd, session: session})
 	if want == have {
-		return have, nextNoCmd
+		return have, nextMiss
 	}
 	args := launchRecordSetArgs(selfPane, want)
 	if want.cwd == "" && have.cwd != "" {
@@ -182,18 +217,22 @@ func mirrorLaunchRecord(selfPane, claudePane, cwd, session string, have launchRe
 		args = append(args, "set-option", "-p", "-u", "-t", selfPane, claudeCwdOption)
 	}
 	if len(args) == 0 {
-		return have, nextNoCmd
+		return have, nextMiss
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancel()
-	if err := exec.CommandContext(ctx, "tmux", args...).Run(); err != nil {
-		return have, nextNoCmd
+	// Output, not Run: only Output fills ExitError.Stderr for tmuxStderr.
+	if _, err := exec.CommandContext(ctx, "tmux", args...).Output(); err != nil {
+		launchRecordLogf("launch-record write pane=%s err=%v stderr=%q", selfPane, err, tmuxStderr(err))
+		return have, nextMiss
 	}
-	return want, nextNoCmd
+	launchRecordLogReset()
+	return want, nextMiss
 }
 
 // tmuxStderr is the stderr tmux printed before exiting non-zero, "" for any
-// other failure (a timeout kills it before it says anything).
+// other failure (a timeout kills it before it says anything). Only
+// exec.Cmd.Output fills ExitError.Stderr; after Run it is always "".
 func tmuxStderr(err error) string {
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
@@ -202,14 +241,15 @@ func tmuxStderr(err error) string {
 	return ""
 }
 
-// paneState is what tmux says about a pane id: still there (dead or alive),
-// gone, or nothing reliable.
+// paneState is what tmux says about a pane id: nothing reliable, still there
+// (dead or alive), or gone. Unknown is the zero value, so a paneState nobody
+// set never reads as "gone" — the answer that adds a claude.
 type paneState int
 
 const (
-	paneAbsent paneState = iota
+	paneUnknown paneState = iota
 	panePresent
-	paneUnknown
+	paneAbsent
 )
 
 // classifyPaneRead turns `tmux list-panes -t <pane> -F '#{pane_id}'` into a
@@ -234,7 +274,9 @@ func classifyPaneRead(pane, out string, err error) paneState {
 	return paneUnknown
 }
 
-// paneStateOf asks tmux whether pane still exists (dead or alive).
+// paneStateOf asks tmux whether pane still exists (dead or alive). An unknown
+// answer is logged with what tmux said, since it is what turns `c` into
+// "tmux not answering".
 func paneStateOf(pane string) paneState {
 	if pane == "" {
 		return paneAbsent
@@ -242,12 +284,40 @@ func paneStateOf(pane string) paneState {
 	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "tmux", "list-panes", "-t", pane, "-F", "#{pane_id}").Output()
-	return classifyPaneRead(pane, string(out), err)
+	st := classifyPaneRead(pane, string(out), err)
+	if st == paneUnknown {
+		teardownLogf("claude-restart pane-state pane=%s err=%v stderr=%q out=%q", pane, err, tmuxStderr(err), strings.TrimSpace(string(out)))
+	}
+	return st
 }
 
-// recreateDir picks where a recreated claude starts: the claude pane's last
-// cwd (a worktree it entered included) while it still exists, else the head's
-// own launch dir.
+// resumeDirFor picks the cwd a resumed claude has to start in. `claude
+// --resume <id>` only finds ids under the project dir of its own cwd, and the
+// pane's cwd is not always that dir: claude may not chdir on EnterWorktree
+// while its transcript moves to the worktree's project dir, and a tool `cd`
+// can leave the pane in a subdirectory. So, when the transcript being resumed
+// is known (jsonlPath, not a waiting placeholder), the first of sessionCwd's
+// ancestors, then cwd's, then workDir whose Claude project-dir encoding
+// matches the transcript's directory wins — claudeCwdFor's rule, which reboot
+// restore uses for the same reason. Otherwise cwd as it was, and recreateDir
+// falls back to workDir when that is empty or gone.
+func resumeDirFor(sessionCwd, cwd, workDir, jsonlPath string) string {
+	if jsonlPath == "" || isWaitingTranscript(jsonlPath) {
+		return cwd
+	}
+	want := filepath.Base(filepath.Dir(jsonlPath))
+	dirs := append(ancestors(sessionCwd), ancestors(cwd)...)
+	for _, dir := range append(dirs, workDir) {
+		if dir != "" && claudeProjectDirName(dir) == want {
+			return dir
+		}
+	}
+	return cwd
+}
+
+// recreateDir picks where a recreated claude starts: cwd — the claude pane's
+// last pane_current_path, or the transcript's project dir when resuming (see
+// resumeDirFor) — while it still exists, else the head's own launch dir.
 func recreateDir(cwd, fallback string, exists func(string) bool) string {
 	if cwd != "" && exists(cwd) {
 		return cwd
@@ -300,19 +370,38 @@ type recreateSplit struct {
 }
 
 // headShape is what the recreate needs to know about the head's layout: its
-// configured height, and the launcher's layout and shell size (config.yml's
-// launch.layout, and shell_size with the project's override; "" for either
-// means the launcher's default).
+// configured height, the launcher's layout (launchLayoutOf), and the shell
+// size (shell_size with the project's override; "" for the layout's default).
 type headShape struct {
 	rows      int
 	layout    string
 	shellSize string
 }
 
-// declaredShellSize is shellSplitSize without its default: "" when neither
-// the project nor config.yml sets a legal size, so the caller applies its
-// layout's own default (bin/claudemux's shell_size_for gives shell-bottom
-// 20%, the rest 30%).
+// The launcher layouts planRecreateSplit tells apart; shell-right and
+// head-bottom split the same way (claude beside the shell).
+const (
+	layoutShellRight  = "shell-right"
+	layoutNoShell     = "no-shell"
+	layoutShellBottom = "shell-bottom"
+)
+
+// launchLayoutOf normalises config.yml's launch.layout the way bin/claudemux
+// does: anything it does not know how to build (unset included) is
+// shell-right, which is what it then builds.
+func launchLayoutOf(layout string) string {
+	if slices.Contains(legalLayouts, layout) {
+		return layout
+	}
+	return layoutShellRight
+}
+
+// declaredShellSize is the shell size the project (.claudemux.yml's
+// shell_size) or config.yml (launch.shell_size) sets, the project first, with
+// bin/claudemux's shell_size_for precedence: "" when neither sets a legal
+// size, so the caller applies its own default (bin/claudemux gives
+// shell-bottom 20%, the rest 30%; `t` uses defaultShellSplitSize). Only the
+// shell size has a project override.
 func declaredShellSize(configPath, launchSize string) string {
 	if size := projectDeclaredShellSize(configPath); legalShellSize.MatchString(size) {
 		return size
@@ -330,7 +419,7 @@ func declaredShellSize(configPath, launchSize string) string {
 // default's complement.
 func claudeShare(shape headShape, dim int) string {
 	def := 30
-	if shape.layout == "shell-bottom" {
+	if shape.layout == layoutShellBottom {
 		def = 20
 	}
 	size := shape.shellSize
@@ -362,8 +451,10 @@ func claudeShare(shape headShape, dim int) string {
 //     row layouts, stacked (-v) for shell-bottom, at claudeShare so the shell
 //     keeps its launch size.
 //
-// With no other live pane in the window the head is split whatever its
-// height. rows <= 0 (unknown) also splits the head, without the resize.
+// no-shell always splits the head: the launcher made no other pane there, so
+// any other pane is the user's own, never where claude was. With no other
+// live pane in the window the head is split whatever its height. rows <= 0
+// (unknown) also splits the head, without the resize.
 func planRecreateSplit(self string, panes []paneGeom, shape headShape) recreateSplit {
 	var head *paneGeom
 	var largest *paneGeom
@@ -383,10 +474,10 @@ func planRecreateSplit(self string, panes []paneGeom, shape headShape) recreateS
 	rows := shape.rows
 	headAtTop := head == nil || head.atTop
 	splitHead := recreateSplit{target: self, before: !headAtTop, resizeHead: rows > 0}
-	if head == nil || rows <= 0 || largest == nil || head.height > rows+recreateSlack {
+	if head == nil || rows <= 0 || largest == nil || head.height > rows+recreateSlack || shape.layout == layoutNoShell {
 		return splitHead
 	}
-	if shape.layout == "shell-bottom" {
+	if shape.layout == layoutShellBottom {
 		return recreateSplit{target: largest.id, before: true, size: claudeShare(shape, largest.height)}
 	}
 	return recreateSplit{target: largest.id, horizontal: true, before: true, size: claudeShare(shape, largest.width)}
@@ -434,7 +525,7 @@ func recreateRespawnArgs(pane, cmd, resumeID, dir string) ([]string, bool) {
 
 // recreateClaudePane splits a new claude pane into the head's window and runs
 // rec's command in it, resuming resumeID when non-empty. launchDir is where
-// it starts when rec's cwd no longer exists. shape.rows is the head's
+// it starts when rec's cwd is unknown or no longer exists. shape.rows is the head's
 // configured height: planRecreateSplit uses it to tell whether the head grew
 // into claude's old space, and the head is sized back to it when it did.
 func recreateClaudePane(selfPane, launchDir string, rec launchRecord, resumeID string, shape headShape) claudeRestartMsg {
@@ -462,13 +553,22 @@ func recreateClaudePane(selfPane, launchDir string, rec launchRecord, resumeID s
 	}
 	listing, err := run("list-panes", "-t", selfPane, "-F", recreatePanesFormat)
 	if err != nil {
+		// Without the geometry the plan would split the head blind, which in
+		// shell-right leaves claude a row or two.
 		teardownLogf("claude-recreate list err=%v stderr=%q", err, tmuxStderr(err))
+		return claudeRestartMsg{note: "tmux not answering"}
 	}
 	plan := planRecreateSplit(selfPane, parsePaneGeoms(listing), shape)
 	pane, err := run(recreateSplitArgs(plan, dir)...)
-	if err != nil || pane == "" {
+	if err != nil {
 		teardownLogf("claude-recreate split target=%s err=%v stderr=%q", plan.target, err, tmuxStderr(err))
 		return claudeRestartMsg{note: "restart failed"}
+	}
+	if pane == "" {
+		// tmux split but did not say what it made: there may be a shell
+		// pane it can no longer be told to remove.
+		teardownLogf("claude-recreate split target=%s printed no pane id", plan.target)
+		return claudeRestartMsg{note: "restart failed (check for a stray pane)"}
 	}
 	args, ok := recreateRespawnArgs(pane, rec.cmd, resumeID, dir)
 	if !ok {
@@ -490,12 +590,15 @@ func recreateClaudePane(selfPane, launchDir string, rec launchRecord, resumeID s
 		return kill(pane, "restart failed")
 	}
 	teardownLogf("claude-recreate pane=%s split=%s dir=%s resume=%q cmd=%q", pane, plan.target, dir, resumeID, rec.cmd)
+	// Cosmetic from here: claude is running, so a failure is logged and the
+	// restart still reports success.
 	if plan.resizeHead {
-		_, _ = run("resize-pane", "-t", selfPane, "-y", strconv.Itoa(shape.rows))
+		if _, err := run("resize-pane", "-t", selfPane, "-y", strconv.Itoa(shape.rows)); err != nil {
+			teardownLogf("claude-recreate resize head=%s err=%v stderr=%q", selfPane, err, tmuxStderr(err))
+		}
 	}
-	_, _ = run("select-pane", "-t", pane)
-	if resumeID != "" {
-		return claudeRestartMsg{note: "resuming claude…"}
+	if _, err := run("select-pane", "-t", pane); err != nil {
+		teardownLogf("claude-recreate select pane=%s err=%v stderr=%q", pane, err, tmuxStderr(err))
 	}
-	return claudeRestartMsg{note: "restarting claude…"}
+	return restartedMsg(pane, resumeID)
 }

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -271,5 +274,105 @@ func TestRestartClaudeCmdNoPane(t *testing.T) {
 	}
 	if got.note != "no claude pane" {
 		t.Errorf("note = %q, want %q", got.note, "no claude pane")
+	}
+}
+
+// The pane a restart started claude in reaches the model, so a claude that
+// dies at once (kept dead by remain-on-exit, never listed by the poll) is
+// respawned in place by the next `c` rather than split again. A failure
+// carries no pane and leaves the last sighting alone.
+func TestClaudeRestartMsgUpdatesClaudePane(t *testing.T) {
+	m := teardownTestModel()
+	m.claudePane = "%5"
+	m.claudeRestartBusy = true
+	next, _ := m.Update(claudeRestartMsg{note: "restart failed"})
+	m = next.(model)
+	if m.claudePane != "%5" || m.claudeRestartBusy {
+		t.Errorf("failure: claudePane=%q busy=%v, want %%5 kept and idle", m.claudePane, m.claudeRestartBusy)
+	}
+	next, _ = m.Update(claudeRestartMsg{note: "resuming claude…", pane: "%42"})
+	if got := next.(model).claudePane; got != "%42" {
+		t.Errorf("success: claudePane = %q, want %%42", got)
+	}
+}
+
+// While a fired restart is in flight `c` does not arm: a second restart then
+// would still see the removed pane and split another claude.
+func TestClaudeRestartKeyIgnoredWhileBusy(t *testing.T) {
+	m := teardownTestModel()
+	m.sessionID = "abc"
+	m, _ = pressKey(m, "c")
+	m, cmd := pressKey(m, "n")
+	if cmd == nil || !m.claudeRestartBusy {
+		t.Fatalf("n did not fire (cmd nil=%v, busy=%v)", cmd == nil, m.claudeRestartBusy)
+	}
+	m, _ = pressKey(m, "c")
+	if m.claudeRestartArmed {
+		t.Error("c armed while a restart was in flight")
+	}
+	next, _ := m.Update(claudeRestartMsg{note: "restarting claude…", pane: "%2"})
+	m = next.(model)
+	m, _ = pressKey(m, "c")
+	if !m.claudeRestartArmed {
+		t.Error("c did not arm once the restart reported back")
+	}
+}
+
+// liveClaudeTmux is a session with a live claude in %2 beside the head.
+func liveClaudeTmux(t *testing.T) string {
+	t.Helper()
+	return restartTmux{
+		listing: `%1 @1 claudemux-head /w\n%2 @1 claude /w\n`,
+		paneCmd: "claude -n x",
+	}.install(t)
+}
+
+// A live claude the hook has mapped is respawned in place: never a split, and
+// the outcome names its pane.
+func TestRestartClaudeCmdRespawnsLiveMappedPane(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	transcript := filepath.Join(home, ".claude", "projects", "-w", "sess-1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(transcript, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	paneDir := t.TempDir()
+	mapJSON := `{"session_id":"sess-1","transcript_path":"` + transcript + `","cwd":"/w"}`
+	if err := os.WriteFile(filepath.Join(paneDir, "2.json"), []byte(mapJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	log := liveClaudeTmux(t)
+	msg := restartClaudeCmd("%1", paneDir, "/launch", "%2", "sess-1", launchRecord{}, headShape{rows: 5})()
+	if got, _ := msg.(claudeRestartMsg); got.note != "resuming claude…" || got.pane != "%2" {
+		t.Fatalf("msg = %#v", msg)
+	}
+	calls := readCalls(t, log)
+	if !strings.Contains(calls, "respawn-pane -k -t %2 exec claude -n x --resume sess-1\n") {
+		t.Errorf("no in-place respawn of %%2:\n%s", calls)
+	}
+	if strings.Contains(calls, "split-window") {
+		t.Errorf("split beside a live claude:\n%s", calls)
+	}
+}
+
+// A live claude the hook has not mapped yet (and the head never saw: no
+// lastPane) is still the session's claude: bindCandidates reports it, so it
+// is respawned in place — never a split, and never "no claude pane yet".
+func TestRestartClaudeCmdRespawnsLiveUnmappedPane(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	log := liveClaudeTmux(t)
+	msg := restartClaudeCmd("%1", t.TempDir(), "/launch", "", "", launchRecord{cmd: "claude", session: "s1"}, headShape{rows: 5})()
+	if got, _ := msg.(claudeRestartMsg); got.note != "restarting claude…" || got.pane != "%2" {
+		t.Fatalf("msg = %#v", msg)
+	}
+	calls := readCalls(t, log)
+	if !strings.Contains(calls, "respawn-pane -k -t %2 exec claude -n x\n") {
+		t.Errorf("no in-place respawn of %%2:\n%s", calls)
+	}
+	if strings.Contains(calls, "split-window") {
+		t.Errorf("split beside a live claude:\n%s", calls)
 	}
 }

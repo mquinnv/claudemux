@@ -167,6 +167,8 @@ func launchWaits(followActive bool, selfPane string) bool {
 // adopted whichever sibling wrote last, and the orphaned head showed another
 // session's topic and state.
 func followTarget(mapped string, haveClaudePane, claudeGone bool, jsonlPath string, waitingSince time.Time, superseded map[string]string, projectsDir string) (string, string) {
+	// claudeGone already implies !haveClaudePane (claudeGoneFrom requires no
+	// live candidate); the override is defensive.
 	if claudeGone {
 		haveClaudePane = false
 	}
@@ -193,10 +195,12 @@ func followTarget(mapped string, haveClaudePane, claudeGone bool, jsonlPath stri
 	} else if claudeGone {
 		// No fallback: see claudeGone above.
 	} else if mra := followFallback(jsonlPath, waitingSince); mra != "" {
-		// No claude pane seen, and not claudeGone: reached only when tmux
-		// failed to answer (a wedged or slow tmux; listPanes has a 2s
-		// deadline) or before any claude has run here (a shell or the boot
-		// holder in its pane). This fallback then adopts whichever
+		// No claude pane seen, and not claudeGone: reached when tmux failed
+		// to answer (a wedged or slow tmux; listPanes has a 2s deadline),
+		// before any claude has run here (a shell or the boot holder in its
+		// pane), outside tmux, or when a claude ran and went unseen in a
+		// session whose head pane has no launch record (one launched before
+		// the record existed). This fallback then adopts whichever
 		// transcript in the dir was touched last (while waiting, only one
 		// touched since the wait began — see followFallback).
 		return mra, "mru-fallback"
