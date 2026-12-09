@@ -574,6 +574,12 @@ func killSessionArgs(session string) ([]string, bool) {
 // ample for the TUI to settle.
 const teardownKeyDelay = 250 * time.Millisecond
 
+// teardownKeySleep is sendPromptKeys' pause of teardownKeyDelay before the
+// Enter: a var so tests that need no real settle (a fake tmux, whose
+// screen does not redraw) skip it. Tests that cancel inside that window
+// restore time.Sleep.
+var teardownKeySleep = time.Sleep
+
 // teardownTmuxTimeout bounds each tmux subprocess, matching the ceiling used
 // everywhere else in this package. A wedged tmux server must never block the
 // TUI.
@@ -631,12 +637,22 @@ const teardownKillTimeout = 20 * time.Second
 // sent is the text submitted, set with pane on success: an answer dropped
 // after a cancel still says what already went in (the handler warns that
 // claude may exit when it was "/exit").
+//
+// unverified marks a success (pane and sent set) that nothing confirmed: a
+// remote /exit whose Enter's send-keys failed, and whose box was then never
+// read empty, nor claude seen gone, but never seen holding text either (see
+// exitSubmittedDespiteEnterError's exitSubmitUnverified). The Enter may not
+// have landed, so /exit may still sit typed: the handler does not take it as
+// proof that the prompt was cleared (no clearLeftTypedAfterSend), and an exit
+// wait that then ends without claude leaving says /exit may be left typed
+// and clears it (see model.teardownSentUnverified).
 type teardownSentMsg struct {
 	note, pane   string
 	sent         string
 	keepNote     bool
 	leftTyped    bool
 	dialogClosed bool
+	unverified   bool
 	gen          int
 }
 
@@ -770,7 +786,7 @@ func sendPromptKeys(pane, text string, beforeEnter func() bool) error {
 			return &promptKeysError{stage: stages[i], err: err}
 		}
 	}
-	time.Sleep(teardownKeyDelay) // see teardownKeyDelay
+	teardownKeySleep(teardownKeyDelay) // see teardownKeyDelay
 	if beforeEnter != nil && !beforeEnter() {
 		return errPromptKeysCancelled
 	}
@@ -1159,11 +1175,19 @@ func killSessionStillThere(session string) (standing bool, err error) {
 
 // hasSessionGone reports whether errText, a failed has-session's error
 // (tmux's stderr included, see tmuxError), says the session is gone: tmux's
-// "can't find session", "no server running" (which is also how tmux reports
-// a socket that refuses connections), or "error connecting to" together with
-// "No such file or directory" (the server's socket is missing: no server, so
-// no session), all matched case-insensitively. Any other "error connecting
-// to" (Permission denied, too many open files, a resource temporarily
+// "can't find session", "no server running", or "error connecting to"
+// together with "No such file or directory" (the server's socket is missing:
+// no server, so no session), all matched case-insensitively. Against a real
+// tmux (3.8, pinned by TestHasSessionGoneAgainstRealTmux) a socket that does
+// not exist (ENOENT) prints "error connecting to <socket> (No such file or
+// directory)", and a socket file nothing listens on (ECONNREFUSED) prints
+// "no server running on <socket>". Other versions may print "no server
+// running" for both; both forms are matched either way. The "No such file"
+// match reads the C-locale
+// strerror text: under a localized strerror it does not match, and the
+// failure falls through to undecided (err returned), which is the safe
+// side: a retry, never a record dropped. Any other "error connecting to"
+// (Permission denied, too many open files, a resource temporarily
 // unavailable) says nothing about the server, so it is not gone; nor is
 // anything else (a timeout, an unexpected message).
 func hasSessionGone(errText string) bool {

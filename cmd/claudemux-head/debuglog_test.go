@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,5 +160,35 @@ func TestWarnLogfFallsBackToTempDir(t *testing.T) {
 	if len(lines) != 3 || !strings.Contains(lines[0], "state dir unresolved") ||
 		!strings.HasSuffix(lines[1], " one") || !strings.HasSuffix(lines[2], " two") {
 		t.Errorf("log = %q, want the reason once, then both warnings", data)
+	}
+}
+
+// failingWriter fails every write, as a full disk would.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// A fallback note whose write fails is not counted as written: the next
+// warning tries it again, and once one succeeds it is not written again.
+func TestWarnLogNoteFallbackRetriesFailedNote(t *testing.T) {
+	warnLogMu.Lock()
+	defer warnLogMu.Unlock()
+	prev := warnLogFallbackNoted
+	warnLogFallbackNoted = false
+	defer func() { warnLogFallbackNoted = prev }()
+	reason := errors.New("no home")
+	warnLogNoteFallback(failingWriter{}, "/tmp/x.log", "stamp", reason)
+	if warnLogFallbackNoted {
+		t.Fatal("noted after a failed write, want it retried with the next warning")
+	}
+	var b strings.Builder
+	warnLogNoteFallback(&b, "/tmp/x.log", "stamp", reason)
+	if !warnLogFallbackNoted || !strings.Contains(b.String(), "state dir unresolved (no home); warnings go to /tmp/x.log") {
+		t.Fatalf("noted=%v log=%q, want the retried note written", warnLogFallbackNoted, b.String())
+	}
+	b.Reset()
+	warnLogNoteFallback(&b, "/tmp/x.log", "stamp", reason)
+	if b.Len() != 0 {
+		t.Errorf("log = %q, want nothing once the note is written", b.String())
 	}
 }

@@ -1520,13 +1520,20 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	now := time.Now()
-	// ok is always true here: HeadPane is non-empty, checked above.
-	args, _ := endRequestArgs(s.HeadPane, verb, now)
+	args, ok := endRequestArgs(s.HeadPane, verb, now)
+	if !ok {
+		// HeadPane is checked non-empty above, so this is a bug, not a
+		// request to refuse politely: a target-less set-option would land
+		// on whatever session tmux guesses.
+		warnLogf("remote: end(force=%v) for %s: no request args for head pane %q", body.Force, s.Name, s.HeadPane)
+		remoteError(w, http.StatusInternalServerError, "internal", "couldn't build the end request")
+		return
+	}
 	// Grouped sessions: tmux resolves the pane to one session, so a grouped
 	// twin's head may never see the request. That fails safe (no end), and
 	// the head's age and startedAt checks bound any late reading of it.
 	if err := r.tmux.run(args); err != nil {
-		teardownLogf("remote: end(force=%v) for %s failed: %v", body.Force, s.Name, err)
+		warnLogf("remote: end(force=%v) for %s: writing the request to %s failed: %v", body.Force, s.Name, s.HeadPane, err)
 		remoteError(w, http.StatusBadGateway, "tmux", "tmux: "+err.Error())
 		return
 	}

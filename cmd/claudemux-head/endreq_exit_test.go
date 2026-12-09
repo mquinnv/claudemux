@@ -45,11 +45,16 @@ import (
 // late would; FAKE_CLAUDE_EXITS_ON_ENTER makes a failing Enter take claude's
 // pane away (later captures fail with "can't find pane" and list-panes no
 // longer lists %1); with FAKE_FAIL_CAPTURE_AFTER_ENTER every capture after a
-// failing Enter fails. With
+// failing Enter fails, and FAKE_AFTER_ENTER names a file whose contents
+// become the screen once a failing Enter is sent (the typed text gone with
+// the old screen: a dialog drawn over the box, say). With
 // FAKE_FAIL_OPTIONS every set-option and if-shell (the request's unset, the
 // verdict's write) fails. It pins
-// remoteExitVimMode on (read from a parsed config) and returns the log's
-// path.
+// remoteExitVimMode on (read from a parsed config), makes the settle sleeps
+// (teardownKeySleep, remoteEscapeSleep, exitClearSleep) instant (a test
+// that cancels inside one restores it: realSettleSleeps), sends the warning
+// log to a temp dir (a test that reads it sets its own), and returns the
+// log's path.
 func fakeEndTmux(t *testing.T, screen string) string {
 	t.Helper()
 	bin, dir := t.TempDir(), t.TempDir()
@@ -124,6 +129,7 @@ send-keys)
 	esac
 	case "$*" in *" Enter") [ -n "$FAKE_FAIL_ENTER" ] && {
 		[ -n "$FAKE_ENTER_LANDS" ] && rm -f "` + typedFile + `"
+		[ -n "$FAKE_AFTER_ENTER" ] && { rm -f "` + typedFile + `"; cp "$FAKE_AFTER_ENTER" "` + screenFile + `"; }
 		[ -n "$FAKE_ENTER_LANDS_LATE" ] && : > "` + enterLate + `"
 		[ -n "$FAKE_CLAUDE_EXITS_ON_ENTER" ] && : > "` + paneGone + `"
 		: > "` + enterFailed + `"
@@ -153,11 +159,15 @@ exit 0
 	// strictest reading, as with no config at all) rather than read the
 	// real home's.
 	pinRemoteExitVimMode(t, true, false)
-	// The read-back after a clear waits for claude's redraw: skip the waits.
+	// The read-back after a clear waits for claude's redraw, and the sends
+	// settle before the Enter and after an Escape: skip the waits.
 	pinExitClearSleep(t)
+	pinSettleSleeps(t, func(time.Duration) {})
+	// Every failure answer writes a warning: never to the real home's log.
+	t.Setenv(warnLogDirEnv, t.TempDir())
 	// The kill paths write session records through this fake.
 	resetRecordWriteHealth(t)
-	for _, env := range []string{"FAKE_AFTER_TEXT", "FAKE_AFTER_CLEAR", "FAKE_FAIL_CAPTURE_AFTER_TEXT", "FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_ESC_MARK", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR", "FAKE_FAIL_LOOKUP", "FAKE_EMPTY_LOOKUP", "FAKE_KILL_SURVIVES", "FAKE_FAIL_OPTIONS", "FAKE_FAIL_FIRST_CAPTURE_AFTER_TEXT", "FAKE_ENTER_LANDS", "FAKE_HAS_SESSION_ERR", "FAKE_ENTER_LANDS_LATE", "FAKE_CLAUDE_EXITS_ON_ENTER", "FAKE_FAIL_CAPTURE_AFTER_ENTER", "FAKE_FAIL_ESC_LANDS"} {
+	for _, env := range []string{"FAKE_AFTER_TEXT", "FAKE_AFTER_CLEAR", "FAKE_FAIL_CAPTURE_AFTER_TEXT", "FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_ESC_MARK", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR", "FAKE_FAIL_LOOKUP", "FAKE_EMPTY_LOOKUP", "FAKE_KILL_SURVIVES", "FAKE_FAIL_OPTIONS", "FAKE_FAIL_FIRST_CAPTURE_AFTER_TEXT", "FAKE_ENTER_LANDS", "FAKE_HAS_SESSION_ERR", "FAKE_ENTER_LANDS_LATE", "FAKE_CLAUDE_EXITS_ON_ENTER", "FAKE_FAIL_CAPTURE_AFTER_ENTER", "FAKE_FAIL_ESC_LANDS", "FAKE_AFTER_ENTER"} {
 		t.Setenv(env, "")
 	}
 	return log
@@ -170,6 +180,22 @@ func pinRemoteExitVimMode(t *testing.T, vim, assumed bool) {
 	prev := remoteExitVimMode
 	remoteExitVimMode = func() (bool, bool, error) { return vim, assumed, nil }
 	t.Cleanup(func() { remoteExitVimMode = prev })
+}
+
+// pinSettleSleeps sets teardownKeySleep and remoteEscapeSleep to sleep for
+// the rest of the test.
+func pinSettleSleeps(t *testing.T, sleep func(time.Duration)) {
+	t.Helper()
+	prevKey, prevEsc := teardownKeySleep, remoteEscapeSleep
+	teardownKeySleep, remoteEscapeSleep = sleep, sleep
+	t.Cleanup(func() { teardownKeySleep, remoteEscapeSleep = prevKey, prevEsc })
+}
+
+// realSettleSleeps restores the real settle sleeps fakeEndTmux skips, for a
+// test that cancels inside one: its goroutine needs the window to land in.
+func realSettleSleeps(t *testing.T) {
+	t.Helper()
+	pinSettleSleeps(t, time.Sleep)
 }
 
 // pinExitClearSleep makes textLeftAfterClear's pauses instant for the rest
@@ -248,6 +274,8 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		// afterClear is the screen once a C-u after the text lands ("": the
 		// typed /exit goes, any afterText screen stays).
 		afterClear string
+		// afterEnter is the screen once a failing Enter is sent (FAKE_FAIL_ENTER).
+		afterEnter string
 		vimOff     bool // claude's config says vim mode is off
 		vimAssumed bool // vim mode on, assumed: no config parsed
 		wantCalls  []string
@@ -341,6 +369,23 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		// decides.
 		{name: "Enter that failed but landed is a success", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_ENTER", "FAKE_ENTER_LANDS"},
 			wantCalls: []string{capture, clear, exit, capture, enter, capture}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit"}},
+		// The failed Enter's screen shows no box at all on every read (a
+		// dialog drawn over it, or claude shutting down): unverified. Nothing
+		// is cleared (no C-u: it could land in whatever covers the box), and
+		// the send answers success flagged unverified; the exit wait decides.
+		{name: "Enter failure with no box after it is unverified", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_ENTER"},
+			afterEnter: "some output\nand no input box\n",
+			wantCalls:  []string{capture, clear, exit, capture, enter, capture, capture, capture}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit", unverified: true}},
+		// A blank screen after the failed Enter is no reading at all, not a
+		// missing box: /exit is taken as unsubmitted and cleared.
+		{name: "Enter failure with a blank screen after it clears", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_ENTER"},
+			afterEnter: "\n\n",
+			wantCalls:  []string{capture, clear, exit, capture, enter, capture, capture, capture, clear, capture, capture, capture}, wantMsg: teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true, leftTyped: true}},
+		// The Escape's send-keys failed and the screen read again is blank:
+		// nobody knows whether the dialog closed, so the answer says so,
+		// flagged dialogClosed, and nothing more is typed.
+		{name: "failed Escape with a blank screen after it", kind: StateAwaiting, screen: dialog, afterEsc: "\n", env: []string{"FAKE_FAIL_ESC_LANDS"},
+			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: remoteExitEscapeUnknownNote, keepNote: true, dialogClosed: true}},
 		// The box read before the Enter could not be captured, and the read
 		// after the clear is clean: the plain refusal.
 		{name: "unreadable prompt after typing, clear verified", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_FIRST_CAPTURE_AFTER_TEXT"},
@@ -448,6 +493,13 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 				}
 				t.Setenv("FAKE_AFTER_CLEAR", f)
 			}
+			if c.afterEnter != "" {
+				f := filepath.Join(t.TempDir(), "after-enter.txt")
+				if err := os.WriteFile(f, []byte(c.afterEnter), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("FAKE_AFTER_ENTER", f)
+			}
 			if c.vimOff || c.vimAssumed {
 				pinRemoteExitVimMode(t, !c.vimOff, c.vimAssumed)
 			}
@@ -511,6 +563,7 @@ func TestRemoteExitCmdCancelled(t *testing.T) {
 // is cleared.
 func TestRemoteExitCmdCancelledBeforeEnter(t *testing.T) {
 	log := fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
+	realSettleSleeps(t) // the cancel lands inside the settle
 	mark := filepath.Join(t.TempDir(), "typed")
 	t.Setenv("FAKE_TEXT_MARK", mark)
 	cancelled := new(atomic.Bool)
@@ -536,6 +589,7 @@ func TestRemoteExitCmdCancelledBeforeEnter(t *testing.T) {
 // (read again after it) says /exit may be left typed, as a refusal's does.
 func TestRemoteExitCmdCancelledBeforeEnterExitSurvivesClear(t *testing.T) {
 	log := fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
+	realSettleSleeps(t) // the cancel lands inside the settle
 	dir := t.TempDir()
 	after := filepath.Join(dir, "after-text.txt")
 	if err := os.WriteFile(after, []byte(readFixture(t, "prompt_exit_typed.txt")), 0o644); err != nil {
@@ -613,6 +667,7 @@ func TestRemoteExitCmdEscapeThenLeftTypedWarnsOnce(t *testing.T) {
 // dropped as cancelled.
 func TestRemoteExitCmdCancelledBeforeEnterClearFails(t *testing.T) {
 	log := fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
+	realSettleSleeps(t) // the cancel lands inside the settle
 	t.Setenv("FAKE_FAIL_CLEAR", "1")
 	mark := filepath.Join(t.TempDir(), "typed")
 	t.Setenv("FAKE_TEXT_MARK", mark)
@@ -643,6 +698,7 @@ func TestRemoteExitCmdCancelledBeforeEnterClearFails(t *testing.T) {
 // shows it even though the answer is dropped as cancelled.
 func TestRemoteExitCmdCancelledAfterEscape(t *testing.T) {
 	log := fakeEndTmux(t, readFixture(t, "dialog_permit_bash.txt"))
+	realSettleSleeps(t) // the cancel lands inside the settle
 	dir := t.TempDir()
 	after := filepath.Join(dir, "after-esc.txt")
 	if err := os.WriteFile(after, []byte(readFixture(t, "prompt_empty.txt")), 0o644); err != nil {
@@ -678,6 +734,7 @@ func TestRemoteExitCmdCancelledAfterEscape(t *testing.T) {
 func TestRemoteExitCmdRefusalAfterEscapeSurvivesCancel(t *testing.T) {
 	prompt := readFixture(t, "prompt_empty.txt")
 	log := fakeEndTmux(t, readFixture(t, "dialog_permit_bash.txt"))
+	realSettleSleeps(t) // the cancel lands inside the settle
 	dir := t.TempDir()
 	after := filepath.Join(dir, "after-esc.txt")
 	if err := os.WriteFile(after, []byte("✻ Cogitating… (3s · esc to interrupt)\n"+prompt), 0o644); err != nil {
@@ -1446,6 +1503,7 @@ func TestDeskCommitCancelledBeforeEnter(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			log := fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
+			realSettleSleeps(t) // the esc lands inside the key delay
 			for _, env := range c.env {
 				t.Setenv(env, "1")
 			}
@@ -2200,6 +2258,21 @@ func TestTextLeftAfterClearRetries(t *testing.T) {
 	}
 }
 
+// A clearCheck textLeftAfterClearWith does not know is never taken as
+// cleared, even over a box that reads empty: every read is made, and the
+// reason names the check.
+func TestTextLeftAfterClearUnknownCheck(t *testing.T) {
+	clean := readFixture(t, "prompt_empty.txt")
+	reads := 0
+	why := textLeftAfterClearWith(exitCommandText, clearCheck(99), func() (string, error) {
+		reads++
+		return clean, nil
+	}, func(time.Duration) {})
+	if why != "unknown clear check 99" || reads != exitClearReads {
+		t.Errorf("why = %q after %d reads, want %q after %d", why, reads, "unknown clear check 99", exitClearReads)
+	}
+}
+
 // remoteExitCmd's clear read-back goes through exitClearSleep: the delay
 // before the first read is teardownKeyDelay.
 func TestRemoteExitCmdClearReadBackWaits(t *testing.T) {
@@ -2216,7 +2289,7 @@ func TestRemoteExitCmdClearReadBackWaits(t *testing.T) {
 }
 
 // A refusal after the Escape (not left typed) is warned of exactly once, by
-// afterEscape.
+// remoteExitCmd's summary line.
 func TestRemoteExitCmdRefusalAfterEscapeWarnsOnce(t *testing.T) {
 	fakeEndTmux(t, readFixture(t, "dialog_permit_bash.txt"))
 	warnDir := t.TempDir()
@@ -2233,8 +2306,8 @@ func TestRemoteExitCmdRefusalAfterEscapeWarnsOnce(t *testing.T) {
 	}
 	w, err := os.ReadFile(filepath.Join(warnDir, warnLogName))
 	lines := strings.Split(strings.TrimSpace(string(w)), "\n")
-	if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "after the Escape") {
-		t.Errorf("warning log = %q (err %v), want exactly one line saying \"after the Escape\"", w, err)
+	if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "exit not sent (self=%0): "+want.note) {
+		t.Errorf("warning log = %q (err %v), want exactly one summary line naming the refusal", w, err)
 	}
 }
 
@@ -2405,41 +2478,48 @@ func TestTickProbeFromBeforeReArmIgnored(t *testing.T) {
 }
 
 // exitSubmittedDespiteEnterErrorWith settles and re-reads as
-// textLeftAfterClear does: the first empty box is submitted, and so is a read
-// with no box once claude has left the pane. Reads that never find a box
-// holding text, with at least one finding no box at all, are submitted too
-// (claude may be mid-shutdown: the exit wait decides). A box seen holding
-// /exit on any read, or a screen never read at all, is not.
+// textLeftAfterClear does. The first empty box, or a pane claude has left,
+// confirms the Enter. Reads that never find a box holding anything, with at
+// least one non-blank read finding no box at all, are unverified (claude may
+// be mid-shutdown, or something covers the box: the exit wait decides). A
+// box seen holding anything on any read, or no screen read at all (every
+// capture failed or blank), is not submitted.
 func TestExitSubmittedDespiteEnterErrorWith(t *testing.T) {
 	empty := readFixture(t, "prompt_empty.txt")
 	typed := readFixture(t, "prompt_exit_typed.txt")
+	const (
+		fail  = "FAIL"  // a failed capture
+		blank = "\n \n" // a capture that succeeded but shows nothing
+	)
+	three := []time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}
 	for _, c := range []struct {
 		name       string
-		reads      []string // "" is a failed capture
+		reads      []string
 		gone       bool
-		want       bool
+		want       exitSubmitOutcome
+		wantWhy    string
 		wantDelays []time.Duration
 	}{
-		{"empty at once", []string{empty}, false, true, []time.Duration{teardownKeyDelay}},
-		{"redraw lags one read", []string{typed, empty}, false, true, []time.Duration{teardownKeyDelay, exitClearRetryDelay}},
-		{"still /exit every read", []string{typed, typed, typed}, false, false,
-			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
+		{"empty at once", []string{empty}, false, exitSubmitConfirmed, "the prompt box read empty", []time.Duration{teardownKeyDelay}},
+		{"redraw lags one read", []string{typed, empty}, false, exitSubmitConfirmed, "the prompt box read empty", []time.Duration{teardownKeyDelay, exitClearRetryDelay}},
+		{"still /exit every read", []string{typed, typed, typed}, false, exitNotSubmitted, "the prompt box still held text", three},
 		// A box still on screen is read as such, even if the pane probe
 		// (wrongly) said gone: gone is asked only when no box is read.
-		{"still /exit, gone not asked", []string{typed, typed, typed}, true, false,
-			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
-		{"capture fails, pane still there", []string{"", "", ""}, false, false,
-			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
-		{"capture fails, claude gone", []string{""}, true, true, []time.Duration{teardownKeyDelay}},
-		{"no box, claude gone", []string{"out\n"}, true, true, []time.Duration{teardownKeyDelay}},
-		{"no box every read, pane still there", []string{"out\n", "out\n", "out\n"}, false, true,
-			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
-		{"capture fails, then no box", []string{"", "out\n", "out\n"}, false, true,
-			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
-		{"/exit, then no box", []string{typed, "out\n", "out\n"}, false, false,
-			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
-		{"no box, then /exit", []string{"out\n", typed, typed}, false, false,
-			[]time.Duration{teardownKeyDelay, exitClearRetryDelay, exitClearRetryDelay}},
+		{"still /exit, gone not asked", []string{typed, typed, typed}, true, exitNotSubmitted, "the prompt box still held text", three},
+		{"capture fails, pane still there", []string{fail, fail, fail}, false, exitNotSubmitted, "the prompt couldn't be read", three},
+		{"capture fails, claude gone", []string{fail}, true, exitSubmitConfirmed, "claude has left the pane", []time.Duration{teardownKeyDelay}},
+		{"no box, claude gone", []string{"out\n"}, true, exitSubmitConfirmed, "claude has left the pane", []time.Duration{teardownKeyDelay}},
+		{"no box every read, pane still there", []string{"out\n", "out\n", "out\n"}, false, exitSubmitUnverified,
+			"no prompt box on screen, and none seen holding anything", three},
+		{"capture fails, then no box", []string{fail, "out\n", "out\n"}, false, exitSubmitUnverified,
+			"no prompt box on screen, and none seen holding anything", three},
+		{"/exit, then no box", []string{typed, "out\n", "out\n"}, false, exitNotSubmitted, "the prompt box still held text", three},
+		{"no box, then /exit", []string{"out\n", typed, typed}, false, exitNotSubmitted, "the prompt box still held text", three},
+		// A blank capture is no reading at all, not a screen without a box.
+		{"blank every read", []string{blank, blank, blank}, false, exitNotSubmitted, "the prompt couldn't be read", three},
+		{"blank, then no box", []string{blank, "out\n", blank}, false, exitSubmitUnverified,
+			"no prompt box on screen, and none seen holding anything", three},
+		{"blank, claude gone", []string{blank}, true, exitSubmitConfirmed, "claude has left the pane", []time.Duration{teardownKeyDelay}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var delays []time.Duration
@@ -2450,15 +2530,15 @@ func TestExitSubmittedDespiteEnterErrorWith(t *testing.T) {
 				}
 				r := c.reads[reads]
 				reads++
-				if r == "" {
+				if r == fail {
 					return "", fmt.Errorf("capture refused")
 				}
 				return r, nil
 			}
 			gone := func() bool { return c.gone }
-			got := exitSubmittedDespiteEnterErrorWith("%1", capture, gone, func(d time.Duration) { delays = append(delays, d) })
-			if got != c.want {
-				t.Errorf("submitted = %v, want %v", got, c.want)
+			got, why := exitSubmittedDespiteEnterErrorWith("%1", capture, gone, func(d time.Duration) { delays = append(delays, d) })
+			if got != c.want || why != c.wantWhy {
+				t.Errorf("outcome = %v (%q), want %v (%q)", got, why, c.want, c.wantWhy)
 			}
 			if reads != len(c.reads) {
 				t.Errorf("reads = %d, want %d", reads, len(c.reads))
@@ -2470,29 +2550,309 @@ func TestExitSubmittedDespiteEnterErrorWith(t *testing.T) {
 	}
 }
 
-// A failed dismiss Escape writes its tmux error to the warning log, whether
-// or not the screen read again shows the dialog gone.
+// A failed dismiss Escape writes its tmux error to the warning log, then the
+// answer's summary line, whether or not the screen read again shows the
+// dialog gone. FAKE_FAIL_ESC leaves the dialog up (FAKE_AFTER_ESC is not
+// applied); FAKE_FAIL_ESC_LANDS closes it.
 func TestRemoteExitCmdEscapeErrorWarns(t *testing.T) {
 	dialog := readFixture(t, "dialog_permit_bash.txt")
 	prompt := readFixture(t, "prompt_empty.txt")
-	for _, env := range []string{"FAKE_FAIL_ESC", "FAKE_FAIL_ESC_LANDS"} {
-		t.Run(env, func(t *testing.T) {
+	for _, c := range []struct {
+		env, afterEsc, note string
+	}{
+		{"FAKE_FAIL_ESC", "", "dialog didn't close"},
+		{"FAKE_FAIL_ESC_LANDS", prompt, remoteExitEscapeErrNote},
+	} {
+		t.Run(c.env, func(t *testing.T) {
 			fakeEndTmux(t, dialog)
 			warnDir := t.TempDir()
 			t.Setenv(warnLogDirEnv, warnDir)
-			t.Setenv(env, "1")
-			f := filepath.Join(t.TempDir(), "after-esc.txt")
-			if err := os.WriteFile(f, []byte(prompt), 0o644); err != nil {
-				t.Fatal(err)
+			t.Setenv(c.env, "1")
+			if c.afterEsc != "" {
+				f := filepath.Join(t.TempDir(), "after-esc.txt")
+				if err := os.WriteFile(f, []byte(c.afterEsc), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("FAKE_AFTER_ESC", f)
 			}
-			t.Setenv("FAKE_AFTER_ESC", f)
 			remoteExitCmd("%0", t.TempDir(), StateAwaiting, new(atomic.Bool))()
 			w, err := os.ReadFile(filepath.Join(warnDir, warnLogName))
 			lines := strings.Split(strings.TrimSpace(string(w)), "\n")
-			if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "dismissing the dialog on %1 failed") {
-				t.Errorf("warning log = %q (err %v), want one line saying the dismiss failed", w, err)
+			if err != nil || len(lines) != 2 || !strings.Contains(lines[0], "dismissing the dialog on %1 failed") ||
+				!strings.Contains(lines[1], "exit not sent (self=%0): "+c.note) {
+				t.Errorf("warning log = %q (err %v), want the failed dismiss, then the summary %q", w, err, c.note)
 			}
 		})
+	}
+}
+
+// remoteEscapeLandedWith's three readings after a failed Escape: a screen
+// with no dialog is closed, one with a dialog is still up, and a failed or
+// blank capture is unknown, each of those with its own warning line. The
+// settle comes first.
+func TestRemoteEscapeLandedWith(t *testing.T) {
+	dialog := readFixture(t, "dialog_permit_bash.txt")
+	prompt := readFixture(t, "prompt_empty.txt")
+	for _, c := range []struct {
+		name     string
+		screen   string
+		err      error
+		want     escapeCheck
+		wantWarn string // "" for no warning
+	}{
+		{"dialog gone", prompt, nil, escapeDialogClosed, ""},
+		{"dialog still up", dialog, nil, escapeDialogUp, ""},
+		{"capture fails", "", fmt.Errorf("capture refused"), escapeUnknown, "reading %1 after the failed Escape failed: capture refused"},
+		{"blank screen", "\n  \n", nil, escapeUnknown, "reading %1 after the failed Escape gave a blank screen"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			warnDir := t.TempDir()
+			t.Setenv(warnLogDirEnv, warnDir)
+			var delays []time.Duration
+			got := remoteEscapeLandedWith("%1", func() (string, error) {
+				if len(delays) == 0 {
+					t.Error("captured before the settle")
+				}
+				return c.screen, c.err
+			}, func(d time.Duration) { delays = append(delays, d) })
+			if got != c.want {
+				t.Errorf("escapeCheck = %v, want %v", got, c.want)
+			}
+			if want := []time.Duration{remoteEscapeSettle}; !reflect.DeepEqual(delays, want) {
+				t.Errorf("delays = %v, want %v", delays, want)
+			}
+			w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))
+			lines := strings.Split(strings.TrimSpace(string(w)), "\n")
+			switch {
+			case c.wantWarn == "" && len(w) != 0:
+				t.Errorf("warning log = %q, want none", w)
+			case c.wantWarn != "" && (len(lines) != 1 || !strings.Contains(lines[0], c.wantWarn)):
+				t.Errorf("warning log = %q, want one line containing %q", w, c.wantWarn)
+			}
+		})
+	}
+}
+
+// One failed send writes one summary line, plus at most one with tmux's own
+// error: a failed Enter that did not land, and a failed literal send. The
+// abort on that answer then writes no "exit aborted" line of its own.
+func TestRemoteExitCmdFailureWarnsOnce(t *testing.T) {
+	for _, c := range []struct {
+		env, tmuxLine, note string
+	}{
+		{"FAKE_FAIL_ENTER", "submitting /exit on %1 failed (the prompt box still held text)", "couldn't submit /exit"},
+		{"FAKE_FAIL_SEND", "typing /exit into %1 failed", "couldn't type /exit"},
+	} {
+		t.Run(c.env, func(t *testing.T) {
+			fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
+			warnDir := t.TempDir()
+			t.Setenv(warnLogDirEnv, warnDir)
+			t.Setenv(c.env, "1")
+			msg := remoteExitCmd("%0", t.TempDir(), StateIdle, new(atomic.Bool))()
+			if want := (teardownSentMsg{note: c.note, keepNote: true}); msg != want {
+				t.Fatalf("msg = %#v, want %#v", msg, want)
+			}
+			m := teardownTestModel()
+			m.teardown = teardownExiting
+			m.teardownAt = time.Now()
+			m.endRemoteAt = time.Now().Add(-time.Second)
+			next, _ := m.update(msg)
+			if got := next.(model); got.teardown != teardownIdle || len(got.endResults) != 1 {
+				t.Fatalf("phase=%v results=%q, want aborted with a verdict", got.teardown, got.endResults)
+			}
+			w, err := os.ReadFile(filepath.Join(warnDir, warnLogName))
+			lines := strings.Split(strings.TrimSpace(string(w)), "\n")
+			if err != nil || len(lines) != 2 || !strings.Contains(lines[0], c.tmuxLine) ||
+				!strings.Contains(lines[1], "exit not sent (self=%0): "+c.note) {
+				t.Errorf("warning log = %q (err %v), want the tmux error, then one summary line", w, err)
+			}
+		})
+	}
+}
+
+// The "exit aborted" warning: an abort of a remote exit that no send answer
+// already warned of (the exit wait's timeout, an esc) writes one line naming
+// self and jsonl; an abort on a send answer that wrote its own summary
+// writes none; and a keys-committed abort writes none.
+func TestExitAbortedWarning(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name   string
+		remote bool
+		msg    tea.Msg
+		want   string // "" for no line
+	}{
+		{"exit wait timed out", true, tickMsg(now.Add(teardownExitTimeout)), `exit aborted reason="claude didn't exit" self=%1 jsonl=/tmp/s.jsonl`},
+		{"esc at the pane", true, tea.KeyMsg{Type: tea.KeyEsc}, `exit aborted reason="cancelled at the status pane" self=%1 jsonl=/tmp/s.jsonl`},
+		{"send answer already warned", true, teardownSentMsg{note: "a dialog is still open", keepNote: true}, ""},
+		{"keys-committed exit", false, tickMsg(now.Add(teardownExitTimeout)), ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			warnDir := t.TempDir()
+			t.Setenv(warnLogDirEnv, warnDir)
+			m := teardownTestModel()
+			m.jsonlPath = "/tmp/s.jsonl"
+			m.teardown = teardownExiting
+			m.teardownAt = now.Add(-time.Second)
+			if c.remote {
+				m.endRemoteAt = now.Add(-3 * time.Second)
+			}
+			next, _ := m.update(c.msg)
+			if got := next.(model); got.teardown != teardownIdle {
+				t.Fatalf("phase = %v, want aborted", got.teardown)
+			}
+			w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))
+			lines := strings.Split(strings.TrimSpace(string(w)), "\n")
+			switch {
+			case c.want == "" && len(w) != 0:
+				t.Errorf("warning log = %q, want none", w)
+			case c.want != "" && (len(lines) != 1 || !strings.Contains(lines[0], c.want)):
+				t.Errorf("warning log = %q, want one line containing %q", w, c.want)
+			}
+		})
+	}
+}
+
+// An unverified send (its Enter failed, nothing confirmed it landed) keeps
+// any left-typed warning, since nothing shows its C-u ran. When the exit wait
+// then times out, the verdict and the chip both say /exit may be left typed,
+// and the timeout issues the clear, whose clean read-back takes the warning
+// off the chip (the verdict stays as published).
+func TestUnverifiedSendExitTimeoutClearsAndWarns(t *testing.T) {
+	log := fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
+	now := time.Now()
+	reqAt := now.Add(-3 * time.Second)
+	m := teardownTestModel()
+	m.selfPane = "%0"
+	m.teardown = teardownReady
+	m, _ = m.commitTeardownExitWith(now.Add(-time.Second), reqAt, new(atomic.Bool), nil)
+	const earlier = "/exit may be left typed in prompt"
+	m = m.setLeftTypedNote(earlier, now.Add(-time.Second))
+	next, _ := m.update(teardownSentMsg{pane: "%1", sent: "/exit", unverified: true, gen: m.teardownGen})
+	m = next.(model)
+	if !m.teardownSentUnverified || m.teardownExitPane != "%1" || !m.teardownNoteLeftTyped || m.teardownNote != earlier {
+		t.Fatalf("unverified=%v pane=%q leftTyped=%v note=%q, want an unverified wait on %%1 with the warning kept",
+			m.teardownSentUnverified, m.teardownExitPane, m.teardownNoteLeftTyped, m.teardownNote)
+	}
+	next, cmd := m.update(tickMsg(now.Add(teardownExitTimeout)))
+	m = next.(model)
+	if m.teardown != teardownIdle || m.teardownSentUnverified {
+		t.Fatalf("phase=%v unverified=%v, want aborted and reset", m.teardown, m.teardownSentUnverified)
+	}
+	wantVerdict := endResultValue(reqAt, endVerdictFailed, "claude didn't exit; "+remoteExitLeftTypedNote)
+	if !reflect.DeepEqual(m.endResults, []string{wantVerdict}) {
+		t.Errorf("results = %q, want %q", m.endResults, wantVerdict)
+	}
+	if !m.teardownNoteLeftTyped || !strings.Contains(m.teardownNote, remoteExitLeftTypedNote) || !strings.Contains(m.teardownNote, "claude didn't exit") {
+		t.Errorf("chip note = %q (leftTyped=%v), want the left-typed warning and the reason", m.teardownNote, m.teardownNoteLeftTyped)
+	}
+	// The tick's own cmds (its next tick, a poll) are not run: the clear is
+	// the last one the timeout appends.
+	out := cmd()
+	batch, ok := out.(tea.BatchMsg)
+	if !ok || len(batch) == 0 {
+		t.Fatalf("tick cmd answered %T, want a batch ending in the clear", out)
+	}
+	var cleared *unverifiedExitClearedMsg
+	if c, ok := batch[len(batch)-1]().(unverifiedExitClearedMsg); ok {
+		cleared = &c
+	}
+	if cleared == nil || cleared.why != "" || cleared.gen != m.teardownGen || cleared.pane != "%1" {
+		t.Fatalf("clear answer = %#v, want a clean clear of %%1 for gen %d", cleared, m.teardownGen)
+	}
+	calls := tmuxCalls(t, log)
+	if len(calls) == 0 || calls[0] != "send-keys -t %1 C-u" {
+		t.Errorf("tmux calls = %q, want the clear first, then its read-back", calls)
+	}
+	next, _ = m.update(*cleared)
+	m = next.(model)
+	if m.teardownNoteLeftTyped || m.teardownNote != unverifiedExitClearedNote {
+		t.Errorf("chip note = %q (leftTyped=%v), want %q", m.teardownNote, m.teardownNoteLeftTyped, unverifiedExitClearedNote)
+	}
+	if !reflect.DeepEqual(m.endResults, []string{wantVerdict}) {
+		t.Errorf("results = %q, want the verdict unchanged", m.endResults)
+	}
+}
+
+// A clear after an unverified exit that cannot be verified keeps the
+// warning on the chip, putting it back if it has gone, and writes why to the
+// warning log.
+func TestUnverifiedExitClearLeftTyped(t *testing.T) {
+	fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
+	warnDir := t.TempDir()
+	t.Setenv(warnLogDirEnv, warnDir)
+	t.Setenv("FAKE_FAIL_RECLEAR", "1")
+	t.Setenv("FAKE_FAIL_CLEAR", "1")
+	t.Setenv("FAKE_FAIL_FIRST_CLEAR", "1")
+	msg := clearUnverifiedExitCmd("%1", 3)()
+	want := unverifiedExitClearedMsg{gen: 3, pane: "%1", why: clearFailedWhy}
+	if msg != want {
+		t.Fatalf("msg = %#v, want %#v", msg, want)
+	}
+	if w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName)); !strings.Contains(string(w), "may be left typed") || !strings.Contains(string(w), clearFailedWhy) {
+		t.Errorf("warning log = %q, want the left-typed warning with why", w)
+	}
+	m := teardownTestModel()
+	m.teardownGen = 3
+	got := m.applyUnverifiedExitCleared(want, time.Now())
+	if !got.teardownNoteLeftTyped || got.teardownNote != remoteExitLeftTypedNote {
+		t.Errorf("chip note = %q (leftTyped=%v), want the warning back", got.teardownNote, got.teardownNoteLeftTyped)
+	}
+}
+
+// An unverified send whose claude then leaves the pane did land: a kill
+// that fails after that says only that the session couldn't be closed, not
+// that /exit may be left typed.
+func TestUnverifiedSendThenClaudeGoneFailedKill(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	fakeEndTmux(t, "")
+	t.Setenv("FAKE_FAIL_KILL", "1")
+	now := time.Now()
+	reqAt := now.Add(-3 * time.Second)
+	m := teardownTestModel()
+	m.selfPane = "%0"
+	m.teardown = teardownReady
+	m, _ = m.commitTeardownExitWith(now, reqAt, new(atomic.Bool), nil)
+	next, _ := m.update(teardownSentMsg{pane: "%1", sent: "/exit", unverified: true, gen: m.teardownGen})
+	next, cmd := next.(model).update(claudeGoneMsg{gone: true})
+	m = next.(model)
+	if m.teardownSentUnverified {
+		t.Fatal("still unverified after claude left the pane")
+	}
+	next, _ = m.update(cmd())
+	m = next.(model)
+	if want := []string{endResultValue(reqAt, endVerdictFailed, killFailedNote)}; !reflect.DeepEqual(m.endResults, want) {
+		t.Errorf("results = %q, want %q", m.endResults, want)
+	}
+}
+
+// A confirmed send (no unverified flag) still proves its C-u ran: the
+// left-typed warning leaves the chip, as before.
+func TestConfirmedSendClearsLeftTyped(t *testing.T) {
+	now := time.Now()
+	m := teardownTestModel()
+	m.teardown = teardownReady
+	m, _ = m.commitTeardownExitWith(now, now, new(atomic.Bool), nil)
+	m = m.setLeftTypedNote(remoteExitLeftTypedNote, now)
+	next, _ := m.update(teardownSentMsg{pane: "%1", sent: "/exit", gen: m.teardownGen})
+	got := next.(model)
+	if got.teardownNoteLeftTyped || got.teardownNote != "" || got.teardownSentUnverified || got.teardownExitPane != "%1" {
+		t.Errorf("note=%q leftTyped=%v unverified=%v pane=%q, want the warning cleared and the wait on %%1",
+			got.teardownNote, got.teardownNoteLeftTyped, got.teardownSentUnverified, got.teardownExitPane)
+	}
+}
+
+// An unverified send answer dropped after its attempt was cancelled puts a
+// warning on the chip that /exit may be submitted or left typed, kept like a
+// left-typed one; nothing is typed.
+func TestDroppedUnverifiedSendWarns(t *testing.T) {
+	t.Setenv(warnLogDirEnv, t.TempDir())
+	m := teardownTestModel()
+	m.teardown = teardownIdle
+	next, cmd := m.update(teardownSentMsg{pane: "%1", sent: "/exit", unverified: true, gen: m.teardownGen})
+	got := next.(model)
+	if cmd != nil || !got.teardownNoteLeftTyped || got.teardownNote != teardownSentUnverifiedLateNote {
+		t.Errorf("note=%q leftTyped=%v cmd=%v, want the unverified late warning and no cmd", got.teardownNote, got.teardownNoteLeftTyped, cmd != nil)
 	}
 }
 

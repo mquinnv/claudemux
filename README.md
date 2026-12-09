@@ -575,16 +575,19 @@ be read, claude is working, a dialog is still on screen, the prompt couldn't be 
 cleared (vim normal mode, claude's editor setting unreadable and no INSERT footer shown, a
 multi-line draft, an unrecognised or unreadable prompt, a draft still there after clearing,
 or claude's command menu highlighting something other than `/exit`), a keystroke couldn't be
-sent, claude hasn't exited after 15 seconds, the tmux session couldn't be closed, or someone
-pressed esc at the status pane before claude quit. When a keystroke couldn't be sent, or a
-prompt check refused after `/exit` was typed, and `/exit` may be left typed in the prompt,
-the reason says so; after an esc, the status pane (not the page) warns of it. Either way the session is left alive and the page says it did
-not end, with the head's reason. If no reason arrives (an older head, say), the page says it
-did not end and points at its status pane; if the session drops off the list because its
-status pane died, the page says so rather than calling it ended. Requests older than about
-20 seconds, or from before the status pane restarted, are not acted on, and the page says
-so when it can. A session needs its status pane (head) to be ended this way. Both need
-`web.control`.
+sent (including an Esc whose failure left the dialog's state unknown), claude hasn't exited
+after 15 seconds, the tmux session couldn't be closed, or someone pressed esc at the status
+pane before claude quit. When a keystroke couldn't be sent, or a prompt check refused after
+`/exit` was typed, and `/exit` may be left typed in the prompt, the reason says so; after an
+esc, the status pane (not the page) warns that `/exit` may be left typed. When the Enter
+under `/exit` failed and nothing showed whether it landed, the head waits for claude to exit;
+if it doesn't, the reason says `/exit` may be left typed, and the head clears the prompt.
+Whether refused or failed, the session is left alive and the page says it did not end, with
+the head's reason. If no reason arrives (an older head, say), the page says it did not end
+and points at its status pane; if the session drops off the list because its status pane
+died, the page says so rather than calling it ended. Requests older than about 20 seconds,
+or from before the status pane restarted, are not acted on, and the page says so when it
+can. A session needs its status pane (head) to be ended this way. Both need `web.control`.
 
 Because it types into your sessions, the remote is off unless you turn it on,
 and every API request also needs a token (the page itself loads without one),

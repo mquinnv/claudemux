@@ -259,11 +259,10 @@ func mergeTmuxRecord(r sessionRecord, out string) (sessionRecord, bool) {
 // land, and a record rewritten for a session that then vanishes is offered
 // back after a reboot. So it first resolves this pane's session and asks
 // has-session (killSessionStillThere); only a session that still answers gets
-// its record written, and has-session saying the session is gone writes
-// nothing.
+// its record written. A session has-session reports gone gets none, and the
+// warning log says so (a misread there is what would lose the record).
 //
-// A session has-session reports gone gets no record, and the warning log
-// says so (a misread there is what would lose the record). A failed (or
+// A failed (or
 // empty) lookup, or a has-session that fails in a way hasSessionGone does
 // not read as gone, decides nothing: the pane may be gone with its
 // session, or tmux was slow. It goes to the warning log and asks for a retry

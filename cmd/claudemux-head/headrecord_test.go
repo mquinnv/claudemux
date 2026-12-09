@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -361,6 +362,8 @@ func TestWriteRecordIfSessionStandsAgainstRealTmux(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TMUX", "")
+	// The killed session's warnings must not reach the real home's log.
+	t.Setenv(warnLogDirEnv, t.TempDir())
 
 	now := time.Unix(1_800_000_000, 0)
 	r := sessionRecord{SessionID: "abc", State: "exiting", LastSeen: now.Unix()}
@@ -383,6 +386,8 @@ func TestWriteRecordIfSessionStandsAgainstRealTmux(t *testing.T) {
 	})
 
 	t.Run("session killed", func(t *testing.T) {
+		warnDir := t.TempDir()
+		t.Setenv(warnLogDirEnv, warnDir)
 		must("kill-session", "-t", "alpha")
 		dir := filepath.Join(t.TempDir(), "records")
 		// The killed session's pane no longer resolves, so the lookup fails
@@ -396,7 +401,76 @@ func TestWriteRecordIfSessionStandsAgainstRealTmux(t *testing.T) {
 		} else if err != nil && !os.IsNotExist(err) {
 			t.Errorf("reading record dir: %v", err)
 		}
+		w, err := os.ReadFile(filepath.Join(warnDir, warnLogName))
+		if lines := strings.Split(strings.TrimSpace(string(w)), "\n"); err != nil || len(lines) != 1 ||
+			!strings.Contains(lines[0], "session lookup for "+pane+" failed") {
+			t.Errorf("warning log = %q (err %v), want one line saying the lookup failed", w, err)
+		}
 	})
+}
+
+// The kill deadline's record check, against the fake tmux: a lookup that
+// answers and a has-session that reports the session gone write no record,
+// ask for no retry, and say so in the warning log, once.
+func TestWriteRecordIfSessionStandsNotStandingWarns(t *testing.T) {
+	fakeEndTmux(t, "") // has-session reports "can't find session"
+	warnDir := t.TempDir()
+	t.Setenv(warnLogDirEnv, warnDir)
+	dir := filepath.Join(t.TempDir(), "records")
+	now := time.Unix(1_800_000_000, 0)
+	r := sessionRecord{SessionID: "abc", State: "exiting", LastSeen: now.Unix()}
+	if msg := writeRecordIfSessionStandsCmd("%0", dir, r, now)(); msg != nil {
+		t.Errorf("msg = %#v, want nil", msg)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("record dir stat err = %v, want nothing written", err)
+	}
+	w, err := os.ReadFile(filepath.Join(warnDir, warnLogName))
+	if lines := strings.Split(strings.TrimSpace(string(w)), "\n"); err != nil || len(lines) != 1 ||
+		!strings.Contains(lines[0], "session 0 of %0 not standing; record not rewritten") {
+		t.Errorf("warning log = %q (err %v), want one line saying the session is not standing", w, err)
+	}
+}
+
+// hasSessionGone against what a real tmux prints, on private sockets only
+// (never the user's server): a socket that does not exist, and a socket
+// file nothing listens on, both read as gone.
+func TestHasSessionGoneAgainstRealTmux(t *testing.T) {
+	tmuxBin, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux not installed")
+	}
+	// Not t.TempDir(): its long path could pass the unix socket length limit.
+	dir, err := os.MkdirTemp("", "cmx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	dead := filepath.Join(dir, "dead")
+	l, err := net.Listen("unix", dead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Closing a unix listener unlinks its socket file by default: keep it,
+	// so the file stays with nothing listening on it (ECONNREFUSED).
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	l.Close()
+	for _, c := range []struct{ name, sock string }{
+		{"missing socket", filepath.Join(dir, "missing")},
+		{"socket nothing listens on", dead},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cmd := exec.Command(tmuxBin, "-S", c.sock, "has-session", "-t", "x")
+			cmd.Env = append(os.Environ(), "TMUX=")
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("has-session on %s succeeded", c.sock)
+			}
+			if !hasSessionGone(string(out)) {
+				t.Errorf("hasSessionGone(%q) = false, want gone", out)
+			}
+		})
+	}
 }
 
 // A record write failing every heartbeat reaches the warning log once when

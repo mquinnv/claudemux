@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,14 +18,24 @@ import (
 // regex literals with braces, which this does not understand.
 func jsFunction(t *testing.T, page, name string) string {
 	t.Helper()
+	src, err := jsFunctionSource(page, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return src
+}
+
+// jsFunctionSource is jsFunction's scan, failing with an error rather than
+// the test, so the scan itself can be tested (TestJSFunctionSource).
+func jsFunctionSource(page, name string) (string, error) {
 	m := regexp.MustCompile(`(?m)^(async )?function ` + regexp.QuoteMeta(name) + `\(`).FindStringIndex(page)
 	if m == nil {
-		t.Fatalf("function %s not found in the page", name)
+		return "", errors.New("function " + name + " not found in the page")
 	}
 	start := m[0]
 	open := strings.IndexByte(page[start:], '{')
 	if open < 0 {
-		t.Fatalf("function %s has no body", name)
+		return "", errors.New("function " + name + " has no body")
 	}
 	depth := 0
 scan:
@@ -57,12 +68,38 @@ scan:
 		case '}':
 			depth--
 			if depth == 0 {
-				return page[start : i+1]
+				return page[start : i+1], nil
 			}
 		}
 	}
-	t.Fatalf("function %s never closes", name)
-	return ""
+	return "", errors.New("function " + name + " never closes")
+}
+
+// jsFunctionSource's own guards: braces in strings and comments are
+// skipped, and a comment with no end (a "//" on the last line, an
+// unterminated "/*") stops the scan as a function that never closes, rather
+// than running off the page or returning a truncated body.
+func TestJSFunctionSource(t *testing.T) {
+	for _, c := range []struct {
+		name, page, want string
+		wantErr          bool
+	}{
+		{name: "plain", page: "function f() { return 1; }\n", want: "function f() { return 1; }"},
+		{name: "async", page: "async function f() { await g(); }\n", want: "async function f() { await g(); }"},
+		{name: "braces in strings and comments", page: "function f() {\n  const s = '}' + \"{\" + `}`; // }\n  /* { */ return s;\n}\nfunction g() {}\n",
+			want: "function f() {\n  const s = '}' + \"{\" + `}`; // }\n  /* { */ return s;\n}"},
+		{name: "unterminated line comment", page: "function f() { return 1; // }", wantErr: true},
+		{name: "unterminated block comment", page: "function f() { /* } */ return 1; /* }\n", wantErr: true},
+		{name: "never closes", page: "function f() { if (x) { return 1; }\n", wantErr: true},
+		{name: "not found", page: "function g() {}\n", wantErr: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := jsFunctionSource(c.page, "f")
+			if (err != nil) != c.wantErr || got != c.want {
+				t.Errorf("jsFunctionSource = %q, %v; want %q (error: %v)", got, err, c.want, c.wantErr)
+			}
+		})
+	}
 }
 
 // jsLine returns the page's single-line top-level declaration of name

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -75,6 +76,23 @@ var (
 	warnLogFallbackNoted bool
 )
 
+// warnLogNoteFallback writes to w, the fallback log at path, the line
+// saying why warnings go there (reason: why the state dir did not resolve),
+// unless this process already has. Only a write that succeeds counts as
+// noted: after a failed one the next warning tries the note again. Call it
+// holding warnLogMu.
+func warnLogNoteFallback(w io.Writer, path, stamp string, reason error) {
+	if warnLogFallbackNoted {
+		return
+	}
+	note := warnLogFlatten.Replace(fmt.Sprintf("claudemux state dir unresolved (%v); warnings go to %s", reason, path))
+	if _, err := fmt.Fprintf(w, "%s pid=%d %s\n", stamp, os.Getpid(), note); err != nil {
+		teardownLogf("warnLogf: writing to %s failed: %v", path, err)
+		return
+	}
+	warnLogFallbackNoted = true
+}
+
 // warnLogFallbackName is the warning log's name in os.TempDir() when the
 // state dir cannot be resolved (no home dir) and warnLogDirEnv is unset:
 // claudemux-warnings-<uid>.log, so users sharing a temp dir each get their
@@ -114,9 +132,9 @@ var warnLogFlatten = strings.NewReplacer("\r\n", " | ", "\n", " | ", "\r", " | "
 // " | ", so every warning stays one line. With no home dir to find the state
 // dir in (and no warnLogDirEnv), the log goes to os.TempDir() instead
 // (warnLogFallbackName), and a line saying why is written once per process,
-// ahead of the first warning after which the note is written (a note whose
-// write fails is tried again with the next warning). What it does when the
-// file misbehaves:
+// just before its first warning to the fallback file (a note whose write
+// fails is retried with the next warning; see warnLogNoteFallback). What it
+// does when the file misbehaves:
 //
 //   - A log over the cap that it cannot rotate (the rename fails) is
 //     truncated instead, and the first line after any fallback note in the
@@ -170,14 +188,8 @@ func warnLogf(format string, args ...any) {
 		return
 	}
 	stamp := time.Now().Format(time.RFC3339)
-	if fallbackReason != nil && !warnLogFallbackNoted {
-		note := warnLogFlatten.Replace(fmt.Sprintf("claudemux state dir unresolved (%v); warnings go to %s", fallbackReason, path))
-		if _, err := fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), note); err != nil {
-			// Not noted: the next warning tries the note again.
-			teardownLogf("warnLogf: writing to %s failed: %v", path, err)
-		} else {
-			warnLogFallbackNoted = true
-		}
+	if fallbackReason != nil {
+		warnLogNoteFallback(f, path, stamp, fallbackReason)
 	}
 	if rotation != "" {
 		if _, err := fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), rotation); err != nil {
