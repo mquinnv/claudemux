@@ -158,6 +158,46 @@ func TestWakeCmdLaunchFailureKeepsRecord(t *testing.T) {
 	}
 }
 
+func TestWakeRestoresSeenOnlyOnKeptLink(t *testing.T) {
+	seenSet := func(argv []string) bool {
+		for i := 0; i+4 < len(argv); i++ {
+			if argv[i] == "set-option" && argv[i+2] == "nap:" && argv[i+3] == deferOnSeenOption && argv[i+4] == "1" {
+				return true
+			}
+		}
+		return false
+	}
+	cases := []struct {
+		name     string
+		ciStamp  string
+		seen     bool
+		wantSeen bool
+	}{
+		{"kept link, seen", "77", true, true},
+		{"kept link, unseen", "77", false, false},
+		{"stamp differs, seen", "78", true, false},
+		{"blocker gone, seen", "", true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := &wakeStub{}
+			stubWake(t, s)
+			rec := testSleepRecord("nap", "sid-1")
+			rec.DeferOn, rec.DeferOnCreated, rec.DeferOnSeen = "ci", "77", c.seen
+			s.listing = wakeListingLine("nap", "900", "", "", "") + "\n"
+			if c.ciStamp != "" {
+				s.listing += wakeListingLine("ci", c.ciStamp, "", "", "") + "\n"
+			}
+			if msg := wakeCmd(rec, ClaudeConfig{}, wakeSwitch, "")().(swWokeMsg); msg.err != nil {
+				t.Fatal(msg.err)
+			}
+			if got := seenSet(s.ran[0]); got != c.wantSeen {
+				t.Errorf("seen set = %v, want %v in %q", got, c.wantSeen, s.ran[0])
+			}
+		})
+	}
+}
+
 // undeferRecorder swaps swUndeferCmd for a counter.
 func undeferRecorder(t *testing.T) *[]string {
 	t.Helper()

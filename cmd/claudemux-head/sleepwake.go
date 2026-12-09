@@ -169,6 +169,19 @@ func relinkSleepRecords(dir, name, oldCreated, newCreated string) {
 	}
 }
 
+// wakeMarkArgs is the woken session's defer mark. deferLinkedArgs starts a
+// link unseen; a link kept with the blocker's same stamp, whose blocker was
+// already seen working, gets the seen flag back in the same invocation. The
+// blocker never restarted, so that evidence still holds (unlike reboot
+// restore, where every blocker restarted). A dropped link never carries it.
+func wakeMarkArgs(target, value, reason string, link deferLink, seen bool) []string {
+	args := deferLinkedArgs(target, value, reason, link)
+	if seen && link.set() {
+		args = append(append(args, ";"), deferSeenArgs(target)...)
+	}
+	return args
+}
+
 // wakeCmd relaunches a sleeper and puts its defer back. A launch failure
 // leaves the record alone. After the launch the session is live, so the
 // record goes whatever else fails.
@@ -201,7 +214,7 @@ func wakeCmd(r sleepRecord, cfg ClaudeConfig, then wakeThen, note string) tea.Cm
 		if r.DeferWait {
 			value = deferWaitValue
 		}
-		if err := wakeTmuxRun(deferLinkedArgs(name+":", value, r.DeferReason, link)); err != nil {
+		if err := wakeTmuxRun(wakeMarkArgs(name+":", value, r.DeferReason, link, r.DeferOnSeen)); err != nil {
 			woke.err, woke.live = fmt.Errorf("woke, but defer not reapplied: %w", err), true
 			return woke
 		}
