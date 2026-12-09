@@ -1639,6 +1639,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.String() == "S" && isDeferValue(m.deferMark.Raw) {
 				m.deferInput = sanitizeDeferReason(m.deferMark.Reason)
 				m.sleepWait = m.deferMark.Raw == deferWaitValue
+				m.deferEditValue = m.deferMark.Raw
 			}
 			return m, nil
 		case "u":
@@ -3210,6 +3211,7 @@ func (m model) sleepEnter() (model, tea.Cmd) {
 	}
 	self, rows := m.deferScope()
 	reason, link := deferSubmit(m.deferInput, self, rows)
+	link = sleepLinkFor(m.deferEditValue, link, m.deferMark.Link)
 	wait := m.sleepWait
 	m.closeDeferPrompt()
 	sess := swSession{

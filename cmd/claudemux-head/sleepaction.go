@@ -100,6 +100,31 @@ func sleepSessionCmd(sess swSession, reason string, link deferLink, wait bool) t
 	}
 }
 
+// mergeSleepTmux folds sleepHeadCmd's display-message output (writeRecordCmd's
+// four fields plus a trailing #{session_created}) into r. The created field is
+// split off first: parseSessionNamePath cuts its tail only once, so left on it
+// would corrupt the account. created is 0 when it did not parse.
+func mergeSleepTmux(r sessionRecord, out string) (sessionRecord, int64, bool) {
+	line := strings.TrimRight(out, "\n")
+	i := strings.LastIndex(line, "\t")
+	if i < 0 {
+		return r, 0, false
+	}
+	created, _ := strconv.ParseInt(strings.TrimSpace(line[i+1:]), 10, 64)
+	r, ok := mergeTmuxRecord(r, line[:i])
+	return r, created, ok
+}
+
+// sleepLinkFor is the link a head sleep records. editValue is the mark `S`
+// found ("" for `s`): like deferSubmitCmd, an edit keeps the current link
+// unless the text names a new one.
+func sleepLinkFor(editValue string, typed, current deferLink) deferLink {
+	if editValue != "" && !typed.set() && current.set() {
+		return current
+	}
+	return typed
+}
+
 // sleepHeadCmd is the head's own sleep. The head's heartbeat lacks the tmux
 // session's name, launch dir and creation time, so they are read here, off the
 // Update loop, before handing over to sleepCmd. The project color is resolved
@@ -113,16 +138,13 @@ func sleepHeadCmd(rec sleepRecord, pane, workDir string) tea.Cmd {
 		if err != nil {
 			return sleepFailedMsg{name: rec.SessionName, err: fmt.Errorf("tmux: %w", err)}
 		}
-		line := strings.TrimRight(string(out), "\n")
-		sr, ok := mergeTmuxRecord(rec.sessionRecord, line)
+		sr, created, ok := mergeSleepTmux(rec.sessionRecord, string(out))
 		if !ok {
 			return sleepFailedMsg{name: rec.SessionName, err: fmt.Errorf("cannot read the tmux session")}
 		}
 		rec.sessionRecord = sr
-		if i := strings.LastIndex(line, "\t"); i >= 0 {
-			if c, err := strconv.ParseInt(strings.TrimSpace(line[i+1:]), 10, 64); err == nil {
-				rec.Created = c
-			}
+		if created != 0 {
+			rec.Created = created
 		}
 		if workDir != "" {
 			rec.Color, _ = projectStyleFor(ctx, workDir)

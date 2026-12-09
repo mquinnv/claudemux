@@ -98,6 +98,22 @@ func TestSleepCmdWritesRemovesKills(t *testing.T) {
 	}
 }
 
+func TestMergeSleepTmux(t *testing.T) {
+	hb := sessionRecord{Account: "head-acct"}
+	r, created, ok := mergeSleepTmux(hb, "sess\t/work/dir\tparent\tacct\t1733000000\n")
+	if !ok || r.SessionName != "sess" || r.LaunchDir != "/work/dir" || r.Parent != "parent" || r.Account != "acct" || created != 1733000000 {
+		t.Errorf("got %+v created %d ok %v", r, created, ok)
+	}
+	// No account set in tmux: the head's own survives.
+	r, created, ok = mergeSleepTmux(hb, "sess\t/work/dir\t\t\t1733000000\n")
+	if !ok || r.Account != "head-acct" || created != 1733000000 {
+		t.Errorf("empty account: got %+v created %d ok %v", r, created, ok)
+	}
+	if _, _, ok := mergeSleepTmux(hb, "garbage"); ok {
+		t.Error("garbage must not parse")
+	}
+}
+
 func TestSleepSessionCmdNoRecord(t *testing.T) {
 	oldHB := heartbeatDirFn
 	defer func() { heartbeatDirFn = oldHB }()

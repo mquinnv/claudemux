@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -73,6 +74,31 @@ func TestHeadCapitalSPrefillsBlocker(t *testing.T) {
 	next, _ = m.Update(keyRune('S'))
 	if got := next.(model); got.deferInput != "" || got.sleepWait {
 		t.Errorf("S with no defer: input %q wait %v, want empty/false", got.deferInput, got.sleepWait)
+	}
+}
+
+func TestHeadCapitalSKeepsLinkOnReword(t *testing.T) {
+	cur := deferLink{On: "ci", Created: "77"}
+	m := model{ready: true, selfPane: "%1", state: State{Kind: StateIdle},
+		deferMark: deferMark{Raw: "1", Reason: "waiting on ci", Link: cur}}
+	next, _ := m.Update(keyRune('S'))
+	got := next.(model)
+	if got.deferEditValue != "1" {
+		t.Fatalf("deferEditValue = %q", got.deferEditValue)
+	}
+	if l := sleepLinkFor(got.deferEditValue, deferLink{}, cur); l != cur {
+		t.Errorf("reworded link = %+v, want kept %+v", l, cur)
+	}
+	if l := sleepLinkFor("", deferLink{}, cur); l.set() {
+		t.Errorf("s (new defer) must not inherit a link: %+v", l)
+	}
+	newer := deferLink{On: "other", Created: "5"}
+	if l := sleepLinkFor("1", newer, cur); l != newer {
+		t.Errorf("a newly named link must win, got %+v", l)
+	}
+	rec := sleepRecordFor(sessionRecord{}, swSession{Name: "n"}, "", "reworded", sleepLinkFor("1", deferLink{}, cur), false, time.Unix(1, 0))
+	if rec.DeferOn != "ci" || rec.DeferOnCreated != "77" {
+		t.Errorf("record link = %q/%q", rec.DeferOn, rec.DeferOnCreated)
 	}
 }
 
