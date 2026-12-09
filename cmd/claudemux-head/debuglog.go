@@ -100,8 +100,17 @@ func warnLogf(format string, args ...any) {
 	}
 	warnLogMu.Lock()
 	defer warnLogMu.Unlock()
+	// warnLogMu serialises this process only; heads are separate processes.
+	// Two heads that both see the file over the cap both rename: the second
+	// moves the fresh file (a line or two, or none) over the first's
+	// warnings.log.1, losing the rotated megabyte. Warnings are rare and the
+	// window is one stat-to-rename, so the race is accepted rather than
+	// locked across processes. A rename that fails (a read-only .1, say)
+	// truncates instead, so the log still never grows past the cap.
 	if info, err := os.Stat(path); err == nil && info.Size() > warnLogMaxBytes {
-		_ = os.Rename(path, path+".1")
+		if err := os.Rename(path, path+".1"); err != nil {
+			_ = os.Truncate(path, 0)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return

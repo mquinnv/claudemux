@@ -482,6 +482,10 @@ type model struct {
 	// killFailedMsg, the teardownKillTimeout deadline), and so does a new
 	// commit; a kill that lands takes the head with the session.
 	teardownKilling bool
+	// teardownKillEscAt stamps the last esc pressed while the kill was in
+	// flight, which it cannot stop: for teardownNoteTTL the Exiting chip says
+	// so (teardownChipText) rather than leaving the key unanswered.
+	teardownKillEscAt time.Time
 	// teardownKillAt stamps the start of the kill (teardownKilling), set only
 	// when a kill was actually issued (zero otherwise). A kill
 	// still unresolved teardownKillTimeout later aborts as a failed kill (see
@@ -544,11 +548,12 @@ type model struct {
 	// is published back to the phone as a failed verdict keyed by it (see
 	// abortTeardown, endResultOption).
 	endRemoteAt time.Time
-	// endExitCancel is the in-flight remote exit's cancel signal, nil when
-	// none: remoteExitCmd checks it before the Escape, before typing /exit,
-	// and again before the Enter, and abortTeardown sets it, so an esc at
-	// the pane (or a rotation) while the remote send is still settling types
-	// nothing (or clears what it typed). A pointer because the model is
+	// endExitCancel is the in-flight exit's cancel signal (the desk's or the
+	// remote's), nil when none: remoteExitCmd checks it before the Escape,
+	// before typing /exit, and again before the Enter, teardownSendCmd before
+	// the Enter, and abortTeardown sets it, so an esc at the pane (or a
+	// rotation) while the send is still settling types nothing (or clears
+	// what it typed). A pointer because the model is
 	// copied by value on every Update; the cmd and the model must share one
 	// flag.
 	endExitCancel *atomic.Bool
@@ -559,7 +564,9 @@ type model struct {
 	// attempt's, even when that attempt is in the same phase.
 	teardownGen int
 	// endResults are endResultOption values queued this Update, written by
-	// Update's flush after the step that queued them returns.
+	// Update's flush after the step that queued them returns. Only Update
+	// flushes them: a path that calls update directly (a test) leaves them
+	// queued.
 	endResults []string
 	// startedAt is when this head was constructed. An end request stamped
 	// before it was written for a previous head of this session (left behind
@@ -1642,7 +1649,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !ok {
 		// update always returns a model today; if that ever changes, any
 		// verdict this step queued would be lost without a trace.
-		teardownLogf("Update: step returned %T, not model; queued end results (if any) are not written", next)
+		lost := "unknown"
+		if pm, isPtr := next.(*model); isPtr && pm != nil {
+			lost = fmt.Sprint(len(pm.endResults))
+		}
+		warnLogf("Update: step returned %T, not model; %s queued end result(s) not written", next, lost)
 		return next, cmd
 	}
 	if len(nm.endResults) > 0 {
@@ -1697,10 +1708,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					// cannot be called back, and an abort here would only
 					// publish a false verdict. The kill lands (taking the
 					// head) or fails and aborts on its own, bounded by
-					// teardownKillTimeout. No note: the Exiting chip
-					// ("exiting claude…", no esc hint) shows none, and it
-					// already says what is happening.
+					// teardownKillTimeout. The chip says why the key did
+					// nothing (teardownKillEscNote).
 					teardownLogf("esc ignored: the kill is in flight gen=%d", m.teardownGen)
+					m.teardownKillEscAt = time.Now()
 					return m, nil
 				}
 				return m.abortTeardown("", time.Now()), nil
@@ -2201,7 +2212,16 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the Escape answered a dialog before the commit was cancelled, and
 		// nothing else says so. A left-typed note is already on the chip
 		// (above); any other live left-typed warning stays ahead of it.
+		//
+		// A dropped SUCCESS (pane set) means the keys went in after all: the
+		// cancel came too late to stop the Enter. Nothing else would say so,
+		// and for "/exit" claude may now exit under a chip that reads idle.
 		showDropped := func(m model) model {
+			if msg.pane != "" {
+				note := teardownSentLateNote(msg.sent)
+				warnLogf("send landed after a cancel: %q submitted to %s phase=%v gen=%d current=%d", msg.sent, msg.pane, m.teardown, msg.gen, m.teardownGen)
+				return m.setTeardownNote(note, time.Now())
+			}
 			if msg.dialogClosed && !msg.leftTyped {
 				m = m.setTeardownNote(msg.note, time.Now())
 			}
@@ -2209,9 +2229,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.teardown != teardownSent && m.teardown != teardownExiting {
 			// Cancelled while the send was in flight.
-			if msg.note != "" {
-				teardownLogf("dropped send answer after cancel phase=%v gen=%d note=%q", m.teardown, msg.gen, msg.note)
-			}
+			teardownLogf("dropped send answer after cancel phase=%v gen=%d note=%q pane=%q", m.teardown, msg.gen, msg.note, msg.pane)
 			return showDropped(m), nil
 		}
 		if msg.gen != m.teardownGen {
@@ -2262,10 +2280,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case teardownProbeMsg:
-		m.teardownProbing = false
 		if m.teardown != teardownSent {
+			// A late ready-gate probe: teardownProbing now belongs to
+			// whatever this phase has in flight (the exit wait's claudeGone
+			// probe); the commit and the abort each cleared it already.
 			return m, nil
 		}
+		m.teardownProbing = false
 		if m.teardownAuto && !m.teardownInWorktree {
 			// Auto-armed without worktree evidence: the gate needs the
 			// wrap-up's own success bar. Same freshness requirement as the
@@ -2340,6 +2361,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.recordRetry = false
 		return m, nil
 
+	case recordRetryMsg:
+		m.recordRetry = true
+		return m, nil
+
 	case claudeGoneMsg:
 		m.teardownProbing = false
 		if m.teardown != teardownExiting || !msg.gone || m.teardownKilling {
@@ -2358,6 +2383,21 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, kill
 
 	case killFailedMsg:
+		if m.teardown == teardownIdle && msg.gen == m.teardownGen {
+			// This commit's kill, failing after the teardownKillTimeout
+			// deadline already aborted it. That abort wrote the record back
+			// only if has-session then said the session stood; this failure
+			// says it does, so write it now (with a retry, as
+			// abortKillFailed does) rather than leave the session out of
+			// reboot restore until the next heartbeat.
+			warnLogf("kill failed after its deadline abort gen=%d err=%v; rewriting the session record", msg.gen, msg.err)
+			if m.selfPane == "" || m.sessionID == "" {
+				return m, nil
+			}
+			now := time.Now()
+			m.recordRetry = true
+			return m, writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
+		}
 		if m.teardown != teardownExiting {
 			teardownLogf("dropped kill failure outside exiting phase=%v gen=%d err=%v", m.teardown, msg.gen, msg.err)
 			return m, nil
@@ -2655,12 +2695,32 @@ func truncateRunes(s string, max int) string {
 // judging a directory other than the one the user is looking at, and "dirty
 // tree" alone sends them to check the wrong one.
 func (m model) teardownChipText(now time.Time) string {
+	if m.teardown == teardownExiting && m.teardownKilling &&
+		!m.teardownKillEscAt.IsZero() && now.Sub(m.teardownKillEscAt) < teardownNoteTTL {
+		return "⏻ " + teardownKillEscNote
+	}
 	reason := m.teardownBlockReason
 	if reason != "" && m.teardownWorkDir != "" {
 		reason += " in " + filepath.Base(m.teardownWorkDir)
 	}
 	return teardownChip(m.teardown, m.teardownBlocked, m.teardownAuto, reason, m.teardownNote, m.teardownNoteAt, now)
 }
+
+// teardownSentLateNote is the chip note for a send whose success answer
+// arrived after its attempt was cancelled: sent (the text submitted) went in
+// regardless.
+func teardownSentLateNote(sent string) string {
+	if sent == "/exit" {
+		return "/exit was already sent; claude may exit"
+	}
+	if sent == "" {
+		return "the keys were already sent"
+	}
+	return "wrap-up was already sent"
+}
+
+// teardownKillEscNote answers an esc pressed while the kill is in flight.
+const teardownKillEscNote = "closing the tmux session; esc can't stop it"
 
 const (
 	summarizingChip = "⟳ summarizing"
@@ -3517,7 +3577,7 @@ func (m model) teardownKey() (model, tea.Cmd) {
 			return m, nil
 		}
 		m.teardownSubmitted = false
-		return m, tagTeardownSent(m.teardownGen, teardownSendCmd(m.selfPane, m.paneDir, m.teardownCmdText))
+		return m, tagTeardownSent(m.teardownGen, teardownSendCmd(m.selfPane, m.paneDir, m.teardownCmdText, nil))
 
 	case teardownReady:
 		return m.commitTeardownExit(time.Now())
@@ -3529,8 +3589,13 @@ func (m model) teardownKey() (model, tea.Cmd) {
 // wait for claude to go (the tick's claudeGone probe then kills the session).
 // One place, so the keys and the remote end request cannot drift apart on
 // what "committed" means.
+//
+// The desk's send gets a cancel signal of its own, as the remote's does
+// (commitRemoteExit): an esc during teardownKeyDelay sets it (abortTeardown)
+// and the Enter is not sent.
 func (m model) commitTeardownExit(now time.Time) (model, tea.Cmd) {
-	return m.commitTeardownExitWith(now, time.Time{}, nil, teardownSendCmd(m.selfPane, m.paneDir, "/exit"))
+	cancel := new(atomic.Bool)
+	return m.commitTeardownExitWith(now, time.Time{}, cancel, teardownSendCmd(m.selfPane, m.paneDir, "/exit", cancel))
 }
 
 // commitTeardownExitWith is commitTeardownExit with the caller's own /exit
@@ -3540,8 +3605,12 @@ func (m model) commitTeardownExit(now time.Time) (model, tea.Cmd) {
 // do either. send must report through a teardownSentMsg like
 // teardownSendCmd, since the exit wait keys on it; it is tagged with this
 // commit's teardownGen. remoteAt is the remote request's stamp (zero from
-// the keys) and cancel the remote send's cancel signal (nil from the keys):
-// both are recorded for abortTeardown.
+// the keys) and cancel the send's cancel signal: both are recorded for
+// abortTeardown.
+//
+// teardownProbing is cleared: a ready-gate probe still in flight from
+// teardownSent answers a question this phase no longer asks (its handler
+// ignores it outside teardownSent), and the exit wait must not wait on it.
 func (m model) commitTeardownExitWith(now, remoteAt time.Time, cancel *atomic.Bool, send tea.Cmd) (model, tea.Cmd) {
 	m.teardown = teardownExiting
 	m.teardownGen++
@@ -3551,6 +3620,8 @@ func (m model) commitTeardownExitWith(now, remoteAt time.Time, cancel *atomic.Bo
 	m.endExitCancel = cancel
 	m.teardownKilling = false
 	m.teardownKillAt = time.Time{}
+	m.teardownKillEscAt = time.Time{}
+	m.teardownProbing = false
 	return m, tagTeardownSent(m.teardownGen, send)
 }
 

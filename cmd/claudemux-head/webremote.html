@@ -2430,7 +2430,7 @@ function onEndTap(s) {
   const go = () => sendEnd(name, mode);
   if (mode === 'force') {
     confirmSheet('Force end ' + name + '?',
-      'Skips the wrap-up check: exits claude and closes the tmux session as it stands. A half-typed prompt at the desk is cleared. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.',
+      'Skips the wrap-up check: exits claude and closes the tmux session as it stands. A half-typed prompt at the desk is cleared; if it cannot be, nothing is sent. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.',
       'Force end', go);
   } else {
     confirmSheet('End ' + name + '?', 'The wrap-up finished. Exits claude and closes the tmux session.', 'End session', go);
@@ -2548,7 +2548,7 @@ function endFailed(name, p, reason) {
 // list shows only sessions with a running head, so the tmux session (and
 // claude) may still be there. The lobby names those in headless, and that
 // case is an error, not ended. The exiting window lasts usually 1-3s against a
-// 2s poll (15s hidden), so not having seen it is no sign of trouble: either
+// 2s poll (every 15s while the page is hidden), so not having seen it is no sign of trouble: either
 // way it reads as ended.
 function endedToast(name, p) {
   if (S.headless.includes(name)) {

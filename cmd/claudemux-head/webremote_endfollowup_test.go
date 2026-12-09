@@ -177,7 +177,7 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 		"tap.ready": map[string]any{"sheets": []any{map[string]any{"title": "End t1?",
 			"body": "The wrap-up finished. Exits claude and closes the tmux session.", "label": "End session"}}, "toasts": list()},
 		"tap.force": map[string]any{"sheets": []any{map[string]any{"title": "Force end t2?",
-			"body":  "Skips the wrap-up check: exits claude and closes the tmux session as it stands. A half-typed prompt at the desk is cleared. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.",
+			"body":  "Skips the wrap-up check: exits claude and closes the tmux session as it stands. A half-typed prompt at the desk is cleared; if it cannot be, nothing is sent. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.",
 			"label": "Force end"}}, "bodies": []any{map[string]any{"name": "t2", "force": true}}, "pending": true},
 		"tap.busy": map[string]any{"sheets": list(), "toasts": list("! t3 is busy; wait for it to finish its turn."), "polled": true},
 		// (g) A stale queue warns once and gives up END_GIVEUP_MS after the tap.
@@ -226,6 +226,9 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 		// as ended, still listed as did not end (once).
 		"fresh.gone":  list("fr ended"),
 		"fresh.stays": []any{list(), list("! fs did not end; check its status pane.")},
+		// Pinned but not on screen, gone: ended once, unpinned, the session
+		// on screen kept, nothing pending.
+		"pinnedOff": map[string]any{"toasts": list("p ended"), "pinned": nil, "current": "q", "pending": float64(0)},
 	}
 	for k, w := range want {
 		if g, ok := got[k]; !ok || !reflect.DeepEqual(g, w) {
@@ -645,6 +648,16 @@ const endHarnessScenarios = `
   onEndTap(S.sessions[0]);
   await flush();
   out['tap.busy'] = { sheets: sheetOut(), toasts: take(), polled: queuePolls > 0 };
+
+  // A pending end on a session that is pinned but not on screen: the poll
+  // that no longer lists it says ended once and unpins it, leaving the
+  // session on screen alone.
+  reset();
+  S.pinned = 'p'; S.current = 'q';
+  watchEnd('p', '1', 0n, '');
+  await poll([sess('q')]);
+  advance(300000);
+  out.pinnedOff = { toasts: take(), pinned: S.pinned, current: S.current, pending: S.endPending.size };
 
   process.stdout.write(JSON.stringify(out));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });

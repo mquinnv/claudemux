@@ -353,7 +353,7 @@ func TestRescueSwitchesPreferLobby(t *testing.T) {
 // Outside tmux there is no pane to type into; the command must report that
 // rather than shelling out or silently succeeding.
 func TestTeardownSendCmdNoPane(t *testing.T) {
-	msg := teardownSendCmd("", t.TempDir(), "/done")()
+	msg := teardownSendCmd("", t.TempDir(), "/done", nil)()
 	sent, ok := msg.(teardownSentMsg)
 	if !ok {
 		t.Fatalf("msg = %T, want teardownSentMsg", msg)

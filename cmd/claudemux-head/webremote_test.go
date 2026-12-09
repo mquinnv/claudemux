@@ -2573,13 +2573,14 @@ func TestRemotePageEndButton(t *testing.T) {
 		}
 	}
 	// The head drops a request older than endRequestMaxAge; the page's
-	// "did not end" follow-up must come after the last moment one can commit.
+	// "did not end" follow-up must come after the last moment one can commit,
+	// with at least 5s to spare for the commit to show in a poll.
 	fu := regexp.MustCompile(`const END_FOLLOWUP_MS = (\d+);`).FindStringSubmatch(page)
 	if fu == nil {
 		t.Fatal("END_FOLLOWUP_MS not found in the page")
 	}
-	if ms, _ := strconv.Atoi(fu[1]); time.Duration(ms)*time.Millisecond <= endRequestMaxAge {
-		t.Errorf("END_FOLLOWUP_MS = %sms, want more than endRequestMaxAge (%v)", fu[1], endRequestMaxAge)
+	if ms, _ := strconv.Atoi(fu[1]); time.Duration(ms)*time.Millisecond-endRequestMaxAge < 5*time.Second {
+		t.Errorf("END_FOLLOWUP_MS = %sms, want at least 5s more than endRequestMaxAge (%v)", fu[1], endRequestMaxAge)
 	}
 	// The backstop has no exiting case of its own: a non-blind first fire
 	// implies a poll (and settleEndPending) after watchEnd, which holds only
@@ -2593,26 +2594,31 @@ func TestRemotePageEndButton(t *testing.T) {
 		t.Errorf("END_FOLLOWUP_MS = %sms, want more than END_STALE_MS (%sms)", fu[1], st[1])
 	}
 	// Once exiting shows, the head may wait teardownExitTimeout for claude to
-	// quit and then abort; the re-armed backstop must outlast that wait.
+	// quit, then teardownKillTimeout for its kill of the tmux session to land,
+	// before it aborts; the re-armed backstop must outlast both waits.
 	ex := regexp.MustCompile(`const END_EXITING_FOLLOWUP_MS = (\d+);`).FindStringSubmatch(page)
 	if ex == nil {
 		t.Fatal("END_EXITING_FOLLOWUP_MS not found in the page")
 	}
-	if ms, _ := strconv.Atoi(ex[1]); time.Duration(ms)*time.Millisecond <= teardownExitTimeout+5*time.Second {
-		t.Errorf("END_EXITING_FOLLOWUP_MS = %sms, want comfortably more than teardownExitTimeout (%v)", ex[1], teardownExitTimeout)
+	if ms, _ := strconv.Atoi(ex[1]); time.Duration(ms)*time.Millisecond <= teardownExitTimeout+teardownKillTimeout {
+		t.Errorf("END_EXITING_FOLLOWUP_MS = %sms, want more than teardownExitTimeout + teardownKillTimeout (%v)",
+			ex[1], teardownExitTimeout+teardownKillTimeout)
 	}
 	// The follow-up's logic is run for real in TestRemotePageEndFollowupJS;
 	// these pin only the wiring around it that the harness doesn't run.
 	for _, want := range []string{
 		"Background agents and shells it is running stop too.",
 		// Force types C-u before /exit, so a draft at the desk goes.
-		"A half-typed prompt at the desk is cleared.",
+		"A half-typed prompt at the desk is cleared; if it cannot be, nothing is sent.",
 		// The lobby's headless list reaches the page for endedToast.
 		"S.headless = q.headless || [];",
 		// The button taps through onEndTap for the session on screen
 		// (onEndTap, its sheets and sendEnd are run in
 		// TestRemotePageEndFollowupJS).
 		"$('endBtn').onclick = () => { const s = byName(S.current); if (s) onEndTap(s); };",
+		// renderComposer shows or hides the button for the session on screen
+		// (renderEndBtn itself is run in TestRemotePageEndFollowupJS).
+		"renderEndBtn($('endBtn'), s);",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)

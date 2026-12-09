@@ -583,7 +583,7 @@ type remoteQueueView struct {
 	Sessions []remoteSession `json:"sessions"`
 	// Headless names tmux sessions left out of Sessions because they have no
 	// head pane (lost, or never had one) or their listing row was unreadable
-	// (swSnapshot.Headless).
+	// (only those that still have a pane; see swSnapshot.Headless).
 	// The page checks it before calling a pending end's vanished session
 	// ended.
 	Headless []string `json:"headless,omitempty"`

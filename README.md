@@ -566,13 +566,15 @@ the remote doesn't recognise (end that one from its status pane). Neither kills 
 itself: the remote leaves a request on the session, and its own head picks it up within
 about a second, reads the screen,
 presses Esc for a force end stopped on a question or permission prompt, checks the screen
-again, sends `/exit`, and kills the tmux session once claude quits. End refuses if claude
-has started something since the button showed or a dialog has opened. If the head refuses
-the request (claude got busy, the wrap-up isn't ready or is just starting, a startup prompt
-is open) or the exit fails (a dialog is still on screen, a keystroke couldn't be sent,
-claude hasn't exited after 15 seconds, the tmux session couldn't be closed, or someone
-pressed esc at the status pane), the session is left alive and the page says it did not
-end, with the head's reason. If no reason arrives (an older head, say), the page says it
+again, sends `/exit`, and kills the tmux session once claude quits. Both refuse if claude
+has started a turn since the button showed; End also refuses any open dialog, and Force
+refuses one that opened after the state it acted on (or that its Esc didn't close). The head
+may refuse the request (claude got busy, the wrap-up isn't ready or is just starting, a
+startup prompt is open), or the exit may fail: a dialog is still on screen, the prompt
+couldn't be cleared (vim normal mode, or a draft that survives), a keystroke couldn't be
+sent, claude hasn't exited after 15 seconds, the tmux session couldn't be closed, or someone
+pressed esc at the status pane before claude quit. Either way the session is left alive and
+the page says it did not end, with the head's reason. If no reason arrives (an older head, say), the page says it
 did not end and points at its status pane; if the session drops off the list because its
 status pane died, the page says so rather than calling it ended. Requests older than about
 20 seconds, or from before the status pane restarted, are not acted on, and the page says

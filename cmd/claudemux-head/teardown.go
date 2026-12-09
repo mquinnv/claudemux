@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -605,8 +606,8 @@ const teardownKillTimeout = 20 * time.Second
 // failure remoteExitCmd reports (no pane, a dialog that didn't close, the
 // screen check refusing, /exit not typed or not submitted, and the cancel
 // note remoteExitCancelledNote), and teardownSendCmd's "no claude pane", its
-// left-typed notes, its "couldn't submit /exit" and its "couldn't type
-// /exit"; the Exiting handler shows it as is instead of its generic "claude
+// left-typed notes, its "couldn't submit /exit", its "couldn't type /exit"
+// and its cancel note teardownSendCancelledNote; the Exiting handler shows it as is instead of its generic "claude
 // didn't exit". The wrap-up's own notes ("couldn't type wrap-up", "wrap-up
 // didn't submit") are only ever answered in teardownSent, which shows every
 // note as is, so they carry no keepNote.
@@ -622,12 +623,17 @@ const teardownKillTimeout = 20 * time.Second
 // Enter at the desk would submit that text (for "/exit", end the session).
 //
 // dialogClosed marks a note from a remote send whose Escape closed a dialog
-// (answered a question, rejected a permission prompt) before its commit was
-// cancelled. The handler shows it on the chip even when it drops the answer,
+// (answered a question, rejected a permission prompt) and that then refused
+// or was cancelled. The handler shows it on the chip even when it drops the answer,
 // keeping a live left-typed warning ahead of it: claude's state changed and
 // nobody else reports it.
+//
+// sent is the text submitted, set with pane on success: an answer dropped
+// after a cancel still says what already went in (the handler warns that
+// claude may exit when it was "/exit").
 type teardownSentMsg struct {
 	note, pane   string
+	sent         string
 	keepNote     bool
 	leftTyped    bool
 	dialogClosed bool
@@ -696,6 +702,12 @@ type promptKeysError struct {
 
 func (e *promptKeysError) Error() string { return string(e.stage) + ": " + e.err.Error() }
 func (e *promptKeysError) Unwrap() error { return e.err }
+
+// teardownSendCancelledNote is teardownSendCmd's answer when the commit was
+// cancelled before its Enter and the typed text was cleared again. The
+// handler drops it (the phase or gen no longer matches); it is named for the
+// log and the tests.
+const teardownSendCancelledNote = "cancelled before the Enter"
 
 // errPromptKeysCancelled is sendPromptKeys' answer when its beforeEnter said
 // no: the text is typed, unsubmitted, and the caller decides what to do
@@ -796,7 +808,12 @@ func tagTeardownSent(gen int, send tea.Cmd) tea.Cmd {
 // The pane is resolved here rather than cached on the model so it is always
 // the pane whose transcript the head currently follows, even if the session
 // rotated a moment ago.
-func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
+//
+// cancelled, when non-nil, is the commit's abort signal (model.endExitCancel,
+// set by abortTeardown): read right before the Enter, so an esc during
+// teardownKeyDelay submits nothing and the typed text is cleared again. nil
+// submits unconditionally (the wrap-up).
+func teardownSendCmd(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
 		_, _, pane, ok := mappedTranscript(selfPane, paneDir)
 		if !ok || pane == "" {
@@ -806,7 +823,22 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 			// handler shows it as is either way.
 			return teardownSentMsg{note: "no claude pane", keepNote: true}
 		}
-		if err := sendPromptKeys(pane, text, nil); err != nil {
+		var beforeEnter func() bool
+		if cancelled != nil {
+			beforeEnter = func() bool { return !cancelled.Load() }
+		}
+		err := sendPromptKeys(pane, text, beforeEnter)
+		if errors.Is(err, errPromptKeysCancelled) {
+			// Cancelled at the desk during the key delay: the answer is
+			// dropped (the phase moved on), but the typed text must not sit
+			// there for the next Enter.
+			teardownLogf("commit cancelled before the Enter on %s; clearing %q", pane, text)
+			if !clearUnsubmitted(pane, text) {
+				return teardownSentMsg{note: text + " may be left typed in prompt", keepNote: true, leftTyped: true}
+			}
+			return teardownSentMsg{note: teardownSendCancelledNote, keepNote: true}
+		}
+		if err != nil {
 			teardownLogf("typing %q into %s failed: %v", text, pane, err)
 			// Typed but not submitted (a failed Enter), or partly typed (a
 			// killed send-keys -l): don't leave it in the prompt for the next
@@ -843,7 +875,7 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 		// Success here means the keystrokes were delivered, NOT that claude
 		// accepted them. The model separately watches the transcript for
 		// evidence of a submitted prompt and aborts on teardownSubmitTimeout.
-		return teardownSentMsg{pane: pane}
+		return teardownSentMsg{pane: pane, sent: text}
 	}
 }
 
@@ -1052,7 +1084,8 @@ func teardownTmuxOutput(args ...string) (string, error) {
 
 // killFailedMsg reports a killSessionCmd that left the session standing. gen
 // is the teardownGen of the commit whose kill this answers (set by
-// tagKillFailed), so a late failure from an earlier commit is ignored.
+// tagKillFailed), so a late failure from an earlier commit is ignored. err
+// is never nil: every path in killSessionCmd that returns one says why.
 type killFailedMsg struct {
 	err error
 	gen int

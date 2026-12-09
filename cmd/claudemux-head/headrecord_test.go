@@ -385,8 +385,11 @@ func TestWriteRecordIfSessionStandsAgainstRealTmux(t *testing.T) {
 	t.Run("session killed", func(t *testing.T) {
 		must("kill-session", "-t", "alpha")
 		dir := filepath.Join(t.TempDir(), "records")
-		if msg := writeRecordIfSessionStandsCmd(pane, dir, r, now)(); msg != nil {
-			t.Errorf("msg = %#v, want nil for a killed session", msg)
+		// The killed session's pane no longer resolves, so the lookup fails
+		// and decides nothing: a retry is asked for (a head the kill took
+		// never reads it) and nothing is written now.
+		if msg := writeRecordIfSessionStandsCmd(pane, dir, r, now)(); msg != (recordRetryMsg{}) {
+			t.Errorf("msg = %#v, want recordRetryMsg for a killed session's failed lookup", msg)
 		}
 		if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
 			t.Errorf("record dir holds %d entries, want nothing written", len(entries))
@@ -394,4 +397,45 @@ func TestWriteRecordIfSessionStandsAgainstRealTmux(t *testing.T) {
 			t.Errorf("reading record dir: %v", err)
 		}
 	})
+}
+
+// A record write failing every heartbeat reaches the warning log once when
+// it starts, again when the condition changes, and once when writes
+// recover; the repeats go to the debug log only.
+func TestRecordWriteWarnsOncePerCondition(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(warnLogDirEnv, dir)
+	recordWriteHealth.failing = ""
+	t.Cleanup(func() { recordWriteHealth.failing = "" })
+
+	recordWriteFailed("tmux lookup", "lookup failed %d", 1)
+	recordWriteFailed("tmux lookup", "lookup failed %d", 2)
+	recordWriteFailed("tmux lookup", "lookup failed %d", 3)
+	recordWriteFailed("write", "write failed")
+	recordWriteSucceeded("alpha")
+	recordWriteSucceeded("alpha")
+
+	data, err := os.ReadFile(filepath.Join(dir, warnLogName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("warning log has %d lines, want 3:\n%s", len(lines), data)
+	}
+	for i, want := range []string{"lookup failed 1", "write failed", "record write recovered session=alpha (was failing: write)"} {
+		if !strings.Contains(lines[i], want) {
+			t.Errorf("line %d = %q, want it to hold %q", i, lines[i], want)
+		}
+	}
+}
+
+// A lookup failure from the kill deadline's record check is answered by
+// recordRetryMsg, which makes the next poll write the record.
+func TestRecordRetryMsgSetsRetry(t *testing.T) {
+	m := teardownTestModel()
+	next, _ := m.update(recordRetryMsg{})
+	if !next.(model).recordRetry {
+		t.Error("recordRetry not set by recordRetryMsg")
+	}
 }

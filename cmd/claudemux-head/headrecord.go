@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -25,6 +26,47 @@ const sessionRecordInterval = 30 * time.Second
 type recordWrittenMsg struct {
 	name string
 	at   time.Time
+}
+
+// recordRetryMsg asks for one more record write at the next poll (sets
+// recordRetry): a write that could not be decided now (see
+// writeRecordIfSessionStandsCmd) is retried rather than left to the
+// heartbeat's cadence.
+type recordRetryMsg struct{}
+
+// recordWriteHealth tracks writeRecordCmd's failures across heartbeats, so
+// a failure that repeats every 30s reaches the warning log once, when it
+// starts, and again when the writes recover, rather than on every beat.
+var recordWriteHealth struct {
+	mu      sync.Mutex
+	failing string // the failing condition, "" while writes succeed
+}
+
+// recordWriteFailed logs one failed record write: to the warning log when
+// cond is new (the first failure, or a different one), to the debug log
+// when it repeats.
+func recordWriteFailed(cond, format string, args ...any) {
+	recordWriteHealth.mu.Lock()
+	first := recordWriteHealth.failing != cond
+	recordWriteHealth.failing = cond
+	recordWriteHealth.mu.Unlock()
+	if first {
+		warnLogf(format+" (repeats go to the debug log until a write lands)", args...)
+		return
+	}
+	teardownLogf(format, args...)
+}
+
+// recordWriteSucceeded notes a landed record write, warning once that writes
+// recovered when they had been failing.
+func recordWriteSucceeded(session string) {
+	recordWriteHealth.mu.Lock()
+	was := recordWriteHealth.failing
+	recordWriteHealth.failing = ""
+	recordWriteHealth.mu.Unlock()
+	if was != "" {
+		warnLogf("record write recovered session=%s (was failing: %s)", session, was)
+	}
 }
 
 // recordDue reports whether a heartbeat should be written now: inside tmux,
@@ -168,9 +210,10 @@ func parseSessionNamePath(out string) (name, path, parent, account string, ok bo
 }
 
 // writeRecordCmd resolves this pane's session name and launch dir and writes
-// the record, as of at. Best-effort: a failure goes to the warning log (warnLogf) and
-// returns no message, and the next heartbeat tries again — the display never
-// depends on it.
+// the record, as of at. Best-effort: a failure returns no message, and the
+// next heartbeat tries again — the display never depends on it. A failure
+// reaches the warning log once when it starts and once when writes recover
+// (recordWriteFailed, recordWriteSucceeded), not on every beat.
 func writeRecordCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -178,18 +221,19 @@ func writeRecordCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd
 		out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", selfPane,
 			"#{session_name}\t#{session_path}\t#{"+parentOption+"}\t#{"+accountOption+"}").Output()
 		if err != nil {
-			warnLogf("record write: tmux lookup failed pane=%s err=%v", selfPane, err)
+			recordWriteFailed("tmux lookup", "record write: tmux lookup failed pane=%s err=%v", selfPane, err)
 			return nil
 		}
 		r, ok := mergeTmuxRecord(r, string(out))
 		if !ok {
-			warnLogf("record write: unusable tmux lookup pane=%s out=%q", selfPane, out)
+			recordWriteFailed("unusable lookup", "record write: unusable tmux lookup pane=%s out=%q", selfPane, out)
 			return nil
 		}
 		if err := writeSessionRecord(dir, r); err != nil {
-			warnLogf("record write failed session=%s err=%v", r.SessionName, err)
+			recordWriteFailed("write", "record write failed session=%s err=%v", r.SessionName, err)
 			return nil
 		}
+		recordWriteSucceeded(r.SessionName)
 		return recordWrittenMsg{name: r.SessionName, at: at}
 	}
 }
@@ -215,16 +259,24 @@ func mergeTmuxRecord(r sessionRecord, out string) (sessionRecord, bool) {
 // land, and a record rewritten for a session that then vanishes is offered
 // back after a reboot. So it first resolves this pane's session and asks
 // has-session (killSessionStillThere); only a session that still answers gets
-// its record written. A failed lookup reads as gone: the pane, and with it
-// the session, no longer resolves. A head that does survive rewrites the
-// record at its next heartbeat anyway.
+// its record written, and has-session saying no writes nothing.
+//
+// A failed (or empty) lookup decides nothing: the pane may be gone with its
+// session, or tmux was slow. It goes to the warning log and asks for a retry
+// (recordRetryMsg): a head still running to receive it is one whose session
+// stands, and the next poll writes the record; a head the kill took never
+// reads the message.
 func writeRecordIfSessionStandsCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd {
 	write := writeRecordCmd(selfPane, dir, r, at)
 	return func() tea.Msg {
 		out, err := teardownTmuxOutput("display-message", "-p", "-t", selfPane, "#{session_id}")
 		session := strings.TrimSpace(out)
-		if err != nil || session == "" || !killSessionStillThere(session) {
-			teardownLogf("kill deadline: session of %s not standing (id=%q err=%v); record not rewritten", selfPane, session, err)
+		if err != nil || session == "" {
+			warnLogf("kill deadline: session lookup for %s failed (id=%q err=%v); retrying the record write at the next poll", selfPane, session, err)
+			return recordRetryMsg{}
+		}
+		if !killSessionStillThere(session) {
+			teardownLogf("kill deadline: session %s of %s not standing; record not rewritten", session, selfPane)
 			return nil
 		}
 		return write()

@@ -58,6 +58,30 @@ func TestWarnLogfRotatesOverCap(t *testing.T) {
 	}
 }
 
+// A rotation whose rename fails (here .1 is a non-empty directory) truncates
+// the log instead, so it still never grows past the cap.
+func TestWarnLogfTruncatesWhenRotationFails(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(warnLogDirEnv, dir)
+	path := filepath.Join(dir, warnLogName)
+	if err := os.WriteFile(path, make([]byte, warnLogMaxBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path+".1", "blocker"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	warnLogf("after a failed rotation")
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > 200 || !strings.Contains(string(data), "after a failed rotation") {
+		t.Errorf("log = %d bytes, want truncated to only the new line", len(data))
+	}
+}
+
 // A log that cannot be created is skipped silently, never a panic.
 func TestWarnLogfUnwritableDirIsSilent(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "not-a-dir")
