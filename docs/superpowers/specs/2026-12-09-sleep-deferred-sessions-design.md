@@ -47,8 +47,8 @@ the blocker, the link and the worktree are kept. The session is started again
 
 ## Anti-goals
 
-- Killing a session that is in the middle of a turn or has background work
-  running. Sleep is refused with a note instead. The user can `d` it, or
+- Killing a session that is not idle at its prompt (mid-turn, on a
+  dialog, or with background work running). Sleep is refused with a note instead. The user can `d` it, or
   wait.
 - A sleeping session that reads as "gone" to the sessions deferred on it.
   Their heads would clear their defers and nudge them about a blocker that
@@ -106,20 +106,30 @@ rename them.
 
 ### Going to sleep
 
-1. **Gate.** The session must be waiting or idle (`isWaiting`, not Blocked),
-   with no background work. Otherwise the action is refused with a note
-   saying why ("busy — finish or `d` it").
-2. **Write the sleep record.** The head writes it, because it holds the
-   heartbeat fields. A sleep started from the lobby asks the head by setting
-   a session option, `@claudemux_sleep_request`, to the blocker. The head
-   polls it the same way it polls the conduct request. A request with no head
-   to answer it times out after 10 s with "no head — not slept".
-3. **Release the client.** If a client is on the session, it is sent to the
-   lobby session, or to `switch-client -l` when there is no lobby. This reuses
-   what defer does to release the client.
-4. **Kill.** The head removes its own heartbeat record (the session ended on
-   purpose, so reboot restore must not offer it), then runs
-   `killSessionCmd`.
+1. **Gate.** Only a session whose published state is exactly `Idle` can
+   sleep. Every other state is mid-turn, on a prompt or dialog that belongs
+   to a turn, still starting, or has background work (`Background:N`,
+   `Unsure:N`). `sleepRefusal(state)` returns the note shown in its place:
+   "busy: let it finish, or d it" or "still starting".
+2. **Build the record.** The surface that sleeps the session builds the
+   record itself, so a lobby or the phone needs nothing from the head. The
+   heartbeat record (`sessions/<name>.json`) supplies the launch dir, cwd,
+   account and parent. The session id comes from the claude pane's pane map
+   (`readPaneRecord`), because the heartbeat can be up to 30 s stale across
+   a `/clear`, with the heartbeat's id as the fallback. The topic, summary,
+   model, color, emoji, context, creation stamp and defer link come from the
+   lobby's row (`swSession`). The head fills the same fields from its own
+   model.
+3. **Write the record, then kill.** `sleepCmd(rec, pane)` writes the sleep
+   record, removes the heartbeat record, and runs `killSessionCmd(pane)`.
+   That moves every attached client to the lobby (falling back to `-l`)
+   before the session goes. If the write fails, nothing is killed and the
+   error is reported.
+
+The head's heartbeat may land once more between the remove and the kill.
+Reboot restore therefore skips any lost record whose name has a sleep record
+(`selectLost` takes the set of sleeping names), so a sleeper is never offered
+as lost.
 
 If the kill fails, the record and the live session coexist. The lobby
 resolves that (below), so nothing is lost and nothing shows twice.
@@ -222,7 +232,8 @@ rows reach them once the lobby lists them. `webFleetSession` gains
 
 ### Reboot restore
 
-Restore ignores `sleeping/` and needs no change. Restore can recreate a
+Restore never reads `sleeping/` as lost sessions; its only change is the
+sleeping-names exclusion above. Restore can recreate a
 session under a sleeper's name only if the user started a live session with
 that name before the reboot, and the name-collision rule above covers that
 case.
