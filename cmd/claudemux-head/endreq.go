@@ -130,15 +130,21 @@ func endRequestClearCmd(pane string) tea.Cmd {
 // as it stood. failed: it committed, and the exit then aborted, for example
 // because the screen check refused, /exit could not be typed or submitted,
 // claude did not exit in time, or someone pressed esc at the status pane.
-// Nothing is written on success, since the session is then gone, nor for a
-// request the head cannot read, one more than 2×endRequestMaxAge old or
-// stamped in the future beyond endRequestMaxAge (nobody is waiting on it; one
-// only just past the window is refused as "request expired"), one past the
-// window that also predates this head's start (an in-window one is refused
-// as "its status pane restarted"), one read by a head with no pane (there is
-// nowhere to write the verdict), or one ignored because the session is
-// already exiting (that exit reports its own outcome). Session-scoped like
-// the request; handleEnd's next write unsets it.
+// Nothing is written:
+//
+//   - on success, since the session is then gone;
+//   - for a request the head cannot read;
+//   - for one more than 2×endRequestMaxAge old, or stamped in the future
+//     beyond endRequestMaxAge (nobody is waiting on it; one only just past
+//     the window is refused as "request expired");
+//   - for one past the window that also predates this head's start (an
+//     in-window one is refused as "its status pane restarted");
+//   - for one read by a head with no pane (there is nowhere to write it).
+//
+// A request that arrives while the session is already exiting is refused as
+// "already exiting" under its own stamp; the exit in flight reports its own
+// outcome under its own. Session-scoped like the request; handleEnd's next
+// write unsets it.
 const endResultOption = "@claudemux_end_result"
 
 // endVerdict is the second word of an endResultOption value.
@@ -331,11 +337,12 @@ const remoteExitCancelledNote = "cancelled before typing"
 //     end never commits there) AND that screen shows one is one Escape sent,
 //     given remoteEscapeSettle (the web remote's own pause after closing a
 //     dialog before typing into the prompt it reveals), and the screen
-//     captured and judged again. A dialog the state did not know about (it opened since
-//     the poll) is refused, never dismissed: nobody judged it. A state that
-//     says a dialog is up over a screen showing none gets no Escape at all
-//     (the dialog already went; a stray Escape at an empty prompt is not
-//     harmless, see remoteExitDismissArgs) and proceeds on the clean screen.
+//     captured and judged again. A dialog the state did not know about (it
+//     opened since the poll) is refused, never dismissed: nobody judged it.
+//     A state that says a dialog is up over a screen showing none gets no
+//     Escape at all (the dialog already went; a stray Escape at an empty
+//     prompt is not harmless, see remoteExitDismissArgs) and proceeds on the
+//     clean screen.
 //  3. Only a dialog-free screen gets sendPromptKeys' C-u, "/exit", Enter,
 //     and only if the commit was not cancelled meanwhile; the signal is read
 //     again right before the Enter. A failed or cancelled Enter leaves
@@ -440,11 +447,16 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 // kill, the closing publish of "exiting") is the existing teardown machinery.
 // A commit records the request's stamp (endRemoteAt) so a later abort can be
 // published back as a failed verdict; a refusal of a readable, in-window
-// request (or of one only just past the window, "request expired")
-// publishes a refused one (see endResultOption). Two in-window
-// requests get no verdict: one on a head with no pane (there is nowhere to
-// write it) and one that arrives while the session is already exiting (that
-// exit reports its own outcome; the chip notes the ignored request).
+// request (or of one only just past the window, "request expired") publishes
+// a refused one (see endResultOption), including one that arrives while the
+// session is already exiting ("already exiting"). No verdict is published
+// for:
+//
+//   - an unreadable request;
+//   - one more than 2×endRequestMaxAge old, or stamped in the future beyond
+//     endRequestMaxAge;
+//   - one past the window that also predates this head's start;
+//   - one read by a head with no pane (there is nowhere to write it).
 //
 // Every new non-empty value is consumed whether or not it is acted on,
 // garbage included: this path ends sessions, so a mark the head cannot read,
@@ -478,15 +490,17 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		teardownLogf("remote end: dropped request %q from before this head started at %v", raw, m.startedAt)
 		return m.publishEndResult(at, endVerdictRefused, "its status pane restarted"), consume
 	}
-	if m.selfPane == "" || m.teardown == teardownExiting {
-		// No verdict: without a pane there is nowhere to write one, and an
-		// exiting session's own commit reports its outcome. The chip says
-		// the request was seen, so nobody at the pane wonders about it.
-		teardownLogf("remote end: ignored %q phase=%v pane=%q", raw, m.teardown, m.selfPane)
-		if m.teardown == teardownExiting {
-			m = m.setTeardownNote("remote end ignored: already exiting", now)
-		}
+	if m.selfPane == "" {
+		// No verdict: without a pane there is nowhere to write one.
+		teardownLogf("remote end: ignored %q phase=%v: no pane", raw, m.teardown)
 		return m, consume
+	}
+	if m.teardown == teardownExiting {
+		// The exit already in flight reports its own outcome under its own
+		// stamp; this request gets a verdict of its own, or the phone that
+		// sent it would wait on nothing. The chip notes it too, so nobody at
+		// the pane wonders about it.
+		return m.refuseEndRequest("already exiting", raw, at, now), consume
 	}
 	switch verb {
 	case endVerbEnd:

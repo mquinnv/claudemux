@@ -558,7 +558,8 @@ is accepted per busy spell. **Conduct** pauses and resumes the walk.
 
 The remote can also end a session. **End session** shows once a session's `/done`
 wrap-up has finished and it is `closing · ready` at its prompt; after a confirm it does
-what the second `x` does in the status pane. **Force end…** shows for any session that
+what the second `x` does in the status pane, with a fresh check of the screen first.
+**Force end…** shows for any session that
 isn't mid-turn (stuck at `closing · blocked`, errored, or with a question open) and skips the
 wrap-up check, like `X X`; uncommitted or unpushed work stays on disk. A session still
 starting can't be force-ended. Neither kills anything itself: the remote leaves a request

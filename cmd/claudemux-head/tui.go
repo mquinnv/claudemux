@@ -170,6 +170,11 @@ type model struct {
 	lastRecordAt    time.Time
 	lastRecordState string
 	lastRecordDefer string
+	// recordRetry keeps recordDue true until a recordWrittenMsg lands. Set
+	// by the kill-failure rewrite, whose record was deleted ahead of the
+	// kill, so a failed rewrite is retried by the next poll; the poll's own
+	// write clears it, falling back to the normal heartbeat cadence.
+	recordRetry bool
 
 	// publishedSince is the Since of the last publish. Paired with
 	// publishedState in maybePublishState's guard so a value-identical
@@ -463,6 +468,16 @@ type model struct {
 	// worktree still exists).
 	teardownBlockReason string
 	teardownProbing     bool
+	// teardownKilling marks the kill in flight: claudeGoneMsg reported claude
+	// gone and started killSessionCmd. While it is set the exit wait neither
+	// re-probes (each probe would start another kill) nor times out (a "claude
+	// didn't exit" abort would publish a false failed verdict while the kill
+	// is still running). Only a killFailedMsg (via abortTeardown) or a new
+	// commit clears it; a kill that lands takes the head with the session.
+	// killSessionCmd cannot hang: each of its tmux calls has its own
+	// teardownTmuxTimeout, and every path out of it either kills the session
+	// or reports a killFailedMsg.
+	teardownKilling bool
 	// teardownExitPane is the pane /exit was typed into, reported by its
 	// teardownSentMsg. The exit wait watches this pane and no other (see
 	// paneExited); until it is known there is nothing to probe.
@@ -498,8 +513,10 @@ type model struct {
 	teardownNote   string
 	teardownNoteAt time.Time
 	// teardownNoteLeftTyped marks teardownNote as a "left typed in prompt"
-	// warning (a leftTyped send answer): refuseEndRequest appends to it,
-	// rather than replacing it, while it is within teardownNoteTTL.
+	// warning (a leftTyped send answer): setTeardownNote, which every remote
+	// refusal's note (the "already exiting" one included) goes through,
+	// appends to it rather than replacing it while it is within
+	// teardownNoteTTL.
 	teardownNoteLeftTyped bool
 	// endRequestSeen is the last remote end request this head consumed
 	// (handleEndRequest), raw. The unset it issues lands asynchronously, so
@@ -513,10 +530,12 @@ type model struct {
 	// abortTeardown, endResultOption).
 	endRemoteAt time.Time
 	// endExitCancel is the in-flight remote exit's cancel signal, nil when
-	// none: remoteExitCmd checks it just before typing, and abortTeardown
-	// sets it, so an esc at the pane (or a rotation) while the remote send is
-	// still settling types nothing. A pointer because the model is copied by
-	// value on every Update; the cmd and the model must share one flag.
+	// none: remoteExitCmd checks it before the Escape, before typing /exit,
+	// and again before the Enter, and abortTeardown sets it, so an esc at
+	// the pane (or a rotation) while the remote send is still settling types
+	// nothing (or clears what it typed). A pointer because the model is
+	// copied by value on every Update; the cmd and the model must share one
+	// flag.
 	endExitCancel *atomic.Bool
 	// teardownGen counts teardown arms and exit commits. Every send they
 	// issue is tagged with it (tagTeardownSent), and the teardownSentMsg
@@ -1312,14 +1331,14 @@ func (m model) pollData() tea.Cmd {
 
 // applyHeadPoll copies the shared tmux read into msg: the lobby's conduct
 // heartbeat, this session's defer mark, its remote end request, its lineage
-// and the fleet. hp.ok is
-// false only when the head is outside tmux, when the batched exec failed, or
-// when this head's row was missing or had no session name (see forPane); a
-// leader whose snapshot predates its own defer write answers from a fresh read
-// instead (see sharedPoll). A failed read sets conductMissed and leaves every
-// *OK flag false. Update then keeps the last conduct heartbeat, defer mark,
-// session name and lineage, but marks the fleet unknown (fleet nil, fleetOK
-// false), which judgeBlocker never takes as evidence that a blocker is gone.
+// and the fleet. hp.ok is false only when the head is outside tmux, when the
+// batched exec failed, or when this head's row was missing or had no session
+// name (see forPane); a leader whose snapshot predates its own defer write
+// answers from a fresh read instead (see sharedPoll). A failed read sets
+// conductMissed and leaves every *OK flag false. Update then keeps the last
+// conduct heartbeat, defer mark, session name and lineage, but marks the
+// fleet unknown (fleet nil, fleetOK false), which judgeBlocker never takes
+// as evidence that a blocker is gone.
 func applyHeadPoll(hp headPoll, msg *dataMsg) {
 	if !hp.ok {
 		msg.conductMissed = true
@@ -1839,6 +1858,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, c)
 		}
 		if m.recordDue(now) {
+			m.recordRetry = false
 			m.lastRecordAt = now
 			m.lastRecordState = statePublishValue(m.state)
 			m.lastRecordDefer = m.recordDeferKey()
@@ -1878,6 +1898,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.teardownAuto && !m.teardownInWorktree))
 			}
 		case teardownExiting:
+			if m.teardownKilling {
+				// claude is gone and the kill is running; its failure, if
+				// any, aborts through killFailedMsg.
+				break
+			}
 			if now.Sub(m.teardownAt) >= teardownExitTimeout {
 				return m.abortTeardown("claude didn't exit", now), tea.Batch(cmds...)
 			}
@@ -2249,18 +2274,21 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.at.After(m.lastRecordAt) {
 			m.lastRecordAt = msg.at
 		}
+		m.recordRetry = false
 		return m, nil
 
 	case claudeGoneMsg:
 		m.teardownProbing = false
-		if m.teardown != teardownExiting || !msg.gone {
+		if m.teardown != teardownExiting || !msg.gone || m.teardownKilling {
 			return m, nil
 		}
 		// Ended on purpose: never offer this session back after a reboot.
 		// Removed before the kill, since a kill that lands takes the head
 		// with it; a failed kill writes the record back (killFailedMsg).
 		removeSessionRecord(sessionRecordDir(), m.recordName)
-		return m, tagKillFailed(m.teardownGen, killSessionCmd(m.selfPane))
+		kill := tagKillFailed(m.teardownGen, killSessionCmd(m.selfPane))
+		m.teardownKilling = kill != nil
+		return m, kill
 
 	case killFailedMsg:
 		if m.teardown != teardownExiting {
@@ -2276,13 +2304,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		now := time.Now()
 		m = m.abortTeardown("couldn't close the tmux session", now)
 		// The record was removed ahead of the kill; the session outlived
-		// it, so write it back now rather than at the next heartbeat.
-		// lastRecordAt waits for recordWrittenMsg to confirm the write: one
-		// that fails leaves the heartbeat due, so the next poll retries it.
+		// it, so write it back now rather than at the next heartbeat. None
+		// of recordDue's bookkeeping is advanced here: recordRetry keeps the
+		// heartbeat due until a recordWrittenMsg confirms a write, so one
+		// that fails (writeRecordCmd then returns no message) is retried by
+		// the next poll instead of waiting out sessionRecordInterval.
 		var rec tea.Cmd
 		if m.selfPane != "" && m.sessionID != "" {
-			m.lastRecordState = statePublishValue(m.state)
-			m.lastRecordDefer = m.recordDeferKey()
+			m.recordRetry = true
 			rec = writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
 		}
 		return m, rec
@@ -3466,6 +3495,7 @@ func (m model) commitTeardownExitWith(now, remoteAt time.Time, cancel *atomic.Bo
 	m.teardownAt = now
 	m.endRemoteAt = remoteAt
 	m.endExitCancel = cancel
+	m.teardownKilling = false
 	return m, tagTeardownSent(m.teardownGen, send)
 }
 
@@ -3813,6 +3843,7 @@ func (m model) abortTeardown(note string, now time.Time) model {
 	m.teardownBlocked = false
 	m.teardownBlockReason = ""
 	m.teardownProbing = false
+	m.teardownKilling = false
 	m.teardownExitPane = ""
 	m.teardownSubmitted = false
 	m.teardownArmedBusy = false

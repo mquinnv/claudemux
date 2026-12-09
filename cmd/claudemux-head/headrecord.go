@@ -20,7 +20,8 @@ const sessionRecordInterval = 30 * time.Second
 // recordWrittenMsg carries the tmux session name the record was written
 // under, so teardown can delete exactly that file, and the time the write
 // was issued for. A write issued without advancing lastRecordAt (the
-// kill-failure rewrite) advances it here, once the write has landed.
+// kill-failure rewrite) advances it here, once the write has landed, and
+// the landing clears recordRetry.
 type recordWrittenMsg struct {
 	name string
 	at   time.Time
@@ -28,15 +29,16 @@ type recordWrittenMsg struct {
 
 // recordDue reports whether a heartbeat should be written now: inside tmux,
 // bound to a session that can be resumed, not tearing down (a write racing
-// the teardown's delete would bring the record back), and either the
-// interval has passed or the published state or defer mark changed — so a
-// record never says Idle about a session that died mid-turn a few seconds
-// later, nor loses a blocker typed just before a reboot.
+// the teardown's delete would bring the record back), and either a rewrite
+// is owed (recordRetry), the interval has passed, or the published state or
+// defer mark changed — so a record never says Idle about a session that
+// died mid-turn a few seconds later, nor loses a blocker typed just before a
+// reboot.
 func (m model) recordDue(now time.Time) bool {
 	if m.selfPane == "" || m.sessionID == "" || m.teardown != teardownIdle {
 		return false
 	}
-	if m.lastRecordAt.IsZero() || now.Sub(m.lastRecordAt) >= sessionRecordInterval {
+	if m.recordRetry || m.lastRecordAt.IsZero() || now.Sub(m.lastRecordAt) >= sessionRecordInterval {
 		return true
 	}
 	return statePublishValue(m.state) != m.lastRecordState || m.recordDeferKey() != m.lastRecordDefer

@@ -224,8 +224,8 @@ func TestHandleEndRequest(t *testing.T) {
 		{name: "force while tool refused", phase: teardownIdle, kind: StateTool, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantRefused: busy, wantSeen: true, wantCmd: true},
 		{name: "force while starting refused", phase: teardownIdle, kind: StateWaiting, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantRefused: starting, wantSeen: true, wantCmd: true},
 		{name: "force while compacting refused", phase: teardownSent, kind: StateCompacting, raw: fresh(endVerbForce), wantPhase: teardownSent, wantRefused: busy, wantSeen: true, wantCmd: true},
-		{name: "force while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantNote: "remote end ignored: already exiting", wantSeen: true, wantCmd: true},
-		{name: "end while exiting is a no-op", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantNote: "remote end ignored: already exiting", wantSeen: true, wantCmd: true},
+		{name: "force while exiting refused", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantRefused: "already exiting", wantSeen: true, wantCmd: true},
+		{name: "end while exiting refused", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantRefused: "already exiting", wantSeen: true, wantCmd: true},
 		// The window's edges are inclusive, both ways.
 		{name: "request exactly endRequestMaxAge old accepted", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, now.Add(-endRequestMaxAge)), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true, commitAt: now.Add(-endRequestMaxAge)},
 		{name: "request exactly endRequestMaxAge ahead accepted", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, now.Add(endRequestMaxAge)), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true, commitAt: now.Add(endRequestMaxAge)},
@@ -569,13 +569,13 @@ func TestRefuseEndRequestKeepsLeftTypedWarning(t *testing.T) {
 	})
 }
 
-// A request that arrives while the session is already exiting sets its chip
-// note the same way a refusal does (setTeardownNote): it joins a live "left
-// typed in prompt" warning, keeping the warning's flag, and otherwise
-// replaces the note. It publishes no verdict either way.
+// A request that arrives while the session is already exiting is refused
+// through refuseEndRequest: its chip note joins a live "left typed in prompt"
+// warning, keeping the warning's flag, and otherwise replaces the note, and
+// it publishes a refused "already exiting" verdict under its own stamp.
 func TestEndRequestWhileExitingKeepsLeftTypedWarning(t *testing.T) {
 	const left = "/exit may be left typed in prompt"
-	const ignored = "remote end ignored: already exiting"
+	const refusedNote = "remote end refused: already exiting"
 	base := time.Unix(1754700000, 0).Add(10 * time.Minute)
 	exiting := func() model {
 		m := endReqTestModel(teardownExiting, StateIdle)
@@ -587,19 +587,20 @@ func TestEndRequestWhileExitingKeepsLeftTypedWarning(t *testing.T) {
 		m := exiting().setLeftTypedNote(left, base)
 		now := base.Add(time.Second)
 		got, _ := m.handleEndRequest(endRequestValue(endVerbForce, now), now)
-		if want := left + "; " + ignored; got.teardownNote != want || !got.teardownNoteLeftTyped {
+		if want := left + "; " + refusedNote; got.teardownNote != want || !got.teardownNoteLeftTyped {
 			t.Errorf("note=%q leftTyped=%v, want %q still flagged", got.teardownNote, got.teardownNoteLeftTyped, want)
 		}
-		if got.teardown != teardownExiting || len(got.endResults) != 0 {
-			t.Errorf("phase=%v results=%q, want still exiting with no verdict", got.teardown, got.endResults)
+		want := []string{endResultValue(now, endVerdictRefused, "already exiting")}
+		if got.teardown != teardownExiting || !reflect.DeepEqual(got.endResults, want) {
+			t.Errorf("phase=%v results=%q, want still exiting with %q", got.teardown, got.endResults, want)
 		}
 	})
 	t.Run("expired warning is replaced", func(t *testing.T) {
 		m := exiting().setLeftTypedNote(left, base)
 		now := base.Add(teardownNoteTTL)
 		got, _ := m.handleEndRequest(endRequestValue(endVerbEnd, now), now)
-		if got.teardownNote != ignored || got.teardownNoteLeftTyped || !got.teardownNoteAt.Equal(now) {
-			t.Errorf("note=%q leftTyped=%v at=%v, want %q unflagged at %v", got.teardownNote, got.teardownNoteLeftTyped, got.teardownNoteAt, ignored, now)
+		if got.teardownNote != refusedNote || got.teardownNoteLeftTyped || !got.teardownNoteAt.Equal(now) {
+			t.Errorf("note=%q leftTyped=%v at=%v, want %q unflagged at %v", got.teardownNote, got.teardownNoteLeftTyped, got.teardownNoteAt, refusedNote, now)
 		}
 	})
 	t.Run("other note is replaced", func(t *testing.T) {
@@ -607,8 +608,8 @@ func TestEndRequestWhileExitingKeepsLeftTypedWarning(t *testing.T) {
 		m.teardownNote, m.teardownNoteAt = "some earlier note", base
 		now := base.Add(time.Second)
 		got, _ := m.handleEndRequest(endRequestValue(endVerbForce, now), now)
-		if got.teardownNote != ignored || got.teardownNoteLeftTyped {
-			t.Errorf("note=%q leftTyped=%v, want %q unflagged", got.teardownNote, got.teardownNoteLeftTyped, ignored)
+		if got.teardownNote != refusedNote || got.teardownNoteLeftTyped {
+			t.Errorf("note=%q leftTyped=%v, want %q unflagged", got.teardownNote, got.teardownNoteLeftTyped, refusedNote)
 		}
 	})
 }

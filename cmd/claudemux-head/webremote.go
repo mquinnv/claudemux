@@ -449,9 +449,10 @@ type remoteSession struct {
 	Deferred    bool   `json:"deferred"`
 	DeferReason string `json:"defer_reason,omitempty"`
 	Closing     string `json:"closing,omitempty"`
-	// EndResult is the head's verdict on the last remote end request it did
-	// not carry through, absent when there is none. The page matches its At
-	// to the stamp POST /api/remote/end returned.
+	// EndResult is the head's verdict on the most recent remote end request,
+	// present only when the head refused that request or its exit aborted;
+	// the next request's write (handleEnd) clears it. The page matches its
+	// At to the stamp POST /api/remote/end returned.
 	EndResult *remoteEndResult `json:"end_result,omitempty"`
 	// Queue is the 1-based place in the conduct queue, 0 when not queued.
 	Queue int  `json:"queue"`
@@ -559,8 +560,9 @@ var badEndResultsLogged sync.Map
 type remoteQueueView struct {
 	Sessions []remoteSession `json:"sessions"`
 	// Headless names tmux sessions left out of Sessions because their head
-	// pane is gone (swSnapshot.Headless). The page checks it before calling
-	// a pending end's vanished session ended.
+	// pane is gone or their listing row was unreadable (swSnapshot.Headless).
+	// The page checks it before calling a pending end's vanished session
+	// ended.
 	Headless []string `json:"headless,omitempty"`
 	Queue    []string `json:"queue"`
 	Replies  []string `json:"replies"`

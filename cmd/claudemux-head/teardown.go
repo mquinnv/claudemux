@@ -584,10 +584,10 @@ const teardownTmuxTimeout = 2 * time.Second
 //
 // keepNote marks a note that already names why the send failed: every
 // failure remoteExitCmd reports (no pane, a dialog that didn't close, the
-// screen check refusing, /exit not typed or not submitted), and
-// teardownSendCmd's left-typed notes, its "couldn't submit /exit" and its
-// "couldn't type /exit"; the
-// Exiting handler shows it as is instead of its generic "claude didn't exit".
+// screen check refusing, /exit not typed or not submitted, and the cancel
+// note remoteExitCancelledNote), and teardownSendCmd's left-typed notes, its
+// "couldn't submit /exit" and its "couldn't type /exit"; the Exiting handler
+// shows it as is instead of its generic "claude didn't exit".
 //
 // gen is the teardownGen of the arm or commit whose send this answers (set
 // by tagTeardownSent); the handler ignores a message whose gen is not the

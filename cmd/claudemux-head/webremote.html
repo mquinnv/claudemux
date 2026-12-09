@@ -631,6 +631,7 @@ const S = {
   screenTall: false,
   contextOpen: { name: null, open: false }, // phone: the Context row's state, per session on screen
   endPending: new Map(), // name → pending end (see watchEnd): end requests sent, awaiting each session's exit
+  endStamps: new Map(),  // name → stamps of this page's earlier end requests for it (see noteEndStamp)
   queueAt: 0,            // when the last queue poll succeeded (ms)
 };
 
@@ -2338,11 +2339,24 @@ const END_GIVEUP_MS = 120000;
 // clock and the tap from the phone's, usually different machines, so the
 // tap time is moved back this far to allow for skew.
 const END_CLOCK_SKEW_MS = 10000;
-// endUnavailable says why s offers no end right now (endMode is '').
+// A backstop that finds the session still listed on a queue poll older
+// than this waits once more, this long, for a fresh poll before it says
+// "did not end", so a session that left in the gap reads as ended, not as
+// "did not end" followed by "ended".
+const END_FRESH_MS = 3000;
+// How many of a session's earlier end stamps the page remembers.
+const END_STAMPS_MAX = 8;
+// endUnavailable says why s offers no end right now (endMode is ''). Busy
+// is only the mid-turn states publishedStateKind knows (Thinking,
+// Compacting, a tool other than AskUserQuestion); any other state is one
+// the page can't place, and the server refuses it as unknownstate, so the
+// sentence says that rather than guess at busy.
 function endUnavailable(s) {
+  const st = s.state || '';
   return s.name + (s.closing === 'exiting' ? ' is already exiting.'
-    : s.state === 'Starting' ? ' is still starting; wait for it to finish.'
-    : ' is busy; wait for it to finish its turn.');
+    : st === 'Starting' ? ' is still starting; wait for it to finish.'
+    : st === 'Thinking' || st === 'Compacting' || st.startsWith('Tool:') ? ' is busy; wait for it to finish its turn.'
+    : "'s state isn't recognised; end it from its status pane.");
 }
 // endAtConfirm re-reads name when its sheet is confirmed, since the queue
 // may have moved on while the sheet was open: it returns the request to
@@ -2363,6 +2377,35 @@ function endAtConfirm(name, tapped) {
   }
   return { force: mode === 'force', prevAt: (s.end_result && s.end_result.at) || '' };
 }
+// sendEnd is the end sheet's confirm: tapped is the mode the sheet offered.
+async function sendEnd(name, tapped) {
+  const req = endAtConfirm(name, tapped);
+  if (!req) { pollQueue(); return; }
+  const { force, prevAt } = req;
+  // The confirm, in unix nanos on the lobby's scale (BigInt: nanos
+  // exceed 2^53), less the skew allowance: the floor for a verdict when
+  // the POST's own stamp never arrives.
+  const tapNs = BigInt(Date.now() - END_CLOCK_SKEW_MS) * 1000000n;
+  try {
+    const r = await api('/api/remote/end', { name, force });
+    toast('Ending ' + name + '…', { duration: 2400 });
+    watchEnd(name, (r && r.at) || '', tapNs, prevAt);
+    pollQueue();
+  } catch (e) {
+    if (e.code === 'unconfirmed') {
+      // The request may have been written even though no answer came
+      // back: follow it up all the same, matching by the tap time.
+      toast(e.message, { err: true, duration: 8000 });
+      watchEnd(name, '', tapNs, prevAt);
+      pollQueue();
+    } else if (!handleWriteFailure(e, name)) {
+      // notready, busy, exiting, unknownstate (and nohead, tmux): the server's sentence
+      // says why; refresh so the button matches what it saw.
+      toast(e.message, { err: true, duration: 5000 });
+      pollQueue();
+    }
+  }
+}
 $('endBtn').onclick = () => {
   const s = byName(S.current); if (!s) return;
   const mode = endMode(s);
@@ -2372,37 +2415,10 @@ $('endBtn').onclick = () => {
     return;
   }
   const name = s.name;
-  const go = async () => {
-    const req = endAtConfirm(name, mode);
-    if (!req) { pollQueue(); return; }
-    const { force, prevAt } = req;
-    // The confirm, in unix nanos on the lobby's scale (BigInt: nanos
-    // exceed 2^53), less the skew allowance: the floor for a verdict when
-    // the POST's own stamp never arrives.
-    const tapNs = BigInt(Date.now() - END_CLOCK_SKEW_MS) * 1000000n;
-    try {
-      const r = await api('/api/remote/end', { name, force });
-      toast('Ending ' + name + '…', { duration: 2400 });
-      watchEnd(name, (r && r.at) || '', tapNs, prevAt);
-      pollQueue();
-    } catch (e) {
-      if (e.code === 'unconfirmed') {
-        // The request may have been written even though no answer came
-        // back: follow it up all the same, matching by the tap time.
-        toast(e.message, { err: true, duration: 8000 });
-        watchEnd(name, '', tapNs, prevAt);
-        pollQueue();
-      } else if (!handleWriteFailure(e, name)) {
-        // notready, busy, exiting, unknownstate (and nohead, tmux): the server's sentence
-        // says why; refresh so the button matches what it saw.
-        toast(e.message, { err: true, duration: 5000 });
-        pollQueue();
-      }
-    }
-  };
+  const go = () => sendEnd(name, mode);
   if (mode === 'force') {
     confirmSheet('Force end ' + name + '?',
-      'Skips the wrap-up check: exits claude and closes the tmux session as it stands. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.',
+      'Skips the wrap-up check: exits claude and closes the tmux session as it stands. A half-typed prompt at the desk is cleared. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.',
       'Force end', go);
   } else {
     confirmSheet('End ' + name + '?', 'The wrap-up finished. Exits claude and closes the tmux session.', 'End session', go);
@@ -2415,24 +2431,41 @@ $('endBtn').onclick = () => {
 // its answer was lost); since is the confirm's floor in nanos and prevAt the
 // stamp of the verdict listed at the confirm, if any (see endVerdictMatches).
 // vanishedAt is when sessionVanished took it off the screen (0 if not) and
-// note what that said, for the verdict's toast to repeat.
+// note what that said, for the verdict's toast to repeat. refreshed is set
+// once the backstop has waited for a fresh poll (END_FRESH_MS).
 function watchEnd(name, at, since, prevAt) {
   const prev = S.endPending.get(name);
   if (prev) clearTimeout(prev.timer);
-  const p = { timer: 0, at, since, prevAt: prevAt || '', startedAt: Date.now(), sawExiting: false, leftExitingAt: 0, warned: false, vanishedAt: 0, note: '' };
+  if (at) noteEndStamp(name, at);
+  const p = { name, timer: 0, at, since, prevAt: prevAt || '', startedAt: Date.now(), sawExiting: false, leftExitingAt: 0, warned: false, vanishedAt: 0, note: '', refreshed: false };
   S.endPending.set(name, p);
   armEndFollowup(name, p, END_FOLLOWUP_MS);
+}
+
+// noteEndStamp remembers at as answering one of this page's end requests
+// for name: a stamp a POST returned, or the stamp of a verdict that was
+// reported. A later request whose POST answer was lost must not take one
+// of them for its own (endVerdictMatches).
+function noteEndStamp(name, at) {
+  const seen = S.endStamps.get(name) || [];
+  if (seen.includes(at)) return;
+  seen.push(at);
+  if (seen.length > END_STAMPS_MAX) seen.shift();
+  S.endStamps.set(name, seen);
 }
 
 // endVerdictMatches says whether the head's verdict r answers p's request:
 // by the exact stamp when the POST returned one, otherwise by any verdict
 // stamped at or after the tap (less the clock-skew allowance) other than
-// the one already listed at the tap, compared as BigInt since the nanos
-// exceed 2^53.
+// the one already listed at the tap and those answering this page's earlier
+// requests for the session (S.endStamps), compared as BigInt since the
+// nanos exceed 2^53.
 function endVerdictMatches(p, r) {
   if (!r || typeof r.at !== 'string') return false;
   if (p.at) return r.at === p.at;
   if (typeof p.since !== 'bigint' || r.at === p.prevAt) return false;
+  const earlier = S.endStamps.get(p.name);
+  if (earlier && earlier.includes(r.at)) return false;
   try { return BigInt(r.at) >= p.since; } catch (e) { return false; }
 }
 
@@ -2444,6 +2477,9 @@ function endVerdictMatches(p, r) {
 //   that poll can tell ended from headless (settleEndPending says which);
 // - the pre-exiting backstop finds the latest poll showing exiting: treat
 //   it as exiting and re-arm past the head's exit wait rather than report;
+// - the session is still listed on a poll older than END_FRESH_MS: ask
+//   for a fresh poll and wait for it once, since the session may have left
+//   in the gap;
 // - the session is still listed: the head never said why (an old head
 //   ignores the request silently), so point at its status pane without
 //   promising a reason.
@@ -2473,6 +2509,12 @@ function armEndFollowup(name, p, ms) {
     if (s.closing === 'exiting' && !p.sawExiting) {
       p.sawExiting = true; p.leftExitingAt = 0;
       armEndFollowup(name, p, END_EXITING_FOLLOWUP_MS);
+      return;
+    }
+    if (!p.refreshed && Date.now() - S.queueAt > END_FRESH_MS) {
+      p.refreshed = true;
+      armEndFollowup(name, p, END_FRESH_MS);
+      pollQueue();
       return;
     }
     endFailed(name, p, '');
@@ -2513,9 +2555,11 @@ function endedToast(name, p) {
 // off the screen, so this poll's S.headless decides). Leaving the list
 // while the end is pending is success (endedToast), whether or not a poll
 // caught the brief exiting window, unless the lobby lists it as headless
-// (endedToast says so instead). This is the only place that announces a
-// vanished pending end, on screen or not, and it deletes the entry as it
-// does, so it is announced once. A verdict matching this request
+// (endedToast says so instead). This is where a vanished pending end is
+// announced, on screen or not (sessionVanished may already have toasted a
+// draft-kept or nothing-sent note for one on screen, which this toast
+// repeats; it never says "ended" for a pending one), and it deletes the
+// entry as it does, so the verdict is announced once. A verdict matching this request
 // (endVerdictMatches) says why it stayed. Seeing exiting re-arms the
 // backstop past the head's exit wait. A session that showed exiting and
 // then shows anything else aborted its exit; its verdict is written in the
@@ -2530,7 +2574,7 @@ function settleEndPending() {
       continue;
     }
     const r = s.end_result;
-    if (endVerdictMatches(p, r)) { endFailed(name, p, r.reason); continue; }
+    if (endVerdictMatches(p, r)) { noteEndStamp(name, r.at); endFailed(name, p, r.reason); continue; }
     if (s.closing === 'exiting') {
       p.leftExitingAt = 0;
       if (!p.sawExiting) { p.sawExiting = true; armEndFollowup(name, p, END_EXITING_FOLLOWUP_MS); }

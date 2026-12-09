@@ -2594,23 +2594,17 @@ func TestRemotePageEndButton(t *testing.T) {
 	// these pin only the wiring around it that the harness doesn't run.
 	for _, want := range []string{
 		"Background agents and shells it is running stop too.",
+		// Force types C-u before /exit, so a draft at the desk goes.
+		"A half-typed prompt at the desk is cleared.",
 		// The lobby's headless list reaches the page for endedToast.
 		"S.headless = q.headless || [];",
-		// The sheet's go re-reads the session at the confirm (endAtConfirm),
-		// then follows the request up by the POST's stamp, or by the
-		// confirm's time when the answer was lost.
-		"const req = endAtConfirm(name, mode);",
-		"const tapNs = BigInt(Date.now() - END_CLOCK_SKEW_MS) * 1000000n;",
-		"watchEnd(name, (r && r.at) || '', tapNs, prevAt)",
+		// Both sheets confirm through sendEnd, with the mode the sheet
+		// offered (sendEnd itself is run in TestRemotePageEndFollowupJS).
+		"const go = () => sendEnd(name, mode);",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
 		}
-	}
-	// The unconfirmed branch arms the follow-up too.
-	if i := strings.Index(page, "if (e.code === 'unconfirmed') {\n        // The request may have been written"); i < 0 ||
-		!strings.Contains(page[i:i+400], "watchEnd(name, '', tapNs, prevAt);") {
-		t.Error("the end button's unconfirmed branch no longer arms watchEnd")
 	}
 	// The skew allowance must be generous (lobby and phone are usually
 	// different machines), and the give-up cap about two minutes.

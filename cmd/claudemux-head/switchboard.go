@@ -141,9 +141,11 @@ type swSnapshot struct {
 	ClientLast map[string]string
 	// Headless names the tmux sessions, other than the lobby, that are in
 	// the listing and have at least one pane but no claudemux-head pane,
-	// sorted. They are not in Sessions. The phone remote uses it so an end
-	// request whose session left Sessions because its head died (claude may
-	// still be running) is not reported as ended. A listed session with no
+	// sorted, plus any whose listing row could not be parsed while it does
+	// have panes (head or not). They are not in Sessions. The phone remote
+	// uses it so an end request whose session left Sessions because its head
+	// died (claude may still be running), or because its row was unreadable,
+	// is not reported as ended. A listed session with no
 	// panes at all is left out of both: list-sessions and list-panes are
 	// separate tmux calls, so a session killed between them (exactly what a
 	// successful remote End does) shows up in the first and not the second,
@@ -249,10 +251,17 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 		// family triple is all-or-nothing, so 15 and 16 fields are malformed;
 		// the PR is optional after it, the account after that, and the end
 		// result last.
-		if len(f) < 12 || len(f) > 20 || len(f) == 15 || len(f) == 16 || f[0] == "" {
+		if f[0] == "" || f[0] == snap.Lobby {
 			continue
 		}
-		if f[0] == snap.Lobby {
+		if len(f) < 12 || len(f) > 20 || len(f) == 15 || len(f) == 16 {
+			// Unreadable, but a session with panes (a head pane included)
+			// still exists: list it as headless rather than drop it, or the
+			// page would read a pending end on it as the session having
+			// ended. Not logged: this runs every poll.
+			if hasPane[f[0]] {
+				snap.Headless = append(snap.Headless, f[0])
+			}
 			continue
 		}
 		if !heads[f[0]] {

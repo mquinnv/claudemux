@@ -21,10 +21,11 @@ import (
 // FAKE_FAIL_RECLEAR (a C-u sent after the literal or the Enter failed),
 // FAKE_FAIL_CLEAR (a C-u sent after the literal landed, such as the clear
 // after a cancel before the Enter), FAKE_FAIL_FIRST_CLEAR (the C-u sent
-// before any text) and FAKE_FAIL_KILL (kill-session). FAKE_AFTER_ESC names a file whose contents become the
-// screen once an Escape lands, so a test can show a dialog that closes,
-// FAKE_ESC_MARK a file created once an Escape lands, and FAKE_TEXT_MARK a
-// file created once the literal text is sent. It returns the log's path.
+// before any text) and FAKE_FAIL_KILL (kill-session). FAKE_AFTER_ESC names a
+// file whose contents become the screen once an Escape lands, so a test can
+// show a dialog that closes, FAKE_ESC_MARK a file created once an Escape
+// lands, and FAKE_TEXT_MARK a file created once the literal text is sent.
+// It returns the log's path.
 func fakeEndTmux(t *testing.T, screen string) string {
 	t.Helper()
 	bin, dir := t.TempDir(), t.TempDir()
@@ -479,12 +480,37 @@ func TestKillFailedTaggedAndRecordRewritten(t *testing.T) {
 	if !got.recordDue(time.Now()) {
 		t.Error("recordDue = false after a failed rewrite, want the next heartbeat to retry")
 	}
+	// The same with a heartbeat only seconds old and nothing changed since:
+	// the failed rewrite must still be retried by the next poll, not wait
+	// out sessionRecordInterval.
+	recent := m
+	recent.lastRecordAt = time.Now().Add(-2 * time.Second)
+	recent.lastRecordState = statePublishValue(recent.state)
+	recent.lastRecordDefer = recent.recordDeferKey()
+	next, cmd = recent.update(kf)
+	r := next.(model)
+	if cmd == nil {
+		t.Fatal("no record rewrite issued")
+	}
+	if wm := cmd(); wm != nil {
+		t.Fatalf("failed rewrite returned %#v, want nil", wm)
+	}
+	if !r.recordDue(time.Now()) {
+		t.Error("recordDue = false after a failed rewrite over a fresh heartbeat, want the next poll to retry")
+	}
+	// The poll's own write takes over: recordDue's usual cadence resumes.
+	nextTick := time.Now()
+	nm, _ := r.update(tickMsg(nextTick))
+	r = nm.(model)
+	if r.recordRetry || !r.lastRecordAt.Equal(nextTick) {
+		t.Errorf("after the retrying poll: recordRetry=%v lastRecordAt=%v, want cleared at %v", r.recordRetry, r.lastRecordAt, nextTick)
+	}
 
 	at := time.Now()
 	next, _ = got.update(recordWrittenMsg{name: "s", at: at})
 	got = next.(model)
-	if !got.lastRecordAt.Equal(at) {
-		t.Errorf("lastRecordAt = %v after the confirmed write, want %v", got.lastRecordAt, at)
+	if !got.lastRecordAt.Equal(at) || got.recordRetry {
+		t.Errorf("lastRecordAt = %v recordRetry=%v after the confirmed write, want %v and cleared", got.lastRecordAt, got.recordRetry, at)
 	}
 	// A confirmation older than the last heartbeat never moves it back.
 	next, _ = got.update(recordWrittenMsg{name: "s", at: before})
@@ -1026,5 +1052,88 @@ func TestRotationAbortOfRemoteExitWritesVerdict(t *testing.T) {
 	want := "set-option -t %1 " + endResultOption + " " + endResultValue(reqAt, endVerdictFailed, "session rotated")
 	if calls := tmuxCalls(t, log)[before:]; !reflect.DeepEqual(calls, []string{want}) {
 		t.Errorf("tmux calls = %q, want %q", calls, want)
+	}
+}
+
+// Once claudeGoneMsg starts the kill, the exit wait stands down: a tick
+// neither re-probes (each probe would start another kill) nor aborts on
+// teardownExitTimeout (a false "claude didn't exit" while the kill runs).
+func TestTeardownKillInFlightTickWaits(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	fakeEndTmux(t, "")
+	m := teardownTestModel()
+	m.selfPane = "%0"
+	m.teardown = teardownReady
+	m, _ = m.commitTeardownExit(time.Now())
+	m.teardownExitPane = "%1"
+	next, cmd := m.update(claudeGoneMsg{gone: true})
+	m = next.(model)
+	if !m.teardownKilling || cmd == nil {
+		t.Fatalf("killing=%v cmd=%v, want the kill started and marked", m.teardownKilling, cmd != nil)
+	}
+	// Well past the exit timeout.
+	m.teardownAt = time.Now().Add(-2 * teardownExitTimeout)
+	next, _ = m.update(tickMsg(time.Now()))
+	got := next.(model)
+	if got.teardown != teardownExiting || !got.teardownKilling {
+		t.Errorf("phase=%v killing=%v note=%q, want still exiting with the kill in flight", got.teardown, got.teardownKilling, got.teardownNote)
+	}
+	if got.teardownProbing {
+		t.Error("tick re-probed claude while the kill is in flight")
+	}
+	if len(got.endResults) != 0 {
+		t.Errorf("published %q during the kill, want nothing", got.endResults)
+	}
+	// A second gone answer (none should be in flight) starts no second kill.
+	if _, cmd := got.update(claudeGoneMsg{gone: true}); cmd != nil {
+		t.Error("a second claudeGoneMsg started another kill")
+	}
+}
+
+// A kill that fails long after the exit timeout still aborts with its own
+// reason, publishes that reason to the phone for a remote commit, and clears
+// the kill flag.
+func TestTeardownLongKillFailureStillAborts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	fakeEndTmux(t, "")
+	t.Setenv("FAKE_FAIL_KILL", "1")
+	m := teardownTestModel()
+	m.selfPane = "%0"
+	m.teardown = teardownReady
+	remoteAt := time.Now().Add(-time.Minute)
+	m, _ = m.commitTeardownExitWith(time.Now(), remoteAt, nil, nil)
+	m.teardownExitPane = "%1"
+	next, cmd := m.update(claudeGoneMsg{gone: true})
+	m = next.(model)
+	kf, ok := cmd().(killFailedMsg)
+	if !ok {
+		t.Fatal("kill did not report a failure")
+	}
+	m.teardownAt = time.Now().Add(-2 * teardownExitTimeout)
+	next, _ = m.update(tickMsg(time.Now()))
+	m = next.(model)
+	next, _ = m.update(kf)
+	got := next.(model)
+	const reason = "couldn't close the tmux session"
+	if got.teardown != teardownIdle || got.teardownNote != reason || got.teardownKilling {
+		t.Errorf("phase=%v note=%q killing=%v, want idle with %q and the flag cleared", got.teardown, got.teardownNote, got.teardownKilling, reason)
+	}
+	want := []string{endResultValue(remoteAt, endVerdictFailed, reason)}
+	if !reflect.DeepEqual(got.endResults, want) {
+		t.Errorf("published %q, want %q", got.endResults, want)
+	}
+}
+
+// abortTeardown clears the kill flag, and a new commit starts without it.
+func TestTeardownKillingClearedByAbortAndCommit(t *testing.T) {
+	m := teardownTestModel()
+	m.teardown = teardownExiting
+	m.teardownKilling = true
+	if got := m.abortTeardown("x", time.Now()); got.teardownKilling {
+		t.Error("abortTeardown left teardownKilling set")
+	}
+	m.teardown = teardownReady
+	if got, _ := m.commitTeardownExit(time.Now()); got.teardownKilling {
+		t.Error("a new commit inherited teardownKilling")
 	}
 }

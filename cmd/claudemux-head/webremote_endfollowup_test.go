@@ -72,6 +72,11 @@ func jsLine(t *testing.T, page, name string) string {
 func TestRemotePageEndFollowupJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
+		// CI (or anyone who sets CLAUDEMUX_REQUIRE_NODE) must run the
+		// harness: a silent skip there would hide every scenario below.
+		if os.Getenv("CI") != "" || os.Getenv("CLAUDEMUX_REQUIRE_NODE") != "" {
+			t.Fatal("node not installed, and CI or CLAUDEMUX_REQUIRE_NODE is set")
+		}
 		t.Skip("node not installed")
 	}
 	page := string(webRemoteHTML)
@@ -79,14 +84,15 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 	src.WriteString(endHarnessPrelude)
 	for _, name := range []string{
 		"END_FOLLOWUP_MS", "END_EXITING_FOLLOWUP_MS", "END_STALE_MS", "END_RECHECK_MS", "END_GIVEUP_MS",
-		"END_CLOCK_SKEW_MS", "FORCE_RESTING", "forceRests", "byName", "endNote", "isGlobalFailure",
+		"END_CLOCK_SKEW_MS", "END_FRESH_MS", "END_STAMPS_MAX", "FORCE_RESTING", "forceRests", "byName", "endNote", "isGlobalFailure",
 		"queueTimer", // also declares detailTimer, detailSeq and queueSeq
 	} {
 		src.WriteString(jsLine(t, page, name) + "\n")
 	}
 	for _, name := range []string{
-		"endMode", "sessionVanished", "pollQueue", "pollDetail", "endUnavailable", "endAtConfirm",
-		"watchEnd", "endVerdictMatches", "armEndFollowup", "endFailed", "endedToast", "settleEndPending",
+		"endMode", "sessionVanished", "pollQueue", "pollDetail", "endUnavailable", "endAtConfirm", "sendEnd",
+		"handleWriteFailure", "watchEnd", "noteEndStamp", "endVerdictMatches", "armEndFollowup", "endFailed",
+		"endedToast", "settleEndPending",
 	} {
 		src.WriteString(jsFunction(t, page, name) + "\n")
 	}
@@ -148,6 +154,38 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 		"confirm.toForce": list("! cf2 is no longer ready to end; nothing was sent. Tap again to force end it."),
 		"confirm.busy":    list("! cf3 is busy; wait for it to finish its turn."),
 		"confirm.gone":    list("! ghost is gone; nothing was sent."),
+		// The plain backstop: still listed on fresh polls, no verdict, never
+		// exiting.
+		"plain":   list("! h did not end; check its status pane."),
+		"plain.n": float64(0),
+		// Exiting seen at +2s and still showing: the backstop moves to
+		// END_EXITING_FOLLOWUP_MS after it, so nothing at +26s or +40s, once by +44s.
+		"exiting": []any{list(), list(), list("! x did not end; check its status pane.")},
+		// A second tap replaces the first: the first's verdict and timer are
+		// silent, the second's backstop fires once.
+		"retap": []any{list(), list("! r did not end; check its status pane.")},
+		// Ended with a draft on screen, not headless.
+		"draftEnded": list("! c3 is gone; your draft is kept and conducting is paused",
+			"c3 ended; your draft is kept and conducting is paused."),
+		// endUnavailable's sentences, through endAtConfirm.
+		"unavail": list("! u1 is already exiting.", "! u2 is still starting; wait for it to finish.",
+			"! u3 is busy; wait for it to finish its turn.",
+			"! u4's state isn't recognised; end it from its status pane.",
+			"! u5's state isn't recognised; end it from its status pane."),
+		// The lobby comes back after the stale warning, the session gone.
+		"recover": list("! Couldn't confirm l ended; the lobby is not answering.", "l ended"),
+		// The end sheet's confirm (sendEnd).
+		"send.ok":          map[string]any{"at": "42", "toasts": list("Ending s1…"), "stamps": list("42")},
+		"send.unconfirmed": map[string]any{"at": "", "since": "floor", "toasts": list("! maybe written"), "polled": true},
+		"send.busy":        map[string]any{"pending": false, "toasts": list("! s3 is busy; wait"), "polled": true},
+		// A stampless request ignores the verdicts of this page's earlier
+		// requests (sent or reported), then takes its own.
+		"stamps.match": []any{false, true},
+		"stamps":       []any{list(), list("! k did not end: second."), list(), float64(1)},
+		// A backstop on an old poll waits once for a fresh one: gone reads
+		// as ended, still listed as did not end (once).
+		"fresh.gone":  list("fr ended"),
+		"fresh.stays": []any{list(), list("! fs did not end; check its status pane.")},
 	}
 	for k, w := range want {
 		if g, ok := got[k]; !ok || !reflect.DeepEqual(g, w) {
@@ -181,9 +219,13 @@ const document = { hidden: false };
 let token = 'tok';
 // The API: the queue answers with queuePayload (or throws queueError); a
 // session detail throws detailError (or answers {}).
-let queuePayload = null, queueError = null, detailError = null;
+let queuePayload = null, queueError = null, detailError = null, queuePolls = 0;
+// endAnswer answers POST /api/remote/end: the value returned, or (with
+// endThrows) the error thrown.
+let endAnswer = null, endThrows = false;
 async function api(path) {
-  if (path === '/api/remote/queue') { if (queueError) throw queueError; return queuePayload; }
+  if (path === '/api/remote/queue') { queuePolls++; if (queueError) throw queueError; return queuePayload; }
+  if (path === '/api/remote/end') { if (endThrows) throw endAnswer; return endAnswer; }
   if (detailError) throw detailError;
   return {};
 }
@@ -194,8 +236,9 @@ function pickCurrent() { return S.current && byName(S.current) ? S.current : nul
 let S;
 function reset() {
   S = { sessions: [], queue: [], replies: [], headless: [], current: null, pinned: null, conduct: true,
-    detail: null, detailError: '', detailAt: 0, screenTall: false, online: true, endPending: new Map(), queueAt: now };
+    detail: null, detailError: '', detailAt: 0, screenTall: false, online: true, endPending: new Map(), endStamps: new Map(), queueAt: now };
   toasts = []; inputEl.value = ''; timers.clear(); queuePayload = null; queueError = null; detailError = null;
+  queuePolls = 0; endAnswer = null; endThrows = false;
 }
 const flush = () => new Promise(r => setImmediate(r));
 // poll runs the page's pollQueue against sessions and headless.
@@ -205,6 +248,10 @@ async function poll(sessions, headless) {
 }
 function take() { const t = toasts; toasts = []; return t; }
 const sess = (name, o) => Object.assign({ name, state: 'Idle', waiting: true, closing: '' }, o || {});
+// every2s polls list() every 2s until now is until ms past t0.
+async function every2s(t0, until, list) {
+  while (now - t0 < until) { advance(2000); await poll(list()); }
+}
 `
 
 const endHarnessScenarios = `
@@ -327,6 +374,127 @@ const endHarnessScenarios = `
   endAtConfirm('cf3', 'force'); out['confirm.busy'] = take();
   S.sessions = [];
   endAtConfirm('ghost', 'end'); out['confirm.gone'] = take();
+
+  // The plain backstop: the session stays listed on fresh polls, with no
+  // verdict and never exiting.
+  reset();
+  let t0 = now;
+  watchEnd('h', '1', 0n, '');
+  await poll([sess('h')]);
+  await every2s(t0, 26000, () => [sess('h')]);
+  out.plain = take();
+  out['plain.n'] = S.endPending.size;
+
+  // Exiting from +2s on: silent at +26s and +40s, once by +44s.
+  reset();
+  t0 = now;
+  watchEnd('x', '1', 0n, '');
+  const ex = [];
+  const exiting = () => [sess('x', { closing: 'exiting' })];
+  await every2s(t0, 26000, exiting); ex.push(take());
+  await every2s(t0, 40000, exiting); ex.push(take());
+  await every2s(t0, 44000, exiting); ex.push(take());
+  out.exiting = ex;
+
+  // A second tap at +10s replaces the first; the verdict listed after it
+  // answers the first ('1').
+  reset();
+  t0 = now;
+  const listedR = () => [sess('r', { end_result: { at: '1', verdict: 'refused', reason: 'the first' } })];
+  watchEnd('r', '1', 0n, '');
+  await every2s(t0, 10000, () => [sess('r')]);
+  watchEnd('r', '2', 0n, '');
+  const rt = [];
+  await every2s(t0, 26000, listedR); rt.push(take());
+  await every2s(t0, 36000, listedR); rt.push(take());
+  out.retap = rt;
+
+  // Ended with a draft on screen, not headless.
+  reset();
+  await poll([sess('c3')]);
+  S.current = 'c3';
+  inputEl.value = 'half a reply';
+  watchEnd('c3', '1', 0n, '');
+  await poll([]);
+  advance(300000);
+  out.draftEnded = take();
+
+  // endUnavailable, through endAtConfirm.
+  reset();
+  S.sessions = [sess('u1', { closing: 'exiting' }), sess('u2', { state: 'Starting', waiting: false }),
+    sess('u3', { state: 'Tool:Bash', waiting: false }), sess('u4', { state: 'Mystery', waiting: false }),
+    sess('u5', { state: '', waiting: false })];
+  for (const n of ['u1', 'u2', 'u3', 'u4', 'u5']) endAtConfirm(n, 'force');
+  out.unavail = take();
+
+  // No poll comes back until +25s, when the lobby answers without it.
+  reset();
+  watchEnd('l', '1', 0n, '');
+  advance(END_FOLLOWUP_MS);
+  await poll([]);
+  advance(300000);
+  out.recover = take();
+
+  // sendEnd, answered with a stamp.
+  reset();
+  S.sessions = [sess('s1', { closing: 'ready' })];
+  endAnswer = { at: '42' };
+  await sendEnd('s1', 'end'); await flush();
+  out['send.ok'] = { at: S.endPending.get('s1').at, toasts: take(), stamps: S.endStamps.get('s1') };
+  // The answer lost: followed up by the confirm's time, less the skew.
+  reset();
+  S.sessions = [sess('s2', { closing: 'ready' })];
+  endAnswer = { code: 'unconfirmed', message: 'maybe written' }; endThrows = true;
+  const floor = BigInt(now - END_CLOCK_SKEW_MS) * 1000000n;
+  await sendEnd('s2', 'end'); await flush();
+  const p2 = S.endPending.get('s2');
+  out['send.unconfirmed'] = { at: p2.at, since: p2.since === floor ? 'floor' : String(p2.since), toasts: take(), polled: queuePolls > 0 };
+  // Refused: nothing pending, the server's sentence, and the queue re-read.
+  reset();
+  S.sessions = [sess('s3', { closing: 'ready' })];
+  endAnswer = { code: 'busy', message: 's3 is busy; wait' }; endThrows = true;
+  await sendEnd('s3', 'end'); await flush();
+  out['send.busy'] = { pending: S.endPending.has('s3'), toasts: take(), polled: queuePolls > 0 };
+
+  // Earlier stamps: request '1000' was answered; a second request's answer
+  // was lost, and the first's verdict lands after the second confirm.
+  reset();
+  watchEnd('k', '1000', 900n, '');
+  watchEnd('k', '', 900n, '');
+  const pk = S.endPending.get('k');
+  out['stamps.match'] = [endVerdictMatches(pk, { at: '1000' }), endVerdictMatches(pk, { at: '1100' })];
+  const ks = [];
+  await poll([sess('k', { end_result: { at: '1000', verdict: 'refused', reason: 'first' } })]); ks.push(take());
+  await poll([sess('k', { end_result: { at: '1100', verdict: 'refused', reason: 'second' } })]); ks.push(take());
+  // A third, also unanswered, confirmed before '1100' was listed: '1100'
+  // was reported for the second, so it is not the third's.
+  watchEnd('k', '', 900n, '');
+  await poll([sess('k', { end_result: { at: '1100', verdict: 'refused', reason: 'second' } })]); ks.push(take());
+  ks.push(S.endPending.size);
+  out.stamps = ks;
+
+  // The backstop at +25s finds the last poll from +20s: it asks for a
+  // fresh poll, which finds the session gone.
+  reset();
+  watchEnd('fr', '1', 0n, '');
+  await poll([sess('fr')]);
+  advance(20000);
+  await poll([sess('fr')]);
+  queuePayload = { sessions: [], queue: [], headless: [] };
+  advance(5000); await flush(); await flush();
+  advance(300000);
+  out['fresh.gone'] = take();
+  // The same, but the fresh poll still lists it: once, after the wait.
+  reset();
+  watchEnd('fs', '1', 0n, '');
+  await poll([sess('fs')]);
+  advance(20000);
+  await poll([sess('fs')]);
+  const fs = [];
+  advance(5000); await flush(); await flush(); fs.push(take());
+  advance(END_FRESH_MS); fs.push(take());
+  advance(300000);
+  out['fresh.stays'] = fs;
 
   process.stdout.write(JSON.stringify(out));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });

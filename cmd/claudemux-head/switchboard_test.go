@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -104,6 +105,32 @@ func TestBuildSwSnapshotPanelessSessionIsNotHeadless(t *testing.T) {
 	}
 	if want := []string{"plain"}; !slices.Equal(s.Headless, want) {
 		t.Errorf("Headless = %v, want %v", s.Headless, want)
+	}
+}
+
+// A session whose listing row fails the field-count check, but which still
+// has panes (a head pane here), is listed as headless rather than dropped:
+// dropped, a pending end on it would read as the session having ended.
+func TestBuildSwSnapshotMalformedRowWithHeadIsHeadless(t *testing.T) {
+	// 15 fields: the family triple half-present, which is malformed.
+	sessOut := swSessOut + "odd" + strings.Repeat("\t", 14) + "\n"
+	paneOut := swPaneOut + "odd\t%14\t" + swHeadCommand + "\to\n"
+	s := buildSwSnapshot(sessOut, paneOut, swClientOut, "%9")
+	if _, ok := s.session("odd"); ok {
+		t.Error("malformed row is listed in Sessions")
+	}
+	if !slices.Contains(s.Headless, "odd") {
+		t.Errorf("Headless = %v, want odd listed", s.Headless)
+	}
+	// Without panes it ended, as for a readable row.
+	s = buildSwSnapshot(sessOut, swPaneOut, swClientOut, "%9")
+	if slices.Contains(s.Headless, "odd") {
+		t.Errorf("paneless malformed row reported as headless: %v", s.Headless)
+	}
+	// The lobby's own row never is, malformed or not.
+	s = buildSwSnapshot("switchboard"+strings.Repeat("\t", 14)+"\n", swPaneOut, swClientOut, "%9")
+	if slices.Contains(s.Headless, "switchboard") {
+		t.Error("malformed lobby row reported as headless")
 	}
 }
 
