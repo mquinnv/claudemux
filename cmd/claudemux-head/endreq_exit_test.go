@@ -470,6 +470,18 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		// After an Escape the refusal says the dialog was closed.
 		{name: "Escape then vim normal mode", kind: StateAsking, screen: dialog, afterEsc: normal,
 			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "dialog closed, then prompt is in vim normal mode", keepNote: true, dialogClosed: true}},
+		// After an Escape, a failed literal send (cleared and read back
+		// clean) or a failed Enter (cleared and read back clean) still says
+		// the dialog was answered, flagged dialogClosed.
+		{name: "Escape then send failure", kind: StateAsking, screen: dialog, afterEsc: prompt, env: []string{"FAKE_FAIL_SEND"},
+			wantCalls: []string{capture, esc, capture, clear, exit, clear, capture},
+			wantMsg:   teardownSentMsg{note: "dialog closed, then couldn't type /exit", keepNote: true, dialogClosed: true}},
+		{name: "Escape then Enter failure", kind: StateAsking, screen: dialog, afterEsc: prompt, env: []string{"FAKE_FAIL_ENTER"},
+			wantCalls: []string{capture, esc, capture, clear, exit, capture, enter, capture, capture, capture, clear, capture},
+			wantMsg:   teardownSentMsg{note: "dialog closed, then couldn't submit /exit", keepNote: true, dialogClosed: true}},
+		{name: "Escape then Enter and clear failure", kind: StateAsking, screen: dialog, afterEsc: prompt, env: []string{"FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR"},
+			wantCalls: []string{capture, esc, capture, clear, exit, capture, enter, capture, capture, capture, clear},
+			wantMsg:   teardownSentMsg{note: "dialog closed, then /exit typed but not submitted", keepNote: true, leftTyped: true, dialogClosed: true}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -3002,6 +3014,24 @@ func TestApplyUnverifiedExitCleared(t *testing.T) {
 		},
 			msg:      unverifiedExitClearedMsg{gen: 4, outcome: unverifiedClearDone, abortNote: abortNote},
 			wantNote: refusal},
+		// A different left-typed warning (not this abort's) is not ours to
+		// drop: the chip stays as it is.
+		{name: "clean, a different left-typed warning stays", model: func() model {
+			m := aborted().withLeftTypedWarning(teardownSentUnverifiedLateNote, refusal)
+			m.teardownNoteAt = abortAt
+			return m
+		},
+			msg:      unverifiedExitClearedMsg{gen: 4, outcome: unverifiedClearDone, abortNote: abortNote},
+			wantNote: teardownSentUnverifiedLateNote + "; " + refusal, wantLeft: true},
+		// The chip shows only this abort's warning (not the abort's note):
+		// dropping it leaves nothing, so the cleared note takes its place.
+		{name: "not ours, the warning alone on the chip", model: func() model {
+			m := aborted().withLeftTypedWarning(remoteExitLeftTypedNote, "")
+			m.teardownNoteAt = abortAt
+			return m
+		},
+			msg:      unverifiedExitClearedMsg{gen: 4, outcome: unverifiedClearNotOurs, why: "the prompt is empty", abortNote: abortNote},
+			wantNote: unverifiedExitNotOursNote, wantNoteAtAt: true},
 		{name: "stale gen", model: func() model {
 			m := aborted()
 			m.teardownGen = 5
@@ -3445,6 +3475,16 @@ func TestStaleClaudeGoneDuringNewExitWait(t *testing.T) {
 	}
 	if got.teardown != teardownExiting || !got.teardownProbing {
 		t.Errorf("phase=%v probing=%v, want the new wait untouched", got.teardown, got.teardownProbing)
+	}
+	// A stale "still there" answer must not clear the new wait's probe flag
+	// (which would let a second probe start) nor schedule anything.
+	next, cmd = got.update(claudeGoneMsg{gone: false, gen: old})
+	got = next.(model)
+	if cmd != nil {
+		t.Errorf("stale gone=false: cmd=%v, want nil", cmd != nil)
+	}
+	if got.teardown != teardownExiting || !got.teardownProbing {
+		t.Errorf("stale gone=false: phase=%v probing=%v, want the new wait untouched", got.teardown, got.teardownProbing)
 	}
 }
 

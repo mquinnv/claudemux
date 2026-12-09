@@ -654,7 +654,8 @@ const teardownKillTimeout = 20 * time.Second
 // aborted before the Enter and nothing is left typed. A plain cancel's abort
 // already logged why, so remoteExitCmd writes no summary line for it; one
 // after an Escape (dialogClosed) still gets one, since the abort's line
-// predates the Escape (remoteExitWarned).
+// cannot know an Escape was sent, so nothing else records that claude's
+// dialog was answered (remoteExitWarned).
 type teardownSentMsg struct {
 	note, pane   string
 	sent         string

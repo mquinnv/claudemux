@@ -2339,7 +2339,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// note. A failure answer never clears one, even if its C-u ran:
 			// erring toward the warning is the safe direction. A remote
 			// send already wrote this failure's summary to the warning log
-			// (remoteExitCmd): the abort does not write it again.
+			// (remoteExitCmd): the abort does not write it again. A desk
+			// answer's remoteExitWarned value is ignored: the abort warns
+			// only when endRemoteAt is set.
 			m = m.abortTeardownWith(note, time.Now(), remoteExitWarned(msg))
 			return m, nil
 		}
@@ -4169,10 +4171,10 @@ func (m model) abortKillFailed(now time.Time, deadline bool) (model, tea.Cmd) {
 // failed and nothing confirmed it landed) that aborts, for whatever reason
 // (a timeout, an esc, a rotation), may leave /exit typed: the verdict's
 // reason says so after the note (remoteExitLeftTypedNote, "/exit may be
-// left typed in prompt"), and the chip carries it as a left-typed warning. That is
-// conservative. Only an abort that times out also checks the prompt and
-// clears it if it still holds /exit (clearUnverifiedExitCmd, issued by the
-// caller), and only the chip and the warning log learn that outcome; the
+// left typed in prompt"), and the chip carries it as a left-typed warning.
+// That is conservative. Only an abort that times out also checks the prompt
+// and clears it if it still holds /exit (clearUnverifiedExitCmd, issued by
+// the caller), and only the chip and the warning log learn that outcome; the
 // phone keeps the wording.
 func (m model) abortTeardown(note string, now time.Time) model {
 	return m.abortTeardownWith(note, now, false)

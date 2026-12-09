@@ -581,7 +581,7 @@ couldn't be sent, or a prompt check refused after `/exit` was typed, and `/exit`
 typed in the prompt, the reason says so; after an esc before the Enter, the status pane (not
 the page) warns that `/exit` may be left typed. When the Enter under `/exit` failed and
 nothing showed whether it landed, the head waits for claude to exit; if the wait ends
-without it, for any reason (a timeout, an esc, a rotation, a resume), the page is told
+without it, for any reason (a timeout, an esc, a rotation), the page is told
 "/exit may be left typed in prompt".
 After a timeout the head also checks the prompt: it clears it only if it holds exactly
 `/exit`, and leaves anything else (a draft typed meanwhile) alone. The page keeps its
