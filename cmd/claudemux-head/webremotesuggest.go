@@ -584,7 +584,7 @@ func (c *remoteSuggestions) needsCall(sess swSession) bool {
 // session needs a call unless its episode's entry is ready (for the same
 // question, below), pending with a call in flight, failed less than its
 // back-off ago (see suggestBackoff; a new question cuts it short unless
-// keepsBackoff, below), or held by keyPressed until a time not yet reached.
+// keepsBackoff or "busy", below), or held by keyPressed until a time not yet reached.
 // c.mu must be held; the caller has checked enabled and suggestWaiting.
 //
 // sig, when not "", is screenSig of the screen on hand right now: an episode
@@ -599,7 +599,11 @@ func (c *remoteSuggestions) needsCall(sess swSession) bool {
 // so without this the first question's chips would stay up for the rest.
 // The same goes for an entry in error (question 1 had no usable replies;
 // question 2 deserves its own draft), except one whose back-off a new
-// question can't shorten (see keepsBackoff). The redraft records the new
+// question can't shorten (see keepsBackoff), and except "busy": every call
+// slot was taken, and a question that changes while the page polls would
+// otherwise queue call after call behind the saturated slots. (keyPressed,
+// by contrast, does end a busy back-off: a key press is one deliberate act
+// from the remote, not a poll, so it costs at most one call.) The redraft records the new
 // question, so a change costs one call however often the page polls, and a
 // dialog flipping A/B/A costs one call per flip, never one per poll.
 func (c *remoteSuggestions) needsCallLocked(sess swSession, ep, sig, question string) bool {
@@ -617,7 +621,7 @@ func (c *remoteSuggestions) needsCallLocked(sess swSession, ep, sig, question st
 	if e.status != suggestStatusError {
 		return false
 	}
-	if newQuestion && !keepsBackoff(e.reason) {
+	if newQuestion && !keepsBackoff(e.reason) && e.reason != suggestErrBusy {
 		return true
 	}
 	return c.screenRetryDue(e, sig) || c.now().Sub(e.at) >= suggestBackoff(e.reason)
@@ -676,7 +680,8 @@ func (c *remoteSuggestions) keyPressed(name string) {
 // the one a call failed over shortens a "no usable replies" or "bad
 // response" back-off, once per episode (see screenRetryDue). question is the
 // screen's dialog question (dialogQuestion of the unfiltered screen): a
-// changed question redrafts ready chips, and failed ones unless keepsBackoff.
+// changed question redrafts ready chips, and failed ones unless keepsBackoff
+// or "busy".
 func (c *remoteSuggestions) ensureScreen(sess swSession, fixed []string, screen, question string) {
 	c.ensureSig(sess, fixed, func() string { return screen }, screenSig(screen), question)
 }

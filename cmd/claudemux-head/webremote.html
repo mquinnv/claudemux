@@ -1498,21 +1498,33 @@ function renderDetail() {
     } else if (sg.status === 'error' || !sg.items || !sg.items.length) {
       box.append(el('div', 'note', 'Nothing to suggest for this one.'));
     } else {
-      // Drafted for another question of the same dialog (answered at the
-      // desk, say): none of them, text or key, fits this one. The lobby
-      // redrafts on its next look when the dialog still asks a question
-      // (see needsCallLocked). Only a recognised question on screen can make
-      // them stale: when it stops parsing (typing into the free-text row at
-      // the desk reads as an unrecognised dialog), the text chips still fit
-      // and only the key chips go, since their question can't be checked
-      // (suggestionChip drops them).
+      // Drafted for another question (answered at the desk, say, or the
+      // dialog has closed and the published state hasn't caught up): none of
+      // them, text or key, fits this one. The lobby redrafts on its next
+      // look when the dialog still asks a question (see needsCallLocked).
+      // The one exception is a dialog the page sees but can't read (typing
+      // into the free-text row at the desk reads as an unrecognised dialog):
+      // the text chips still fit and only the key chips go, since their
+      // question can't be checked (suggestionChip drops them). With no
+      // dialog in focus at all the chips are stale, not unread, so a text
+      // chip drafted for the closed dialog can't reach the prompt. That
+      // includes a draft for an unrecognised dialog: it carries no question
+      // (so asked === now === ''), but key chips are only drafted while a
+      // dialog is up, so a question-less draft with any key chip was written
+      // for a dialog and is stale once none is in focus. (suggestionChip
+      // still drops such key chips as a second line of defence.)
       const now = dialogFocusQuestion(fc), asked = sg.question || '';
-      const stale = now !== '' && asked !== now;
-      const unread = now === '' && asked !== '';
+      const noDialog = !fc || fc.kind === 'message';
+      const unread = asked !== '' && now === '' && !!fc && fc.kind === 'dialog';
+      const draftedForDialog = asked === '' && sg.items.some(it => it.key);
+      const stale = (asked !== now && !unread) || (draftedForDialog && noDialog);
       const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
       if (chips.length) box.append(...chips);
       if (unread && sg.items.some(it => it.key)) box.append(el('div', 'note', 'Can’t read the question right now; key picks hidden.'));
-      else if (!chips.length) box.append(el('div', 'note', stale ? 'These suggestions were for an earlier question.' : 'Nothing to suggest for this one.'));
+      // Once the question has closed there is no later one to redraft for
+      // (needsCallLocked only redrafts on a new non-empty question), so the
+      // note doesn't promise one.
+      else if (!chips.length) box.append(el('div', 'note', !stale ? 'Nothing to suggest for this one.' : noDialog ? 'The question these were for has closed.' : 'These suggestions were for an earlier question.'));
     }
     after.append(box);
   }
@@ -1593,11 +1605,14 @@ function offeredQuestion(fc) {
 // gives) and the option at its digit, so the lobby's "moved" guard checks it
 // against what the chip was written for, not against the page. A chip for
 // an earlier question, or whose digit names no button row (or a free-text
-// row), is dropped (null).
+// row), is dropped (null). So is a chip drafted with no question once no
+// dialog is in focus (none, or a message): offeredQuestion would give it
+// no question, and the lobby would send its digit unchecked.
 function suggestionChip(s, it, fc, question) {
   let offer;
   if (it.key) {
     if ((question || '') !== dialogFocusQuestion(fc)) return null;
+    if (!question && (!fc || fc.kind === 'message')) return null;
     const rows = fc && fc.options || [];
     let label;
     if (rows.length) {

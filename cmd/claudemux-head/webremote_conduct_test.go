@@ -329,6 +329,49 @@ func TestRemoteKeyFromUnknownDialog(t *testing.T) {
 	}
 }
 
+// The account-mismatch dialog quoted in the scrollback, above a live prompt
+// box or a recognised dialog, is not the dialog being up: accountDialogUp
+// rejects it (see TestAccountDialogUpUnderFooter), so a digit with no offer
+// is pressed rather than refused as "blocked".
+func TestRemoteKeyAccountDialogQuotedAbove(t *testing.T) {
+	s := idleSession()
+	s.State = "Awaiting"
+	_, ft, h := newTestRemote(t, testFleet(s), nil)
+	account := readFixture(t, "dialog_account.txt")
+	quoted := account + "\n⏺ That is the account dialog.\n" + strings.Repeat("filler line\n", 12)
+	noOffer := remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "2"}
+	for _, tc := range []struct {
+		name   string
+		screen string
+	}{
+		{"above the idle prompt", quoted + idleScreen("")},
+		{"above a recognised dialog", quoted + readFixture(t, "dialog_ask_two_questions.txt")},
+	} {
+		if accountDialogUp(tc.screen) {
+			t.Fatalf("%s: accountDialogUp accepts the capture: the test proves nothing", tc.name)
+		}
+		for _, sgr := range []bool{false, true} {
+			ft.set(func(f *fakeRemoteTmux) {
+				f.screens["%1"] = tc.screen
+				f.sgrCaptures = sgr
+				f.calls = nil
+				f.captures = nil
+			})
+			rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, noOffer)
+			if rec.Code != http.StatusOK {
+				t.Errorf("%s (sgr %v): got %d %s, want 200", tc.name, sgr, rec.Code, rec.Body)
+				continue
+			}
+			ft.mu.Lock()
+			pressed := slices.Contains(ft.calls, "keys %1 2")
+			ft.mu.Unlock()
+			if !pressed {
+				t.Errorf("%s (sgr %v): the key never reached the pane", tc.name, sgr)
+			}
+		}
+	}
+}
+
 // A digit's screen read can fail or come back blank (also when the capture
 // is blank apart from its escapes); either way the digit is refused as 502
 // "tmux" and nothing is pressed, since the pane could not be checked.
@@ -399,8 +442,10 @@ func TestRemoteKeyDigitRefusedWhenBlocked(t *testing.T) {
 // unrecognised dialog reaches the lobby instead of being dropped; an offer
 // with no question sends none. Digit offers carry the question the page
 // parsed from the dialog (dialogFocusQuestion), not the focus block's
-// raw text, which moves with the cursor. The reply chip is marked stale only
-// when the page has a question and it differs from the one asked.
+// raw text, which moves with the cursor. The reply chips are marked stale
+// when the question differs from the one asked, unless the page sees a
+// dialog it can't read (then only the key chips go), and a question-less
+// draft holding key chips is stale once no dialog is in focus.
 func TestRemotePageSendsKeyQuestion(t *testing.T) {
 	page := string(webRemoteHTML)
 	for _, want := range []string{
@@ -418,8 +463,16 @@ func TestRemotePageSendsKeyQuestion(t *testing.T) {
 		"fc && fc.kind === 'dialog' ? '' : dialogFocusQuestion(fc) || undefined",
 		"Can’t read the question right now; key picks hidden.",
 		"if (d && !rows.length)",
-		"const stale = now !== '' && asked !== now;",
-		"const unread = now === '' && asked !== '';",
+		"const unread = asked !== '' && now === '' && !!fc && fc.kind === 'dialog';",
+		"const noDialog = !fc || fc.kind === 'message';",
+		// A question-less draft with key chips was written for an
+		// (unrecognised) dialog, so it is stale once no dialog is in focus.
+		"const draftedForDialog = asked === '' && sg.items.some(it => it.key);",
+		"const stale = (asked !== now && !unread) || (draftedForDialog && noDialog);",
+		// With the question closed the note promises no redraft.
+		"noDialog ? 'The question these were for has closed.' : 'These suggestions were for an earlier question.'",
+		// A key chip drafted with no question is dropped once no dialog is in focus.
+		"if (!question && (!fc || fc.kind === 'message')) return null;",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("webremote.html has no %s", want)
