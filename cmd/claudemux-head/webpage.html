@@ -95,6 +95,13 @@
   .reason { color: var(--defer); font-weight: 500; }
   .badge-defer { color: var(--defer); font-weight: 500; margin-left: .5em; }
   .badge-close { color: var(--close); font-weight: 500; margin-left: .5em; }
+  /* A sleeping session (no tmux session, only its record) wears SLEEP where
+     the lobby row does, in the defer badge's colors. */
+  .pill {
+    display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .06em;
+    padding: 1px 6px; border-radius: 999px; margin-right: .5em; vertical-align: 1px;
+  }
+  .pill.sleep { background: var(--defer-badge); color: var(--defer-ink); }
   /* A deferred row in the closing list prints its reason in the defer hue,
      flush in the reason cell like the closing label it stands in for. */
   .closing td.reason .badge-defer { margin-left: 0; }
@@ -311,9 +318,29 @@
     return t;
   }
 
+  // sleepPill is the SLEEP badge; asleepText the state a sleeper shows
+  // (`asleep 3h`), as the lobby row words it.
+  function sleepPill() { return el('span', 'pill sleep', 'SLEEP'); }
+  function asleepText(s, now) {
+    var age = ago(s.slept_at, now);
+    return age ? 'asleep ' + age : 'asleep';
+  }
+
   function activeRow(s, now) {
     var r = el('tr', s.waiting ? 'waiting' : '');
     r.appendChild(nameCell(s));
+    if (s.sleeping) {
+      // A sleeping child kept in its active family: no published state.
+      var ss = el('span', 'state dim');
+      ss.appendChild(sleepPill());
+      ss.appendChild(document.createTextNode(asleepText(s, now)));
+      r.appendChild(td('', ss, asleepText(s, now)));
+      r.appendChild(td('num dim', ''));
+      r.appendChild(td('num opt', ''));
+      r.appendChild(td('opt dim', s.model || '', s.model));
+      r.appendChild(topicCell(s, s.summary || (s.prompt ? '▌ ' + s.prompt : '')));
+      return r;
+    }
     var st = el('span', 'state');
     if (s.state_emoji) st.appendChild(el('span', 'ico', s.state_emoji));
     st.appendChild(document.createTextNode(s.state));
@@ -330,6 +357,18 @@
   function deferredRow(s, now) {
     var r = el('tr');
     r.appendChild(nameCell(s));
+    if (s.sleeping) {
+      // SLEEP in place of the plain defer, and how long it has slept.
+      var rc = td('reason', null, s.defer_reason);
+      rc.appendChild(sleepPill());
+      rc.appendChild(document.createTextNode(s.defer_reason || '\u2014'));
+      r.appendChild(rc);
+      // The narrow "for" column takes the age alone (the pill already says
+      // SLEEP); the full `asleep <age>` is its tooltip.
+      r.appendChild(td('num dim', ago(s.slept_at, now), asleepText(s, now)));
+      r.appendChild(topicCell(s, s.summary));
+      return r;
+    }
     r.appendChild(td('reason', s.defer_reason || '\u2014', s.defer_reason));
     r.appendChild(td('num dim', ago(s.since, now)));
     r.appendChild(topicCell(s, s.summary));

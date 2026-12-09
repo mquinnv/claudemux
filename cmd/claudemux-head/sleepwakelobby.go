@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -54,11 +55,15 @@ func (m *swModel) wakeStart(name string, then wakeThen, note string) tea.Cmd {
 // (live) still does what it was for; the note says what went wrong.
 func (m *swModel) woke(msg swWokeMsg) tea.Cmd {
 	delete(m.waking, msg.name)
+	m.answerWakeWaiters(msg)
 	if msg.err != nil {
 		m.undeferNote = "wake " + msg.name + ": " + msg.err.Error()
 		if !msg.live {
 			return nil
 		}
+	}
+	if msg.then == wakeStay {
+		return nil
 	}
 	if msg.then == wakeSwitch {
 		if m.cond.client != "" {
@@ -180,26 +185,11 @@ func (m swModel) wakePromptEnter() (tea.Model, tea.Cmd) {
 func (m swModel) sleeperEditEnter() (tea.Model, tea.Cmd) {
 	name, input := m.deferName, m.deferInput
 	m.closeDeferPrompt()
-	rec, ok := m.sleepers[name]
-	// A wake in flight deletes the record; writing it back would leave a
-	// stale one behind.
-	if !ok || m.waking[name] {
-		return m, nil
-	}
-	reason, link := deferSubmit(input, name, fleetFromSnapshot(m.snap.Sessions))
-	rec.DeferReason = sanitizeDeferReason(reason)
-	if link.set() {
-		rec.DeferOn, rec.DeferOnCreated, rec.DeferOnSeen = link.On, link.Created, false
-	}
-	if err := writeSleepRecord(sleepDirFn(), rec); err != nil {
-		m.undeferNote = name + " blocker not saved: " + err.Error()
-		return m, nil
-	}
-	m.sleepers[name] = rec
-	for i := range m.snap.Sessions {
-		if m.snap.Sessions[i].Name == name && m.snap.Sessions[i].Sleeping {
-			m.snap.Sessions[i].DeferReason = rec.DeferReason
-		}
+	// A record gone or waking meanwhile is left alone silently; only a
+	// failed write is worth a note.
+	var le *remoteLobbyError
+	if err := m.rewriteSleeper(name, input); errors.As(err, &le) && le.code == "write" {
+		m.undeferNote = le.msg
 	}
 	return m, nil
 }

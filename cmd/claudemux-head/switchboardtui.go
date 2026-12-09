@@ -437,6 +437,9 @@ type swModel struct {
 	// its prompt can take it.
 	waking      map[string]bool
 	pendingWake map[string]pendingWake
+	// wakeWaiters are the phone's wake requests waiting on a wake in
+	// flight, answered together when its swWokeMsg lands (sleepremote.go).
+	wakeWaiters map[string][]chan error
 	// undeferHoldUntil keeps the conductor from stepping until then — set when
 	// an undefer sends text, see undeferHold.
 	undeferHoldUntil time.Time
@@ -1156,6 +1159,12 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.followSelection()
 	case remoteDeferMsg:
 		return m, remoteDeferCmd(msg)
+	case remoteSleepMsg:
+		cmd := m.remoteSleep(msg)
+		return m, cmd
+	case remoteWakeMsg:
+		cmd := m.remoteWake(msg)
+		return m, cmd
 	case swTickMsg:
 		// Re-resolved every tick while the lobby is still on abtop's file, for
 		// the reason the head does it — see refreshedRateLimitsPath.
@@ -2559,8 +2568,10 @@ func runSwitchboard(stderr io.Writer) int {
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	// A defer from the glasses goes through Update like the lobby's own key;
 	// answers do not (they run in the request goroutine, see serveAnswer).
+	// The phone's sleep and wake go through Update the same way.
 	if web != nil {
 		web.remote.setDeferFn(remoteDeferVia(p.Send, remoteDeferTimeout))
+		web.phone.setLobbyFns(remoteSleepVia(p.Send, remoteDeferTimeout), remoteWakeVia(p.Send, remoteDeferTimeout))
 	}
 	final, runErr := p.Run()
 	if runErr != nil {

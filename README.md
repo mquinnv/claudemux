@@ -356,7 +356,8 @@ project color with the project's `description:` under it, the action emoji and
 state, time in it, context %, model, and topic with the running summary (or last
 prompt) under it. Sessions being torn down sit in a separate rose panel below,
 with how far each teardown has got, and deferred sessions in a cyan panel under
-that, with the blocker each is waiting on. It refreshes itself every three seconds and dims
+that, with the blocker each is waiting on (a sleeping session wears a `SLEEP`
+pill there and says how long it has been asleep). It refreshes itself every three seconds and dims
 with "lobby not reachable" when the lobby is gone.
 
 Two more `web:` keys shape what teammates see:
@@ -382,7 +383,7 @@ no authentication: reachability is the tailnet's job, which is why the
 off the tailnet can reach it. `web.listen: ":7474"` would bind every interface,
 including whatever Wi-Fi the laptop is on; don't. The page is plain HTTP over
 the tailnet's WireGuard tunnel, and never acts on a session — nothing on it can
-defer, jump, or type. The phone remote below is different: it can defer, type
+defer, jump, or type. The phone remote below is different: it can defer, sleep, wake, type
 and press keys, including Esc, which interrupts a turn. It cannot jump. Because
 it acts on sessions, it is off by default and needs a token on top of the
 tailnet.
@@ -527,6 +528,28 @@ For each waiting session it shows:
   when nothing else is waiting. Defer sets the lobby's `d` mark (free text only: it never links to
   another session, and clearing it doesn't message the session), so a session you
   defer leaves both queues.
+- **Sleep**, beside Defer: the lobby's `s`. It asks for the blocker (pre-filled
+  with anything typed, or the current blocker), defers the session and shuts
+  its tmux session down. Like the lobby, it only sleeps an idle session; a busy
+  one is refused, with the reason under the blocker box. On a wide screen `S`
+  opens it (`s` stays Skip).
+- **A sleeping session** (`SLEEP` in the list) has no screen and no keyboard,
+  since it has no pane: its view shows the summary, the blocker and the last
+  prompt, with **Wake** (brings it back, still deferred, without moving the
+  desk), **Undefer** (asks what unblocked it, wakes it, types your note once
+  its prompt is empty, and clears the defer: the lobby's `s` on a sleeper)
+  and **Edit blocker** (rewrites the recorded blocker without waking it: the
+  lobby's `S`). On a wide screen `s` is Undefer and `S` Edit blocker there.
+  Sending, keys and Defer's clear are refused with "asleep" until it wakes.
+  These go through the lobby, which runs its own keys' code for them:
+  `POST /api/remote/sleep {name, reason}` and
+  `POST /api/remote/wake {name, note, undefer}`, plus
+  `POST /api/remote/defer {name, on: true, reason}` on a sleeping name for
+  Edit blocker. They answer 409 `busy` (sleep refused, with the lobby's
+  reason), 409 `asleep` / `awake` / `waking`, 404 `gone`, 502 `launch` (a
+  wake whose launcher failed, with its last stderr line), 504 `timeout` (the
+  lobby did not finish in 5 seconds; a slow wake carries on) and 503
+  `nolobby` before the lobby is up.
 
 Tap **＋** to start a new session. The picker lists the projects under
 `launch.project_dirs`: each root's directories, and one level further down

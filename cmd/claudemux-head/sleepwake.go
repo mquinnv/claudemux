@@ -29,6 +29,9 @@ const (
 	// wakeNudge: the sleeper's linked blocker finished. The note is the
 	// nudge text, typed the same way as wakeUndefer's.
 	wakeNudge
+	// wakeStay: the phone's Wake. The session comes back still deferred
+	// and nothing else happens: the desk's client is not moved.
+	wakeStay
 )
 
 // swWokeMsg reports a wake. err set means it did not wake unless live is

@@ -116,6 +116,9 @@ main {
 .pill.wait { background: color-mix(in srgb, var(--wait) 20%, transparent); color: var(--wait); }
 .pill.busy { background: color-mix(in srgb, var(--busy) 18%, transparent); color: var(--busy); }
 .pill.defer { background: color-mix(in srgb, var(--defer) 18%, transparent); color: var(--defer); }
+/* A sleeping session (only its record is left): the defer colors, solid. */
+.pill.sleep { background: var(--defer); color: var(--bg); }
+.sleep-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .meta { padding: 0 14px 12px 28px; }
 .facts { color: var(--faint); font-size: 12px; margin-top: 4px; display: flex; gap: 10px; flex-wrap: wrap; }
 
@@ -474,6 +477,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     <div class="actions" id="actions">
       <button class="act primary" id="skipBtn">Skip ⏭</button>
       <button class="act" id="deferBtn">Defer</button>
+      <button class="act" id="sleepBtn" title="Defer it and shut its tmux session down; wake it from the list">Sleep</button>
       <button class="act hidden" id="doneBtn" title="Wrap up: run the wrap-up command in this session">/done</button>
       <button class="act" id="escBtn">Esc</button>
       <button class="act hidden" id="queueBtn">Back to queue</button>
@@ -987,12 +991,17 @@ function afterAnswer(name, episode) {
 
 // ---------- rendering ----------
 function stateClass(s) {
+  if (s.sleeping) return 'sleep';
   if (s.deferred) return 'defer';
   if (s.waiting) return 'wait';
   return 'busy';
 }
 function swatch(color) { const d = el('div', 'swatch'); if (color) d.style.background = color; return d; }
-function stateText(s) { return (s.state_emoji ? s.state_emoji + ' ' : '') + s.state; }
+function stateText(s) {
+  // A sleeper: SLEEP and how long, as the lobby row says it.
+  if (s.sleeping) return 'SLEEP' + (s.slept_at ? ' · ' + ago(s.slept_at) : '');
+  return (s.state_emoji ? s.state_emoji + ' ' : '') + s.state;
+}
 
 function render() {
   $('conn').classList.toggle('off', !S.online);
@@ -1317,6 +1326,57 @@ function renderAnsi(pre, text) {
   pre.replaceChildren(frag);
 }
 
+// renderSleeper is a sleeping session's view. It has no pane, so nothing
+// here reads a screen or offers to type (the lobby refuses both with
+// "asleep"): the record's summary, blocker and last prompt, and the three
+// ways out, Wake, Undefer and Edit blocker.
+function renderSleeper(s) {
+  const m = document.createDocumentFragment();
+  apiBanner(m);
+  nextBar(m, s);
+  const card = el('div', 'card');
+  const head = el('div', 'sess-head');
+  head.append(swatch(s.color));
+  const t = el('div', 'sess-title');
+  t.append(el('div', 'sess-name', (s.emoji ? s.emoji + ' ' : '') + s.name));
+  if (s.topic) t.append(el('div', 'sess-topic', s.topic));
+  if (s.summary) t.append(el('div', 'sess-doing', s.summary));
+  if (s.prompt) {
+    const p = el('div', 'sess-doing');
+    p.append(el('span', 'lab', 'last prompt: '), s.prompt);
+    t.append(p);
+  }
+  if (s.description) t.append(el('div', 'sess-desc', s.description));
+  const famLine = familyLine(s);
+  if (famLine) t.append(famLine);
+  head.append(t, el('span', 'pill sleep', stateText(s)));
+  card.append(head);
+  const meta = el('div', 'meta');
+  const facts = el('div', 'facts');
+  facts.append(el('span', 'defer-reason', '⏸ blocked on: ' + (s.defer_reason || 'nothing recorded')));
+  if (s.context_pct != null) facts.append(el('span', null, 'ctx ' + s.context_pct + '%'));
+  if (s.model) facts.append(el('span', null, s.model));
+  if (S.pinned) facts.append(el('span', null, '📌 opened from list'));
+  meta.append(facts);
+  card.append(meta);
+  m.append(card);
+  m.append(el('div', 'section-label', 'Asleep'));
+  m.append(el('div', 'note', s.name + ' is asleep: its tmux session is shut down and only its record is kept. Wake brings it back, still deferred; Undefer wakes it and clears the defer.'));
+  const acts = el('div', 'sleep-acts');
+  [['Wake', 'act primary', () => wakeSleeper(s.name)],
+   ['Undefer', 'act', () => undeferSleeper(s.name)],
+   ['Edit blocker', 'act', () => editSleeperBlocker(s.name)]].forEach(([label, cls, fn]) => {
+    const b = el('button', cls, label);
+    b.onclick = fn;
+    acts.append(b);
+  });
+  m.append(acts);
+  if (WIDE.matches) m.append(el('div', 'kbd-hint', 's undefer · S edit blocker · j/k next/prev · ⌘F search · ? help'));
+  $('main').replaceChildren(m);
+  $('composer').classList.add('hidden');
+  setComposerHeight();
+}
+
 function renderDetail() {
   const s = byName(S.current);
   if (!s) { renderEmpty(); return; }
@@ -1327,6 +1387,9 @@ function renderDetail() {
   SCR.pending = false;
   const d = S.detail && S.detail.session.name === s.name ? S.detail : null;
   const ds = d ? d.session : s;
+  // Asleep has its own view: no pane, so no screen and no composer. The
+  // queue's row decides, so a session that just woke leaves it at once.
+  if (s.sleeping) { renderSleeper(s); return; }
   const main = $('main');
   const winY = window.scrollY;
   // Everything but the screen card is rebuilt into fragments and swapped in
@@ -1393,7 +1456,7 @@ function renderDetail() {
   // some.
   const appendKbdHint = () => {
     if (WIDE.matches && (ds.waiting || ds.dialog)) {
-      after.append(el('div', 'kbd-hint', '1–9 choose · j/k next/prev · s skip · d defer · / reply · ⌘F search · ? help'));
+      after.append(el('div', 'kbd-hint', '1–9 choose · j/k next/prev · s skip · d defer · S sleep · / reply · ⌘F search · ? help'));
     }
   };
   if (!(ds.dialog && (fc && fc.options || []).some(o => !o.free && o.n >= 1 && o.n <= 9))) appendKbdHint();
@@ -2108,19 +2171,19 @@ function confirmSheet(title, body, goLabel, onGo) {
   btns.append(go, no); c.append(btns); back.append(c); host.append(back);
 }
 
-// reasonSheet asks for a defer reason. It opens prefilled with whatever
-// is in the composer (the old way to give one), keeps the typed reason on
-// a failed save so it can be shortened, and closes only when onGo
-// resolves to true. Return saves; the reason may be left empty.
+// reasonSheet asks for one short line: a defer or sleep reason, a sleeper's
+// blocker, or what unblocked it. The caller words it ({title, body,
+// goLabel}). It opens with prefill, keeps the typed text on a failed save
+// so it can be shortened, and closes only when onGo resolves to true.
+// Return saves; the line may be left empty.
 const DEFER_REASON_MAX = 200; // remoteDeferReasonMaxRunes in webremote.go
-function reasonSheet(name, prefill, onGo) {
+function reasonSheet({ title, body, goLabel }, prefill, onGo) {
   const host = $('confirmHost'); host.textContent = '';
   const back = el('div', 'confirm-back lift');
   const c = el('div', 'confirm');
-  c.append(el('div', 'confirm-title', 'Defer ' + name),
-    el('div', 'confirm-body', 'Why are you parking it? Shown beside the DEFER badge.'));
+  c.append(el('div', 'confirm-title', title), el('div', 'confirm-body', body));
   const box = el('textarea', 'reason-input');
-  box.rows = 2; box.placeholder = 'Reason (optional)';
+  box.rows = 2; box.placeholder = 'Optional';
   box.setAttribute('enterkeyhint', 'done'); box.setAttribute('autocapitalize', 'sentences');
   box.value = prefill;
   const meta = el('div', 'reason-meta');
@@ -2134,7 +2197,7 @@ function reasonSheet(name, prefill, onGo) {
   };
   box.addEventListener('input', () => { err.textContent = ''; recount(); });
   const btns = el('div', 'confirm-btns');
-  const go = el('button', 'cbtn go', 'Defer');
+  const go = el('button', 'cbtn go', goLabel);
   const no = el('button', 'cbtn', 'Cancel');
   let busy = false;
   const submit = async () => {
@@ -2242,7 +2305,8 @@ $('doneBtn').onclick = () => {
     'Send ' + cmd, () => sendWithUndo('Sending ' + cmd + ' to ' + name, () => doSend(name, episode, cmd, { noEscape: true })));
 };
 $('deferBtn').onclick = async () => {
-  const s = byName(S.current); if (!s) return;
+  // A sleeper's defer is cleared by Undefer (it has to wake first).
+  const s = byName(S.current); if (!s || s.sleeping) return;
   if (s.deferred) {
     try {
       await api('/api/remote/defer', { name: s.name, on: false, reason: '' });
@@ -2257,7 +2321,7 @@ $('deferBtn').onclick = async () => {
   // Text typed in the composer seeds the reason; it is cleared from the
   // composer only once the defer lands.
   const fromComposer = input.value.trim();
-  reasonSheet(s.name, fromComposer, async (reason, showErr) => {
+  reasonSheet({ title: 'Defer ' + s.name, body: 'Why are you parking it? Shown beside the DEFER badge.', goLabel: 'Defer' }, fromComposer, async (reason, showErr) => {
     try {
       await api('/api/remote/defer', { name: s.name, on: true, reason });
       if (fromComposer && input.value.trim() === fromComposer) { input.value = ''; autosize(); }
@@ -2276,6 +2340,91 @@ $('deferBtn').onclick = async () => {
     }
   });
 };
+// ---------- sleep ----------
+// Sleep, Wake, Undefer and Edit blocker all go through the lobby, which
+// runs its own keys' code for them (sleepremote.go).
+
+// sleepFailure reports a sleep or wake that did not land.
+function sleepFailure(e, name) {
+  if (e.code === 'unconfirmed' || e.code === 'timeout') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
+  else if (!handleWriteFailure(e, name)) { toast(e.message, { err: true, duration: 6000 }); pollQueue(); }
+}
+
+// Sleep: the lobby's s. A busy session is refused (409 busy) with the
+// lobby's reason in the sheet's error line, and the sheet stays open.
+$('sleepBtn').onclick = () => {
+  const s = byName(S.current); if (!s || s.sleeping) return;
+  const name = s.name;
+  const fromComposer = input.value.trim();
+  const prefill = fromComposer || (s.deferred && s.defer_reason) || '';
+  reasonSheet({ title: 'Sleep ' + name, body: 'What is it waiting on? It is deferred and its tmux session shut down; wake it from the list.', goLabel: 'Sleep' }, prefill, async (reason, showErr) => {
+    try {
+      await api('/api/remote/sleep', { name, reason });
+      if (fromComposer && input.value.trim() === fromComposer) { input.value = ''; autosize(); }
+      toast('Put ' + name + ' to sleep' + (reason ? ': ' + reason : ''), { duration: 1600 });
+      pollQueue();
+      return true;
+    } catch (e) {
+      if (e.code === 'busy' || e.code === 'sleep' || e.code === 'long') {
+        showErr('Not slept: ' + e.message);
+        return false;
+      }
+      sleepFailure(e, name);
+      return true;
+    }
+  });
+};
+
+// One wake at a time from this page; the lobby joins duplicates anyway.
+let wakingNow = false;
+async function wakeSleeper(name) {
+  if (wakingNow) return;
+  wakingNow = true;
+  toast('Waking ' + name + '…', { duration: 1400 });
+  try {
+    await api('/api/remote/wake', { name, note: '', undefer: false });
+    toast('Woke ' + name + '; still deferred', { duration: 1600 });
+    pollQueue();
+  } catch (e) {
+    sleepFailure(e, name);
+  } finally { wakingNow = false; }
+}
+
+// Undefer: the lobby's s on a sleeper. The note is typed once the session
+// is up and its prompt is empty; a blank one just clears the defer.
+function undeferSleeper(name) {
+  const s = byName(name); if (!s || !s.sleeping) return;
+  reasonSheet({ title: 'What unblocked ' + name + '?', body: 'Wakes it, tells it this once its prompt is ready, and clears the defer. Leave it empty to just clear the defer.', goLabel: 'Undefer' }, '', async (note, showErr) => {
+    try {
+      await api('/api/remote/wake', { name, note, undefer: true });
+      toast('Woke ' + name + (note ? '; your note follows once it is ready' : '; undeferred'), { duration: 2000 });
+      pollQueue();
+      return true;
+    } catch (e) {
+      if (e.code === 'long') { showErr('Not sent: ' + e.message); return false; }
+      sleepFailure(e, name);
+      return true;
+    }
+  });
+}
+
+// Edit blocker: the lobby's S on a sleeper. It stays asleep.
+function editSleeperBlocker(name) {
+  const s = byName(name); if (!s || !s.sleeping) return;
+  reasonSheet({ title: 'Edit blocker for ' + name, body: 'What is it waiting on? It stays asleep.', goLabel: 'Save' }, s.defer_reason || '', async (reason, showErr) => {
+    try {
+      await api('/api/remote/defer', { name, on: true, reason });
+      toast('Saved ' + name + '’s blocker', { duration: 1400 });
+      pollQueue();
+      return true;
+    } catch (e) {
+      if (e.code === 'long') { showErr('Not saved: ' + e.message); return false; }
+      sleepFailure(e, name);
+      return true;
+    }
+  });
+}
+
 $('conductBtn').onclick = () => { S.conduct = !S.conduct; if (S.conduct) S.pinned = null; pollQueue(); render(); };
 
 // ---------- keyboard / viewport (iOS) ----------
@@ -2336,8 +2485,9 @@ const HELP = [
   [['⌘N', 'n'], 'New session (a browser may keep ⌘N for a new window; n always works)'],
   [['1–9'], 'Choose an option in the open question'],
   [['j', 'k'], 'Next / previous session in the list'],
-  [['s'], 'Skip to the next waiting session (when pinned: back to the queue)'],
+  [['s'], 'Skip to the next waiting session (when pinned: back to the queue); on a sleeping session, Undefer'],
   [['d'], 'Defer this session'],
+  [['S'], 'Sleep this session; on a sleeping session, Edit blocker'],
   [['/', 'r'], 'Reply: focus the message box (Esc leaves it)'],
   [['o'], 'Open this session’s pull request'],
   [['Esc'], 'Dismiss the open question / close a dialog'],
@@ -2402,6 +2552,13 @@ function onShortcut(e) {
     const next = k === 'j';
     const to = i < 0 ? (next ? rows[0] : null) : rows[next ? i + 1 : i - 1];
     if (to) openSession(to.dataset.name); else done = false;
+  } else if ((k === 's' || k === 'S') && byName(S.current) && byName(S.current).sleeping) {
+    // On a sleeper, as in the lobby: s asks what unblocked it, S edits
+    // its blocker.
+    if (k === 's') undeferSleeper(S.current); else editSleeperBlocker(S.current);
+  } else if (k === 'S') {
+    // Sleep. (s stays Skip here: the phone's queue walk needs it.)
+    $('sleepBtn').click();
   } else if (k === 's') {
     // A pinned session has no Skip; the same key goes back to the queue.
     const b = $(S.pinned ? 'queueBtn' : 'skipBtn');
