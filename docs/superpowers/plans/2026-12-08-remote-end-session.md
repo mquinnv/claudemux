@@ -10,6 +10,7 @@
 > - The page's follow-up timers differ from Task 4: a 25s follow-up (`END_FOLLOWUP_MS`), 40s once exiting shows (`END_EXITING_FOLLOWUP_MS`), a give-up at 120s (`END_GIVEUP_MS`), and a 10s clock-skew allowance (`END_CLOCK_SKEW_MS`). A session that leaves the list while its end is pending is reported as ended (unless it is listed as headless; see below).
 > - Force is also refused while the wrap-up is starting: its keys have been sent but its turn is not yet visible (`teardownSent` with `teardownSubmitted` still false), so `/exit` would land in a wrap-up about to run.
 > - `endRequestArgs` also unsets `@claudemux_end_result` in the same tmux call that writes the request, so a verdict an older request left is never read as the new one's.
+> - The head's consuming unset (`endRequestClearArgs`) takes the value it consumed and unsets `@claudemux_end_request` only while the option still holds that value (`if-shell -F`), so a newer request written since the poll survives it.
 > - The server returns `409 busy` for `end` as well as `force`, when the session is not at rest (`remoteEndAllowed`).
 > - A pending end whose session leaves the list is reported as "ended", unless the session lost its head (it is listed as headless): then the page says it "lost its status pane; check tmux", since the tmux session and claude may still be there.
 > - The server's force busy gate is `publishedStateKind` + `remoteForceAllowed` (the head's own gate), not `isWaiting`: it also admits Error, Background and Unsure, and refuses Starting.

@@ -309,7 +309,9 @@ func TestRemoteExitCmdCancelledBeforeEnterClearFails(t *testing.T) {
 
 // A remote commit aborted after its Escape landed (during the settle before
 // the second capture) types nothing into the prompt the Escape revealed: the
-// signal is read again before /exit, so no C-u, /exit or Enter follows.
+// signal is read again before /exit, so no C-u, /exit or Enter follows. Its
+// answer says the Escape closed a dialog, flagged dialogClosed so the chip
+// shows it even though the answer is dropped as cancelled.
 func TestRemoteExitCmdCancelledAfterEscape(t *testing.T) {
 	log := fakeEndTmux(t, readFixture(t, "dialog_permit_bash.txt"))
 	dir := t.TempDir()
@@ -330,7 +332,7 @@ func TestRemoteExitCmdCancelledAfterEscape(t *testing.T) {
 		}
 	}()
 	msg := remoteExitCmd("%0", t.TempDir(), StateAsking, cancelled)()
-	want := teardownSentMsg{note: remoteExitCancelledNote, keepNote: true}
+	want := teardownSentMsg{note: "dialog closed, then " + remoteExitCancelledNote, keepNote: true, dialogClosed: true}
 	if got, ok := msg.(teardownSentMsg); !ok || got != want {
 		t.Errorf("msg = %#v, want %#v", msg, want)
 	}
@@ -756,6 +758,54 @@ func TestLeftTypedAnswerAfterCancelShowsOnChip(t *testing.T) {
 	if chip := got.teardownChipText(time.Now()); chip != "⏻ "+note {
 		t.Errorf("chip = %q, want the left-typed note", chip)
 	}
+}
+
+// A remote send whose Escape closed a dialog before its commit was cancelled
+// is dropped, cancelled or stale, but its note still reaches the chip: the
+// dialog was answered with nobody watching. A live left-typed warning stays
+// ahead of it.
+func TestDialogClosedAnswerAfterCancelShowsOnChip(t *testing.T) {
+	const note = "dialog closed, then " + remoteExitCancelledNote
+	t.Run("cancelled", func(t *testing.T) {
+		m := teardownTestModel()
+		m.teardown = teardownIdle
+		next, _ := m.update(teardownSentMsg{note: note, keepNote: true, dialogClosed: true})
+		got := next.(model)
+		if got.teardown != teardownIdle {
+			t.Errorf("phase = %v, want still idle", got.teardown)
+		}
+		if chip := got.teardownChipText(time.Now()); chip != "⏻ "+note {
+			t.Errorf("chip = %q, want the dialog-closed note", chip)
+		}
+	})
+	t.Run("stale gen", func(t *testing.T) {
+		m := teardownTestModel()
+		m.teardown = teardownReady
+		m, _ = m.commitTeardownExit(time.Now())
+		stale := m.teardownGen
+		m = m.abortTeardown("", time.Now())
+		m.teardown = teardownReady
+		m, _ = m.commitTeardownExit(time.Now())
+		next, _ := m.update(teardownSentMsg{note: note, keepNote: true, dialogClosed: true, gen: stale})
+		got := next.(model)
+		if got.teardown != teardownExiting {
+			t.Errorf("phase = %v, want the current commit untouched", got.teardown)
+		}
+		if got.teardownNote != note {
+			t.Errorf("note = %q, want %q", got.teardownNote, note)
+		}
+	})
+	t.Run("keeps left-typed warning", func(t *testing.T) {
+		m := teardownTestModel()
+		m.teardown = teardownIdle
+		const left = "/exit may be left typed in prompt"
+		m = m.setLeftTypedNote(left, time.Now())
+		next, _ := m.update(teardownSentMsg{note: note, keepNote: true, dialogClosed: true})
+		got := next.(model)
+		if want := left + "; " + note; got.teardownNote != want || !got.teardownNoteLeftTyped {
+			t.Errorf("note=%q leftTyped=%v, want %q with the warning kept", got.teardownNote, got.teardownNoteLeftTyped, want)
+		}
+	})
 }
 
 // The commit's send is tagged with the commit's gen, so its answer is the

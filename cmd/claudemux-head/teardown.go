@@ -620,11 +620,18 @@ const teardownKillTimeout = 20 * time.Second
 // claude's prompt and could not be cleared. The handler shows such a note on
 // the chip even when it drops the answer as cancelled or stale: the next
 // Enter at the desk would submit that text (for "/exit", end the session).
+//
+// dialogClosed marks a note from a remote send whose Escape closed a dialog
+// (answered a question, rejected a permission prompt) before its commit was
+// cancelled. The handler shows it on the chip even when it drops the answer,
+// keeping a live left-typed warning ahead of it: claude's state changed and
+// nobody else reports it.
 type teardownSentMsg struct {
-	note, pane string
-	keepNote   bool
-	leftTyped  bool
-	gen        int
+	note, pane   string
+	keepNote     bool
+	leftTyped    bool
+	dialogClosed bool
+	gen          int
 }
 
 // teardownProbeMsg carries one ready-gate observation. checkedClean records

@@ -205,9 +205,10 @@ var badSwRowsLogged sync.Map
 
 // logBadSwRow writes to the always-on warning log (warnLogf), once per name
 // and field count, a session listing row buildSwSnapshot could not parse (a
-// head and lobby built from different versions disagreeing on the format is
-// the usual cause). Such a session is listed as headless, so the remote
-// cannot end or watch it, which is why this is a warning.
+// tab inside a value something other than claudemux wrote, such as one of the
+// listed @claudemux_ session options set by hand, is the likely cause: it
+// splits the row into extra fields). Such a session is listed as headless, so the remote cannot end or
+// watch it, which is why this is a warning.
 func logBadSwRow(name string, fields int) {
 	if prev, loaded := badSwRowsLogged.Swap(name, fields); loaded && prev == fields {
 		return

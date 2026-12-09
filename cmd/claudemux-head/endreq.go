@@ -47,8 +47,7 @@ const (
 // commit can start after the page has already said the session stayed up.
 // That guarantee depends on the page starting its follow-up timer only after
 // the request is stamped (once handleEnd has answered with the stamp): a
-// timer started earlier, or a page clock that drifts from the stamp, would
-// eat into the 5s margin.
+// timer started earlier would eat into the 5s margin.
 const endRequestMaxAge = 20 * time.Second
 
 // endRequestValue is "<verb> <unix-nanos>". Nanoseconds because the value is
@@ -379,7 +378,8 @@ const remoteWorkingTailLines = 30
 // commit it serves was aborted (esc at the pane, a rotation) before its
 // Enter: either nothing was typed, or the typed /exit was cleared again. The
 // handler drops it (the phase or gen no longer matches); it is named only
-// for the log and the tests.
+// for the log and the tests. After an Escape it comes prefixed "dialog
+// closed, then " and flagged dialogClosed, which the handler does show.
 const remoteExitCancelledNote = "cancelled before typing"
 
 // remoteExitCmd is the remote paths' (end and force) /exit send. kind is the
@@ -409,8 +409,9 @@ const remoteExitCancelledNote = "cancelled before typing"
 // A current commit's failure keeps its note on the chip (keepNote) rather
 // than reading as "claude didn't exit", and reaches the phone as the abort's
 // reason (see abortTeardown). A send whose commit was already cancelled is
-// dropped by the handler, except that a "left typed" warning (leftTyped) is
-// still shown on the chip. The desk keys keep teardownSendCmd: someone at
+// dropped by the handler, except that a "left typed" warning (leftTyped) or
+// a dialog the Escape already answered (dialogClosed) is still shown on the
+// chip. The desk keys keep teardownSendCmd: someone at
 // the pane can see the screen.
 func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
@@ -461,17 +462,29 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 			}
 			return teardownSentMsg{note: note, keepNote: true}
 		}
+		// cancelledNote is the answer for a commit cancelled from here on. After
+		// an Escape it says the dialog was answered (a question dismissed, a
+		// permission prompt rejected), flagged dialogClosed so the handler shows
+		// it even though it drops the answer: claude's state changed with nobody
+		// watching.
+		cancelledNote := func(note string, leftTyped bool) teardownSentMsg {
+			if dismissed {
+				warnLogf("remote end: commit on %s cancelled after the Escape closed a dialog: %s", pane, note)
+				return teardownSentMsg{note: "dialog closed, then " + note, keepNote: true, leftTyped: leftTyped, dialogClosed: true}
+			}
+			return teardownSentMsg{note: note, keepNote: true, leftTyped: leftTyped}
+		}
 		if isCancelled("/exit") {
-			return teardownSentMsg{note: remoteExitCancelledNote, keepNote: true}
+			return cancelledNote(remoteExitCancelledNote, false)
 		}
 		err = sendPromptKeys(pane, "/exit", func() bool { return cancelled == nil || !cancelled.Load() })
 		if errors.Is(err, errPromptKeysCancelled) {
 			teardownLogf("remote end: commit cancelled before the Enter on %s; clearing /exit", pane)
 			if !clearUnsubmitted(pane, "/exit") {
 				teardownLogf("remote end: /exit may be left typed in %s's prompt after a cancel", pane)
-				return teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true, leftTyped: true}
+				return cancelledNote("/exit may be left typed in prompt", true)
 			}
-			return teardownSentMsg{note: remoteExitCancelledNote, keepNote: true}
+			return cancelledNote(remoteExitCancelledNote, false)
 		}
 		if err != nil {
 			teardownLogf("remote end: typing /exit into %s failed: %v", pane, err)

@@ -2197,18 +2197,28 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m = m.setLeftTypedNote(msg.note, time.Now())
 			teardownLogf("send answer left text typed: phase=%v gen=%d note=%q", m.teardown, msg.gen, msg.note)
 		}
+		// showDropped puts a dropped answer's dialog-closed note on the chip:
+		// the Escape answered a dialog before the commit was cancelled, and
+		// nothing else says so. A left-typed note is already on the chip
+		// (above); any other live left-typed warning stays ahead of it.
+		showDropped := func(m model) model {
+			if msg.dialogClosed && !msg.leftTyped {
+				m = m.setTeardownNote(msg.note, time.Now())
+			}
+			return m
+		}
 		if m.teardown != teardownSent && m.teardown != teardownExiting {
 			// Cancelled while the send was in flight.
 			if msg.note != "" {
 				teardownLogf("dropped send answer after cancel phase=%v gen=%d note=%q", m.teardown, msg.gen, msg.note)
 			}
-			return m, nil
+			return showDropped(m), nil
 		}
 		if msg.gen != m.teardownGen {
 			// An answer for an earlier arm or commit, cancelled and replaced
 			// while its send was in flight: it says nothing about this one.
 			teardownLogf("dropped stale send answer gen=%d current=%d note=%q", msg.gen, m.teardownGen, msg.note)
-			return m, nil
+			return showDropped(m), nil
 		}
 		if msg.note != "" {
 			note := msg.note

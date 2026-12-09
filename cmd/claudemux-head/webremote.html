@@ -615,7 +615,7 @@ const WIDE = window.matchMedia('(min-width: 1200px)');
 // ---------- state ----------
 const S = {
   sessions: [], queue: [], replies: [], suggestOn: true,
-  headless: [],       // tmux sessions with no head pane (left out of sessions), from the last queue poll
+  headless: [],       // tmux sessions with no head pane or an unreadable listing row (left out of sessions), from the last queue poll
   conduct: true,
   current: null,      // name of the session on screen
   pinned: null,       // name opened from the list (conduct holds on it)
@@ -2335,7 +2335,8 @@ $('doneBtn').onclick = () => {
 // braces out of regexes in any function it extracts.
 const END_FOLLOWUP_MS = 25000;
 // Once a session shows exiting, the head waits up to teardownExitTimeout
-// (15s) for claude to quit before it gives up; the backstop re-arms past it.
+// (15s) for claude to quit, then up to teardownKillTimeout (20s) for its kill
+// of the tmux session to land; the backstop re-arms past both (35s).
 const END_EXITING_FOLLOWUP_MS = 40000;
 // A queue poll older than this means the page can't see what happened.
 const END_STALE_MS = 20000;
@@ -2546,7 +2547,7 @@ function endFailed(name, p, reason) {
 // unless the session only left the list because its head pane died: the
 // list shows only sessions with a running head, so the tmux session (and
 // claude) may still be there. The lobby names those in headless, and that
-// case is an error, not ended. The exiting window lasts only 1-3s against a
+// case is an error, not ended. The exiting window lasts usually 1-3s against a
 // 2s poll (15s hidden), so not having seen it is no sign of trouble: either
 // way it reads as ended.
 function endedToast(name, p) {

@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -314,4 +316,82 @@ func TestSessionRecordAccountRoundTrip(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"session_name":"a"}`), &old); err != nil || old.Account != "" {
 		t.Errorf("old json: %+v %v", old, err)
 	}
+}
+
+// writeRecordIfSessionStandsCmd against a private tmux server (as in
+// TestEndRequestArgsAgainstRealTmux): while the pane's session stands the
+// record is written; once the session is killed nothing is written and the
+// cmd answers nil, so a kill deadline never resurrects a record for a session
+// that is gone. A second session keeps the server up, so the miss is the
+// killed session's and not a dead server's.
+func TestWriteRecordIfSessionStandsAgainstRealTmux(t *testing.T) {
+	tmuxBin, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux not installed")
+	}
+	// Not t.TempDir(): this test's long name would push the socket path past
+	// the unix socket length limit.
+	sockDir, err := os.MkdirTemp("", "cmx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "s")
+	must := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command(tmuxBin, append([]string{"-S", sock}, args...)...)
+		cmd.Env = append(os.Environ(), "TMUX=")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+	must("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-x", "80", "-y", "24", "sleep 600")
+	t.Cleanup(func() { exec.Command(tmuxBin, "-S", sock, "kill-server").Run() })
+	must("new-session", "-d", "-s", "keeper", "-x", "80", "-y", "24", "sleep 600")
+	pane := strings.TrimSpace(must("display-message", "-p", "-t", "alpha:0.0", "#{pane_id}"))
+
+	// The cmd runs plain `tmux`: a shim first on PATH pins it to the private
+	// server, so the user's own server is never touched.
+	bin := t.TempDir()
+	shim := "#!/bin/sh\nexec '" + tmuxBin + "' -S '" + sock + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMUX", "")
+
+	now := time.Unix(1_800_000_000, 0)
+	r := sessionRecord{SessionID: "abc", State: "exiting", LastSeen: now.Unix()}
+
+	t.Run("session stands", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "records")
+		msg := writeRecordIfSessionStandsCmd(pane, dir, r, now)()
+		got, ok := msg.(recordWrittenMsg)
+		if !ok || got.name != "alpha" || !got.at.Equal(now) {
+			t.Fatalf("msg = %#v, want recordWrittenMsg for alpha", msg)
+		}
+		data, err := os.ReadFile(sessionRecordFile(dir, "alpha"))
+		if err != nil {
+			t.Fatalf("record not written: %v", err)
+		}
+		var back sessionRecord
+		if err := json.Unmarshal(data, &back); err != nil || back.SessionName != "alpha" || back.SessionID != "abc" {
+			t.Errorf("record = %s (err %v), want alpha/abc", data, err)
+		}
+	})
+
+	t.Run("session killed", func(t *testing.T) {
+		must("kill-session", "-t", "alpha")
+		dir := filepath.Join(t.TempDir(), "records")
+		if msg := writeRecordIfSessionStandsCmd(pane, dir, r, now)(); msg != nil {
+			t.Errorf("msg = %#v, want nil for a killed session", msg)
+		}
+		if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
+			t.Errorf("record dir holds %d entries, want nothing written", len(entries))
+		} else if err != nil && !os.IsNotExist(err) {
+			t.Errorf("reading record dir: %v", err)
+		}
+	})
 }
