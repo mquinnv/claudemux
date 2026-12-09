@@ -10,7 +10,8 @@ import (
 // picking, or relaunching), a sleeper whose blocker is missing from the rows
 // must hold rather than read it as gone and wake with a "blocker gone" nudge.
 func TestLobbySleepWatchHoldsWhileRestorePending(t *testing.T) {
-	for _, o := range []*swRestoreOffer{{}, {picking: true}, {busy: true}} {
+	lost := []lostSession{lostRec("ci", "sid-ci", "/p", "", 1, false)}
+	for _, o := range []*swRestoreOffer{{lost: lost}, {lost: lost, picking: true}, {lost: lost, busy: true}} {
 		useSleepDir(t)
 		calls := recordWakes(t)
 		rec := linkedSleeper("nap")
@@ -37,6 +38,43 @@ func TestLobbySleepWatchHoldsWhileRestorePending(t *testing.T) {
 		if len(*calls) != 0 {
 			t.Fatalf("offer %+v: woke on the first poll after the offer: %+v", o, *calls)
 		}
+	}
+}
+
+// The hold covers only a blocker the offer lists as lost: a sleeper whose
+// blocker had nothing to do with the reboot is judged normally, so an offer
+// left up (ignored, or finished with failures) never parks it for good.
+func TestLobbySleepWatchRestoreHoldIgnoresUnrelatedBlocker(t *testing.T) {
+	useSleepDir(t)
+	calls := recordWakes(t)
+	m, msg := sleepWatchModel(t, linkedSleeper("nap"), "Idle")
+	m.restoreScanned = true
+	m.snap.Sessions = m.snap.Sessions[:len(m.snap.Sessions)-1] // ci gone
+	msg.snap = m.snap
+	m.restore = &swRestoreOffer{lost: []lostSession{lostRec("other", "sid-o", "/p", "", 1, false)}}
+	t0 := time.Now()
+	msg.at = t0
+	next, _ := m.Update(msg)
+	msg.at = t0.Add(deferGrace + time.Second)
+	next.(swModel).Update(msg)
+	if len(*calls) != 1 {
+		t.Fatalf("wakes = %d, want the unrelated sleeper judged normally", len(*calls))
+	}
+}
+
+// Once a lost blocker is live again (restored), the sleeper is judged
+// against it normally, offer still up or not.
+func TestLobbySleepWatchRestoredBlockerJudgedNormally(t *testing.T) {
+	useSleepDir(t)
+	recordWakes(t)
+	rec := linkedSleeper("nap")
+	m, msg := sleepWatchModel(t, rec, "Thinking") // ci@77 is live and working
+	m.restoreScanned = true
+	m.restore = &swRestoreOffer{lost: []lostSession{lostRec("ci", "sid-ci", "/p", "", 1, false)}, failed: []string{"x: boom"}, total: 2}
+	msg.at = time.Now()
+	next, _ := m.Update(msg)
+	if !next.(swModel).sleepers["nap"].DeferOnSeen {
+		t.Error("a live blocker must be judged (marked seen) despite the offer")
 	}
 }
 

@@ -74,17 +74,14 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 	if len(m.sleepers) == 0 {
 		return nil
 	}
-	// A pending restore offer (shown, picking, or relaunching) means a
-	// reboot killed every blocker, and the restore is about to bring some
-	// back on new stamps (swRelinkCmd relinks the sleepers then). Until it
-	// is settled a missing blocker is not evidence it is gone: hold, as
-	// judgeBlocker does for an unreadable listing, and start no grace.
-	if m.restore != nil {
-		for name := range m.sleepers {
-			m.sleepWatch[name] = &deferWatch{}
-		}
-		return nil
-	}
+	// A restore offer (shown, picking, relaunching, or left up) lists the
+	// sessions a reboot killed; the restore may bring them back on new
+	// stamps (swRelinkCmd relinks the sleepers then). A sleeper whose
+	// blocker is one of those and is not live yet is held, as judgeBlocker
+	// holds on an unreadable listing: missing is not yet evidence of gone.
+	// Every other sleeper is judged normally, so an offer the user ignores
+	// parks nothing for good; dismissing it ends the hold.
+	restoreHeld := m.restoreHeldBlockers()
 	rows := fleetFromSnapshot(m.snap.Sessions)
 	asleep := sleepingSetOf(recs)
 	names := make([]string, 0, len(m.sleepers))
@@ -98,6 +95,10 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 			continue
 		}
 		r := m.sleepers[name]
+		if restoreHeld[r.DeferOn] {
+			m.sleepWatch[name] = &deferWatch{}
+			continue
+		}
 		if slept, ok := m.autoWakeFailed[name]; ok {
 			if slept == r.SleptAt {
 				m.sleepWatch[name] = &deferWatch{}
@@ -136,6 +137,28 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 		return nil
 	}
 	return tea.Batch(cmds...)
+}
+
+// restoreHeldBlockers is the names a sleeper's watch holds for: sessions the
+// restore offer lists as lost that are not live in the current snapshot.
+// Empty without an offer.
+func (m *swModel) restoreHeldBlockers() map[string]bool {
+	if m.restore == nil {
+		return nil
+	}
+	live := map[string]bool{}
+	for _, s := range m.snap.Sessions {
+		if !s.Sleeping {
+			live[s.Name] = true
+		}
+	}
+	held := map[string]bool{}
+	for _, l := range m.restore.lost {
+		if n := l.Rec.SessionName; n != "" && !live[n] {
+			held[n] = true
+		}
+	}
+	return held
 }
 
 // markSleeperSeen sets DeferOnSeen in r's record on disk. The file is read
