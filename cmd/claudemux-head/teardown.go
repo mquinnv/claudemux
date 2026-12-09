@@ -882,6 +882,12 @@ func teardownSend(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cm
 			if !clearUnsubmitted(pane, text) {
 				return teardownSentMsg{note: text + " may be left typed in prompt", keepNote: true, leftTyped: true}
 			}
+			// tmux took the C-u; read the box back (after a settle, as
+			// remoteExitSend does) before calling the text gone.
+			if why := textLeftAfterClear(pane, text, clearCheckText); why != "" {
+				teardownLogf("%q may be left in %s's prompt: %s", text, pane, why)
+				return teardownSentMsg{note: text + " may be left typed in prompt", keepNote: true, leftTyped: true}
+			}
 			return teardownSentMsg{note: teardownSendCancelledNote, keepNote: true}
 		}
 		if err != nil {
@@ -902,11 +908,19 @@ func teardownSend(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cm
 				// tmux took the C-u; read the box back (after a settle, as
 				// remoteExitSend does) before calling the text gone. A failed
 				// Enter's send-keys may have timed out after delivering the
-				// key, and the desk's send never read the box before it, so
-				// an empty box here is not taken as submitted: the note
-				// below says the Enter failed, and someone at the pane sees
-				// whether claude went.
-				if why := textLeftAfterClear(pane, text); why != "" {
+				// key, and the desk's send never read the box before it; the
+				// C-u has by now erased any evidence of a delivered Enter in
+				// any case. So an empty box here is not taken as submitted:
+				// the note below says the Enter failed, and someone at the
+				// pane sees whether claude went. A failed literal send may
+				// have typed only part of the text, which a search for the
+				// whole text would miss, so after one the box must read
+				// empty (clearCheckEmpty).
+				check := clearCheckText
+				if stage == promptStageText {
+					check = clearCheckEmpty
+				}
+				if why := textLeftAfterClear(pane, text, check); why != "" {
 					teardownLogf("%q may be left in %s's prompt: %s", text, pane, why)
 					return teardownSentMsg{note: left + " may be left typed in prompt", keepNote: true, leftTyped: true}
 				}
@@ -1040,7 +1054,9 @@ func rescueSwitches(client string) [][]string {
 // the process's last act: the kill takes the head down with everything else,
 // so it returns nothing and nothing is rendered afterwards. A failure (the
 // session could not be looked up, kill-session failed, or the session still
-// answers has-session afterwards) returns killFailedMsg.
+// answers has-session afterwards) returns killFailedMsg. A has-session
+// re-check that itself errors (tmux could not say either way) returns nil
+// and leaves the result to the model's teardownKillTimeout.
 //
 // Before the kill, every client attached to the dying session is switched
 // away — to the switchboard lobby first, then to tmux's per-client last
@@ -1112,7 +1128,7 @@ func killSessionCmd(selfPane string) tea.Cmd {
 			// either (the kill-session itself exited 0). The warning says so,
 			// and the model's teardownKillTimeout decides: a head still
 			// running then is aborted as failed.
-			warnLogf("kill: re-checking session %s after kill-session failed; leaving it to the kill deadline: %v", session, err)
+			warnLogf("kill: has-session re-check for %s failed after a kill-session that exited 0; leaving it to the kill deadline: %v", session, err)
 			return nil
 		}
 		if standing {
@@ -1125,20 +1141,31 @@ func killSessionCmd(selfPane string) tea.Cmd {
 
 // killSessionStillThere asks tmux whether session (an id, as killSessionCmd
 // resolves it) still exists. has-session succeeding is standing; failing
-// with tmux's "can't find session" (or "no server running": with no server
-// there is no session) is gone. Any other failure (a timeout, a socket
-// error) decides nothing and is returned as err, with standing false: tmux
-// exits 1 for every failure alike, so only its message tells "gone" from
-// "could not ask".
+// in a way hasSessionGone reads as gone is gone. Any other failure (a
+// timeout, say) decides nothing and is returned as err, with standing false:
+// tmux exits 1 for every failure alike, so only its message tells "gone"
+// from "could not ask".
 func killSessionStillThere(session string) (standing bool, err error) {
 	err = (execRemoteTmux{}).run([]string{"has-session", "-t", session})
 	if err == nil {
 		return true, nil
 	}
-	if msg := err.Error(); strings.Contains(msg, "can't find session") || strings.Contains(msg, "no server running") {
+	if hasSessionGone(err.Error()) {
 		return false, nil
 	}
 	return false, err
+}
+
+// hasSessionGone reports whether errText, a failed has-session's error
+// (tmux's stderr included, see tmuxError), says the session is gone: tmux's
+// "can't find session", "no server running", or "error connecting to" (the
+// server's socket is missing or refuses connections: no server, so no
+// session). Anything else (a timeout, an unexpected message) is not.
+func hasSessionGone(errText string) bool {
+	msg := strings.ToLower(errText)
+	return strings.Contains(msg, "can't find session") ||
+		strings.Contains(msg, "no server running") ||
+		strings.Contains(msg, "error connecting to")
 }
 
 // teardownTmuxOutput runs one tmux query under its own teardownTmuxTimeout and

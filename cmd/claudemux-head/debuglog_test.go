@@ -151,7 +151,7 @@ func TestWarnLogfFallsBackToTempDir(t *testing.T) {
 	})
 	warnLogf("one")
 	warnLogf("two")
-	data, err := os.ReadFile(filepath.Join(tmp, warnLogFallbackName))
+	data, err := os.ReadFile(filepath.Join(tmp, warnLogFallbackName()))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -575,9 +575,10 @@ be read, claude is working, a dialog is still on screen, the prompt couldn't be 
 cleared (vim normal mode, claude's editor setting unreadable and no INSERT footer shown, a
 multi-line draft, an unrecognised or unreadable prompt, a draft still there after clearing,
 or claude's command menu highlighting something other than `/exit`), a keystroke couldn't be
-sent (if `/exit` may be left typed in the prompt, the reason says so), claude hasn't exited after 15 seconds, the tmux session couldn't be closed, or someone
-pressed esc at the status pane before claude quit. Either way the session is left alive and
-the page says it did not end, with the head's reason. If no reason arrives (an older head, say), the page says it
+sent, claude hasn't exited after 15 seconds, the tmux session couldn't be closed, or someone
+pressed esc at the status pane before claude quit (if `/exit` may be left typed in the
+prompt, the reason says so). Either way the session is left alive and the page says it did
+not end, with the head's reason. If no reason arrives (an older head, say), the page says it
 did not end and points at its status pane; if the session drops off the list because its
 status pane died, the page says so rather than calling it ended. Requests older than about
 20 seconds, or from before the status pane restarted, are not acted on, and the page says

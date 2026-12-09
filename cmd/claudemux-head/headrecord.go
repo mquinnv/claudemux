@@ -263,7 +263,8 @@ func mergeTmuxRecord(r sessionRecord, out string) (sessionRecord, bool) {
 // nothing.
 //
 // A failed (or empty) lookup, or a has-session that fails some other way
-// than "can't find session", decides nothing: the pane may be gone with its
+// than "can't find session", "no server running" or "error connecting to"
+// (hasSessionGone), decides nothing: the pane may be gone with its
 // session, or tmux was slow. It goes to the warning log and asks for a retry
 // (recordRetryMsg): a head still running to receive it is most likely one
 // whose session stands, and the next poll writes the record; a head the kill

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -497,8 +498,29 @@ func promptBoxBounds(raw string) (rawLines []string, top, bottom int) {
 
 // promptMenuWindow bounds how far above the box's top rule promptMenuOK
 // looks for claude's command menu: more rows than the menu draws (a handful
-// of commands, each with a description of up to two rows).
+// of commands, each with a description of up to two rows). A block that
+// reaches it without promptMenuOK finding the block's end refuses.
 const promptMenuWindow = 24
+
+// promptMenuDescIndent is the least indent promptMenuShaped takes for a
+// menu description's continuation row: claude draws those in the menu's
+// description column (column 68 in testdata/prompt_exit_typed.txt), far right
+// of the command column (indent 2 for the "❯" row, 4 for the others).
+const promptMenuDescIndent = 8
+
+// promptMenuShaped reports whether line (stripped) could be a row of
+// claude's command menu, as testdata/prompt_exit_typed.txt draws it: a
+// command row (its text starting with "/", or with "❯" for the highlighted
+// one), or a description's continuation row (indented at least
+// promptMenuDescIndent). Anything else (transcript text at the left margin
+// or a shallow indent, such as "⏺ …", "  ⎿ …" or wrapped prose) is not.
+func promptMenuShaped(line string) bool {
+	trimmed := strings.TrimLeftFunc(line, unicode.IsSpace)
+	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "❯") {
+		return true
+	}
+	return utf8.RuneCountInString(line)-utf8.RuneCountInString(trimmed) >= promptMenuDescIndent
+}
 
 // promptMenuOK reports whether claude's command menu, when one is drawn
 // above the input box (a capture-pane -e, raw), has /exit highlighted: with
@@ -506,24 +528,30 @@ const promptMenuWindow = 24
 // No menu is fine.
 //
 // The heuristic: the menu is the block of non-blank rows directly on top of
-// the box's top rule, ending at the first blank row, an earlier rule, or the
-// top of the screen. Only that block is read. In it, a row whose stripped
-// text starts with "❯" is the highlighted one, and it must be "/exit"
-// followed by whitespace or the end of the row (not "/exit-foo"). A block
-// that runs on for promptMenuWindow rows without reaching any of those ends
-// is longer than any menu claude draws, so what it is cannot be told: it
-// refuses (fails closed).
+// the box's top rule, ending at the first blank row, an earlier rule, a row
+// that is not menu-shaped (promptMenuShaped: transcript text the menu sits
+// against), or the top of the screen. Only that block is read. In it, a row
+// whose stripped text starts with "❯" is the highlighted one, and it must be
+// "/exit" followed by whitespace or the end of the row (not "/exit-foo"). A
+// block that runs on for promptMenuWindow rows without reaching any of those
+// ends is longer than any menu claude draws, so what it is cannot be told:
+// it refuses (fails closed).
 //
-// At the idle input box (every testdata/prompt_*.txt capture) claude leaves
-// a blank row between the conversation and the box, so a "❯" in an old
-// transcript line (a past prompt) sits above that blank row and is never
-// read as the menu. That is not true of every screen: a dialog's screen can
-// put a "❯" transcript row directly on a rule. Such a stray "❯" row read as
-// the menu refuses, which is the safe direction. The blind spots run the
-// other way: a menu drawn with no "❯" row at all, or with a blank row inside
-// it (the "❯" row above that blank), reads as "no menu" and passes. claude
-// has not been seen drawing either, and the box check (promptBoxText) still
-// requires exactly "/exit" in the box.
+// At the idle input box (every idle capture in testdata;
+// prompt_asking.txt is the dialog counter-example) claude leaves a blank row
+// between the conversation and the box, so a "❯" in an old transcript line
+// (a past prompt) sits above that blank row and is never read as the menu.
+// That is not true of every screen: a dialog's screen can put a "❯"
+// transcript row directly on a rule. A stray "❯" row read as the menu
+// refuses (unless it reads /exit), which is the safe direction. The blind
+// spots run the other way: a menu drawn with no "❯" row at all, with a blank
+// row inside it, or with a row promptMenuShaped does not recognise (a
+// description wrapped at a shallow indent on a narrow terminal, say), with
+// the "❯" row above that blank or that row, reads as "no menu" and passes.
+// claude has not been seen drawing any of those, and the box check
+// (promptBoxText) still requires exactly "/exit" in the box. Ending the block
+// at a non-menu row is what lets a menu drawn straight against a long block
+// of transcript pass, rather than run into the promptMenuWindow cap.
 func promptMenuOK(raw string) bool {
 	rawLines, top, _ := promptBoxBounds(raw)
 	if top < 0 {
@@ -544,6 +572,9 @@ func promptMenuOK(raw string) bool {
 		}
 		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "❯")
 		if !ok {
+			if !promptMenuShaped(line) {
+				return true // transcript text: the block ended below it
+			}
 			continue
 		}
 		after, ok := strings.CutPrefix(strings.TrimSpace(rest), exitCommandText)
@@ -579,9 +610,8 @@ func promptBoxText(raw string) (text string, ok bool) {
 }
 
 // promptBoxHolds reports whether any row of claude's input box (see
-// promptBoxRows) contains text: what remoteExitSend reads (via
-// exitLeftAfterClear) after clearing an unsubmitted /exit, to tell whether
-// it is still there.
+// promptBoxRows) contains text: what textLeftAfterClear reads after a clear
+// (in its clearCheckText mode), to tell whether the text is still there.
 func promptBoxHolds(raw, text string) bool {
 	for _, row := range promptBoxRows(raw) {
 		if strings.Contains(ansi.Strip(row), text) {
@@ -589,6 +619,13 @@ func promptBoxHolds(raw, text string) bool {
 		}
 	}
 	return false
+}
+
+// promptBoxEmpty reports whether claude's input box reads empty: one row,
+// nothing after the "❯" but dim ghost text (see promptBoxText).
+func promptBoxEmpty(raw string) bool {
+	text, ok := promptBoxText(raw)
+	return ok && text == ""
 }
 
 // stripLines is raw with every line's escapes removed: the plain capture the
@@ -637,13 +674,18 @@ func stripLines(raw string) string {
 //     remoteExitMenuNote. A failed, cancelled or refused Enter leaves
 //     "/exit" typed in the prompt, and a failed literal send may leave part
 //     of it, so each is cleared best-effort; after every clear that tmux
-//     took the box is read again (exitLeftAfterClear, after a settle
-//     delay), and an "/exit" still in it, or a box that cannot be read or
-//     found, is reported as left typed. A failed Enter is first checked
-//     against the box (exitSubmittedDespiteEnterError): one that now reads
-//     empty means a timed-out send-keys delivered the Enter after all, so
-//     nothing is cleared and the send answers as a success, with a warning
-//     logged; the exit wait then decides as for any submitted /exit.
+//     took the box is read again (textLeftAfterClear, after a settle
+//     delay). After a whole "/exit" (a cancel, a refusal, a failed Enter),
+//     an "/exit" still in it, or a box that cannot be read or found, is
+//     taken to mean it was left typed. After a failed literal send, which
+//     may have typed only part of it ("/ex"), the box must read empty
+//     (clearCheckEmpty): anything left in it, a box spanning several rows
+//     included, is taken to mean it was left typed. A failed Enter is first
+//     checked against the box (exitSubmittedDespiteEnterError): one that
+//     reads empty within the settle reads, or a pane claude has left, means
+//     a timed-out send-keys delivered the Enter after all, so nothing is
+//     cleared and the send answers as a success, with a warning logged; the
+//     exit wait then decides as for any submitted /exit.
 //
 // From step 2's Escape on, a refusal or a cancel says the dialog was closed
 // and is flagged dialogClosed (see afterEscape inside).
@@ -809,7 +851,7 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 				// just before) says claude took it. Then nothing is cleared,
 				// and the exit wait decides: claude exits, or the wait times
 				// out as "claude didn't exit".
-				if exitSubmittedDespiteEnterError(pane) {
+				if exitSubmittedDespiteEnterError(selfPane, pane) {
 					warnLogf("remote end: /exit may have been submitted (Enter timed out) on %s: %v", pane, err)
 					return teardownSentMsg{pane: pane, sent: exitCommandText}
 				}
@@ -826,11 +868,13 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 				}
 				return teardownSentMsg{note: "couldn't submit /exit", keepNote: true}
 			case promptStageText:
-				// A send-keys -l killed part-way may have typed some of it.
+				// A send-keys -l killed part-way may have typed some of
+				// it, which a search for the whole "/exit" would miss: the
+				// box must read empty.
 				if !clearUnsubmitted(pane, exitCommandText) {
 					return teardownSentMsg{note: remoteExitLeftTypedNote, keepNote: true, leftTyped: true}
 				}
-				if why := exitLeftAfterClear(pane); why != "" {
+				if why := textLeftAfterClear(pane, exitCommandText, clearCheckEmpty); why != "" {
 					teardownLogf("remote end: /exit may be left in %s's prompt: %s", pane, why)
 					return teardownSentMsg{note: remoteExitLeftTypedNote, keepNote: true, leftTyped: true}
 				}
@@ -845,15 +889,35 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 // still sit typed, unsubmitted, in claude's prompt.
 const remoteExitLeftTypedNote = "/exit may be left typed in prompt"
 
-// exitLeftAfterClear is textLeftAfterClear for /exit.
+// exitLeftAfterClear is textLeftAfterClear for a whole /exit.
 func exitLeftAfterClear(pane string) string {
-	return textLeftAfterClear(pane, exitCommandText)
+	return textLeftAfterClear(pane, exitCommandText, clearCheckText)
 }
+
+// clearCheck selects what textLeftAfterClear takes as the text left typed.
+type clearCheck int
+
+const (
+	// clearCheckText: a box row containing the whole text (promptBoxHolds, a
+	// per-row strings.Contains). For text that was typed whole: a cancel, a
+	// refusal, or a failed Enter. Text wrapped across rows, or only part of
+	// it, is not found by it.
+	clearCheckText clearCheck = iota
+	// clearCheckEmpty: anything but a box that reads empty (promptBoxText ok
+	// and ""), so a box spanning several rows counts as holding text. For a
+	// failed literal send, which may have typed only a prefix ("/ex").
+	clearCheckEmpty
+)
 
 // textLeftAfterClear reads pane's input box after the C-u that cleared an
 // unsubmitted text (/exit, or the desk's wrap-up command): "" when the box
-// was read and holds no text, otherwise why the text may still be there. A capture that fails, or a box that
-// cannot be found, is not taken as cleared: nothing was verified.
+// was read and does not hold the text, otherwise why it may still be there.
+// What counts as holding it is check's: with clearCheckText a box row that
+// contains the whole text (a per-row strings.Contains, promptBoxHolds), with
+// clearCheckEmpty anything but a box that reads empty (for a failed literal
+// send, which may have typed only part of the text). A capture that fails,
+// or a box that cannot be found, is not taken as cleared: nothing was
+// verified.
 //
 // claude redraws asynchronously, so a capture taken the moment the C-u's
 // send-keys returns can still show the text it is about to erase. The box
@@ -863,29 +927,58 @@ func exitLeftAfterClear(pane string) string {
 // or missing) every time is reported, with the last read's reason. Blocks
 // for up to about half a second plus the captures: call it off the Update
 // loop.
-func textLeftAfterClear(pane, text string) string {
-	return textLeftAfterClearWith(text, func() (string, error) {
+func textLeftAfterClear(pane, text string, check clearCheck) string {
+	return textLeftAfterClearWith(text, check, func() (string, error) {
 		return execRemoteTmux{}.capture(pane, true, 0)
 	}, exitClearSleep)
 }
 
-// exitSubmittedDespiteEnterError reports whether pane's input box reads
-// empty after the Enter that was to submit a typed /exit failed. Only
-// remoteExitSend asks: its beforeEnter read the box holding exactly /exit
-// right before that Enter, so an empty box now means the Enter reached
-// claude anyway (a send-keys that ran out its teardownTmuxTimeout after
-// delivering the key, say). A capture that fails, or a box that cannot be
-// read as one line, answers false: nothing was verified, and the caller
-// clears and reports as for any failed Enter. The desk's send (teardownSend)
+// exitSubmittedDespiteEnterError reports whether claude took a typed /exit
+// whose Enter failed. Only remoteExitSend asks: its beforeEnter read the box
+// holding exactly /exit right before that Enter, so an empty box now means
+// the Enter reached claude anyway (a send-keys that ran out its
+// teardownTmuxTimeout after delivering the key, say). claude redraws
+// asynchronously, so, as textLeftAfterClear does, it reads the box only
+// after teardownKeyDelay and then up to exitClearReads times,
+// exitClearRetryDelay apart (all through exitClearSleep): the first read
+// whose box is empty answers true. So does a read that finds no box when
+// claude has also left the pane (paneExited over selfPane's listPanes, the
+// exit wait's own probe): /exit has already run. A capture that fails, or a
+// box that cannot be read as one line, while the pane still lists (or the
+// listing cannot be had) is not taken as submitted: nothing was verified,
+// and after the last read the caller clears and reports as for any failed
+// Enter. Failed captures go to teardownLogf. The desk's send (teardownSend)
 // does not ask, since it never read the box before its Enter; someone at the
 // pane sees what happened.
-func exitSubmittedDespiteEnterError(pane string) bool {
-	raw, err := execRemoteTmux{}.capture(pane, true, 0)
-	if err != nil {
-		return false
+func exitSubmittedDespiteEnterError(selfPane, pane string) bool {
+	return exitSubmittedDespiteEnterErrorWith(pane, func() (string, error) {
+		return execRemoteTmux{}.capture(pane, true, 0)
+	}, func() bool {
+		return paneExited(listPanes(selfPane), pane)
+	}, exitClearSleep)
+}
+
+// exitSubmittedDespiteEnterErrorWith is exitSubmittedDespiteEnterError over
+// capture and gone (whether claude has left the pane), pausing with sleep.
+func exitSubmittedDespiteEnterErrorWith(pane string, capture func() (string, error), gone func() bool, sleep func(time.Duration)) bool {
+	for i := 0; i < exitClearReads; i++ {
+		if i == 0 {
+			sleep(teardownKeyDelay)
+		} else {
+			sleep(exitClearRetryDelay)
+		}
+		raw, err := capture()
+		if err != nil {
+			teardownLogf("remote end: reading %s's prompt after the failed Enter failed: %v", pane, err)
+		} else if text, ok := promptBoxText(raw); ok && text == "" {
+			return true
+		}
+		if (err != nil || promptBoxRows(raw) == nil) && gone() {
+			teardownLogf("remote end: claude has left %s after the failed Enter", pane)
+			return true
+		}
 	}
-	text, ok := promptBoxText(raw)
-	return ok && text == ""
+	return false
 }
 
 // exitClearReads and exitClearRetryDelay bound textLeftAfterClear's
@@ -902,7 +995,7 @@ var exitClearSleep = time.Sleep
 // textLeftAfterClearWith is textLeftAfterClear over capture, pausing with
 // sleep: teardownKeyDelay before the first read, exitClearRetryDelay before
 // each later one.
-func textLeftAfterClearWith(text string, capture func() (string, error), sleep func(time.Duration)) string {
+func textLeftAfterClearWith(text string, check clearCheck, capture func() (string, error), sleep func(time.Duration)) string {
 	why := ""
 	for i := 0; i < exitClearReads; i++ {
 		if i == 0 {
@@ -916,8 +1009,10 @@ func textLeftAfterClearWith(text string, capture func() (string, error), sleep f
 			why = fmt.Sprintf("reading the prompt after the clear failed: %v", err)
 		case promptBoxRows(raw) == nil:
 			why = "no prompt box found after the clear"
-		case promptBoxHolds(raw, text):
+		case check == clearCheckText && promptBoxHolds(raw, text):
 			why = text + " still in the prompt after the clear"
+		case check == clearCheckEmpty && !promptBoxEmpty(raw):
+			why = "the prompt isn't empty after the clear (part of " + text + " may be in it)"
 		default:
 			return ""
 		}
@@ -960,13 +1055,13 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		// No verdict and no unset: without a pane there is nowhere to write
 		// either. First, so none of the checks below queues a verdict that
 		// could never be published.
-		teardownLogf("remote end: ignored %q phase=%v: no pane", raw, m.teardown)
+		warnLogf("remote end: ignored %q phase=%v: no pane", raw, m.teardown)
 		return m, nil
 	}
 	consume := endRequestClearCmd(m.selfPane, raw)
 	verb, at, ok := parseEndRequest(raw)
 	if !ok {
-		teardownLogf("remote end: dropped unreadable request %q", raw)
+		warnLogf("remote end: dropped unreadable request %q", raw)
 		return m, consume
 	}
 	// Both directions: the remote and the head share a clock, so a request

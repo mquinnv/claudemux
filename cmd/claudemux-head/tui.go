@@ -554,12 +554,14 @@ type model struct {
 	// copied by value on every Update; the cmd and the model must share one
 	// flag.
 	endExitCancel *atomic.Bool
-	// teardownGen counts teardown arms and exit commits. Every send they
-	// issue is tagged with it (tagTeardownSent), and the teardownSentMsg
-	// handler drops an answer whose gen is not the current one: a late
-	// answer from a cancelled attempt must not be read as the current
-	// attempt's, even when that attempt is in the same phase. newModel
-	// starts it at 1, so gen 0 (an untagged message) is never current.
+	// teardownGen counts teardown arms and exit commits. newModel starts it
+	// at 1, so gen 0 (an untagged message) is never current, and every arm
+	// (x, the auto-arm, a reopen, a direct arm) and every commit bumps it.
+	// Every send and probe they issue is tagged with it (tagTeardownSent,
+	// tagTeardownProbe, tagKillFailed), and the handlers drop an answer
+	// whose gen is not the current one: a late answer from a cancelled
+	// attempt must not be read as the current attempt's, even when that
+	// attempt is in the same phase.
 	teardownGen int
 	// endResults are endResultOption values queued this Update, written by
 	// Update's flush after the step that queued them returns. Only Update
@@ -2266,8 +2268,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// it is not reported as a late send. A success shows its C-u ran,
 			// clearing any left-typed warning as the success path below
 			// does. A failure is only logged: the gate already proved the
-			// wrap-up ran, and a left-typed note is on the chip (above).
+			// wrap-up ran, and a left-typed note is on the chip (above),
+			// its warning already logged by teardownSendCmd. Any other
+			// failure goes to the warning log, since nothing else records
+			// that this send failed.
 			teardownLogf("late wrap-up answer in ready gen=%d note=%q pane=%q", msg.gen, msg.note, msg.pane)
+			if msg.note != "" && !msg.leftTyped {
+				warnLogf("teardown: late wrap-up send failed after the gate opened gen=%d: %s", msg.gen, msg.note)
+			}
 			if msg.note == "" && msg.pane != "" {
 				m = m.clearLeftTypedAfterSend()
 			}
@@ -2444,11 +2452,18 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
 		}
 		if m.teardown != teardownExiting {
-			teardownLogf("dropped kill failure outside exiting phase=%v gen=%d err=%v", m.teardown, msg.gen, msg.err)
+			logf := teardownLogf
+			if msg.gen != m.teardownGen {
+				// An earlier commit's kill failing after a re-arm: the
+				// session it was to end still stands, and nothing else
+				// records that.
+				logf = warnLogf
+			}
+			logf("dropped kill failure outside exiting phase=%v gen=%d current=%d err=%v", m.teardown, msg.gen, m.teardownGen, msg.err)
 			return m, nil
 		}
 		if msg.gen != m.teardownGen {
-			teardownLogf("dropped stale kill failure gen=%d current=%d err=%v", msg.gen, m.teardownGen, msg.err)
+			warnLogf("dropped stale kill failure gen=%d current=%d err=%v", msg.gen, m.teardownGen, msg.err)
 			return m, nil
 		}
 		// claude has exited but the session still stands: say so, rather
@@ -3658,8 +3673,8 @@ func (m model) teardownKey() (model, tea.Cmd) {
 // and the Enter is not sent.
 //
 // A cancelled send then clears its typed /exit (a C-u) from its own
-// goroutine, up to teardownKeyDelay plus up to three tmux calls after the
-// esc (each bounded by teardownTmuxTimeout, milliseconds in practice). In
+// goroutine, up to teardownKeyDelay plus up to four tmux calls (three on
+// the desk's send) after the esc (each bounded by teardownTmuxTimeout, milliseconds in practice). In
 // theory a re-commit (esc, then X X, or a remote request) inside that window
 // could have its own C-u, /exit and Enter interleave with that stray C-u. In
 // practice it does not: a re-commit takes a fresh arm and commit (two key
@@ -4033,9 +4048,9 @@ const killFailedNote = "couldn't close the tmux session"
 // deadline marks the teardownKillTimeout path. There the kill may still land,
 // so the record is written only once has-session confirms the session still
 // stands (writeRecordIfSessionStandsCmd), and no retry is owed unless the
-// session lookup fails (recordRetryMsg): otherwise a head that survives
-// rewrites it at its next heartbeat. An explicit killFailedMsg is proof
-// enough, so its write is unconditional.
+// session lookup or the has-session check fails (recordRetryMsg):
+// otherwise a head that survives rewrites it at its next heartbeat. An
+// explicit killFailedMsg is proof enough, so its write is unconditional.
 //
 // lastRecordAt, lastRecordState and lastRecordDefer (recordDue's bookkeeping,
 // which the heartbeat advances as it issues a write) are not advanced here;

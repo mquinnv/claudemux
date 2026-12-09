@@ -75,20 +75,25 @@ var (
 	warnLogFallbackNoted bool
 )
 
-// warnLogFallbackName is the warning log in os.TempDir() when the state dir
-// cannot be resolved (no home dir) and warnLogDirEnv is unset.
-const warnLogFallbackName = "claudemux-warnings.log"
+// warnLogFallbackName is the warning log's name in os.TempDir() when the
+// state dir cannot be resolved (no home dir) and warnLogDirEnv is unset:
+// claudemux-warnings-<uid>.log, so users sharing a temp dir each get their
+// own file rather than failing to open another's.
+func warnLogFallbackName() string {
+	return fmt.Sprintf("claudemux-warnings-%d.log", os.Getuid())
+}
 
 // warnLogPath is the warning log's path. When neither the override nor the
 // state dir resolves it is the fallback in os.TempDir() (warnLogFallbackName)
-// and resolveErr is why the state dir did not resolve.
-func warnLogPath() (path string, resolveErr error) {
+// and fallbackReason is why the state dir did not resolve; it is nil
+// otherwise.
+func warnLogPath() (path string, fallbackReason error) {
 	if dir := os.Getenv(warnLogDirEnv); dir != "" {
 		return filepath.Join(dir, warnLogName), nil
 	}
 	dir, err := claudemuxStateDir()
 	if err != nil {
-		return filepath.Join(os.TempDir(), warnLogFallbackName), err
+		return filepath.Join(os.TempDir(), warnLogFallbackName()), err
 	}
 	return filepath.Join(dir, warnLogName), nil
 }
@@ -112,7 +117,8 @@ var warnLogFlatten = strings.NewReplacer("\r\n", " | ", "\n", " | ", "\r", " | "
 // preceded by a line saying why. What it does when the file misbehaves:
 //
 //   - A log over the cap that it cannot rotate (the rename fails) is
-//     truncated instead, and the truncated file's first line says why.
+//     truncated instead, and the first line after any fallback note in the
+//     truncated file says why.
 //   - If the truncate fails too, the log is left over the cap (the warning is
 //     still appended) and the failure goes to teardownLogf.
 //   - A log whose directory cannot be created, or that cannot be opened, is
@@ -126,7 +132,7 @@ var warnLogFlatten = strings.NewReplacer("\r\n", " | ", "\n", " | ", "\r", " | "
 func warnLogf(format string, args ...any) {
 	msg := warnLogFlatten.Replace(fmt.Sprintf(format, args...))
 	teardownLogf("WARN %s", msg)
-	path, resolveErr := warnLogPath()
+	path, fallbackReason := warnLogPath()
 	warnLogMu.Lock()
 	defer warnLogMu.Unlock()
 	// warnLogMu serialises this process only; heads are separate processes.
@@ -138,8 +144,8 @@ func warnLogf(format string, args ...any) {
 	// window is one stat-to-rename, so the race is accepted rather than locked
 	// across processes. A rename that fails for any other reason (a
 	// warnings.log.1 that is a directory, say) truncates the log instead, so
-	// it still stays near the cap, and the truncated file's first line says
-	// why. If the truncate fails too, the log is left as it is and both
+	// it still stays near the cap, and the first line after any fallback
+	// note in the truncated file says why. If the truncate fails too, the log is left as it is and both
 	// failures go to teardownLogf (off unless CLAUDEMUX_TEARDOWN_LOG is set).
 	rotation := ""
 	if info, err := os.Stat(path); err == nil && info.Size() > warnLogMaxBytes {
@@ -161,11 +167,13 @@ func warnLogf(format string, args ...any) {
 		return
 	}
 	stamp := time.Now().Format(time.RFC3339)
-	if resolveErr != nil && !warnLogFallbackNoted {
-		warnLogFallbackNoted = true
-		note := warnLogFlatten.Replace(fmt.Sprintf("claudemux state dir unresolved (%v); warnings go to %s", resolveErr, path))
+	if fallbackReason != nil && !warnLogFallbackNoted {
+		note := warnLogFlatten.Replace(fmt.Sprintf("claudemux state dir unresolved (%v); warnings go to %s", fallbackReason, path))
 		if _, err := fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), note); err != nil {
+			// Not noted: the next warning tries the note again.
 			teardownLogf("warnLogf: writing to %s failed: %v", path, err)
+		} else {
+			warnLogFallbackNoted = true
 		}
 	}
 	if rotation != "" {

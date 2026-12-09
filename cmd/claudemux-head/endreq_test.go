@@ -936,6 +936,8 @@ func TestPromptBoxHolds(t *testing.T) {
 func TestPromptMenuOK(t *testing.T) {
 	rule := strings.Repeat("─", 30)
 	box := rule + "\n❯ /exit\n" + rule + "\n  -- INSERT --\n"
+	continuation := strings.Repeat(" ", 20) + "a description wrapped onto its own row\n"
+	transcript := strings.Repeat("  some wrapped transcript prose\n  ⎿  a tool result row\n", promptMenuWindow)
 	for _, c := range []struct {
 		name   string
 		screen string
@@ -952,12 +954,21 @@ func TestPromptMenuOK(t *testing.T) {
 		// A dialog's screen can put a past "❯" row right on the rule: read
 		// as the menu, it refuses (the safe direction).
 		{"past prompt directly on the top rule", "out\n❯ /export the answer\n" + box, false},
-		// A block running past promptMenuWindow rows with no blank row,
-		// earlier rule or top of screen to end it: not readable as a menu.
-		{"block longer than the window", "out\n\n" + strings.Repeat("  some output row\n", promptMenuWindow+1) + box, false},
+		// A block of menu-shaped rows (description continuations, deeply
+		// indented) running past promptMenuWindow rows with no blank row,
+		// earlier rule, non-menu row or top of screen to end it: not
+		// readable as a menu.
+		{"block longer than the window", "out\n\n" + strings.Repeat(continuation, promptMenuWindow+1) + box, false},
 		// The same block that reaches the top of the screen within the
 		// window is bounded, and has no "❯" row.
-		{"block ending at the top of the screen", strings.Repeat("  some output row\n", promptMenuWindow-1) + box, true},
+		{"block ending at the top of the screen", strings.Repeat(continuation, promptMenuWindow-1) + box, true},
+		// A menu drawn straight against a long block of transcript text:
+		// the first non-menu row ends the block, so it does not run into
+		// the window cap, and the menu in it is read.
+		{"menu against a long transcript block, /exit highlighted", "⏺ Done.\n" + transcript + "  ❯ /exit     Exit the CLI\n    /export   Export\n" + continuation + box, true},
+		{"menu against a long transcript block, /export highlighted", "⏺ Done.\n" + transcript + "    /exit     Exit the CLI\n  ❯ /export   Export\n" + continuation + box, false},
+		// A stray "❯" row read as the menu passes when it reads /exit.
+		{"stray row reading /exit", "out\n❯ /exit\n" + box, true},
 		// Known blind spot, pinned: a blank row inside a menu hides the "❯"
 		// row above it, so the menu reads as none.
 		{"blank row inside the menu", "out\n\n  ❯ /export   Export\n\n    /exit   Exit the CLI\n" + box, true},
@@ -966,8 +977,8 @@ func TestPromptMenuOK(t *testing.T) {
 			t.Errorf("%s: promptMenuOK = %v, want %v", c.name, got, c.want)
 		}
 	}
-	// Every idle prompt capture (a blank row between the conversation and
-	// the box) passes, menu or no menu. prompt_asking.txt is a question
+	// Every idle prompt capture in testdata (a blank row between the
+	// conversation and the box) passes, menu or no menu. prompt_asking.txt is a question
 	// dialog, not the idle box: its "❯ 1. Yes" sits on a rule and refuses.
 	files, err := filepath.Glob("testdata/prompt_*.txt")
 	if err != nil || len(files) == 0 {
