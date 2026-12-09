@@ -69,8 +69,7 @@ func (m *swModel) woke(msg swWokeMsg) tea.Cmd {
 	if m.pendingWake == nil {
 		m.pendingWake = map[string]pendingWake{}
 	}
-	m.pendingWake[msg.name] = pendingWake{note: msg.note, blocker: msg.blocker,
-		nudge: msg.then == wakeNudge, since: time.Now()}
+	m.pendingWake[msg.name] = pendingWake{note: msg.note, since: time.Now()}
 	return nil
 }
 

@@ -66,6 +66,11 @@ type wakeStub struct {
 	ran      [][]string
 	listing  string
 	launch   error
+	// listFails is how many listings fail before one succeeds; lists
+	// counts the listings made.
+	listFails, lists int
+	// runErr, when set, decides each tmux write's error.
+	runErr func(args []string) error
 }
 
 func stubWake(t *testing.T, s *wakeStub) {
@@ -73,8 +78,20 @@ func stubWake(t *testing.T, s *wakeStub) {
 	dir := t.TempDir()
 	oldLaunch, oldOut, oldRun, oldDir, oldExists := wakeLaunch, wakeTmuxOut, wakeTmuxRun, sleepDirFn, wakeDirExists
 	wakeLaunch = func(args []string) error { s.launched = append(s.launched, args); return s.launch }
-	wakeTmuxOut = func(args ...string) (string, error) { return s.listing, nil }
-	wakeTmuxRun = func(args []string) error { s.ran = append(s.ran, args); return nil }
+	wakeTmuxOut = func(args ...string) (string, error) {
+		s.lists++
+		if s.lists <= s.listFails {
+			return "", errors.New("tmux: server busy")
+		}
+		return s.listing, nil
+	}
+	wakeTmuxRun = func(args []string) error {
+		s.ran = append(s.ran, args)
+		if s.runErr != nil {
+			return s.runErr(args)
+		}
+		return nil
+	}
 	sleepDirFn = func() string { return dir }
 	wakeDirExists = func(string) bool { return true }
 	t.Cleanup(func() {
@@ -195,6 +212,105 @@ func TestWakeRestoresSeenOnlyOnKeptLink(t *testing.T) {
 				t.Errorf("seen set = %v, want %v in %q", got, c.wantSeen, s.ran[0])
 			}
 		})
+	}
+}
+
+// wakeWaiterFixture is a sleeper nap (stamp 100) with one live waiter and
+// one sleeping waiter linked to that stamp.
+func wakeWaiterFixture(t *testing.T, s *wakeStub) sleepRecord {
+	t.Helper()
+	stubWake(t, s)
+	rec := testSleepRecord("nap", "sid-1")
+	rec.Created = 100
+	sleeper := testSleepRecord("dozer", "sid-d")
+	sleeper.DeferOn, sleeper.DeferOnCreated = "nap", "100"
+	for _, r := range []sleepRecord{rec, sleeper} {
+		if err := writeSleepRecord(sleepDirFn(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.listing = wakeListingLine("nap", "900", "", "", "") + "\n" +
+		wakeListingLine("waiter", "5", "1", "nap", "100") + "\n"
+	return rec
+}
+
+func sleepRecordNamed(name string) (sleepRecord, bool) {
+	for _, r := range readSleepRecords(sleepDirFn()) {
+		if r.SessionName == name {
+			return r, true
+		}
+	}
+	return sleepRecord{}, false
+}
+
+func TestWakeMarkFailureStillRelinks(t *testing.T) {
+	s := &wakeStub{}
+	rec := wakeWaiterFixture(t, s)
+	s.runErr = func(args []string) error {
+		if len(args) > 3 && args[3] == deferOption {
+			return errors.New("mark refused")
+		}
+		return nil
+	}
+	msg := wakeCmd(rec, ClaudeConfig{}, wakeSwitch, "")().(swWokeMsg)
+	if msg.err == nil || !msg.live || !strings.Contains(msg.err.Error(), "mark refused") {
+		t.Errorf("msg = %+v, want a live error naming the mark", msg)
+	}
+	if len(s.ran) != 2 {
+		t.Fatalf("writes = %q, want the mark and the waiter's relink", s.ran)
+	}
+	if d, ok := sleepRecordNamed("dozer"); !ok || d.DeferOnCreated != "900" {
+		t.Errorf("sleeping waiter = %+v, want relinked to 900", d)
+	}
+	if _, ok := sleepRecordNamed("nap"); ok {
+		t.Error("the woken record must be removed")
+	}
+}
+
+func TestWakeListingRetriedOnce(t *testing.T) {
+	s := &wakeStub{listFails: 1}
+	rec := wakeWaiterFixture(t, s)
+	if msg := wakeCmd(rec, ClaudeConfig{}, wakeSwitch, "")().(swWokeMsg); msg.err != nil {
+		t.Fatalf("one failed listing must be retried: %v", msg.err)
+	}
+	if s.lists != 2 || len(s.ran) != 2 {
+		t.Errorf("lists = %d, writes = %q", s.lists, s.ran)
+	}
+	if _, ok := sleepRecordNamed("nap"); ok {
+		t.Error("the woken record must be removed")
+	}
+}
+
+func TestWakeListingFailureKeepsRecord(t *testing.T) {
+	s := &wakeStub{listFails: 2}
+	rec := wakeWaiterFixture(t, s)
+	msg := wakeCmd(rec, ClaudeConfig{}, wakeSwitch, "")().(swWokeMsg)
+	if msg.err == nil || !msg.live {
+		t.Errorf("msg = %+v, want a live error", msg)
+	}
+	if len(s.ran) != 1 {
+		t.Errorf("writes = %q, want only the (plain) mark", s.ran)
+	}
+	if _, ok := sleepRecordNamed("nap"); !ok {
+		t.Error("with the new stamp unknown the record must stay, so its waiters hold")
+	}
+	if d, _ := sleepRecordNamed("dozer"); d.DeferOnCreated != "100" {
+		t.Errorf("sleeping waiter = %q, want untouched", d.DeferOnCreated)
+	}
+}
+
+func TestWakeRelinkFailuresAreCounted(t *testing.T) {
+	s := &wakeStub{}
+	rec := wakeWaiterFixture(t, s)
+	s.runErr = func(args []string) error {
+		if len(args) > 3 && args[3] == deferOnCreatedOption {
+			return errors.New("gone")
+		}
+		return nil
+	}
+	msg := wakeCmd(rec, ClaudeConfig{}, wakeSwitch, "")().(swWokeMsg)
+	if msg.err == nil || !msg.live || !strings.Contains(msg.err.Error(), "1 waiter not relinked") {
+		t.Errorf("msg = %+v, want a live error counting the waiter", msg)
 	}
 }
 

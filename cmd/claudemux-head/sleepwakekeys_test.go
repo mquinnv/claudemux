@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -151,12 +152,12 @@ func TestLobbyWokeSwitchesOrHoldsNote(t *testing.T) {
 		t.Error("a switch wake must switch and leave the in-flight set")
 	}
 	next, _ = m.Update(swWokeMsg{name: "nap", then: wakeUndefer, note: "n"})
-	if p, ok := next.(swModel).pendingWake["nap"]; !ok || p.note != "n" || p.nudge {
+	if p, ok := next.(swModel).pendingWake["nap"]; !ok || p.note != "n" {
 		t.Errorf("pendingWake = %+v", next.(swModel).pendingWake)
 	}
-	next, _ = m.Update(swWokeMsg{name: "nap", then: wakeNudge, note: "n"})
-	if p := next.(swModel).pendingWake["nap"]; !p.nudge {
-		t.Error("a nudge wake must be marked nudge")
+	next, _ = m.Update(swWokeMsg{name: "nap", then: wakeNudge, note: "nudge text"})
+	if p, ok := next.(swModel).pendingWake["nap"]; !ok || p.note != "nudge text" {
+		t.Error("a nudge wake must hold its text like a note")
 	}
 	next, cmd = m.Update(swWokeMsg{name: "nap", then: wakeSwitch, err: errors.New("boom")})
 	if cmd != nil || !strings.Contains(next.(swModel).undeferNote, "boom") {
@@ -236,15 +237,35 @@ func TestLobbySleepEditKeepsCurrentLink(t *testing.T) {
 	}
 }
 
-func TestLobbyEnterOnCollisionRefuses(t *testing.T) {
+// A record whose name a live session now has is hidden by the poll; enter
+// on that name's row is the live session's, so it switches and never wakes.
+func TestLobbyEnterOnCollisionSwitchesToLive(t *testing.T) {
 	calls := recordWakes(t)
-	m := swSleeperModel()
-	m.sleepCollisions = []string{"nap"}
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if cmd != nil || len(*calls) != 0 {
-		t.Errorf("a colliding name must not wake: %+v", *calls)
+	m := swTestModel()
+	snap := m.snap
+	snap.Sessions = append(append([]swSession{}, snap.Sessions...),
+		swSession{Name: "nap", State: "Idle", ClaudePane: "%5", HeadPane: "%6"})
+	next, _ := m.Update(swSnapshotMsg{at: time.Now(), snap: snap,
+		sleepers: []sleepRecord{testSleepRecord("nap", "sid-1")},
+		liveIDs:  map[string]string{"nap": "someone-else"}})
+	m = next.(swModel)
+	if !reflect.DeepEqual(m.sleepCollisions, []string{"nap"}) || len(m.sleepers) != 0 {
+		t.Fatalf("collisions = %v, sleepers = %v", m.sleepCollisions, m.sleepers)
 	}
-	if !strings.Contains(next.(swModel).undeferNote, "asleep under a name now in use") {
-		t.Errorf("note = %q", next.(swModel).undeferNote)
+	m.sel = -1
+	for i, s := range m.snap.Sessions {
+		if s.Name == "nap" {
+			if s.Sleeping {
+				t.Fatal("the colliding record must not be shown")
+			}
+			m.sel = i
+		}
+	}
+	if m.sel < 0 {
+		t.Fatal("the live nap row is missing")
+	}
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || len(*calls) != 0 {
+		t.Errorf("enter must switch to the live session, not wake: cmd %v, wakes %+v", cmd != nil, *calls)
 	}
 }

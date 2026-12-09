@@ -32,22 +32,21 @@ const (
 )
 
 // swWokeMsg reports a wake. err set means it did not wake unless live is
-// also set: then the session is up and only a follow-up (the defer mark)
-// failed, so the lobby still does what then says.
+// also set: then the session is up and only a follow-up (the defer mark, a
+// waiter's relink) failed, so the lobby still does what then says.
 type swWokeMsg struct {
-	name    string
-	then    wakeThen
-	note    string
-	blocker string // the record's DeferOn, for pendingWake
-	err     error
-	live    bool
+	name string
+	then wakeThen
+	note string
+	err  error
+	live bool
 }
 
-// pendingWake is a woken session's note, held until its prompt can take it.
+// pendingWake is a woken session's note (an undefer note, or a nudge's
+// text: both are typed the same way), held until its prompt can take it.
 type pendingWake struct {
-	note, blocker string
-	nudge         bool
-	since         time.Time
+	note  string
+	since time.Time
 }
 
 // pendingWakeMaxAge is how long a held note waits for its session before the
@@ -153,11 +152,11 @@ func wakeRelinkArgs(name, oldCreated, newCreated string, rows []fleetRow, links 
 }
 
 // relinkSleepRecords is wakeRelinkArgs for the sleepers waiting on the woken
-// one. Best-effort: a record that fails to write keeps the old stamp and its
-// blocker reads as gone later.
-func relinkSleepRecords(dir, name, oldCreated, newCreated string) {
+// one. It returns how many records failed to write: those keep the old stamp
+// and their blocker reads as gone later.
+func relinkSleepRecords(dir, name, oldCreated, newCreated string) (failed int) {
 	if newCreated == "" || newCreated == "0" {
-		return
+		return 0
 	}
 	for _, r := range readSleepRecords(dir) {
 		if r.SessionName == name || r.DeferOn != name || r.DeferOnCreated != oldCreated {
@@ -165,8 +164,11 @@ func relinkSleepRecords(dir, name, oldCreated, newCreated string) {
 		}
 		r.DeferOnCreated = newCreated
 		r.DeferOnSeen = false
-		_ = writeSleepRecord(dir, r)
+		if writeSleepRecord(dir, r) != nil {
+			failed++
+		}
 	}
+	return failed
 }
 
 // wakeMarkArgs is the woken session's defer mark. deferLinkedArgs starts a
@@ -182,13 +184,36 @@ func wakeMarkArgs(target, value, reason string, link deferLink, seen bool) []str
 	return args
 }
 
+// wakeListing reads wakeListFormat and the woken session's new stamp,
+// retrying once when the listing fails or does not show the session yet.
+func wakeListing(name string) (rows []fleetRow, links map[string]deferLink, newCreated string, err error) {
+	for try := 0; try < 2; try++ {
+		var out string
+		out, err = wakeTmuxOut("list-sessions", "-F", wakeListFormat)
+		rows, links = parseWakeListing(out)
+		for _, row := range rows {
+			if row.Name == name && row.Created != "" && row.Created != "0" {
+				newCreated = row.Created
+			}
+		}
+		if err == nil && newCreated != "" {
+			return rows, links, newCreated, nil
+		}
+	}
+	if err == nil {
+		err = errors.New("not in the session list")
+	}
+	return rows, links, "", err
+}
+
 // wakeCmd relaunches a sleeper and puts its defer back. A launch failure
-// leaves the record alone. After the launch the session is live, so the
-// record goes whatever else fails.
+// leaves the record alone. After the launch the session is live: the mark
+// and the relinks are each attempted whatever else failed, and any failure
+// comes back as a live error.
 func wakeCmd(r sleepRecord, cfg ClaudeConfig, then wakeThen, note string) tea.Cmd {
 	return func() tea.Msg {
 		name := r.SessionName
-		woke := swWokeMsg{name: name, then: then, note: note, blocker: r.DeferOn}
+		woke := swWokeMsg{name: name, then: then, note: note}
 		args, err := restoreArgs(lostSession{loadedRecord: loadedRecord{Rec: r.sessionRecord}}, cfg, wakeDirExists)
 		if err == nil {
 			err = wakeLaunch(args)
@@ -197,15 +222,12 @@ func wakeCmd(r sleepRecord, cfg ClaudeConfig, then wakeThen, note string) tea.Cm
 			woke.err = err
 			return woke
 		}
-		defer removeSleepRecord(sleepDirFn(), name)
-		out, listErr := wakeTmuxOut("list-sessions", "-F", wakeListFormat)
-		rows, links := parseWakeListing(out)
-		newCreated := ""
+		var problems []string
+		rows, links, newCreated, listErr := wakeListing(name)
+		// The blocker is checked against whatever the listing returned; an
+		// unreadable one drops the link, so the defer comes back plain.
 		link := deferLink{}
 		for _, row := range rows {
-			if row.Name == name {
-				newCreated = row.Created
-			}
 			if row.Name == r.DeferOn && row.Created == r.DeferOnCreated {
 				link = deferLink{On: r.DeferOn, Created: r.DeferOnCreated}
 			}
@@ -215,17 +237,40 @@ func wakeCmd(r sleepRecord, cfg ClaudeConfig, then wakeThen, note string) tea.Cm
 			value = deferWaitValue
 		}
 		if err := wakeTmuxRun(wakeMarkArgs(name+":", value, r.DeferReason, link, r.DeferOnSeen)); err != nil {
-			woke.err, woke.live = fmt.Errorf("woke, but defer not reapplied: %w", err), true
-			return woke
+			problems = append(problems, "defer not reapplied: "+err.Error())
 		}
 		if listErr != nil {
+			// The new stamp is unknown, so nothing can be relinked. The
+			// record is KEPT: while it exists its waiters hold (judgeBlocker
+			// matches the sleeper's old stamp), where deleting it now would
+			// read as "blocker gone" and release them all while it runs.
+			// The session is up with the record's id, so the lobby's
+			// stale-record reconcile (mergeSleepers) deletes it on a later
+			// poll; the waiters then read the blocker as gone, as they would
+			// for any blocker whose identity was lost.
+			problems = append(problems, "waiters not relinked: "+listErr.Error())
+			woke.err, woke.live = errors.New("woke, but "+strings.Join(problems, "; ")), true
 			return woke
 		}
 		oldCreated := strconv.FormatInt(r.Created, 10)
+		failed := 0
 		for _, a := range wakeRelinkArgs(name, oldCreated, newCreated, rows, links) {
-			_ = wakeTmuxRun(a)
+			if wakeTmuxRun(a) != nil {
+				failed++
+			}
 		}
-		relinkSleepRecords(sleepDirFn(), name, oldCreated, newCreated)
+		failed += relinkSleepRecords(sleepDirFn(), name, oldCreated, newCreated)
+		if failed > 0 {
+			noun := "waiters"
+			if failed == 1 {
+				noun = "waiter"
+			}
+			problems = append(problems, fmt.Sprintf("%d %s not relinked", failed, noun))
+		}
+		removeSleepRecord(sleepDirFn(), name)
+		if len(problems) > 0 {
+			woke.err, woke.live = errors.New("woke, but "+strings.Join(problems, "; ")), true
+		}
 		return woke
 	}
 }
