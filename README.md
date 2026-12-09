@@ -1119,7 +1119,10 @@ web:
   so one `/model fable` for a hard task quietly becomes the model for the next ten easy
   ones. This pins new claudemux sessions back to a known model. The flag lasts only for
   that session, and `/model` mid-session still works. A resume (`-r`, reboot restore)
-  gets no flag, so it keeps the model it was running. Empty (the default) passes nothing.
+  instead gets the model the session last ran on, read from its transcript
+  (`claudemux-head session model <id>`), so a session you moved to fable comes back on
+  fable. A resume with no answer in its transcript yet falls back to `launch.model`.
+  Empty (the default) passes nothing on a fresh launch.
 - `launch.project_dirs` — consumed by `claudemux`, not the TUI. The roots to search by
   name for a launch query that is not a real directory. A directory named *exactly* the
   query wins before zoxide is consulted (zoxide matches substrings, so `pa` would

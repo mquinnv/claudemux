@@ -35,13 +35,12 @@ func TestClaudeBaseCmd(t *testing.T) {
 	}
 }
 
-// launch.model becomes --model on a fresh launch only: a resume keeps the
-// model that session was running.
+// --model, a valued flag, lands before -n and the /color prompt.
 func TestClaudeBaseCmdModel(t *testing.T) {
 	cases := []struct{ resume, color, model, want string }{
 		{"", "", "opus", `/b/claude --permission-mode auto --model opus -n p`},
 		{"", "blue", "claude-opus-5-5", `/b/claude --permission-mode auto --model claude-opus-5-5 -n p /color\ blue`},
-		{"abc-123", "", "opus", `/b/claude --permission-mode auto --resume abc-123 -n p`},
+		{"abc-123", "", "claude-fable-5-2", `/b/claude --permission-mode auto --model claude-fable-5-2 --resume abc-123 -n p`},
 		{"", "", "", `/b/claude --permission-mode auto -n p`},
 	}
 	for _, c := range cases {
