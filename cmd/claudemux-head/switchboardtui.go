@@ -422,6 +422,21 @@ type swModel struct {
 	// the user types.
 	deferClearing bool
 	deferWas      string
+	// The same prompt's sleep modes (sleepwakelobby.go). deferSleeping: `s`/`S`
+	// on an awake row, enter sleeps it; sleepWait keeps a WAIT mark's wait
+	// flag; sleepRefused is why enter was refused (shown in the prompt).
+	// deferWaking: `s` on a sleeper, the unblocked prompt, enter wakes it.
+	// deferSleeperEdit: `S` on a sleeper, enter rewrites its record.
+	deferSleeping    bool
+	sleepWait        bool
+	sleepRefused     string
+	deferWaking      bool
+	deferSleeperEdit bool
+	// waking names the wakes in flight, so a second wake of the same
+	// sleeper is a no-op. pendingWake holds a woken session's note until
+	// its prompt can take it.
+	waking      map[string]bool
+	pendingWake map[string]pendingWake
 	// undeferHoldUntil keeps the conductor from stepping until then — set when
 	// an undefer sends text, see undeferHold.
 	undeferHoldUntil time.Time
@@ -1247,10 +1262,13 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// user just told why it is unblocked would otherwise pull them in.
 		pv := m.previewCmd()
 		now := time.Now()
+		// Before the conductor: a note typed now starts undeferHold, which
+		// must already count when the conductor decides below.
+		wakes := m.firePendingWakes(now)
 		if !m.standby && !m.creating && !m.finding && !m.createBusy && !m.deferring && !m.undeferHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) {
 			if act, ok := m.cond.step(m.snap, now); ok {
 				return m, tea.Batch(swNextTick(),
-					swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target)), pv, pub, restoreScan, creditCmd)
+					swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target)), pv, pub, restoreScan, creditCmd, wakes)
 			}
 		} else if m.standby {
 			// step() is what keeps the driven client current, and in standby
@@ -1265,7 +1283,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// next step is what tells a replaced client from a walk-away.
 			m.cond.resolveClient(m.snap)
 		}
-		return m, tea.Batch(swNextTick(), pv, pub, restoreScan, creditCmd)
+		return m, tea.Batch(swNextTick(), pv, pub, restoreScan, creditCmd, wakes)
 	case swRestoreScanMsg:
 		m.restore = msg.offer
 		return m, nil
@@ -1389,6 +1407,15 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// undeferHold between enter and the mark clearing.
 		m.undeferHoldUntil = time.Now().Add(undeferHold)
 		return m, nil
+	case swWokeMsg:
+		cmd := m.woke(msg)
+		return m, cmd
+	case sleepFailedMsg:
+		m.undeferNote = "sleep " + msg.name + " failed: " + msg.err.Error()
+		return m, nil
+	case sleptMsg:
+		// The next poll shows the record as a SLEEP row.
+		return m, nil
 
 	case tea.KeyMsg:
 		// Any key acknowledges the undefer note.
@@ -1435,8 +1462,15 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "esc", "ctrl+c":
 				m.closeDeferPrompt()
 			case "enter":
-				if m.deferClearing {
+				switch {
+				case m.deferWaking:
+					return m.wakePromptEnter()
+				case m.deferClearing:
 					return m.undeferEnter()
+				case m.deferSleeping:
+					return m.sleepPromptEnter()
+				case m.deferSleeperEdit:
+					return m.sleeperEditEnter()
 				}
 				// An empty blocker still defers: the reason is a note, not a
 				// gate. Clearing an edited blocker back to empty is therefore
@@ -1446,6 +1480,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.closeDeferPrompt()
 				return m, deferSubmitCmd(target, editValue, input, name, fleetFromSnapshot(m.snap.Sessions))
 			default:
+				// An edit answers a refused sleep: the note goes until
+				// the next enter.
+				m.sleepRefused = ""
 				if m.deferClearing {
 					// What unblocked it is free text: no session names
 					// to complete.
@@ -1581,6 +1618,14 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.deferTarget = swDeferTarget(sess)
 				m.deferName = sess.Name
 			}
+		case "s", "S":
+			// Sleep an awake row (`S` pre-fills its blocker), or on a
+			// sleeper: `s` wakes it and undefers with a note, `S` edits
+			// its recorded blocker. The restore strip, while showing,
+			// has already taken `s` above.
+			if m.sel < len(m.snap.Sessions) {
+				m.openSleepPrompt(m.snap.Sessions[m.sel], msg.String() == "S")
+			}
 		case "p":
 			// Put the selected session first in the conductor's queue, or take
 			// it back out. The row flips at once rather than on the next poll,
@@ -1627,8 +1672,13 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// A manual jump; the conductor notices the client moved on the
 			// next poll and pauses — no special bookkeeping here. No banner
 			// either: the user chose this destination themselves.
-			// A sleeper has no tmux session to switch to.
-			if m.sel < len(m.snap.Sessions) && m.cond.client != "" && !m.snap.Sessions[m.sel].Sleeping {
+			// A sleeper is woken first (still deferred); the switch
+			// follows once it is up (swWokeMsg).
+			if m.sel < len(m.snap.Sessions) && m.snap.Sessions[m.sel].Sleeping {
+				cmd := m.wakeStart(m.snap.Sessions[m.sel].Name, wakeSwitch, "")
+				return m, cmd
+			}
+			if m.sel < len(m.snap.Sessions) && m.cond.client != "" {
 				return m, swSwitchCmd(m.cond.client, m.snap.Sessions[m.sel].Name, nil)
 			}
 		case "esc":
@@ -2216,8 +2266,18 @@ func (m swModel) View() string {
 	case m.finding:
 		status = m.findStatus()
 		statusStyled = false
+	case m.deferring && m.deferWaking:
+		status = swDeferStyle.Render("wake "+m.deferName+" ") + undeferPromptText(m.deferInput)
+		statusStyled = false
 	case m.deferring && m.deferClearing:
 		status = swDeferStyle.Render("undefer "+m.deferName+" ") + undeferPromptText(m.deferInput)
+		statusStyled = false
+	case m.deferring && m.deferSleeping:
+		_, link := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions))
+		status = swDeferStyle.Render("sleep "+m.deferName+" ") + sleepPromptText(m.deferInput, link.set())
+		if m.sleepRefused != "" {
+			status += swDeferStyle.Render(" · can't sleep: " + m.sleepRefused)
+		}
 		statusStyled = false
 	case m.deferring:
 		verb := "defer "
@@ -2254,7 +2314,7 @@ func (m swModel) View() string {
 	}
 	// Cosmetic footer, but clipped for the same reason as the rows above it:
 	// consistency, and a narrow pane shouldn't wrap it either.
-	footerText := "? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · R restart · ^R restart all · q quit"
+	footerText := "? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · R restart · ^R restart all · s sleep · q quit"
 	if m.creating {
 		footerText = "enter create · esc cancel"
 	}
@@ -2273,6 +2333,13 @@ func (m swModel) View() string {
 					footerText = "can't send: " + why + " · enter on an empty line undefers silently · esc cancel"
 				}
 			}
+		}
+		// A sleeper has no pane yet: the note waits for it (pendingWake).
+		if m.deferWaking {
+			footerText = "enter wake + undefer · an empty line wakes and undefers silently · esc cancel"
+		}
+		if m.deferSleeping {
+			footerText = "enter sleep · tab session · esc cancel"
 		}
 	}
 	footer := swStatusStyle.Render(footerText)
@@ -2517,6 +2584,11 @@ func (m *swModel) closeDeferPrompt() {
 	m.deferWas = ""
 	m.deferEditValue = ""
 	m.deferComplete.reset()
+	m.deferSleeping = false
+	m.sleepWait = false
+	m.sleepRefused = ""
+	m.deferWaking = false
+	m.deferSleeperEdit = false
 }
 
 // undeferEnter is enter in the undefer prompt. A blank line clears the defer

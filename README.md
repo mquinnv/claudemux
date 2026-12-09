@@ -634,6 +634,16 @@ below), `v` hides or shows the preview box, `Esc`
 returns to the session you came from (tmux's per-client last session), `n`
 starts a new session, `/` finds a session by name or PR number, `q` quits.
 
+`s` puts the selected session to sleep: it asks for the blocker as `d` does,
+defers the session, then shuts its tmux session down (only while Claude is idle;
+otherwise the prompt stays open and says why). `S` does the same with the blocker
+pre-filled. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes it
+(relaunched on the same conversation, still deferred) and then jumps to it; `s`
+asks what unblocked it, wakes it, and once its prompt is ready sends the note and
+clears the defer (an empty line wakes it and clears the defer silently); `S` edits
+its blocker without waking it. Sessions deferred on a sleeper keep waiting, and
+follow it when it wakes.
+
 `p` marks the selected session **first**: whenever it is waiting, the conductor
 takes you there before any other waiting session, including ones about to close.
 The row wears a `FIRST` badge. The mark stays through every turn until you press

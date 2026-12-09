@@ -175,8 +175,13 @@ func (m swModel) findKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.endFind()
 		// A sleeper has no tmux session: switching to "name:" could
-		// prefix-match a live one (sleeping api, live api-v2).
-		if m.sel < len(m.snap.Sessions) && m.cond.client != "" && !m.snap.Sessions[m.sel].Sleeping {
+		// prefix-match a live one (sleeping api, live api-v2). It is woken
+		// instead, and the switch follows once it is up (swWokeMsg).
+		if m.sel < len(m.snap.Sessions) && m.snap.Sessions[m.sel].Sleeping {
+			cmd := m.wakeStart(m.snap.Sessions[m.sel].Name, wakeSwitch, "")
+			return m, cmd
+		}
+		if m.sel < len(m.snap.Sessions) && m.cond.client != "" {
 			return m, swSwitchCmd(m.cond.client, m.snap.Sessions[m.sel].Name, nil)
 		}
 		return m, nil
