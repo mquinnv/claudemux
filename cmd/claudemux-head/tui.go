@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -3264,14 +3265,31 @@ func (m model) undeferEnter() (model, tea.Cmd) {
 // session and plain tmux sessions are not blockers anyone hands work to. The
 // filter lives here, not in parseFleet, because the watcher needs every row to
 // tell a gone blocker from a present one.
+//
+// Sleeping sessions (the sleep records this poll read, m.asleep) are in
+// scope too, after the live ones, with their recorded stamp: the lobby's
+// list shows them, and a link to one holds until it wakes. A record whose
+// name a live session now has is left out; the live session is the blocker.
 func (m model) deferScope() (self string, rows []fleetRow) {
 	if m.sessionName == "" || !m.fleetOK {
 		return "", nil
 	}
+	live := make(map[string]bool, len(m.fleet))
 	for _, r := range m.fleet {
+		live[r.Name] = true
 		if r.State != "" {
 			rows = append(rows, r)
 		}
+	}
+	names := make([]string, 0, len(m.asleep))
+	for name := range m.asleep {
+		if !live[name] && name != m.sessionName {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		rows = append(rows, fleetRow{Name: name, Created: m.asleep[name], Deferred: true})
 	}
 	return m.sessionName, rows
 }
