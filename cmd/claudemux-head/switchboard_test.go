@@ -90,6 +90,23 @@ func TestBuildSwSnapshotReportsHeadless(t *testing.T) {
 	}
 }
 
+// A session in the listing with no pane rows was killed between the
+// list-sessions and list-panes calls (a successful remote End). It ended; it
+// must not be reported as headless, nor listed in Sessions.
+func TestBuildSwSnapshotPanelessSessionIsNotHeadless(t *testing.T) {
+	sessOut := swSessOut + "gone\t\t\t\t\t\t\t\t\t\t\t\n"
+	s := buildSwSnapshot(sessOut, swPaneOut, swClientOut, "%9")
+	if slices.Contains(s.Headless, "gone") {
+		t.Errorf("paneless session reported as headless: %v", s.Headless)
+	}
+	if _, ok := s.session("gone"); ok {
+		t.Error("paneless session is listed in Sessions")
+	}
+	if want := []string{"plain"}; !slices.Equal(s.Headless, want) {
+		t.Errorf("Headless = %v, want %v", s.Headless, want)
+	}
+}
+
 func TestBuildSwSnapshotUnknownSelfPane(t *testing.T) {
 	s := buildSwSnapshot(swSessOut, swPaneOut, swClientOut, "%404")
 	if s.Lobby != "" {

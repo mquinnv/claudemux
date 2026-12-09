@@ -140,10 +140,14 @@ type swSnapshot struct {
 	// lobby says where it came from. Absent when tmux reports none.
 	ClientLast map[string]string
 	// Headless names the tmux sessions, other than the lobby, that are in
-	// the listing but have no claudemux-head pane, sorted. They are not in
-	// Sessions. The phone remote uses it so an end request whose session
-	// left Sessions because its head died (claude may still be running) is
-	// not reported as ended.
+	// the listing and have at least one pane but no claudemux-head pane,
+	// sorted. They are not in Sessions. The phone remote uses it so an end
+	// request whose session left Sessions because its head died (claude may
+	// still be running) is not reported as ended. A listed session with no
+	// panes at all is left out of both: list-sessions and list-panes are
+	// separate tmux calls, so a session killed between them (exactly what a
+	// successful remote End does) shows up in the first and not the second,
+	// and must read as ended, not headless.
 	Headless []string
 }
 
@@ -200,6 +204,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 	snap := swSnapshot{Clients: map[string]string{}, ClientLast: map[string]string{}}
 
 	heads := map[string]bool{}
+	hasPane := map[string]bool{}
 	topics := map[string]string{}
 	claudePanes := map[string]string{}
 	shimPanes := map[string]string{}
@@ -209,6 +214,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 		if len(f) != 4 {
 			continue
 		}
+		hasPane[f[0]] = true
 		if f[2] == swHeadCommand {
 			heads[f[0]] = true
 			topics[f[0]] = f[3]
@@ -250,7 +256,10 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 			continue
 		}
 		if !heads[f[0]] {
-			snap.Headless = append(snap.Headless, f[0])
+			// No panes: killed between the two tmux calls, so it ended.
+			if hasPane[f[0]] {
+				snap.Headless = append(snap.Headless, f[0])
+			}
 			continue
 		}
 		sess := swSession{Name: f[0], State: f[1], Summary: f[4], Prompt: f[5], Model: f[6], Color: f[7], Deferred: isDeferValue(f[8]), DeferWait: f[8] == deferWaitValue, DeferReason: f[9], Stay: f[11] == "1"}
