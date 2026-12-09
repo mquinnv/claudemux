@@ -331,9 +331,11 @@ const remoteExitCancelledNote = "cancelled before typing"
 //     again right before the Enter. A failed or cancelled Enter leaves
 //     "/exit" typed in the prompt, so it is cleared best-effort.
 //
-// Every failure's note is kept on the chip (keepNote) rather than read as
-// "claude didn't exit", and reaches the phone as the abort's reason (see
-// abortTeardown). The desk keys keep teardownSendCmd: someone at the pane can
+// A current commit's failure keeps its note on the chip (keepNote) rather
+// than reading as "claude didn't exit", and reaches the phone as the abort's
+// reason (see abortTeardown). A send whose commit was already cancelled is
+// dropped by the handler, except that a "left typed" warning (leftTyped) is
+// still shown on the chip. The desk keys keep teardownSendCmd: someone at the pane can
 // see the screen.
 func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
@@ -384,7 +386,7 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 			teardownLogf("remote end: commit cancelled before the Enter on %s; clearing /exit", pane)
 			if !clearUnsubmitted(pane, "/exit") {
 				teardownLogf("remote end: /exit may be left typed in %s's prompt after a cancel", pane)
-				return teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true}
+				return teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true, leftTyped: true}
 			}
 			return teardownSentMsg{note: remoteExitCancelledNote, keepNote: true}
 		}
@@ -399,7 +401,7 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 			if clearUnsubmitted(pane, "/exit") {
 				return teardownSentMsg{note: "couldn't submit /exit", keepNote: true}
 			}
-			return teardownSentMsg{note: "/exit typed but not submitted", keepNote: true}
+			return teardownSentMsg{note: "/exit typed but not submitted", keepNote: true, leftTyped: true}
 		}
 		return teardownSentMsg{pane: pane}
 	}

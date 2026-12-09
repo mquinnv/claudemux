@@ -143,7 +143,7 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		{name: "Enter failure clears the typed /exit", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_ENTER"},
 			wantCalls: []string{capture, clear, exit, enter, clear}, wantMsg: teardownSentMsg{note: "couldn't submit /exit", keepNote: true}},
 		{name: "Enter and clear failure leaves /exit typed", kind: StateIdle, screen: prompt, env: []string{"FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR"},
-			wantCalls: []string{capture, clear, exit, enter, clear}, wantMsg: teardownSentMsg{note: "/exit typed but not submitted", keepNote: true}},
+			wantCalls: []string{capture, clear, exit, enter, clear}, wantMsg: teardownSentMsg{note: "/exit typed but not submitted", keepNote: true, leftTyped: true}},
 		{name: "no claude pane", kind: StateIdle, screen: prompt, env: []string{"FAKE_NO_PANES"},
 			wantCalls: nil, wantMsg: teardownSentMsg{note: "no claude pane", keepNote: true}},
 	}
@@ -299,7 +299,7 @@ func TestTeardownSendCmdEnterFailure(t *testing.T) {
 		msg  teardownSentMsg
 	}{
 		{"clear lands", []string{"FAKE_FAIL_ENTER"}, teardownSentMsg{note: "wrap-up didn't submit"}},
-		{"clear fails", []string{"FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR"}, teardownSentMsg{note: "wrap-up left typed in prompt", keepNote: true}},
+		{"clear fails", []string{"FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR"}, teardownSentMsg{note: "wrap-up left typed in prompt", keepNote: true, leftTyped: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			log := fakeEndTmux(t, "")
@@ -322,7 +322,7 @@ func TestTeardownSendCmdExitLeftTyped(t *testing.T) {
 	fakeEndTmux(t, "")
 	t.Setenv("FAKE_FAIL_ENTER", "1")
 	t.Setenv("FAKE_FAIL_RECLEAR", "1")
-	want := teardownSentMsg{note: "/exit left typed in prompt", keepNote: true}
+	want := teardownSentMsg{note: "/exit left typed in prompt", keepNote: true, leftTyped: true}
 	if got := teardownSendCmd("%0", t.TempDir(), "/exit")(); got != want {
 		t.Errorf("msg = %#v, want %#v", got, want)
 	}
@@ -383,6 +383,23 @@ func TestTeardownSentMsgStaleGenIgnored(t *testing.T) {
 	next, _ = m.Update(teardownSentMsg{pane: "%7", gen: m.teardownGen})
 	if got := next.(model); got.teardownExitPane != "%7" {
 		t.Errorf("exit pane = %q, want the current answer recorded", got.teardownExitPane)
+	}
+}
+
+// A send answer that arrives after a cancel is dropped, but one saying text
+// was left typed in claude's prompt still reaches the chip: the next Enter at
+// the desk would submit it.
+func TestLeftTypedAnswerAfterCancelShowsOnChip(t *testing.T) {
+	m := teardownTestModel()
+	m.teardown = teardownIdle
+	const note = "/exit may be left typed in prompt"
+	next, _ := m.update(teardownSentMsg{note: note, keepNote: true, leftTyped: true})
+	got := next.(model)
+	if got.teardownNote != note || got.teardown != teardownIdle {
+		t.Errorf("note=%q phase=%v, want %q on the chip and still idle", got.teardownNote, got.teardown, note)
+	}
+	if chip := got.teardownChipText(time.Now()); chip != "⏻ "+note {
+		t.Errorf("chip = %q, want the left-typed note", chip)
 	}
 }
 

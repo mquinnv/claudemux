@@ -2116,6 +2116,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.shellSplitNoteAt = time.Now()
 
 	case teardownSentMsg:
+		if msg.leftTyped {
+			// Text sits unsubmitted in claude's prompt: say so on the chip
+			// even if this answer is dropped below, or the next Enter at the
+			// desk submits it unannounced. A current answer aborts with the
+			// same note.
+			m.teardownNote = msg.note
+			m.teardownNoteAt = time.Now()
+			teardownLogf("send answer left text typed: phase=%v gen=%d note=%q", m.teardown, msg.gen, msg.note)
+		}
 		if m.teardown != teardownSent && m.teardown != teardownExiting {
 			// Cancelled while the send was in flight.
 			if msg.note != "" {

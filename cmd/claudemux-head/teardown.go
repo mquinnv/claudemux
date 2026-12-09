@@ -591,9 +591,15 @@ const teardownTmuxTimeout = 2 * time.Second
 // by tagTeardownSent); the handler ignores a message whose gen is not the
 // current one, since it answers an attempt that was since cancelled and
 // replaced.
+//
+// leftTyped marks a note saying text was left typed, unsubmitted, in
+// claude's prompt and could not be cleared. The handler shows such a note on
+// the chip even when it drops the answer as cancelled or stale: the next
+// Enter at the desk would submit that text (for "/exit", end the session).
 type teardownSentMsg struct {
 	note, pane string
 	keepNote   bool
+	leftTyped  bool
 	gen        int
 }
 
@@ -773,7 +779,7 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 				if text == "/exit" {
 					left = "/exit"
 				}
-				return teardownSentMsg{note: left + " left typed in prompt", keepNote: true}
+				return teardownSentMsg{note: left + " left typed in prompt", keepNote: true, leftTyped: true}
 			}
 			return teardownSentMsg{note: "wrap-up didn't submit"}
 		}
