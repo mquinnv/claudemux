@@ -1545,6 +1545,9 @@ func TestRemoteWritesDroppedWhenClientGone(t *testing.T) {
 		{"POST", "/api/remote/key", remoteKeyReq{Name: "a", Episode: webRemoteEpisode(s), Key: "1"}},
 		{"POST", "/api/remote/key", remoteKeyReq{Name: "a", Key: "Escape"}},
 		{"POST", "/api/remote/defer", remoteDeferReq{Name: "a", On: true}},
+		// Idle with a head pane: force-eligible, so only the gone client
+		// stops the end request being written.
+		{"POST", "/api/remote/end", remoteEndReq{Name: "a", Force: true}},
 	}
 	recs := make([]*httptest.ResponseRecorder, len(routes))
 	var wg sync.WaitGroup
@@ -1564,6 +1567,7 @@ func TestRemoteWritesDroppedWhenClientGone(t *testing.T) {
 	waitWriteMuWaiters(t, "handleSend", 1)
 	waitWriteMuWaiters(t, "handleKey", 2)
 	waitWriteMuWaiters(t, "handleDefer", 1)
+	waitWriteMuWaiters(t, "handleEnd", 1)
 	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 first"}) {
 		t.Fatalf("queued requests wrote before the lock was free: %q", got)
 	}
@@ -1579,7 +1583,13 @@ func TestRemoteWritesDroppedWhenClientGone(t *testing.T) {
 		}
 	}
 	want := []string{"type %1 first", "keys %1 Enter"}
-	if got := ft.log(); !reflect.DeepEqual(got, want) {
+	got := ft.log()
+	for _, c := range got {
+		if strings.Contains(c, endRequestOption) {
+			t.Errorf("an end request was written for a gone client: %q", c)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls = %q, want only the first send's", got)
 	}
 }
@@ -2563,14 +2573,37 @@ func TestRemotePageEndButton(t *testing.T) {
 		"watchEnd(name, '', tapNs, prevAt);",
 		"try { return BigInt(r.at) >= p.since; } catch (e) { return false; }",
 		// Leaving exiting waits one more poll for the verdict; a vanished
-		// session off screen is announced here, as ended only once exiting
-		// was seen (the list also drops dead heads and renames), and one on
-		// screen is left to sessionVanished, which applies the same rule.
+		// session off screen is announced here, and one on screen is left to
+		// sessionVanished, which applies the same rule.
 		"if (!p.leftExitingAt) { p.leftExitingAt = Date.now(); continue; }",
 		"if (name === S.current || name === S.pinned) continue; // sessionVanished settles it",
-		"if (p.sawExiting) toast(name + ' ended', { duration: 2400 });",
-		"else toast(name + ' left the session list; check the lobby', { err: true, duration: 6000 });",
-		"} else if (pend && !pend.sawExiting) {\n    toast(name + ' left the session list; check the lobby'",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
+		}
+	}
+	// A session that leaves the list with an end pending (POST succeeded or
+	// its answer was lost; no refusal or failure verdict, which would have
+	// cleared it) ended cleanly, even when no poll caught the 1-3s exiting
+	// window: both settle paths report it with a plain, non-error toast.
+	if !strings.Contains(page, "function endedToast(name) {\n  toast(name + ' ended', { duration: 2400 });\n}") {
+		t.Error("endedToast no longer reports a plain (non-error) '<name> ended'")
+	}
+	if strings.Contains(page, "left the session list") {
+		t.Error("the page still reports a vanished pending end as an error")
+	}
+	for _, fn := range []string{"function settleEndPending()", "function sessionVanished("} {
+		i := strings.Index(page, fn)
+		if i < 0 {
+			t.Fatalf("the page lacks %s", fn)
+		}
+		body := page[i:]
+		body = body[:strings.Index(body, "\n}\n")]
+		if !strings.Contains(body, "endedToast(name);") {
+			t.Errorf("%s no longer reports a vanished pending end through endedToast", fn)
+		}
+	}
+	for _, want := range []string{
 		// The give-up says it stopped checking.
 		"toast('Stopped checking on ' + name + '; check the lobby.'",
 		// The stale backstop keeps the entry, says so once, and gives up.

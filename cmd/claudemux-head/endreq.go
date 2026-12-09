@@ -82,10 +82,10 @@ func parseEndRequest(v string) (verb endVerb, at time.Time, ok bool) {
 // endRequestArgs is the tmux argv writing a request to the session that owns
 // pane (the web remote passes the target's head pane; a session with no head
 // is refused upstream, since nothing would read the request). The same
-// invocation first unsets any earlier verdict
-// (endResultOption), so a result an older request left is never read as this
-// one's. ok=false without a pane: a target-less set-option would land on
-// whatever session tmux guesses, and this one ends sessions.
+// invocation first unsets any earlier verdict (endResultOption), so a result
+// an older request left is never read as this one's. ok=false without a
+// pane: a target-less set-option would land on whatever session tmux
+// guesses, and this one ends sessions.
 func endRequestArgs(pane string, verb endVerb, now time.Time) ([]string, bool) {
 	if pane == "" {
 		return nil, false
@@ -131,8 +131,10 @@ func endRequestClearCmd(pane string) tea.Cmd {
 // because the screen check refused, /exit could not be typed or submitted,
 // claude did not exit in time, or someone pressed esc at the status pane.
 // Nothing is written on success, since the session is then gone, nor for a
-// request the head cannot read, one outside endRequestMaxAge (nobody is
-// waiting on it), or one ignored because the session is already exiting
+// request the head cannot read, one more than 2×endRequestMaxAge old or
+// stamped in the future beyond endRequestMaxAge (nobody is waiting on it; one
+// only just past the window is refused as "request expired"), or one ignored
+// because the session is already exiting
 // (that exit reports its own outcome). Session-scoped like the request;
 // handleEnd's next write unsets it.
 const endResultOption = "@claudemux_end_result"
@@ -224,8 +226,15 @@ func remoteEndAllowed(kind StateKind) bool {
 // transcript yet) is refused too: claude's startup dialogs (folder trust,
 // .mcp.json server approval) sit on that screen, and /exit's Enter would
 // confirm the highlighted consent.
+//
+// An allow-list, so a StateKind added later is refused until it is decided
+// here (TestRemoteForceAllowed walks every kind).
 func remoteForceAllowed(kind StateKind) bool {
-	return teardownTurnEnded(kind) && kind != StateWaiting
+	switch kind {
+	case StateIdle, StateAwaiting, StateAsking, StateError, StateBackground, StateUnsure:
+		return true
+	}
+	return false
 }
 
 // remoteExitDismissArgs is what must reach pane before a remote force types
@@ -318,10 +327,9 @@ const remoteExitCancelledNote = "cancelled before typing"
 //  2. Only when the state says claude is stopped on a dialog
 //     (remoteExitDismissArgs: force from a question or a permission prompt;
 //     end never commits there) AND that screen shows one is one Escape sent,
-//     given
-//     remoteEscapeSettle (the web remote's own pause after closing a dialog
-//     before typing into the prompt it reveals), and the screen captured and
-//     judged again. A dialog the state did not know about (it opened since
+//     given remoteEscapeSettle (the web remote's own pause after closing a
+//     dialog before typing into the prompt it reveals), and the screen
+//     captured and judged again. A dialog the state did not know about (it opened since
 //     the poll) is refused, never dismissed: nobody judged it. A state that
 //     says a dialog is up over a screen showing none gets no Escape at all
 //     (the dialog already went; a stray Escape at an empty prompt is not
@@ -329,14 +337,15 @@ const remoteExitCancelledNote = "cancelled before typing"
 //  3. Only a dialog-free screen gets sendPromptKeys' C-u, "/exit", Enter,
 //     and only if the commit was not cancelled meanwhile; the signal is read
 //     again right before the Enter. A failed or cancelled Enter leaves
-//     "/exit" typed in the prompt, so it is cleared best-effort.
+//     "/exit" typed in the prompt, and a failed literal send may leave part
+//     of it, so either is cleared best-effort.
 //
 // A current commit's failure keeps its note on the chip (keepNote) rather
 // than reading as "claude didn't exit", and reaches the phone as the abort's
 // reason (see abortTeardown). A send whose commit was already cancelled is
 // dropped by the handler, except that a "left typed" warning (leftTyped) is
-// still shown on the chip. The desk keys keep teardownSendCmd: someone at the pane can
-// see the screen.
+// still shown on the chip. The desk keys keep teardownSendCmd: someone at
+// the pane can see the screen.
 func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
 		isCancelled := func(step string) bool {
@@ -392,16 +401,22 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 		}
 		if err != nil {
 			teardownLogf("remote end: typing /exit into %s failed: %v", pane, err)
-			if promptKeysFailedAt(err) != promptStageEnter {
-				return teardownSentMsg{note: "couldn't type /exit", keepNote: true}
+			switch promptKeysFailedAt(err) {
+			case promptStageEnter:
+				// "/exit" is in the prompt, unsubmitted: the next Enter anyone
+				// presses would end the session after the phone was told it
+				// stayed up. Clear it, and say on the chip if that failed too.
+				if clearUnsubmitted(pane, "/exit") {
+					return teardownSentMsg{note: "couldn't submit /exit", keepNote: true}
+				}
+				return teardownSentMsg{note: "/exit typed but not submitted", keepNote: true, leftTyped: true}
+			case promptStageText:
+				// A send-keys -l killed part-way may have typed some of it.
+				if !clearUnsubmitted(pane, "/exit") {
+					return teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true, leftTyped: true}
+				}
 			}
-			// "/exit" is in the prompt, unsubmitted: the next Enter anyone
-			// presses would end the session after the phone was told it
-			// stayed up. Clear it, and say on the chip if that failed too.
-			if clearUnsubmitted(pane, "/exit") {
-				return teardownSentMsg{note: "couldn't submit /exit", keepNote: true}
-			}
-			return teardownSentMsg{note: "/exit typed but not submitted", keepNote: true, leftTyped: true}
+			return teardownSentMsg{note: "couldn't type /exit", keepNote: true}
 		}
 		return teardownSentMsg{pane: pane}
 	}
@@ -415,7 +430,8 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 // kill, the closing publish of "exiting") is the existing teardown machinery.
 // A commit records the request's stamp (endRemoteAt) so a later abort can be
 // published back as a failed verdict; a refusal of a readable, in-window
-// request publishes a refused one (see endResultOption). Two in-window
+// request (or of one only just past the window, "request expired")
+// publishes a refused one (see endResultOption). Two in-window
 // requests get no verdict: one on a head with no pane (there is nowhere to
 // write it) and one that arrives while the session is already exiting (that
 // exit reports its own outcome; the chip notes the ignored request).
@@ -439,6 +455,12 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 	// stamped well in the future is as suspect as one well in the past.
 	if age := now.Sub(at); age > endRequestMaxAge || age < -endRequestMaxAge {
 		teardownLogf("remote end: dropped stale request %q age=%v", raw, age)
+		// Only just stale (a slow poll, a busy head): the phone may still be
+		// waiting, so say why. Older, future-stamped, or from before this
+		// head started, nobody is: those are only logged.
+		if age <= 2*endRequestMaxAge && age > 0 && !at.Before(m.startedAt) {
+			return m.refuseEndRequest("request expired", raw, at, now), consume
+		}
 		return m, consume
 	}
 	if at.Before(m.startedAt) {

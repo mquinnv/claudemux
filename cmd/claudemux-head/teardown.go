@@ -582,10 +582,11 @@ const teardownTmuxTimeout = 2 * time.Second
 // the status chip. pane is the pane the text was typed into, set on success:
 // for the /exit send it is the pane the exit wait watches (see paneExited).
 //
-// keepNote marks a note that already says why the exit failed: every
+// keepNote marks a note that already names why the send failed: every
 // failure remoteExitCmd reports (no pane, a dialog that didn't close, the
-// screen check refusing, /exit not typed or not submitted); the Exiting
-// handler shows it as is instead of its generic "claude didn't exit".
+// screen check refusing, /exit not typed or not submitted), and
+// teardownSendCmd's left-typed notes and its "couldn't submit /exit"; the
+// Exiting handler shows it as is instead of its generic "claude didn't exit".
 //
 // gen is the teardownGen of the arm or commit whose send this answers (set
 // by tagTeardownSent); the handler ignores a message whose gen is not the
@@ -655,8 +656,9 @@ const (
 
 // promptKeysError is sendPromptKeys' failure: which stage failed, and tmux's
 // own error. The stage matters to the caller: a failed Enter leaves the text
-// typed but unsubmitted in claude's prompt, which a failed clear or text send
-// does not (see clearUnsubmitted).
+// typed but unsubmitted in claude's prompt, and a failed text send (killed
+// part-way) may leave some of it, which a failed clear does not (see
+// clearUnsubmitted).
 type promptKeysError struct {
 	stage promptKeysStage
 	err   error
@@ -724,6 +726,7 @@ func sendPromptKeys(pane, text string, beforeEnter func() bool) error {
 }
 
 // clearUnsubmitted is the best-effort cleanup after sendPromptKeys' Enter
+// (or its literal text, which a killed send-keys -l can leave partly typed)
 // failed: text sits typed but unsubmitted in claude's prompt, where the next
 // Enter anyone presses would submit it. One C-u clears the line. It reports
 // whether the clear went through, and logs either way.
@@ -771,15 +774,22 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 		}
 		if err := sendPromptKeys(pane, text, nil); err != nil {
 			teardownLogf("typing %q into %s failed: %v", text, pane, err)
-			// Typed but not submitted: don't leave it in the prompt for the
-			// next Enter to run, and say so on the chip if that failed too.
-			if promptKeysFailedAt(err) == promptStageEnter && !clearUnsubmitted(pane, text) {
+			// Typed but not submitted (a failed Enter), or partly typed (a
+			// killed send-keys -l): don't leave it in the prompt for the next
+			// Enter to run, and say so on the chip if that failed too.
+			stage := promptKeysFailedAt(err)
+			if (stage == promptStageEnter || stage == promptStageText) && !clearUnsubmitted(pane, text) {
 				// The desk's /exit comes this way too: name what was left.
 				left := "wrap-up"
 				if text == "/exit" {
 					left = "/exit"
 				}
 				return teardownSentMsg{note: left + " left typed in prompt", keepNote: true, leftTyped: true}
+			}
+			if text == "/exit" && stage == promptStageEnter {
+				// The desk's /exit: "wrap-up didn't submit" would be wrong,
+				// and the handler's generic "claude didn't exit" hides why.
+				return teardownSentMsg{note: "couldn't submit /exit", keepNote: true}
 			}
 			return teardownSentMsg{note: "wrap-up didn't submit"}
 		}
@@ -925,13 +935,13 @@ func killSessionCmd(selfPane string) tea.Cmd {
 		cancelOut()
 		if err != nil {
 			teardownLogf("kill: looking up the session of %s failed: %v", selfPane, err)
-			return killFailedMsg{err}
+			return killFailedMsg{err: err}
 		}
 		session := strings.TrimSpace(string(out))
 		args, ok := killSessionArgs(session)
 		if !ok {
 			teardownLogf("kill: no session id for %s", selfPane)
-			return killFailedMsg{errors.New("no session id")}
+			return killFailedMsg{err: errors.New("no session id")}
 		}
 
 		// Rescue attached clients before the session under them disappears.
@@ -953,11 +963,32 @@ func killSessionCmd(selfPane string) tea.Cmd {
 
 		if err := run(args...); err != nil {
 			teardownLogf("kill: kill-session %s failed: %v", session, err)
-			return killFailedMsg{err}
+			return killFailedMsg{err: err}
 		}
 		return nil
 	}
 }
 
-// killFailedMsg reports a killSessionCmd that left the session standing.
-type killFailedMsg struct{ err error }
+// killFailedMsg reports a killSessionCmd that left the session standing. gen
+// is the teardownGen of the commit whose kill this answers (set by
+// tagKillFailed), so a late failure from an earlier commit is ignored.
+type killFailedMsg struct {
+	err error
+	gen int
+}
+
+// tagKillFailed stamps the killFailedMsg kill reports with gen, as
+// tagTeardownSent does for the send. nil stays nil.
+func tagKillFailed(gen int, kill tea.Cmd) tea.Cmd {
+	if kill == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		msg := kill()
+		if k, ok := msg.(killFailedMsg); ok {
+			k.gen = gen
+			return k
+		}
+		return msg
+	}
+}

@@ -2144,8 +2144,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// This send was the "/exit", not the wrap-up command — its
 				// failure note ("wrap-up didn't submit") would be a lie here.
 				// Reuse the exit-timeout wording instead of inventing a
-				// fourth abort reason. A remote refusal (keepNote) already
-				// names its reason ("a dialog is still open").
+				// fourth abort reason. A note that already names why the
+				// send failed (keepNote: "a dialog is still open",
+				// "couldn't submit /exit") is kept as is.
 				note = "claude didn't exit"
 			}
 			return m.abortTeardown(note, time.Now()), nil
@@ -2246,16 +2247,34 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		// Ended on purpose: never offer this session back after a reboot.
+		// Removed before the kill, since a kill that lands takes the head
+		// with it; a failed kill writes the record back (killFailedMsg).
 		removeSessionRecord(sessionRecordDir(), m.recordName)
-		return m, killSessionCmd(m.selfPane)
+		return m, tagKillFailed(m.teardownGen, killSessionCmd(m.selfPane))
 
 	case killFailedMsg:
-		// claude has exited but the session still stands: say so, rather
-		// than let the exit wait time out as "claude didn't exit".
 		if m.teardown != teardownExiting {
+			teardownLogf("dropped kill failure outside exiting phase=%v gen=%d err=%v", m.teardown, msg.gen, msg.err)
 			return m, nil
 		}
-		return m.abortTeardown("couldn't close the tmux session", time.Now()), nil
+		if msg.gen != m.teardownGen {
+			teardownLogf("dropped stale kill failure gen=%d current=%d err=%v", msg.gen, m.teardownGen, msg.err)
+			return m, nil
+		}
+		// claude has exited but the session still stands: say so, rather
+		// than let the exit wait time out as "claude didn't exit".
+		now := time.Now()
+		m = m.abortTeardown("couldn't close the tmux session", now)
+		// The record was removed ahead of the kill; the session outlived
+		// it, so write it back now rather than at the next heartbeat.
+		var rec tea.Cmd
+		if m.selfPane != "" && m.sessionID != "" {
+			m.lastRecordAt = now
+			m.lastRecordState = statePublishValue(m.state)
+			m.lastRecordDefer = m.recordDeferKey()
+			rec = writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now))
+		}
+		return m, rec
 
 	case creditMsg:
 		m.credits = mergeCreditResult(m.credits, msg.credits, time.Now())

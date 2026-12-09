@@ -112,6 +112,8 @@ func TestHandleEndRequest(t *testing.T) {
 		wantSeen    bool // endRequestSeen == raw afterwards
 		wantCmd     bool
 		commitAt    time.Time // the committed stamp when raw is not fresh(...)
+		resultAt    time.Time // the refused verdict's stamp when raw is not fresh(...)
+		started     time.Time // m.startedAt when not start
 	}{
 		{name: "empty value is nothing", phase: teardownReady, kind: StateIdle, raw: "", wantPhase: teardownReady, wantSeen: true},
 		{name: "end from ready exits", phase: teardownReady, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true},
@@ -145,7 +147,11 @@ func TestHandleEndRequest(t *testing.T) {
 		// The window's edges are inclusive, both ways.
 		{name: "request exactly endRequestMaxAge old accepted", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, now.Add(-endRequestMaxAge)), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true, commitAt: now.Add(-endRequestMaxAge)},
 		{name: "request exactly endRequestMaxAge ahead accepted", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, now.Add(endRequestMaxAge)), wantPhase: teardownExiting, wantCommit: true, wantSeen: true, wantCmd: true, commitAt: now.Add(endRequestMaxAge)},
-		{name: "stale request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbForce, now.Add(-endRequestMaxAge-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
+		// Only just stale: the phone may still be waiting, so it is told.
+		{name: "just-stale request refused as expired", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbForce, now.Add(-endRequestMaxAge-time.Second)), wantPhase: teardownReady, wantRefused: "request expired", resultAt: now.Add(-endRequestMaxAge - time.Second), wantSeen: true, wantCmd: true},
+		{name: "request exactly 2x endRequestMaxAge old refused as expired", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, now.Add(-2*endRequestMaxAge)), wantPhase: teardownReady, wantRefused: "request expired", resultAt: now.Add(-2 * endRequestMaxAge), wantSeen: true, wantCmd: true},
+		{name: "stale request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbForce, now.Add(-2*endRequestMaxAge-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
+		{name: "just-stale pre-start request consumed, not acted on", phase: teardownReady, kind: StateIdle, started: now.Add(-endRequestMaxAge), raw: endRequestValue(endVerbEnd, now.Add(-endRequestMaxAge-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
 		{name: "far-future request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbForce, now.Add(endRequestMaxAge+time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
 		{name: "stale pre-start request consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: endRequestValue(endVerbEnd, start.Add(-time.Second)), wantPhase: teardownReady, wantSeen: true, wantCmd: true},
 		{name: "garbage consumed, not acted on", phase: teardownReady, kind: StateIdle, raw: "kill 1", wantPhase: teardownReady, wantSeen: true, wantCmd: true},
@@ -156,6 +162,9 @@ func TestHandleEndRequest(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			m := endReqTestModel(c.phase, c.kind)
 			m.startedAt = start
+			if !c.started.IsZero() {
+				m.startedAt = c.started
+			}
 			m.teardownBlocked = c.blocked
 			m.teardownSubmitted = c.submitted
 			if c.blocked {
@@ -176,7 +185,11 @@ func TestHandleEndRequest(t *testing.T) {
 			var wantResults []string
 			if c.wantRefused != "" {
 				wantNote = "remote end refused: " + c.wantRefused
-				wantResults = []string{endResultValue(reqAt, endVerdictRefused, c.wantRefused)}
+				resAt := reqAt
+				if !c.resultAt.IsZero() {
+					resAt = c.resultAt
+				}
+				wantResults = []string{endResultValue(resAt, endVerdictRefused, c.wantRefused)}
 			}
 			if got.teardownNote != wantNote {
 				t.Errorf("note = %q, want %q", got.teardownNote, wantNote)
@@ -276,25 +289,38 @@ func TestRemoteExitDismissArgs(t *testing.T) {
 // mid-turn is busy, and so is a session still starting, whose screen may be
 // one of claude's startup dialogs (folder trust, .mcp.json approval) where
 // /exit's Enter would confirm the highlighted consent.
+//
+// remoteForceAllowed is an allow-list: every StateKind must be listed here,
+// so adding a kind fails this test until its force verdict is decided. The
+// walk runs until statePublishValue has no name for the kind (every real kind
+// is published), and at least through StateUnsure, today's last.
 func TestRemoteForceAllowed(t *testing.T) {
-	for _, c := range []struct {
-		kind StateKind
-		want bool
-	}{
-		{StateIdle, true},
-		{StateAwaiting, true},
-		{StateAsking, true},
-		{StateError, true},
-		{StateBackground, true},
-		{StateUnsure, true},
-		{StateThinking, false},
-		{StateTool, false},
-		{StateCompacting, false},
-		{StateWaiting, false},
-	} {
-		if got := remoteForceAllowed(c.kind); got != c.want {
-			t.Errorf("remoteForceAllowed(%v) = %v, want %v", c.kind, got, c.want)
+	want := map[StateKind]bool{
+		StateIdle:       true,
+		StateThinking:   false,
+		StateTool:       false,
+		StateAwaiting:   true,
+		StateError:      true,
+		StateCompacting: false,
+		StateBackground: true,
+		StateAsking:     true,
+		StateWaiting:    false,
+		StateUnsure:     true,
+	}
+	k := StateIdle
+	for ; k <= StateUnsure || statePublishValue(State{Kind: k, ToolName: "x"}) != ""; k++ {
+		w, listed := want[k]
+		if !listed {
+			t.Errorf("StateKind %d (%q) is not listed: decide whether force may end it", k, statePublishValue(State{Kind: k}))
+			continue
 		}
+		if got := remoteForceAllowed(k); got != w {
+			t.Errorf("remoteForceAllowed(%v) = %v, want %v", k, got, w)
+		}
+	}
+	// Past the last kind, an undecided value is refused.
+	if remoteForceAllowed(k) {
+		t.Errorf("remoteForceAllowed(%d) = true for an unknown kind, want false", k)
 	}
 }
 

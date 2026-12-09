@@ -843,6 +843,12 @@ func (m *swModel) previewCmd() tea.Cmd {
 	return swPreviewCmd(pane)
 }
 
+// swSessionListFormat is the lobby's list-sessions -F format: 20
+// tab-separated fields, in the order buildSwSnapshot reads them (the account
+// 19th, the end result last). TestSwSessionListFormatMatchesParser ties the
+// two together.
+const swSessionListFormat = "#{session_name}	#{" + statePublishOption + "}	#{" + statePublishSinceOption + "}	#{" + infoContextOption + "}	#{" + infoSummaryOption + "}	#{" + infoPromptOption + "}	#{" + infoModelOption + "}	#{" + infoColorOption + "}	#{" + deferOption + "}	#{" + deferReasonOption + "}	#{" + infoEmojiOption + "}	#{" + stayMarkerOption + "}	#{" + infoDescriptionOption + "}	#{" + closingOption + "}	#{session_created}	#{" + parentOption + "}	#{" + parentCreatedOption + "}	#{" + infoPROption + "}	#{" + accountOption + "}	#{" + endResultOption + "}"
+
 // swPollCmd runs the three tmux listings off the update loop. Any failure
 // returns the error instead of a snapshot — the model keeps its previous
 // data on screen and simply tries again next tick. Every account's
@@ -863,8 +869,7 @@ func swPollCmd(selfPane string, rlPaths map[string]string) tea.Cmd {
 		// Read ahead of the listings so a head's toggle still lands on a poll
 		// whose fleet listing fails — see swSnapshotMsg.conductReq.
 		msg := swSnapshotMsg{at: time.Now(), rl: rls, rlErr: rlErrs, conductReq: readConductRequestOption(ctx)}
-		sessOut, err := swTmux(ctx, "list-sessions", "-F",
-			"#{session_name}	#{"+statePublishOption+"}	#{"+statePublishSinceOption+"}	#{"+infoContextOption+"}	#{"+infoSummaryOption+"}	#{"+infoPromptOption+"}	#{"+infoModelOption+"}	#{"+infoColorOption+"}	#{"+deferOption+"}	#{"+deferReasonOption+"}	#{"+infoEmojiOption+"}	#{"+stayMarkerOption+"}	#{"+infoDescriptionOption+"}	#{"+closingOption+"}	#{session_created}	#{"+parentOption+"}	#{"+parentCreatedOption+"}	#{"+infoPROption+"}	#{"+accountOption+"}	#{"+endResultOption+"}")
+		sessOut, err := swTmux(ctx, "list-sessions", "-F", swSessionListFormat)
 		if err != nil {
 			msg.err = err
 			return msg

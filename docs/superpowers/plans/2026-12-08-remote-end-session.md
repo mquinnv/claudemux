@@ -2,7 +2,14 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task.
 
-> **Note (as shipped):** the shipped values differ from this plan in places. A request's max age is 20s (`endRequestMaxAge`), not 60s. Force is refused while the session is still starting (including the folder-trust prompt). Both verbs go through a screen-checked `/exit` send (`remoteExitCmd`), and `end` is allowed only from Idle (`remoteEndAllowed`). The page's force offer uses `FORCE_RESTING`. The head publishes its verdict back on `@claudemux_end_result` (refused, or failed after a commit), and the page reports it by the request stamp `POST /api/remote/end` returns. Where this plan and the code disagree, the code (`endreq.go`, `webremote.go`, `webremote.html`) is the authority.
+> **Note (as shipped):** the shipped values differ from this plan in places. A request's max age is 20s (`endRequestMaxAge`), not 60s. Force is refused while the session is still starting (including the folder-trust prompt). Both verbs go through a screen-checked `/exit` send (`remoteExitCmd`), and `end` is allowed only from Idle (`remoteEndAllowed`). The page's force offer uses `FORCE_RESTING`. The head publishes its verdict back on `@claudemux_end_result` (refused, or failed after a commit), and the page reports it by the request stamp `POST /api/remote/end` returns. Also:
+>
+> - The no-pane refusal is `409 nohead`, not `nopane`. There is also a `409 unknownstate` for a state the head would not publish.
+> - There is no ClaudePane fallback. A session with no head pane is refused, because nothing would read the request.
+> - The head judges the request after the recompute and the gate checks in the `dataMsg` step, not right after `deferMark` is applied.
+> - The page's follow-up timers differ from Task 4: a 25s follow-up (`END_FOLLOWUP_MS`), 40s once exiting shows (`END_EXITING_FOLLOWUP_MS`), a give-up at 120s (`END_GIVEUP_MS`), and a 10s clock-skew allowance (`END_CLOCK_SKEW_MS`). A session that leaves the list while its end is pending is reported as ended.
+>
+> Where this plan and the code disagree, the code (`endreq.go`, `webremote.go`, `webremote.html`) is the authority.
 
 **Goal:** Let the phone remote (`/remote`) end a finished session: an **End session** tap once a wrap-up is `ready` (the second `x`), and a **Force end…** (the `X X` ladder) for any session resting at its prompt, including one stuck at `closing · blocked`.
 

@@ -2351,3 +2351,22 @@ func TestUndeferPromptIgnoresTab(t *testing.T) {
 		t.Errorf("input=%q clearing=%v, want the text untouched", got.deferInput, got.deferClearing)
 	}
 }
+
+// The lobby's list-sessions format and buildSwSnapshot's 20-field parser
+// must agree: 19 tabs, the account 19th and the end result last. A row laid
+// out field-for-field on the format parses into those two fields.
+func TestSwSessionListFormatMatchesParser(t *testing.T) {
+	if n := strings.Count(swSessionListFormat, "\t"); n != 19 {
+		t.Fatalf("format has %d tabs, want 19 (20 fields)", n)
+	}
+	fields := strings.Split(swSessionListFormat, "\t")
+	if fields[0] != "#{session_name}" || fields[18] != "#{"+accountOption+"}" || fields[19] != "#{"+endResultOption+"}" {
+		t.Fatalf("format fields 1/19/20 = %q %q %q, want session name, account, end result", fields[0], fields[18], fields[19])
+	}
+	row := make([]string, len(fields))
+	row[0], row[1], row[18], row[19] = "api", "Idle", "work", "1754700000123456789 refused claude is busy"
+	s := buildSwSnapshot(strings.Join(row, "\t")+"\n", "api\t%1\tclaudemux-head\tt\n", "", "%9")
+	if len(s.Sessions) != 1 || s.Sessions[0].Account != "work" || s.Sessions[0].EndResult != row[19] {
+		t.Fatalf("parsed %+v, want account %q and end result %q", s.Sessions, row[18], row[19])
+	}
+}
