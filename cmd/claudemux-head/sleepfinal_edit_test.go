@@ -1,0 +1,70 @@
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+// `S` on a sleeper changes only the reason (and the link, when the text
+// names one) of the record on disk: a seen flag or relink written since the
+// poll read it survives.
+func TestRewriteSleeperRereadsTheRecord(t *testing.T) {
+	dir := useSleepDir(t)
+	m := swSleeperModel()
+	shown := m.sleepers["nap"]
+	shown.DeferOn, shown.DeferOnCreated = "ci", "77"
+	m.sleepers["nap"] = shown
+	disk := shown
+	disk.DeferOnCreated, disk.DeferOnSeen = "900", true // relinked and seen since
+	if err := writeSleepRecord(dir, disk); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.rewriteSleeper("nap", "reworded"); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := readSleepRecord(dir, "nap")
+	if !ok {
+		t.Fatal("record gone")
+	}
+	if got.DeferReason != "reworded" || got.DeferOnCreated != "900" || !got.DeferOnSeen {
+		t.Errorf("record = %q %q/%v, want reworded with 900/seen kept", got.DeferReason, got.DeferOnCreated, got.DeferOnSeen)
+	}
+	if m.sleepers["nap"].DeferOnCreated != "900" {
+		t.Errorf("shown record = %+v, want the disk copy", m.sleepers["nap"])
+	}
+}
+
+// A record gone from disk (woken or forgotten meanwhile) is not written back.
+func TestRewriteSleeperGoneRecordNotResurrected(t *testing.T) {
+	dir := useSleepDir(t)
+	m := swSleeperModel()
+	if err := m.rewriteSleeper("nap", "reworded"); err == nil {
+		t.Error("a missing record must be refused")
+	}
+	if _, ok := readSleepRecord(dir, "nap"); ok {
+		t.Error("the record was written back")
+	}
+}
+
+// markSleeperSeen that writes nothing (the record changed meanwhile) must not
+// mark the shown copy seen either.
+func TestMarkSleeperSeenOnlyUpdatesWhenWritten(t *testing.T) {
+	dir := useSleepDir(t)
+	recordWakes(t)
+	rec := linkedSleeper("nap")
+	m, msg := sleepWatchModel(t, rec, "Thinking")
+	// The record on disk has been relinked to another blocker since the poll.
+	moved := rec
+	moved.DeferOn, moved.DeferOnCreated = "other", "5"
+	if err := writeSleepRecord(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	msg.at = time.Now()
+	next, _ := m.Update(msg)
+	if next.(swModel).sleepers["nap"].DeferOnSeen {
+		t.Error("the shown record was marked seen though nothing was written")
+	}
+	if got, _ := readSleepRecord(dir, "nap"); got.DeferOnSeen {
+		t.Error("the moved record must not be marked seen")
+	}
+}

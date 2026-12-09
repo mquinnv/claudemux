@@ -409,6 +409,14 @@ func (m *swModel) rewriteSleeper(name, input string) error {
 	if m.waking[name] {
 		return &remoteLobbyError{code: "waking", msg: name + " is waking"}
 	}
+	// The edit is applied to the record as it is on disk now, not to the
+	// poll's copy: a seen flag or relink written since must survive. A
+	// record gone meanwhile (woken, forgotten) is not written back.
+	cur, ok := readSleepRecord(sleepDirFn(), name)
+	if !ok || cur.SessionID != rec.SessionID {
+		return &remoteLobbyError{code: "gone", msg: name + " is no longer asleep"}
+	}
+	rec = cur
 	reason, link := deferSubmit(input, name, fleetFromSnapshot(m.snap.Sessions))
 	rec.DeferReason = sanitizeDeferReason(reason)
 	if link.set() {
