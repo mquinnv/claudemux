@@ -139,6 +139,12 @@ type swSnapshot struct {
 	// one (#{client_last_session}), so a client that just landed on the
 	// lobby says where it came from. Absent when tmux reports none.
 	ClientLast map[string]string
+	// Headless names the tmux sessions, other than the lobby, that are in
+	// the listing but have no claudemux-head pane, sorted. They are not in
+	// Sessions. The phone remote uses it so an end request whose session
+	// left Sessions because its head died (claude may still be running) is
+	// not reported as ended.
+	Headless []string
 }
 
 // isWaiting reports whether a published state means "paused waiting on
@@ -240,7 +246,11 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 		if len(f) < 12 || len(f) > 20 || len(f) == 15 || len(f) == 16 || f[0] == "" {
 			continue
 		}
-		if !heads[f[0]] || f[0] == snap.Lobby {
+		if f[0] == snap.Lobby {
+			continue
+		}
+		if !heads[f[0]] {
+			snap.Headless = append(snap.Headless, f[0])
 			continue
 		}
 		sess := swSession{Name: f[0], State: f[1], Summary: f[4], Prompt: f[5], Model: f[6], Color: f[7], Deferred: isDeferValue(f[8]), DeferWait: f[8] == deferWaitValue, DeferReason: f[9], Stay: f[11] == "1"}
@@ -299,6 +309,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 	// Group the fleet and nest handoff families under their parents; closing
 	// and deferred families sink below the rest — see swArrangeFamilies.
 	snap.Sessions = swArrangeFamilies(snap.Sessions)
+	sort.Strings(snap.Headless)
 
 	for _, line := range strings.Split(clientOut, "\n") {
 		f := strings.Split(line, "\t")

@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1328,6 +1329,42 @@ func TestRemoteFamilies(t *testing.T) {
 // The queue tells the page which wrap-up command its /done button sends:
 // teardown.command when it is a slash command, and nothing (the button
 // hidden) when it is opted out or not a slash command.
+// The lobby's headless sessions (head pane gone, tmux session still there)
+// reach the queue JSON, and the key is omitted when there are none.
+func TestRemoteQueueReportsHeadless(t *testing.T) {
+	fleet := newWebFleet()
+	fleet.publish(swSnapshot{Sessions: []swSession{idleSession()}, Headless: []string{"dead", "zombie"}}, RateLimits{}, false, nil, rt0)
+	_, _, h := newTestRemote(t, fleet, nil)
+	rec := remoteDo(t, h, "GET", "/api/remote/queue", testRemoteToken, nil)
+	var v struct {
+		Headless []string `json:"headless"`
+		Sessions []struct {
+			Name string `json:"name"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"dead", "zombie"}; !slices.Equal(v.Headless, want) {
+		t.Errorf("headless = %v, want %v", v.Headless, want)
+	}
+	for _, s := range v.Sessions {
+		if s.Name == "dead" || s.Name == "zombie" {
+			t.Errorf("headless %s is listed in sessions", s.Name)
+		}
+	}
+
+	_, _, h = newTestRemote(t, testFleet(idleSession()), nil)
+	rec = remoteDo(t, h, "GET", "/api/remote/queue", testRemoteToken, nil)
+	var raw map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if got, present := raw["headless"]; present {
+		t.Errorf("no headless sessions: queue carries headless %v", got)
+	}
+}
+
 func TestRemoteQueueDoneCommand(t *testing.T) {
 	for _, tc := range []struct {
 		teardown string
@@ -2586,8 +2623,19 @@ func TestRemotePageEndButton(t *testing.T) {
 	// its answer was lost; no refusal or failure verdict, which would have
 	// cleared it) ended cleanly, even when no poll caught the 1-3s exiting
 	// window: both settle paths report it with a plain, non-error toast.
-	if !strings.Contains(page, "function endedToast(name) {\n  toast(name + ' ended', { duration: 2400 });\n}") {
+	if !strings.Contains(page, "  toast(name + ' ended', { duration: 2400 });\n}") {
 		t.Error("endedToast no longer reports a plain (non-error) '<name> ended'")
+	}
+	// Unless the lobby lists it as headless: the list shows only sessions
+	// with a running head, so a dead head drops the session from it while
+	// tmux and claude keep running. That must not read as ended.
+	for _, want := range []string{
+		"S.headless = q.headless || [];",
+		"function endedToast(name) {\n  if (S.headless.includes(name)) {\n    toast(name + ' lost its status pane; check tmux.', { err: true, duration: 8000 });\n    return;\n  }",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks the headless check %s", want)
+		}
 	}
 	if strings.Contains(page, "left the session list") {
 		t.Error("the page still reports a vanished pending end as an error")

@@ -791,6 +791,12 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 				// and the handler's generic "claude didn't exit" hides why.
 				return teardownSentMsg{note: "couldn't submit /exit", keepNote: true}
 			}
+			if text == "/exit" {
+				// The C-u or the literal send failed (a partial /exit was
+				// cleared): /exit was never typed, so neither "wrap-up didn't
+				// submit" nor the handler's "claude didn't exit" fits.
+				return teardownSentMsg{note: "couldn't type /exit", keepNote: true}
+			}
 			return teardownSentMsg{note: "wrap-up didn't submit"}
 		}
 		// Success here means the keystrokes were delivered, NOT that claude
@@ -923,21 +929,15 @@ func killSessionCmd(selfPane string) tea.Cmd {
 		// Each tmux call gets its own deadline, per teardownTmuxTimeout's
 		// contract (see teardownSendCmd): one shared 2s window across the
 		// lookup, a switch per client, and the kill could starve the kill —
-		// the one call this command exists to make.
-		run := func(args ...string) error {
-			ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-			defer cancel()
-			return exec.CommandContext(ctx, "tmux", args...).Run()
-		}
-		outCtx, cancelOut := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-		out, err := exec.CommandContext(outCtx, "tmux", "display-message",
-			"-p", "-t", selfPane, "#{session_id}").Output()
-		cancelOut()
+		// the one call this command exists to make. Errors carry tmux's
+		// stderr (tmuxError), so the log says why a call failed.
+		run := func(args ...string) error { return execRemoteTmux{}.run(args) }
+		out, err := teardownTmuxOutput("display-message", "-p", "-t", selfPane, "#{session_id}")
 		if err != nil {
 			teardownLogf("kill: looking up the session of %s failed: %v", selfPane, err)
 			return killFailedMsg{err: err}
 		}
-		session := strings.TrimSpace(string(out))
+		session := strings.TrimSpace(out)
 		args, ok := killSessionArgs(session)
 		if !ok {
 			teardownLogf("kill: no session id for %s", selfPane)
@@ -947,16 +947,17 @@ func killSessionCmd(selfPane string) tea.Cmd {
 		// Rescue attached clients before the session under them disappears.
 		// Best-effort throughout: a failed listing or switch must never hold
 		// up the kill the user already confirmed.
-		listCtx, cancelList := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-		listing, listErr := exec.CommandContext(listCtx, "tmux", "list-clients",
-			"-F", "#{client_name}\t#{session_id}").Output()
-		cancelList()
-		if listErr == nil {
-			for _, client := range clientsOnSession(string(listing), session) {
+		listing, listErr := teardownTmuxOutput("list-clients", "-F", "#{client_name}\t#{session_id}")
+		if listErr != nil {
+			teardownLogf("kill: listing clients to rescue from %s failed; killing anyway: %v", session, listErr)
+		} else {
+			for _, client := range clientsOnSession(listing, session) {
 				for _, sw := range rescueSwitches(client) {
-					if run(sw...) == nil {
+					err := run(sw...)
+					if err == nil {
 						break
 					}
+					teardownLogf("kill: rescuing client %s: %v", client, err)
 				}
 			}
 		}
@@ -967,6 +968,23 @@ func killSessionCmd(selfPane string) tea.Cmd {
 		}
 		return nil
 	}
+}
+
+// teardownTmuxOutput runs one tmux query under its own teardownTmuxTimeout and
+// returns its stdout; a failure carries tmux's stderr (tmuxError).
+func teardownTmuxOutput(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "tmux", args...).Output()
+	if err != nil {
+		var stderr []byte
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			stderr = ee.Stderr
+		}
+		return "", tmuxError(args, err, stderr)
+	}
+	return string(out), nil
 }
 
 // killFailedMsg reports a killSessionCmd that left the session standing. gen

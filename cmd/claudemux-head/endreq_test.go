@@ -428,3 +428,61 @@ func TestPollEndRequestJudgedAfterGateReopens(t *testing.T) {
 		t.Errorf("phase=%v note=%q, want refused as not ready", got.teardown, got.teardownNote)
 	}
 }
+
+// A refusal right after a "left typed in prompt" warning is added to it, not
+// written over it: that warning is what stops the next Enter at the desk
+// submitting the leftover text unannounced. Once the warning has expired, or
+// for any other note, the refusal replaces the note as before.
+func TestRefuseEndRequestKeepsLeftTypedWarning(t *testing.T) {
+	const left = "/exit typed but not submitted"
+	const refusal = "remote end refused: not ready"
+	at := time.Now()
+	warned := func(t *testing.T, m model) model {
+		t.Helper()
+		next, _ := m.update(teardownSentMsg{note: left, keepNote: true, leftTyped: true, gen: m.teardownGen})
+		got := next.(model)
+		if got.teardownNote != left || !got.teardownNoteLeftTyped {
+			t.Fatalf("note=%q leftTyped=%v, want the warning flagged", got.teardownNote, got.teardownNoteLeftTyped)
+		}
+		return got
+	}
+
+	t.Run("dropped answer, within TTL", func(t *testing.T) {
+		m := warned(t, teardownTestModel())
+		got := m.refuseEndRequest("not ready", "raw", at, m.teardownNoteAt.Add(time.Second))
+		if want := left + "; " + refusal; got.teardownNote != want {
+			t.Errorf("note = %q, want %q", got.teardownNote, want)
+		}
+		if len(got.endResults) != 1 {
+			t.Errorf("results = %q, want the refusal published", got.endResults)
+		}
+	})
+	t.Run("current answer aborts, within TTL", func(t *testing.T) {
+		m := teardownTestModel()
+		m.teardown = teardownExiting
+		m.teardownAt = time.Now()
+		m = warned(t, m)
+		if m.teardown != teardownIdle {
+			t.Fatalf("phase = %v, want aborted", m.teardown)
+		}
+		got := m.refuseEndRequest("not ready", "raw", at, m.teardownNoteAt.Add(time.Second))
+		if want := left + "; " + refusal; got.teardownNote != want {
+			t.Errorf("note = %q, want %q", got.teardownNote, want)
+		}
+	})
+	t.Run("expired warning is replaced", func(t *testing.T) {
+		m := warned(t, teardownTestModel())
+		got := m.refuseEndRequest("not ready", "raw", at, m.teardownNoteAt.Add(teardownNoteTTL))
+		if got.teardownNote != refusal || got.teardownNoteLeftTyped {
+			t.Errorf("note=%q leftTyped=%v, want %q unflagged", got.teardownNote, got.teardownNoteLeftTyped, refusal)
+		}
+	})
+	t.Run("other note is replaced", func(t *testing.T) {
+		now := time.Now()
+		m := teardownTestModel().abortTeardown("claude didn't exit", now)
+		got := m.refuseEndRequest("not ready", "raw", at, now.Add(time.Second))
+		if got.teardownNote != refusal {
+			t.Errorf("note = %q, want %q", got.teardownNote, refusal)
+		}
+	})
+}

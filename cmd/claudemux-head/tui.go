@@ -497,6 +497,10 @@ type model struct {
 	// teardownNoteTTL and then dropped.
 	teardownNote   string
 	teardownNoteAt time.Time
+	// teardownNoteLeftTyped marks teardownNote as a "left typed in prompt"
+	// warning (a leftTyped send answer): refuseEndRequest appends to it,
+	// rather than replacing it, while it is within teardownNoteTTL.
+	teardownNoteLeftTyped bool
 	// endRequestSeen is the last remote end request this head consumed
 	// (handleEndRequest), raw. The unset it issues lands asynchronously, so
 	// the next poll can still read the same value; this is what stops it
@@ -2123,6 +2127,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// same note.
 			m.teardownNote = msg.note
 			m.teardownNoteAt = time.Now()
+			m.teardownNoteLeftTyped = true
 			teardownLogf("send answer left text typed: phase=%v gen=%d note=%q", m.teardown, msg.gen, msg.note)
 		}
 		if m.teardown != teardownSent && m.teardown != teardownExiting {
@@ -2149,7 +2154,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// "couldn't submit /exit") is kept as is.
 				note = "claude didn't exit"
 			}
-			return m.abortTeardown(note, time.Now()), nil
+			m = m.abortTeardown(note, time.Now())
+			// The abort repeats a leftTyped answer's note: the chip still
+			// carries that warning.
+			m.teardownNoteLeftTyped = msg.leftTyped && note == msg.note
+			return m, nil
 		}
 		if m.teardown == teardownExiting {
 			m.teardownExitPane = msg.pane
@@ -3413,6 +3422,7 @@ func (m model) teardownKey() (model, tea.Cmd) {
 		m.teardownBlockReason = ""
 		m.teardownProbeAt = time.Time{}
 		m.teardownNote = ""
+		m.teardownNoteLeftTyped = false
 		m.teardownAuto = false
 		m.captureTeardownTarget()
 		if m.teardownCmdText == "" {
@@ -3486,6 +3496,7 @@ func (m model) teardownDirectKey() (model, tea.Cmd) {
 		m.teardownBlockReason = ""
 		m.teardownAuto = false
 		m.teardownNote = ""
+		m.teardownNoteLeftTyped = false
 		return m, nil
 
 	case teardownDirect:
@@ -3617,6 +3628,7 @@ func (m *model) autoArmTeardown(prevTyped, prevSkill string, now time.Time) {
 	m.teardownBlockReason = ""
 	m.teardownProbeAt = time.Time{}
 	m.teardownNote = ""
+	m.teardownNoteLeftTyped = false
 	m.teardownAuto = true
 }
 
@@ -3804,6 +3816,7 @@ func (m model) abortTeardown(note string, now time.Time) model {
 	m.teardownArmedBusy = false
 	m.teardownAuto = false
 	m.teardownNote = note
+	m.teardownNoteLeftTyped = false
 	m.teardownNoteAt = now
 	return m
 }

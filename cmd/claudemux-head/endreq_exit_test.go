@@ -20,7 +20,8 @@ import (
 // FAKE_FAIL_SEND (the literal /exit send), FAKE_FAIL_ENTER (the Enter),
 // FAKE_FAIL_RECLEAR (a C-u sent after the literal or the Enter failed),
 // FAKE_FAIL_CLEAR (a C-u sent after the literal landed, such as the clear
-// after a cancel before the Enter) and FAKE_FAIL_KILL (kill-session). FAKE_AFTER_ESC names a file whose contents become the
+// after a cancel before the Enter), FAKE_FAIL_FIRST_CLEAR (the C-u sent
+// before any text) and FAKE_FAIL_KILL (kill-session). FAKE_AFTER_ESC names a file whose contents become the
 // screen once an Escape lands, so a test can show a dialog that closes, and
 // FAKE_TEXT_MARK a file created once the literal text is sent. It returns
 // the log's path.
@@ -60,7 +61,8 @@ send-keys)
 	case "$*" in *" Enter") [ -n "$FAKE_FAIL_ENTER" ] && { : > "` + sendFailed + `"; exit 1; } ;; esac
 	case "$*" in *" C-u")
 		[ -n "$FAKE_FAIL_RECLEAR" ] && [ -e "` + sendFailed + `" ] && exit 1
-		[ -n "$FAKE_FAIL_CLEAR" ] && [ -e "` + textSent + `" ] && exit 1 ;;
+		[ -n "$FAKE_FAIL_CLEAR" ] && [ -e "` + textSent + `" ] && exit 1
+		[ -n "$FAKE_FAIL_FIRST_CLEAR" ] && [ ! -e "` + textSent + `" ] && [ ! -e "` + sendFailed + `" ] && exit 1 ;;
 	esac
 	exit 0 ;;
 kill-session)
@@ -73,7 +75,7 @@ exit 0
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	for _, env := range []string{"FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL"} {
+	for _, env := range []string{"FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR"} {
 		t.Setenv(env, "")
 	}
 	return log
@@ -136,9 +138,13 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		// The Escape closed the dialog but claude went straight back to work:
 		// nothing is typed into the running turn.
 		{name: "Escape reveals a running turn: no keys", kind: StateAsking, screen: dialog, afterEsc: working,
-			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "claude is working", keepNote: true}},
+			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "dialog closed, then claude is working", keepNote: true}},
 		{name: "dialog still on screen sends no keys", kind: StateAsking, screen: dialog,
-			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "a dialog is still open", keepNote: true}},
+			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "dialog closed, then a dialog is still open", keepNote: true}},
+		// The Escape went in but the screen could not be read again: the
+		// refusal still says the dialog was answered.
+		{name: "Escape then unreadable screen", kind: StateAsking, screen: dialog, afterEsc: "\n",
+			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "dialog closed, then couldn't read the screen", keepNote: true}},
 		// The state says a dialog is up, but claude resumed since the poll:
 		// an Escape would interrupt the running turn, so nothing is sent.
 		{name: "state says dialog, screen shows a running turn: no Escape", kind: StateAsking,
@@ -447,6 +453,41 @@ func TestTeardownSendCmdExitNotSubmitted(t *testing.T) {
 	next, _ := m.update(got)
 	if g := next.(model); g.teardown != teardownIdle || g.teardownNote != "couldn't submit /exit" {
 		t.Errorf("phase=%v note=%q, want aborted with \"couldn't submit /exit\"", g.teardown, g.teardownNote)
+	}
+}
+
+// The desk's /exit that never got typed (its first C-u failed, or its literal
+// send failed and the clear landed) says so and keeps its note, rather than
+// reading as the wrap-up's "didn't submit" relabelled "claude didn't exit".
+func TestTeardownSendCmdExitNotTyped(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		env   string
+		calls []string
+	}{
+		{"clear fails", "FAKE_FAIL_FIRST_CLEAR", []string{"send-keys -t %1 C-u"}},
+		{"text fails, clear lands", "FAKE_FAIL_SEND",
+			[]string{"send-keys -t %1 C-u", "send-keys -t %1 -l -- /exit", "send-keys -t %1 C-u"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			log := fakeEndTmux(t, "")
+			t.Setenv(c.env, "1")
+			want := teardownSentMsg{note: "couldn't type /exit", keepNote: true}
+			got := teardownSendCmd("%0", t.TempDir(), "/exit")()
+			if got != want {
+				t.Fatalf("msg = %#v, want %#v", got, want)
+			}
+			if calls := tmuxCalls(t, log); !reflect.DeepEqual(calls, c.calls) {
+				t.Errorf("tmux calls = %q, want %q", calls, c.calls)
+			}
+			m := teardownTestModel()
+			m.teardown = teardownExiting
+			m.teardownAt = time.Now()
+			next, _ := m.update(got)
+			if g := next.(model); g.teardown != teardownIdle || g.teardownNote != "couldn't type /exit" {
+				t.Errorf("phase=%v note=%q, want aborted with \"couldn't type /exit\"", g.teardown, g.teardownNote)
+			}
+		})
 	}
 }
 

@@ -615,6 +615,7 @@ const WIDE = window.matchMedia('(min-width: 1200px)');
 // ---------- state ----------
 const S = {
   sessions: [], queue: [], replies: [], suggestOn: true,
+  headless: [],       // tmux sessions with no head pane (left out of sessions), from the last queue poll
   conduct: true,
   current: null,      // name of the session on screen
   pinned: null,       // name opened from the list (conduct holds on it)
@@ -768,7 +769,8 @@ function pickCurrent() {
 function sessionVanished(name, droppedWrite) {
   if (!name || (name !== S.current && name !== S.pinned)) return false;
   // A pending end on screen is settled here (settleEndPending leaves it):
-  // leaving the list with an end pending is reported as ended (endedToast).
+  // leaving the list with an end pending is reported as ended unless its
+  // head pane died and the tmux session is still there (endedToast).
   const pend = S.endPending.get(name);
   if (pend) { clearTimeout(pend.timer); S.endPending.delete(name); }
   const wasCurrent = name === S.current;
@@ -840,6 +842,7 @@ async function pollQueue() {
   // page error, not a failed refresh.
   try {
     S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest;
+    S.headless = q.headless || [];
     S.doneCommand = q.done_command || '';
     S.queueAt = Date.now();
     settleEndPending();
@@ -2445,16 +2448,25 @@ function endFailed(name, p, reason) {
 // endedToast reports a session that left the list while its end request
 // was pending. A pending end exists only when the POST succeeded or its
 // answer was lost (watchEnd), and a matching refusal or failure verdict
-// deletes it (endFailed), so what is left is an end that went through. The
-// exiting window lasts only 1-3s against a 2s poll (15s hidden), so not
-// having seen it is no sign of trouble: either way it reads as ended.
+// deletes it (endFailed), so what is left is an end that went through,
+// unless the session only left the list because its head pane died: the
+// list shows only sessions with a running head, so the tmux session (and
+// claude) may still be there. The lobby names those in headless, and that
+// case is an error, not ended. The exiting window lasts only 1-3s against a
+// 2s poll (15s hidden), so not having seen it is no sign of trouble: either
+// way it reads as ended.
 function endedToast(name) {
+  if (S.headless.includes(name)) {
+    toast(name + ' lost its status pane; check tmux.', { err: true, duration: 8000 });
+    return;
+  }
   toast(name + ' ended', { duration: 2400 });
 }
 
 // Each poll judges every pending end (pollQueue calls this on success, after
 // stamping S.queueAt). Leaving the list while the end is pending is success
-// (endedToast), whether or not a poll caught the brief exiting window. It
+// (endedToast), whether or not a poll caught the brief exiting window,
+// unless the lobby lists it as headless (endedToast says so instead). It
 // is said here unless the session was on screen, where sessionVanished says
 // it on the same poll. A
 // verdict matching this request (endVerdictMatches) says why it stayed.

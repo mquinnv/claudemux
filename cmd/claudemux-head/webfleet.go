@@ -102,6 +102,15 @@ func (w *webFleet) rawSessions() []swSession {
 	return append([]swSession(nil), w.raw...)
 }
 
+// headless is a copy of the snapshot's sessions that have no head pane
+// (swSnapshot.Headless). Like rawSessions it is for the token-gated remote
+// only: it is not privacy filtered.
+func (w *webFleet) headless() []string {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return append([]string(nil), w.snap.Headless...)
+}
+
 // view is the JSON shape of the current facts, built under the read lock so
 // a request never sees a half-published snapshot.
 func (w *webFleet) view() webFleetView {

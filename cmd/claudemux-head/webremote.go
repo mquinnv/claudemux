@@ -558,9 +558,13 @@ var badEndResultsLogged sync.Map
 // as names in order, and the canned replies.
 type remoteQueueView struct {
 	Sessions []remoteSession `json:"sessions"`
-	Queue    []string        `json:"queue"`
-	Replies  []string        `json:"replies"`
-	Suggest  bool            `json:"suggest"`
+	// Headless names tmux sessions left out of Sessions because their head
+	// pane is gone (swSnapshot.Headless). The page checks it before calling
+	// a pending end's vanished session ended.
+	Headless []string `json:"headless,omitempty"`
+	Queue    []string `json:"queue"`
+	Replies  []string `json:"replies"`
+	Suggest  bool     `json:"suggest"`
 	// DoneCommand is the session wrap-up command the page's /done button
 	// sends (teardown.command); empty hides the button.
 	DoneCommand string `json:"done_command,omitempty"`
@@ -584,6 +588,7 @@ func (r *webRemote) queueView() remoteQueueView {
 	pos := map[string]int{}
 	v := remoteQueueView{Sessions: []remoteSession{}, Queue: []string{}, Replies: r.replies, Suggest: r.suggest.enabled(), DoneCommand: r.doneCommand}
 	v.Budget, v.Accounts = r.fleet.budgetView()
+	v.Headless = r.fleet.headless()
 	for i, s := range q {
 		pos[s.Name] = i + 1
 		v.Queue = append(v.Queue, s.Name)

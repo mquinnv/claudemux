@@ -67,6 +67,29 @@ func TestBuildSwSnapshot(t *testing.T) {
 	}
 }
 
+// A tmux session with no head pane stays out of Sessions but is named in
+// Headless (sorted, lobby excluded), so the phone remote can tell a dead head
+// from a session that ended.
+func TestBuildSwSnapshotReportsHeadless(t *testing.T) {
+	sessOut := swSessOut + "zeta\t\t\t\t\t\t\t\t\t\t\t\n"
+	paneOut := swPaneOut + "zeta\t%13\tclaude\tz\n"
+	s := buildSwSnapshot(sessOut, paneOut, swClientOut, "%9")
+	if want := []string{"plain", "zeta"}; !slices.Equal(s.Headless, want) {
+		t.Errorf("Headless = %v, want %v", s.Headless, want)
+	}
+	for _, name := range []string{"plain", "zeta"} {
+		if _, ok := s.session(name); ok {
+			t.Errorf("headless %s is listed in Sessions", name)
+		}
+	}
+	if len(s.Sessions) != 3 {
+		t.Errorf("Sessions = %v, want api, web, scratch", s.Sessions)
+	}
+	if slices.Contains(s.Headless, "switchboard") {
+		t.Error("the lobby is reported as headless")
+	}
+}
+
 func TestBuildSwSnapshotUnknownSelfPane(t *testing.T) {
 	s := buildSwSnapshot(swSessOut, swPaneOut, swClientOut, "%404")
 	if s.Lobby != "" {

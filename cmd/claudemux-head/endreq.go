@@ -362,6 +362,7 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 		}
 		capture, err := execRemoteTmux{}.capture(pane, false, 0)
 		note := remoteExitScreenNote(capture, err)
+		dismissed := false // the Escape was sent and tmux took it
 		// Only a screen that shows a dialog gets the Escape; any other refusal
 		// ("claude is working": a turn that resumed since the poll) is
 		// returned as is, since an Escape there would interrupt the turn.
@@ -379,12 +380,19 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 					return teardownSentMsg{note: "dialog didn't close", keepNote: true}
 				}
 			}
+			dismissed = true
 			time.Sleep(remoteEscapeSettle)
 			capture, err = execRemoteTmux{}.capture(pane, false, 0)
 			note = remoteExitScreenNote(capture, err)
 		}
 		if note != "" {
-			teardownLogf("remote end: screen check on %s refused: %s (state=%v capture err=%v)", pane, note, kind, err)
+			teardownLogf("remote end: screen check on %s refused: %s (state=%v capture err=%v dismissed=%v)", pane, note, kind, err, dismissed)
+			if dismissed {
+				// The Escape already answered the dialog (a question
+				// dismissed, a permission prompt rejected): say so, or the
+				// refusal reads as if nothing on the pane was touched.
+				note = "dialog closed, then " + note
+			}
 			return teardownSentMsg{note: note, keepNote: true}
 		}
 		if isCancelled("/exit") {
@@ -475,6 +483,7 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		teardownLogf("remote end: ignored %q phase=%v pane=%q", raw, m.teardown, m.selfPane)
 		if m.teardown == teardownExiting {
 			m.teardownNote = "remote end ignored: already exiting"
+			m.teardownNoteLeftTyped = false
 			m.teardownNoteAt = now
 		}
 		return m, consume
@@ -530,6 +539,7 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		m.teardownBlockReason = ""
 		m.teardownAuto = false
 		m.teardownNote = ""
+		m.teardownNoteLeftTyped = false
 		m.claudeRestartArmed = false // see the end case
 		// A dialog open on the pane (the blocked wrap-up's question is the
 		// common case) is closed before /exit is typed, and the screen is
@@ -574,7 +584,15 @@ func (m model) refuseEndRequest(reason, raw string, at, now time.Time) model {
 	note := "remote end refused: " + reason
 	teardownLogf("remote end: %s request=%q phase=%v state=%v jsonl=%s",
 		note, raw, m.teardown, m.state.Kind, m.jsonlPath)
-	m.teardownNote = note
+	if m.teardownNoteLeftTyped && m.teardownNote != "" && now.Sub(m.teardownNoteAt) < teardownNoteTTL {
+		// A "left typed in prompt" warning is still on the chip: it guards
+		// the next Enter at the desk, so the refusal joins it rather than
+		// replacing it.
+		m.teardownNote += "; " + note
+	} else {
+		m.teardownNote = note
+		m.teardownNoteLeftTyped = false
+	}
 	m.teardownNoteAt = now
 	return m.publishEndResult(at, endVerdictRefused, reason)
 }
