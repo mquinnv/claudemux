@@ -256,7 +256,7 @@ func TestClaudeRestartMsgSetsNote(t *testing.T) {
 // that is precisely the pane a restart of a crashed claude has to respawn.
 func TestClaudePaneIsSticky(t *testing.T) {
 	m := teardownTestModel()
-	next, _ := m.Update(dataMsg{time: time.Now(), claudePane: "%7"})
+	next, _ := m.Update(dataMsg{time: time.Now(), claudePollOut: claudePollOut{claudePane: "%7"}})
 	m = next.(model)
 	if m.claudePane != "%7" {
 		t.Fatalf("claudePane = %q, want %%7", m.claudePane)
@@ -270,7 +270,7 @@ func TestClaudePaneIsSticky(t *testing.T) {
 
 // Outside tmux the command reports the failure rather than shelling out.
 func TestRestartClaudeCmdNoPane(t *testing.T) {
-	msg := restartClaudeCmd("", "/nonexistent", "/launch", "", "", "", launchRecord{}, headShape{})()
+	msg := restartClaudeCmd(restartRequest{paneDir: "/nonexistent", launchDir: "/launch", shape: headShape{}})()
 	got, ok := msg.(claudeRestartMsg)
 	if !ok {
 		t.Fatalf("got %T, want claudeRestartMsg", msg)
@@ -348,7 +348,7 @@ func TestRestartClaudeCmdRespawnsLiveMappedPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := liveClaudeTmux(t)
-	msg := restartClaudeCmd("%1", paneDir, "/launch", "", "%2", "sess-1", launchRecord{}, headShape{rows: 5})()
+	msg := restartClaudeCmd(restartRequest{selfPane: "%1", paneDir: paneDir, launchDir: "/launch", lastPane: "%2", resumeID: "sess-1", shape: headShape{rows: 5}})()
 	if got, _ := msg.(claudeRestartMsg); got.note != "resuming claude…" || got.pane != "%2" {
 		t.Fatalf("msg = %#v", msg)
 	}
@@ -367,7 +367,7 @@ func TestRestartClaudeCmdRespawnsLiveMappedPane(t *testing.T) {
 func TestRestartClaudeCmdRespawnsLiveUnmappedPane(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	log := liveClaudeTmux(t)
-	msg := restartClaudeCmd("%1", t.TempDir(), "/launch", "", "", "", launchRecord{cmd: "claude", session: "s1"}, headShape{rows: 5})()
+	msg := restartClaudeCmd(restartRequest{selfPane: "%1", paneDir: t.TempDir(), launchDir: "/launch", rec: launchRecord{cmd: "claude", session: "s1"}, shape: headShape{rows: 5}})()
 	if got, _ := msg.(claudeRestartMsg); got.note != "restarting claude…" || got.pane != "%2" {
 		t.Fatalf("msg = %#v", msg)
 	}

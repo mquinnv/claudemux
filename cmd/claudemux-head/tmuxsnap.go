@@ -262,9 +262,12 @@ func (p parsedSnapshot) forPane(selfPane, preferSession string) headPoll {
 // snapshot it reads may predate the write by up to snapshotMaxAge, and it
 // keeps what it read until its next poll.
 //
-// Only the defer mark needs this guard. The head does publish its own state,
-// defer, emoji and name, which the fleet and lineage rows carry, but it never
-// reads its own values back from them: it takes its defer from the mark, and
+// Two local writes need this guard. The defer mark, and a claude restart's
+// split or respawn (clauderecreate.go, claudereboot.go): a snapshot from
+// before the split does not list the new claude pane, and the poll would call
+// the claude just started gone. The head does publish its own state, defer,
+// emoji and name, which the fleet and lineage rows carry, but it never reads
+// its own values back from them: it takes its defer from the mark, and
 // judgeBlocker reads the blocker's row, not this head's.
 var lastLocalTmuxWrite atomic.Int64
 

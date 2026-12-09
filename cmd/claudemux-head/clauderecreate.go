@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 // A claude pane tmux removed entirely.
@@ -26,7 +25,10 @@ import (
 // Head-pane options holding the launch record. The command reuses the claude
 // pane's option name: on the head pane it means the same thing, the command
 // that runs this session's claude. bin/claudemux sets it on both panes at
-// launch; the head keeps all three current while it watches a live claude.
+// launch; the head keeps all three current only while it follows a live
+// claude with a transcript (pollClaude). A head pinned with --session never
+// updates them, and a recreate from such a head runs whatever the launcher or
+// an earlier following head left there.
 const (
 	claudeCwdOption     = "@claudemux_claude_cwd"
 	claudeSessionOption = "@claudemux_claude_session"
@@ -36,12 +38,6 @@ const (
 // pane. It outranks everything but a teardown and the restart ladder itself,
 // because nothing else on the head is current while it shows.
 const claudeGoneChip = "no claude pane — c to restart"
-
-// claudeGoneQuiet is how long after a restart started claude a "gone" report
-// is ignored: long enough for a poll launched before the restart (1 Hz, on a
-// shared snapshot) to land, short enough that a claude that died at once is
-// reported promptly.
-const claudeGoneQuiet = 2 * time.Second
 
 // claudeGoneFrom reports whether the poll's tmux read shows a claude that ran
 // in this session and is no longer running: the read succeeded, the session
@@ -58,6 +54,13 @@ const claudeGoneQuiet = 2 * time.Second
 // claude starts its pane is a shell or the holder, which is not a claude that
 // went away, and `c` there would split a second claude next to it. A failed
 // read says nothing either way.
+//
+// The no-lastPane branch cannot see a live claude pane that is momentarily
+// not running claude (a shell just after a respawn, $EDITOR in the
+// foreground): the shared snapshot carries no pane options to recognise it
+// by. A starting head seeds lastPane from the pane carrying the claude
+// command option (seedLaunchState) so that branch is rarely reached, and the
+// restart searches for such a pane before it splits (findClaudePane).
 func claudeGoneFrom(hp headPoll, selfPane, lastPane string, rec launchRecord) bool {
 	if selfPane == "" || !hp.ok {
 		return false
@@ -90,6 +93,16 @@ type launchRecord struct {
 	session string
 }
 
+// cwdFor is the record's cwd when it may belong to session: the record names
+// no session, or that one. Another session's cwd is not where this one's
+// claude ran, and `claude --resume` would not find its transcript there.
+func (r launchRecord) cwdFor(session string) string {
+	if r.session == "" || r.session == session {
+		return r.cwd
+	}
+	return ""
+}
+
 // launchRecordFormat reads all three head-pane options in one display-message.
 const launchRecordFormat = "#{" + claudeCmdOption + "}\t#{" + claudeCwdOption + "}\t#{" + claudeSessionOption + "}"
 
@@ -106,23 +119,63 @@ func parseLaunchRecord(out string) launchRecord {
 	}
 }
 
-// readLaunchRecord reads the record kept on the head's own pane. Zero when
-// there is none or tmux cannot be asked; the failure is logged. The restart
-// merges what it returns with the model's own record (mergeLaunchRecord), so
-// a zero read matters when the model holds no command either: then `c`
-// reports "no claude pane, and no launch command kept".
-func readLaunchRecord(selfPane string) launchRecord {
+// readLaunchRecord reads the record kept on the head's own pane: zero with a
+// nil error when there is none (or outside tmux, where nothing was asked),
+// zero with the error when tmux could not be asked; the failure is logged.
+// The restart merges what it returns with the model's own record
+// (mergeLaunchRecord), so a zero read matters when the model holds nothing
+// either. When tmux answered, `c` then reports "no claude pane, and no launch
+// record kept" (no lastPane and no session: nothing says a claude ran here)
+// or "no claude pane, and no launch command kept" (a claude ran, but nothing
+// says how to start one); when it did not, "tmux not answering".
+func readLaunchRecord(selfPane string) (launchRecord, error) {
 	if selfPane == "" {
-		return launchRecord{}
+		return launchRecord{}, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", selfPane, launchRecordFormat).Output()
 	if err != nil {
 		teardownLogf("launch-record read pane=%s err=%v stderr=%q", selfPane, err, tmuxStderr(err))
-		return launchRecord{}
+		return launchRecord{}, err
 	}
-	return parseLaunchRecord(string(out))
+	return parseLaunchRecord(string(out)), nil
+}
+
+// seedLaunchState puts what a starting head learned from tmux before its
+// first poll into m: the launch record a previous head (or the launcher) left
+// on this pane, and, for a head that follows its session, the pane that
+// carries the claude command (findClaudePane), so the poll's lastPane rule
+// covers a claude a re-executed head never saw. Seeding a live pane that is
+// momentarily not running claude ($EDITOR, a shell just after a respawn)
+// keeps claudeGoneFrom from calling it gone; seeding a dead one makes it gone
+// at once, as it is. A pinned head is left without a claude pane: the poll
+// never tracks one for it either (pollClaude), and the probes that use
+// claudePane stay off for it as before.
+//
+// A failed record read is retried by the poll (launchRecUnread) while the
+// record is still empty and no live claude is listed: that is the state in
+// which the record is all a restart has to go on.
+func seedLaunchState(m model, rec launchRecord, recErr error, claudePane string) model {
+	m.launchRec, m.launchRecPane = rec, rec
+	m.launchRecUnread = recErr != nil && m.selfPane != ""
+	if m.followActive && claudePane != "" {
+		m.claudePane = claudePane
+	}
+	return m
+}
+
+// startupLaunchState runs seedLaunchState's two reads for main.
+func startupLaunchState(m model) model {
+	if m.selfPane == "" {
+		return m
+	}
+	rec, err := readLaunchRecord(m.selfPane)
+	pane := ""
+	if m.followActive {
+		pane, _, _ = findClaudePane(m.selfPane)
+	}
+	return seedLaunchState(m, rec, err, pane)
 }
 
 // mergeLaunchRecord fills next's empty fields from prev: a read that could not
@@ -132,7 +185,16 @@ func readLaunchRecord(selfPane string) launchRecord {
 // recreate time) beats a wrong one. Every merge goes through here — the
 // poll's mirror, the model's dataMsg merge, the restart's read of the head
 // pane — so none of them can bring an old session's cwd back.
+//
+// The other way round, a cwd that comes without a session while prev names
+// one is dropped for prev's: nothing says which claude it belonged to, and
+// pairing it with prev's session would send a resume of that session to the
+// wrong dir. (The mirror always writes the cwd with its session, so today
+// only a hand-set or partial head-pane record can look like that.)
 func mergeLaunchRecord(prev, next launchRecord) launchRecord {
+	if next.session == "" && prev.session != "" {
+		next.cwd = ""
+	}
 	if next.cmd == "" {
 		next.cmd = prev.cmd
 	}
@@ -145,24 +207,49 @@ func mergeLaunchRecord(prev, next launchRecord) launchRecord {
 	return next
 }
 
-// launchRecordSetArgs is the single tmux call that writes rec onto selfPane.
-// Empty fields are skipped rather than written as "": they mean "not known
-// this time", never "forget".
-func launchRecordSetArgs(selfPane string, rec launchRecord) []string {
+// launchRecordSetArgs is the single tmux call that turns the record prev on
+// selfPane into next. Empty fields are skipped rather than written as "":
+// they mean "not known this time", never "forget". The one exception is a cwd
+// next dropped that prev had: mergeLaunchRecord drops a cwd only when it is
+// known to be wrong (another session's), so it is unset, or a later
+// readLaunchRecord would merge it back. Every writer goes through here.
+func launchRecordSetArgs(selfPane string, prev, next launchRecord) []string {
 	var args []string
-	add := func(opt, v string) {
-		if v == "" {
-			return
-		}
+	add := func(cmd ...string) {
 		if len(args) > 0 {
 			args = append(args, ";")
 		}
-		args = append(args, "set-option", "-p", "-t", selfPane, opt, v)
+		args = append(args, cmd...)
 	}
-	add(claudeCmdOption, rec.cmd)
-	add(claudeCwdOption, rec.cwd)
-	add(claudeSessionOption, rec.session)
+	set := func(opt, v string) {
+		if v != "" {
+			add("set-option", "-p", "-t", selfPane, opt, tmuxLiteral(v))
+		}
+	}
+	set(claudeCmdOption, next.cmd)
+	set(claudeCwdOption, next.cwd)
+	set(claudeSessionOption, next.session)
+	if next.cwd == "" && prev.cwd != "" {
+		add("set-option", "-p", "-u", "-t", selfPane, claudeCwdOption)
+	}
 	return args
+}
+
+// tmuxLiteral keeps a value tmux's command parser would cut short intact. An
+// argument ending in ";" is a command separator to tmux (3.8: `set @x 'a;'`
+// stores "a" and runs an empty command after it), and a trailing "\;" is the
+// literal ";". Only the final character matters: a ";" inside a value is
+// kept as it is. bin/claudemux's own `tmux set -p … @claudemux_claude_cmd`
+// at launch does not escape, so a launch command ending in ";" would be
+// stored cut short on both panes (and mirrored as cut). The launcher builds
+// that command itself (claude_base_cmd) and it ends in the %q-quoted session
+// name or `/color` prompt; only a session name ending in ";" would hit this,
+// and the launcher is left as it is for that.
+func tmuxLiteral(v string) string {
+	if strings.HasSuffix(v, ";") {
+		return v[:len(v)-1] + `\;`
+	}
+	return v
 }
 
 // launchRecordStale reports whether the live claude's cwd or session differ
@@ -218,63 +305,62 @@ func launchRecordLogReset(kind string) {
 }
 
 // mirrorLaunchRecord copies the live claude pane's command, cwd and session
-// onto the head's pane when they differ from what it already holds (have) or
-// the command is not yet captured, and returns the record the head pane holds
-// afterwards. It runs inside the
-// poll's goroutine and costs tmux calls only when something moved.
+// onto the head's pane when they differ from what the head has observed
+// (have) or the command is not yet captured. It runs inside the poll's
+// goroutine and costs tmux calls only when something moved.
+//
+// It returns the record observed (rec) and the one the head pane now holds
+// (held). They differ after a write tmux refused: the observation is kept in
+// memory, so `c` still has it, and the next call retries only the write
+// rather than re-reading the command. claudePane "" skips the observation and
+// only retries such a write.
 //
 // cmdMissPane is the claude pane whose command a previous call could not
 // recover (see launchRecordStale); the returned one replaces it: claudePane
 // again when tmux answered this read and there was still nothing, "" otherwise
 // (a read tmux did not answer is asked again next poll).
-func mirrorLaunchRecord(selfPane, claudePane, cwd, session string, have launchRecord, cmdMissPane string) (launchRecord, string) {
-	if selfPane == "" || claudePane == "" {
-		return have, cmdMissPane
+func mirrorLaunchRecord(selfPane, claudePane, cwd, session string, have, onPane launchRecord, cmdMissPane string) (rec, held launchRecord, miss string) {
+	if selfPane == "" {
+		return have, onPane, cmdMissPane
 	}
-	cmdMissed := have.cmd == "" && cmdMissPane == claudePane
-	if !launchRecordStale(have, cwd, session, cmdMissed) {
-		return have, cmdMissPane
-	}
-	// The command is re-read whenever anything moved: a respawn or a
-	// different pane may carry a different one.
-	cmd, err := readClaudeCommand(claudePane)
-	nextMiss := ""
-	if err != nil {
-		launchRecordLogf(launchLogCmdRead, "launch-record cmd-read pane=%s err=%v stderr=%q", claudePane, err, tmuxStderr(err))
-	} else {
-		launchRecordLogReset(launchLogCmdRead)
-		if cmd == "" {
-			nextMiss = claudePane
+	want, nextMiss := have, cmdMissPane
+	if claudePane != "" {
+		cmdMissed := have.cmd == "" && cmdMissPane == claudePane
+		if launchRecordStale(have, cwd, session, cmdMissed) {
+			// The command is re-read whenever anything moved: a respawn or a
+			// different pane may carry a different one.
+			cmd, err := readClaudeCommand(claudePane)
+			nextMiss = ""
+			if err != nil {
+				launchRecordLogf(launchLogCmdRead, "launch-record cmd-read pane=%s err=%v stderr=%q", claudePane, err, tmuxStderr(err))
+			} else {
+				launchRecordLogReset(launchLogCmdRead)
+				if cmd == "" {
+					nextMiss = claudePane
+				}
+			}
+			// A new session replaces the cwd outright rather than inheriting
+			// the old session's (mergeLaunchRecord).
+			want = mergeLaunchRecord(have, launchRecord{cmd: cmd, cwd: cwd, session: session})
 		}
 	}
-	// A new session replaces the cwd outright rather than inheriting the old
-	// session's (mergeLaunchRecord).
-	want := mergeLaunchRecord(have, launchRecord{cmd: cmd, cwd: cwd, session: session})
-	if want == have {
-		return have, nextMiss
+	if want == onPane {
+		return want, onPane, nextMiss
 	}
-	args := launchRecordSetArgs(selfPane, want)
-	if want.cwd == "" && have.cwd != "" {
-		// Skipped by launchRecordSetArgs as "not known", but here the old
-		// value is known to be wrong: unset it so a later readLaunchRecord
-		// does not merge it back.
-		if len(args) > 0 {
-			args = append(args, ";")
-		}
-		args = append(args, "set-option", "-p", "-u", "-t", selfPane, claudeCwdOption)
-	}
+	args := launchRecordSetArgs(selfPane, onPane, want)
 	if len(args) == 0 {
-		return have, nextMiss
+		// Nothing to write: want only lacks fields the pane already has.
+		return want, want, nextMiss
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancel()
 	// Output, not Run: only Output fills ExitError.Stderr for tmuxStderr.
 	if _, err := exec.CommandContext(ctx, "tmux", args...).Output(); err != nil {
 		launchRecordLogf(launchLogWrite, "launch-record write pane=%s err=%v stderr=%q", selfPane, err, tmuxStderr(err))
-		return have, nextMiss
+		return want, onPane, nextMiss
 	}
 	launchRecordLogReset(launchLogWrite)
-	return want, nextMiss
+	return want, want, nextMiss
 }
 
 // tmuxStderr is the stderr tmux printed before exiting non-zero, "" for any
@@ -339,19 +425,27 @@ func paneStateOf(pane string) paneState {
 	return st
 }
 
-// deadClaudePanesFormat lists the head's session for pickDeadClaudePane: each
+// claudeCmdPanesFormat lists the head's session for pickClaudePane: each
 // pane's id, window, whether it is dead, and whether it carries the claude
 // command option bin/claudemux (or a recreate) set on claude's pane.
-const deadClaudePanesFormat = "#{pane_id} #{window_id} #{pane_dead} #{?" + claudeCmdOption + ",1,0}"
+const claudeCmdPanesFormat = "#{pane_id} #{window_id} #{pane_dead} #{?" + claudeCmdOption + ",1,0}"
 
-// pickDeadClaudePane picks, from a listing in deadClaudePanesFormat, a dead
-// pane that ran claude: one remain-on-exit kept after claude failed. The
-// head's own window first, as claudePaneCandidates prefers; the head itself
-// (which carries the option too) never. "" when there is none.
-func pickDeadClaudePane(listing, self string) string {
+// pickClaudePane picks, from a listing in claudeCmdPanesFormat, a pane that
+// carries the claude command option, dead or alive: a dead one is a claude
+// remain-on-exit kept after it failed; a live one is claude's pane running
+// something the live listing does not count as claude (a shell just after a
+// respawn, $EDITOR in the foreground, the op_env boot holder). Either way it
+// is claude's pane, and `c` respawns it in place rather than splitting a
+// second claude beside it. The head's own window first, as
+// claudePaneCandidates prefers; the head itself (which carries the option
+// too) never. "" when there is none; dead reports which kind was picked.
+func pickClaudePane(listing, self string) (id string, dead bool) {
 	selfWindow := ""
-	type pane struct{ id, window string }
-	var dead []pane
+	type pane struct {
+		id, window string
+		dead       bool
+	}
+	var found []pane
 	for _, line := range strings.Split(listing, "\n") {
 		f := strings.Fields(line)
 		if len(f) != 4 {
@@ -361,34 +455,35 @@ func pickDeadClaudePane(listing, self string) string {
 			selfWindow = f[1]
 			continue
 		}
-		if f[2] == "1" && f[3] == "1" {
-			dead = append(dead, pane{f[0], f[1]})
+		if f[3] == "1" {
+			found = append(found, pane{f[0], f[1], f[2] == "1"})
 		}
 	}
-	for _, p := range dead {
+	for _, p := range found {
 		if p.window == selfWindow {
-			return p.id
+			return p.id, p.dead
 		}
 	}
-	if len(dead) > 0 {
-		return dead[0].id
+	if len(found) > 0 {
+		return found[0].id, found[0].dead
 	}
-	return ""
+	return "", false
 }
 
-// findDeadClaudePane is pickDeadClaudePane over a fresh read of self's
-// session. ok is false when tmux did not answer, which says nothing about
-// whether such a pane exists.
-func findDeadClaudePane(self string) (string, bool) {
+// findClaudePane is pickClaudePane over a fresh read of self's session. ok is
+// false when tmux did not answer, which says nothing about whether such a
+// pane exists.
+func findClaudePane(self string) (id string, dead, ok bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "tmux", "list-panes", "-s", "-t", self, "-F", deadClaudePanesFormat).Output()
+	out, err := exec.CommandContext(ctx, "tmux", "list-panes", "-s", "-t", self, "-F", claudeCmdPanesFormat).Output()
 	if err != nil || strings.TrimSpace(string(out)) == "" {
 		// The listing always includes the head itself: empty is a failure.
-		teardownLogf("claude-restart dead-pane list self=%s err=%v stderr=%q", self, err, tmuxStderr(err))
-		return "", false
+		teardownLogf("claude-restart claude-pane list self=%s err=%v stderr=%q", self, err, tmuxStderr(err))
+		return "", false, false
 	}
-	return pickDeadClaudePane(string(out), self), true
+	id, dead = pickClaudePane(string(out), self)
+	return id, dead, true
 }
 
 // resumeDirFor picks the cwd a resumed claude has to start in. `claude
@@ -417,10 +512,12 @@ func resumeDirFor(sessionCwd, cwd, workDir, jsonlPath string) string {
 
 // recreateDir picks where a recreated claude starts: cwd while it still
 // exists, else the head's own launch dir. cwd is what fireClaudeRestart chose
-// — the launch record's cwd (the claude pane's last pane_current_path), else
-// the followed session's cwd (m.sessionCwd), and, when resuming, the
-// transcript's project dir (resumeDirFor) — or, when it chose nothing, the
-// cwd of the launch record merged with the head pane's.
+// — the launch record's cwd (the claude pane's last pane_current_path) when
+// it is the restarted session's (cwdFor), else the followed session's cwd
+// (m.sessionCwd) — moved, when resuming, to the transcript's project dir
+// (recreateCwd, resumeDirFor); or, when that is nothing, the cwd of the
+// launch record merged with the head pane's (again only the resumed
+// session's).
 func recreateDir(cwd, fallback string, exists func(string) bool) string {
 	if cwd != "" && exists(cwd) {
 		return cwd
@@ -434,10 +531,11 @@ type paneGeom struct {
 	height, width int
 	atTop         bool
 	dead          bool
+	atBottom      bool
 }
 
 // recreatePanesFormat lists the head's window for planRecreateSplit.
-const recreatePanesFormat = "#{pane_id} #{pane_height} #{pane_width} #{pane_at_top} #{pane_dead}"
+const recreatePanesFormat = "#{pane_id} #{pane_height} #{pane_width} #{pane_at_top} #{pane_dead} #{pane_at_bottom}"
 
 // parsePaneGeoms parses list-panes output in recreatePanesFormat, skipping
 // lines it cannot read.
@@ -445,7 +543,7 @@ func parsePaneGeoms(out string) []paneGeom {
 	var panes []paneGeom
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) != 5 {
+		if len(f) != 6 {
 			continue
 		}
 		h, errH := strconv.Atoi(f[1])
@@ -453,7 +551,7 @@ func parsePaneGeoms(out string) []paneGeom {
 		if errH != nil || errW != nil {
 			continue
 		}
-		panes = append(panes, paneGeom{id: f[0], height: h, width: w, atTop: f[3] == "1", dead: f[4] == "1"})
+		panes = append(panes, paneGeom{id: f[0], height: h, width: w, atTop: f[3] == "1", dead: f[4] == "1", atBottom: f[5] == "1"})
 	}
 	return panes
 }
@@ -548,9 +646,10 @@ func claudeShare(shape headShape, dim int) string {
 // the previous one. So the head's height says who took it, not the layout:
 //
 //   - The head is taller than its rows: it took the space (no-shell
-//     [head, claude], where claude is last; shell-bottom on an older tmux).
-//     Split the head (below it when it is at the top, above it otherwise)
-//     and size it back down.
+//     [head, claude], where claude is last; head-bottom with its shell
+//     closed, [claude, head]; shell-bottom on an older tmux). Split the head
+//     and size it back down: claude goes on the side of the head the layout
+//     put it (headSplitBefore).
 //   - Otherwise another pane took it: the shell, in shell-right and
 //     head-bottom (claude first in the [claude | shell] row), in
 //     shell-bottom ([head, claude, shell], claude not last), and in no-shell
@@ -560,7 +659,10 @@ func claudeShare(shape headShape, dim int) string {
 //     largest other pane instead, with the new pane before it: stacked (-v)
 //     for shell-bottom, side by side (-h) for the rest — the row layouts'
 //     shell and `t`'s both sat right of claude — at claudeShare so the shell
-//     keeps its size.
+//     keeps its size. shell-bottom with a `t` shell ([head, [claude | t],
+//     shell]) is the row case too: the `t` shell took claude's row, and it is
+//     the largest pane but not the bottom one, so claude goes back left of
+//     it at the complement of `t`'s size rather than stacked above it.
 //
 // With no other live pane in the window the head is split whatever its
 // height. rows <= 0 (unknown) also splits the head, without the resize.
@@ -581,14 +683,20 @@ func planRecreateSplit(self string, panes []paneGeom, shape headShape) recreateS
 		}
 	}
 	rows := shape.rows
-	headAtTop := head == nil || head.atTop
-	splitHead := recreateSplit{target: self, before: !headAtTop, resizeHead: rows > 0}
+	splitHead := recreateSplit{target: self, before: headSplitBefore(head, shape.layout), resizeHead: rows > 0}
 	if head == nil || rows <= 0 || largest == nil || head.height > rows+recreateSlack {
 		return splitHead
 	}
 	beside := recreateSplit{target: largest.id, horizontal: true, before: true, size: claudeShare(shape, largest.width)}
 	switch shape.layout {
 	case layoutShellBottom:
+		if !largest.atBottom {
+			// A `t` shell took claude's row; the launcher's shell is still
+			// below it. `t` split at shellSplitSize: the declared size, else
+			// the same 30% default as no-shell's.
+			beside.size = claudeShare(headShape{layout: layoutNoShell, shellSize: shape.shellSize}, largest.width)
+			return beside
+		}
 		// [head, claude, shell]: the shell below grew up into claude's rows.
 		return recreateSplit{target: largest.id, before: true, size: claudeShare(shape, largest.height)}
 	case layoutShellRight, layoutHeadBottom, layoutNoShell:
@@ -601,6 +709,23 @@ func planRecreateSplit(self string, panes []paneGeom, shape headShape) recreateS
 		// shell-right for anything else.
 		return beside
 	}
+}
+
+// headSplitBefore reports whether a claude split off the head goes above it
+// (-b). The layout decides: head-bottom has claude above the head, every
+// other layout below it. The head's pane_at_top cannot: a head that took the
+// whole window (head-bottom with its shell closed, once claude closed too) is
+// at the top whatever the layout, and splitting below it there, then giving
+// it back its rows, flipped the layout to head-top. Only a layout
+// launchLayoutOf never returns (a zero headShape) falls back to the geometry.
+func headSplitBefore(head *paneGeom, layout launchLayout) bool {
+	switch layout {
+	case layoutHeadBottom:
+		return true
+	case layoutShellRight, layoutNoShell, layoutShellBottom:
+		return false
+	}
+	return head != nil && !head.atTop
 }
 
 // recreateSplitArgs is plan as a split-window. -d leaves focus alone until
@@ -623,7 +748,7 @@ func recreateSplitArgs(plan recreateSplit, dir string) []string {
 	}
 	args = append(args, "-t", plan.target)
 	if dir != "" {
-		args = append(args, "-c", dir)
+		args = append(args, "-c", tmuxLiteral(dir))
 	}
 	return append(args, "-P", "-F", "#{pane_id}")
 }
@@ -633,6 +758,8 @@ func recreateSplitArgs(plan recreateSplit, dir string) []string {
 // bin/claudemux). shQuote is POSIX quoting and tmux runs the line with the
 // user's default-shell, so a dir containing a backslash under a fish
 // default-shell is not supported — the same limit as the launcher's %q.
+// respawnArgs has already made the line's end safe for tmux's parser
+// (tmuxLiteral), and the cd goes in front of it.
 func recreateRespawnArgs(pane, cmd, resumeID, dir string) ([]string, bool) {
 	args, ok := respawnArgs(pane, cmd, resumeID)
 	if !ok {
@@ -642,13 +769,13 @@ func recreateRespawnArgs(pane, cmd, resumeID, dir string) ([]string, bool) {
 		return args, true
 	}
 	line := "cd " + shQuote(dir) + " && " + args[len(args)-1]
-	return []string{"respawn-pane", "-k", "-t", pane, "-c", dir, line}, true
+	return []string{"respawn-pane", "-k", "-t", pane, "-c", tmuxLiteral(dir), line}, true
 }
 
 // recreateClaudePane splits a new claude pane into the head's window and runs
 // rec's command in it, resuming resumeID when non-empty. It starts in cwd
-// (rec's cwd when cwd is ""), or in launchDir when that is unknown or no
-// longer exists. shape.rows is the head's configured height:
+// (when cwd is "", rec's cwd — only if it is the resumed session's, see
+// cwdFor), or in launchDir when that is unknown or no longer exists. shape.rows is the head's configured height:
 // planRecreateSplit uses it to tell whether the head grew into claude's old
 // space, and the head is sized back to it when it did.
 func recreateClaudePane(selfPane, launchDir, cwd string, rec launchRecord, resumeID string, shape headShape) claudeRestartMsg {
@@ -660,6 +787,9 @@ func recreateClaudePane(selfPane, launchDir, cwd string, rec launchRecord, resum
 	}
 	if cwd == "" {
 		cwd = rec.cwd
+		if resumeID != "" {
+			cwd = rec.cwdFor(resumeID)
+		}
 	}
 	dir := recreateDir(cwd, launchDir, dirExists)
 	run := func(args ...string) (string, error) {
@@ -702,6 +832,10 @@ func recreateClaudePane(selfPane, launchDir, cwd string, rec launchRecord, resum
 		teardownLogf("claude-recreate split target=%s printed no pane id", plan.target)
 		return claudeRestartMsg{note: "restart failed (check for a stray pane)"}
 	}
+	// The window changed under the shared poll's snapshot: a snapshot taken
+	// before this split must not answer this head's next poll (see
+	// lastLocalTmuxWrite).
+	noteTmuxWrite()
 	args, ok := recreateRespawnArgs(pane, rec.cmd, resumeID, dir)
 	if !ok {
 		return kill(pane, "restart refused")
@@ -713,14 +847,23 @@ func recreateClaudePane(selfPane, launchDir, cwd string, rec launchRecord, resum
 		teardownLogf("claude-recreate remain-on-exit pane=%s err=%v stderr=%q", pane, err, tmuxStderr(err))
 		return kill(pane, "restart failed")
 	}
-	if _, err := run("set-option", "-p", "-t", pane, claudeCmdOption, rec.cmd); err != nil {
-		// Not fatal: the head pane still holds the command.
-		teardownLogf("claude-recreate cmd-option pane=%s err=%v stderr=%q", pane, err, tmuxStderr(err))
+	// The option is what marks the pane as claude's to a re-executed head
+	// (findClaudePane) and gives a later respawn the clean command (the
+	// start command it would fall back to carries this recreate's cd and
+	// --resume; claudeCommandFromStart strips them). So one retry before the
+	// failure is written off as cosmetic: the head pane still holds the
+	// command.
+	setCmd := []string{"set-option", "-p", "-t", pane, claudeCmdOption, tmuxLiteral(rec.cmd)}
+	if _, err := run(setCmd...); err != nil {
+		if _, err = run(setCmd...); err != nil {
+			teardownLogf("claude-recreate cmd-option pane=%s err=%v stderr=%q", pane, err, tmuxStderr(err))
+		}
 	}
 	if _, err := run(args...); err != nil {
 		teardownLogf("claude-recreate respawn pane=%s err=%v stderr=%q", pane, err, tmuxStderr(err))
 		return kill(pane, "restart failed")
 	}
+	noteTmuxWrite()
 	teardownLogf("claude-recreate pane=%s split=%s dir=%s resume=%q cmd=%q", pane, plan.target, dir, resumeID, rec.cmd)
 	// Cosmetic from here: claude is running, so a failure is logged and the
 	// restart still reports success.

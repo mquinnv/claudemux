@@ -198,11 +198,14 @@ func main() {
 	}
 
 	m := newModel(cfg, jsonlPath, sessionID, followActive)
-	// The launch record a previous head left on this pane, read before the
-	// first poll: a head re-executed next to a claude pane that already
-	// closed needs it to know a claude was here (claudeGoneFrom) and which
-	// session `c` should resume.
-	m.launchRec = readLaunchRecord(m.selfPane)
+	// The launch record a previous head left on this pane, and the pane that
+	// carries claude's command, read before the first poll: a head
+	// re-executed next to a claude pane that already closed needs the record
+	// to know a claude was here (claudeGoneFrom) and which session `c`
+	// should resume; one next to a claude pane that is running something
+	// else for the moment needs the pane, so it is not called gone. See
+	// seedLaunchState.
+	m = startupLaunchState(m)
 	p := tea.NewProgram(m, tea.WithAltScreen())
 
 	final, err := p.Run()

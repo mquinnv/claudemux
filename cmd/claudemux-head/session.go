@@ -196,8 +196,8 @@ func followTarget(mapped string, haveClaudePane, claudeGone bool, jsonlPath stri
 		// No fallback: see claudeGone above.
 	} else if mra := followFallback(jsonlPath, waitingSince); mra != "" {
 		// No claude pane seen, and not claudeGone: reached when tmux failed
-		// to answer (a wedged or slow tmux; listPanes has a 2s deadline),
-		// before any claude has run here (a shell or the boot holder in its
+		// to answer (a wedged or slow tmux; the shared poll read has a 2s
+		// deadline), before any claude has run here (a shell or the boot holder in its
 		// pane), while the head's last claude pane is still listed but not
 		// yet running claude (a respawn or recreate starting), outside tmux,
 		// or when a claude ran and went unseen and the head pane's record

@@ -1208,7 +1208,7 @@ func TestUpdateDataMsgRotationReturnsSummarizeCmd(t *testing.T) {
 	}
 
 	// Deliberately NOT executed — running it would make a network call.
-	got, cmd := m.Update(dataMsg{time: now, activeJSONL: newp, rateLimitErr: errors.New("no rate limits in this test")})
+	got, cmd := m.Update(dataMsg{time: now, claudePollOut: claudePollOut{activeJSONL: newp}, rateLimitErr: errors.New("no rate limits in this test")})
 	next := got.(model)
 
 	if next.jsonlPath != newp {
@@ -2694,7 +2694,7 @@ func TestUpdateDataMsgSameSessionMovePreservesTeardown(t *testing.T) {
 	m.teardownAuto = true
 	m.teardownSubmitted = true
 
-	next, _ := m.Update(dataMsg{time: time.Now(), activeJSONL: newp,
+	next, _ := m.Update(dataMsg{time: time.Now(), claudePollOut: claudePollOut{activeJSONL: newp},
 		rateLimitErr: errors.New("no rate limits in this test")})
 	got := next.(model)
 
@@ -2735,7 +2735,7 @@ func TestUpdateDataMsgRotationAbortsTeardown(t *testing.T) {
 	m.teardown = teardownSent
 	m.teardownSubmitted = true
 
-	next, _ := m.Update(dataMsg{time: time.Now(), activeJSONL: newp,
+	next, _ := m.Update(dataMsg{time: time.Now(), claudePollOut: claudePollOut{activeJSONL: newp},
 		rateLimitErr: errors.New("no rate limits in this test")})
 	got := next.(model)
 
@@ -2775,7 +2775,7 @@ func TestUpdateDataMsgMoveArmsWrapUpFromReseed(t *testing.T) {
 	m.reader = newEventReader(m.jsonlPath)
 	m.lastTyped = "an earlier prompt"
 
-	next, _ := m.Update(dataMsg{time: time.Now(), activeJSONL: newp,
+	next, _ := m.Update(dataMsg{time: time.Now(), claudePollOut: claudePollOut{activeJSONL: newp},
 		rateLimitErr: errors.New("no rate limits in this test")})
 	got := next.(model)
 
