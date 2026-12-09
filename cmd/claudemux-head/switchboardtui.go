@@ -510,6 +510,10 @@ type swModel struct {
 	// or a new record of that name.
 	autoWaking     map[string]bool
 	autoWakeFailed map[string]int64
+	// wakeSwitching names the wakes in flight that end in a switch of the
+	// conductor's client (wakeSwitch): the conductor holds while any is,
+	// so it does not move the client just before the wake does.
+	wakeSwitching map[string]bool
 }
 
 func newSwModel(selfPane string) swModel {
@@ -1295,7 +1299,10 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// A sleeper's blocker watch runs on the poll's own clock, the
 			// time its rows were read.
 			m.watchSleepers(msg.at, msg.sleepers))
-		if !m.standby && !m.creating && !m.finding && !m.createBusy && !m.deferring && !m.undeferHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) {
+		// An enter-wake in flight is about to switch the client itself
+		// (woke): stepping now would move it first, and the wake's switch
+		// would then yank it back.
+		if !m.standby && !m.creating && !m.finding && !m.createBusy && !m.deferring && !m.undeferHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0 {
 			if act, ok := m.cond.step(m.snap, now); ok {
 				return m, tea.Batch(swNextTick(),
 					swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target)), pv, pub, restoreScan, creditCmd, wakes)

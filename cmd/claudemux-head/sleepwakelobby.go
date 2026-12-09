@@ -143,6 +143,12 @@ func (m *swModel) wakeStart(name string, then wakeThen, note string) tea.Cmd {
 	// backoff; the blocker watch marks its own wakes after this returns.
 	delete(m.autoWakeFailed, name)
 	delete(m.autoWaking, name)
+	if then == wakeSwitch {
+		if m.wakeSwitching == nil {
+			m.wakeSwitching = map[string]bool{}
+		}
+		m.wakeSwitching[name] = true
+	}
 	return swWakeCmd(rec, m.claude, then, note)
 }
 
@@ -164,6 +170,7 @@ func (m *swModel) autoWakeStart(name string, then wakeThen, note string) tea.Cmd
 // (live) still does what it was for; the note says what went wrong.
 func (m *swModel) woke(msg swWokeMsg) tea.Cmd {
 	delete(m.waking, msg.name)
+	delete(m.wakeSwitching, msg.name)
 	auto := m.autoWaking[msg.name]
 	delete(m.autoWaking, msg.name)
 	m.answerWakeWaiters(msg)
