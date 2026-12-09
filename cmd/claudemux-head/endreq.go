@@ -260,13 +260,21 @@ func remoteExitScreenNote(capture string, err error) string {
 	if err != nil || strings.TrimSpace(capture) == "" {
 		return "couldn't read the screen"
 	}
-	if parsePaneDialog(capture).Kind != dialogNone || permissionDialogUp(capture) {
+	if remoteDialogUp(capture) {
 		return "a dialog is still open"
 	}
 	if claudeWorkingUp(capture) {
 		return "claude is working"
 	}
 	return ""
+}
+
+// remoteDialogUp reports whether capture shows a dialog parsePaneDialog or
+// permissionDialogUp knows: the one test both remoteExitScreenNote's refusal
+// and remoteExitCmd's Escape use, so an Escape is never sent over a screen
+// that shows no dialog (a running turn it would interrupt, say).
+func remoteDialogUp(capture string) bool {
+	return parsePaneDialog(capture).Kind != dialogNone || permissionDialogUp(capture)
 }
 
 // claudeWorkingUp reports whether capture shows claude's working indicator
@@ -343,8 +351,11 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 		}
 		capture, err := execRemoteTmux{}.capture(pane, false, 0)
 		note := remoteExitScreenNote(capture, err)
+		// Only a screen that shows a dialog gets the Escape; any other refusal
+		// ("claude is working": a turn that resumed since the poll) is
+		// returned as is, since an Escape there would interrupt the turn.
 		if dismiss := remoteExitDismissArgs(pane, kind); note != "" && err == nil &&
-			strings.TrimSpace(capture) != "" && len(dismiss) > 0 {
+			remoteDialogUp(capture) && len(dismiss) > 0 {
 			if isCancelled("the Escape") {
 				return teardownSentMsg{note: remoteExitCancelledNote, keepNote: true}
 			}
@@ -371,7 +382,10 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 		err = sendPromptKeys(pane, "/exit", func() bool { return cancelled == nil || !cancelled.Load() })
 		if errors.Is(err, errPromptKeysCancelled) {
 			teardownLogf("remote end: commit cancelled before the Enter on %s; clearing /exit", pane)
-			clearUnsubmitted(pane, "/exit")
+			if !clearUnsubmitted(pane, "/exit") {
+				teardownLogf("remote end: /exit may be left typed in %s's prompt after a cancel", pane)
+				return teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true}
+			}
 			return teardownSentMsg{note: remoteExitCancelledNote, keepNote: true}
 		}
 		if err != nil {

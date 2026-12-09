@@ -2117,7 +2117,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case teardownSentMsg:
 		if m.teardown != teardownSent && m.teardown != teardownExiting {
-			return m, nil // cancelled while the send was in flight
+			// Cancelled while the send was in flight.
+			if msg.note != "" {
+				teardownLogf("dropped send answer after cancel phase=%v gen=%d note=%q", m.teardown, msg.gen, msg.note)
+			}
+			return m, nil
 		}
 		if msg.gen != m.teardownGen {
 			// An answer for an earlier arm or commit, cancelled and replaced

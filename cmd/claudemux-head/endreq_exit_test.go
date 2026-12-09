@@ -129,6 +129,11 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 			wantCalls: []string{capture, esc}, wantMsg: teardownSentMsg{note: "dialog didn't close", keepNote: true}},
 		{name: "dialog still on screen sends no keys", kind: StateAsking, screen: dialog,
 			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "a dialog is still open", keepNote: true}},
+		// The state says a dialog is up, but claude resumed since the poll:
+		// an Escape would interrupt the running turn, so nothing is sent.
+		{name: "state says dialog, screen shows a running turn: no Escape", kind: StateAsking,
+			screen:    "✻ Cogitating… (3s · esc to interrupt)\n" + prompt,
+			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: "claude is working", keepNote: true}},
 		{name: "dialog opened since the poll is not dismissed", kind: StateIdle, screen: dialog,
 			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: "a dialog is still open", keepNote: true}},
 		{name: "blank screen refuses", kind: StateAsking, screen: "",
@@ -308,6 +313,18 @@ func TestTeardownSendCmdEnterFailure(t *testing.T) {
 				t.Errorf("tmux calls = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// The desk's /exit goes through teardownSendCmd too: a stuck one is named
+// as /exit, not as the wrap-up.
+func TestTeardownSendCmdExitLeftTyped(t *testing.T) {
+	fakeEndTmux(t, "")
+	t.Setenv("FAKE_FAIL_ENTER", "1")
+	t.Setenv("FAKE_FAIL_RECLEAR", "1")
+	want := teardownSentMsg{note: "/exit left typed in prompt", keepNote: true}
+	if got := teardownSendCmd("%0", t.TempDir(), "/exit")(); got != want {
+		t.Errorf("msg = %#v, want %#v", got, want)
 	}
 }
 

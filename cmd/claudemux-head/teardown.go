@@ -768,7 +768,12 @@ func teardownSendCmd(selfPane, paneDir, text string) tea.Cmd {
 			// Typed but not submitted: don't leave it in the prompt for the
 			// next Enter to run, and say so on the chip if that failed too.
 			if promptKeysFailedAt(err) == promptStageEnter && !clearUnsubmitted(pane, text) {
-				return teardownSentMsg{note: "wrap-up left typed in prompt", keepNote: true}
+				// The desk's /exit comes this way too: name what was left.
+				left := "wrap-up"
+				if text == "/exit" {
+					left = "/exit"
+				}
+				return teardownSentMsg{note: left + " left typed in prompt", keepNote: true}
 			}
 			return teardownSentMsg{note: "wrap-up didn't submit"}
 		}
