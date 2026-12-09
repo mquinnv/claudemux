@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,6 +101,11 @@ type swSession struct {
 	// set by the launcher), "" when the head predates the option or the value
 	// is not a valid account name.
 	Account string
+	// Project is the session's project: the base name of #{session_path}
+	// (its start directory) with any .claude/worktrees/<name> suffix cut, so
+	// a worktree session groups with its checkout. "" when the listing
+	// predates the field.
+	Project string
 	// The fields below are derived by swArrangeFamilies, never parsed.
 	// Depth is 0 for a top-level row; TreePrefix is the tree-glyph string drawn
 	// before the name ("" at depth 0, 2 cells per level); DetailPrefix is the
@@ -186,7 +192,7 @@ const (
 // built from whatever parsed keeps the lobby rendering through transient
 // oddities. Formats (tab-separated):
 //
-//	sessOut:   #{session_name} #{@claudemux_state} #{@claudemux_state_since} #{@claudemux_context} #{@claudemux_summary} #{@claudemux_prompt} #{@claudemux_model} #{@claudemux_color} #{@claudemux_defer} #{@claudemux_defer_reason} #{@claudemux_emoji} #{@claudemux_stay} #{@claudemux_description} #{@claudemux_closing} #{session_created} #{@claudemux_parent} #{@claudemux_parent_created} #{@claudemux_pr}
+//	sessOut:   #{session_name} #{@claudemux_state} #{@claudemux_state_since} #{@claudemux_context} #{@claudemux_summary} #{@claudemux_prompt} #{@claudemux_model} #{@claudemux_color} #{@claudemux_defer} #{@claudemux_defer_reason} #{@claudemux_emoji} #{@claudemux_stay} #{@claudemux_description} #{@claudemux_closing} #{session_created} #{@claudemux_parent} #{@claudemux_parent_created} #{@claudemux_pr} #{@claudemux_account} #{session_path}
 //	paneOut:   #{session_name} #{pane_id} #{pane_current_command} #{window_name}
 //	clientOut: #{client_name} #{client_session} #{client_last_session}
 func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
@@ -228,13 +234,14 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 
 	for _, line := range strings.Split(sessOut, "\n") {
 		f := strings.Split(line, "\t")
-		// 19 fields in production: the stay mark is field 12, the project
+		// 20 fields in production: the stay mark is field 12, the project
 		// description 13, the closing mark 14, then session_created and the
-		// handoff-link pair, the active PR, then the account. The 13th/14th are optional
-		// so 12- and 13-field listings (older fixtures) still parse; the
-		// family triple is all-or-nothing, so 15 and 16 fields are malformed;
-		// the PR is optional after it, and the account after that.
-		if len(f) < 12 || len(f) > 19 || len(f) == 15 || len(f) == 16 || f[0] == "" {
+		// handoff-link pair, the active PR, the account, then the session's
+		// start directory. The 13th/14th are optional so 12- and 13-field
+		// listings (older fixtures) still parse; the family triple is
+		// all-or-nothing, so 15 and 16 fields are malformed; the PR is
+		// optional after it, then the account, then the path.
+		if len(f) < 12 || len(f) > 20 || len(f) == 15 || len(f) == 16 || f[0] == "" {
 			continue
 		}
 		if !heads[f[0]] || f[0] == snap.Lobby {
@@ -255,8 +262,11 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 				sess.PRRepo, sess.PRNumber = repo, num
 			}
 		}
-		if len(f) == 19 && accountNameRE.MatchString(f[18]) {
+		if len(f) >= 19 && accountNameRE.MatchString(f[18]) {
 			sess.Account = f[18]
+		}
+		if len(f) == 20 {
+			sess.Project = projectOfPath(f[19])
 		}
 		if len(f) >= 17 {
 			if c, err := strconv.ParseInt(f[14], 10, 64); err == nil {
@@ -380,4 +390,19 @@ func swGroupOf(sess swSession) swGroup {
 		return swGroupDeferred
 	}
 	return swGroupActive
+}
+
+// projectOfPath names the project a session started in: the base name of
+// dir, after cutting a Claude worktree suffix (<repo>/.claude/worktrees/<x>)
+// so a worktree session groups with its checkout. "" for an empty or root
+// path.
+func projectOfPath(dir string) string {
+	dir = strings.TrimRight(dir, "/")
+	if i := strings.Index(dir, "/.claude/worktrees/"); i >= 0 {
+		dir = dir[:i]
+	}
+	if dir == "" {
+		return ""
+	}
+	return filepath.Base(dir)
 }

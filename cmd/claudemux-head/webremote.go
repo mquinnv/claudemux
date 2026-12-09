@@ -477,6 +477,9 @@ type remoteSession struct {
 	Parent   string   `json:"parent,omitempty"`
 	From     string   `json:"from,omitempty"`
 	Children []string `json:"children,omitempty"`
+	// Project is the session's project (swSession.Project), for the
+	// sidebar's group-by-project view; "" when unknown.
+	Project string `json:"project,omitempty"`
 }
 
 // remoteChildren maps each parent to its linked children, in the arranged
@@ -525,6 +528,7 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 		PRState:     prStateWord(s.PRStatus, s.PRStatusKnown && s.PRNumber > 0),
 		Parent:      s.ParentLink,
 		From:        s.From,
+		Project:     s.Project,
 	}
 	if swPRChecks(s) != "" {
 		rs.PRChecks = s.PRStatus.Checks
@@ -558,6 +562,11 @@ type remoteQueueView struct {
 	// DoneCommand is the session wrap-up command the page's /done button
 	// sends (teardown.command); empty hides the button.
 	DoneCommand string `json:"done_command,omitempty"`
+	// Budget and Accounts are the header's meters, the same facts and shape
+	// as GET /api/fleet: the default account's budget, and with several
+	// accounts a row per account.
+	Budget   *webBudget       `json:"budget,omitempty"`
+	Accounts []webAccountView `json:"accounts,omitempty"`
 }
 
 // conductQueue is the lobby's own order (waitingQueue) with no snoozes: the
@@ -572,6 +581,7 @@ func (r *webRemote) queueView() remoteQueueView {
 	q := conductQueue(all)
 	pos := map[string]int{}
 	v := remoteQueueView{Sessions: []remoteSession{}, Queue: []string{}, Replies: r.replies, Suggest: r.suggest.enabled(), DoneCommand: r.doneCommand}
+	v.Budget, v.Accounts = r.fleet.budgetView()
 	for i, s := range q {
 		pos[s.Name] = i + 1
 		v.Queue = append(v.Queue, s.Name)
@@ -608,6 +618,9 @@ func (r *webRemote) lookup(name string) (swSession, bool) {
 type remoteSessionView struct {
 	Session     remoteSession      `json:"session"`
 	Screen      string             `json:"screen"`
+	// ScreenColor is Screen's lines as captured, SGR escapes kept, so the
+	// page can draw the pane in its own colors. Same line count as Screen.
+	ScreenColor string `json:"screen_color,omitempty"`
 	PromptEmpty bool               `json:"prompt_empty"`
 	Suggestions remoteSuggestState `json:"suggestions"`
 	// ScreenError says why Screen is empty when the pane could not be read.
@@ -840,6 +853,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			captured = true
 			var full string
 			full, v.Screen, v.PromptEmpty = remoteScreenFrom(raw, r.vimMode)
+			v.ScreenColor = remoteScreenColor(raw, v.Screen)
 			v.Focus = buildRemoteFocus(full, tv.LastText)
 			question = dialogQuestion(full)
 		}
@@ -977,6 +991,21 @@ func remoteNextInQueue(queue []swSession, name string) (swSession, bool) {
 		}
 	}
 	return swSession{}, false
+}
+
+// remoteScreenColor is the lines of the raw capture that shown (remoteScreenFrom's
+// plain screen) was made from, with escapes kept. remoteScreenText keeps lines
+// one for one, and remoteTrimPromptBox only cuts from the bottom, so shown's
+// line count picks them.
+func remoteScreenColor(raw, shown string) string {
+	if shown == "" {
+		return ""
+	}
+	lines := previewTail(raw, remoteScreenLines)
+	if n := strings.Count(shown, "\n") + 1; n < len(lines) {
+		lines = lines[:n]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // remoteScreenText drops a capture's trailing blank lines, keeps the last n,

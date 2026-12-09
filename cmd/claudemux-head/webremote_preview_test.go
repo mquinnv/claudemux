@@ -48,14 +48,45 @@ func TestRemotePreviewServer(t *testing.T) {
 	withPR(&old, 99, PRStatus{State: "MERGED"})
 	long := mk("crm-901-softphone-hold-call-waiting", "Idle", "%6")
 	withPR(&long, 1085, PRStatus{State: "CLOSED"})
+	// Projects, for the sidebar's group-by-project view; docs-pass has none.
+	api.Project, schema.Project, old.Project = "acme-app", "acme-app", "acme-app"
+	build.Project, long.Project = "phenix", "phenix"
+	build.Emoji, long.Emoji = "📞", "📞"
 
-	fleet := testFleet(api, schema, docsS, build, old, long)
+	// What a real fleet looks like: one project description shared by every
+	// session in the repo, with the topic and summary telling them apart; and
+	// one session too new to have either, which shows its prompt.
+	const desc = "Order service behind the storefronts"
+	api.Description, api.Topic, api.Summary = desc, "flaky handler tests on ci", "swapping the real ticker for the injected sleep; about to leave the marker file"
+	schema.Description, schema.Topic, schema.Summary = desc, "orders schema v2 pick", "compared both schemas; asking which one to keep"
+	docsS.Description, docsS.Topic, docsS.Summary = desc, "", ""
+	docsS.Prompt = "rebuild the docs index and tell me which pages still link to the old API"
+
+	// The header's meters. CLAUDEMUX_REMOTE_PREVIEW_ACCOUNTS=1 draws them for
+	// two accounts instead of one.
+	now := time.Now()
+	var rl RateLimits
+	rl.FiveHour.UsedPercent, rl.FiveHour.ResetsAt = 38, now.Add(2*time.Hour+10*time.Minute)
+	rl.SevenDay.UsedPercent, rl.SevenDay.ResetsAt = 61, now.Add(3*24*time.Hour)
+	windows := []ModelWindow{{Name: "Fable", UsedPercent: 24, ResetsAt: now.Add(3 * 24 * time.Hour)}}
+	var accounts []webAccountFacts
+	if os.Getenv("CLAUDEMUX_REMOTE_PREVIEW_ACCOUNTS") != "" {
+		other := rl
+		other.FiveHour.UsedPercent, other.SevenDay.UsedPercent = 4, 88
+		accounts = []webAccountFacts{
+			{Name: "work", Color: "#ff4d4d", RL: rl, RLOK: true, Windows: windows},
+			{Name: "personal", Color: "#ffd24d", RL: other, RLOK: true, Windows: windows},
+		}
+	}
+	fleet := newWebFleet()
+	fleet.publish(swSnapshot{Sessions: []swSession{api, schema, docsS, build, old, long}}, rl, true, windows, now, accounts...)
 	r, ft, h := newTestRemote(t, fleet, &fakeSuggester{out: []remoteSuggestion{
 		{Label: "Continue", Text: "Continue with the plan"},
 		{Label: "Hold", Text: "No, stop and wait for me"},
 	}})
-	ft.screens["%1"] = remoteScreenText(readFixture(t, "dialog_permit_bash_ansi.txt"), remoteScreenLines)
-	ft.screens["%2"] = remoteScreenText(readFixture(t, "dialog_ask_single_ansi.txt"), remoteScreenLines)
+	// Escapes kept, as capture -e gives them, so the page draws the colors.
+	ft.screens["%1"] = readFixture(t, "dialog_permit_bash_ansi.txt")
+	ft.screens["%2"] = readFixture(t, "dialog_ask_single_ansi.txt")
 	ft.screens["%3"] = docs
 	ft.screens["%4"] = "● Running the build...\n"
 	ft.screens["%5"] = idleScreen("")

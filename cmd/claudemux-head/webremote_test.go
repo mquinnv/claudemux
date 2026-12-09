@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 const testRemoteToken = "0123456789abcdef-test"
@@ -1442,6 +1444,26 @@ func TestRemoteTrimPromptBox(t *testing.T) {
 	}
 	if got := remoteTrimPromptBox("no box here"); got != "no box here" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// The colored screen is the same rows as the plain one, escapes kept: the
+// empty prompt box cut off the bottom of one is cut off the other.
+func TestRemoteScreenColor(t *testing.T) {
+	raw := "\x1b[1m● Done.\x1b[0m Tests pass.\n" + strings.SplitN(idleScreen(""), "\n", 2)[1]
+	_, shown, empty := remoteScreenFrom(raw, false)
+	if !empty {
+		t.Fatalf("prompt not read as empty: %q", raw)
+	}
+	got := remoteScreenColor(raw, shown)
+	if got != "\x1b[1m● Done.\x1b[0m Tests pass." {
+		t.Fatalf("got %q (shown %q)", got, shown)
+	}
+	if ansi.Strip(got) != shown {
+		t.Fatalf("stripped %q != shown %q", ansi.Strip(got), shown)
+	}
+	if remoteScreenColor(raw, "") != "" {
+		t.Fatal("an empty screen has no colored copy")
 	}
 }
 

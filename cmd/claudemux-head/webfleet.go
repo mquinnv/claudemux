@@ -262,15 +262,8 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 	acctColor := map[string]string{}
 	for _, a := range accounts {
 		acctColor[a.Name] = a.Color
-		if a.BadgeOnly {
-			continue
-		}
-		av := webAccountView{Name: a.Name, Color: a.Color}
-		if a.RLOK {
-			av.webBudget = webBudgetFor(a.RL, a.Windows, now)
-		}
-		v.Accounts = append(v.Accounts, av)
 	}
+	v.Budget, v.Accounts = webBudgetViews(rl, rlOK, windows, now, accounts)
 	for _, s := range snap.Sessions {
 		ws := webSession{
 			Name:        s.Name,
@@ -332,9 +325,6 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 			v.Counts.Deferred++
 		}
 	}
-	if rlOK {
-		v.Budget = webBudgetFor(rl, windows, now)
-	}
 	if h.Text != "" {
 		v.Headline = &webHeadlineView{
 			Text:  h.Text,
@@ -343,6 +333,41 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 		}
 	}
 	return v
+}
+
+// webBudgetViews is the meters both pages draw: the default account's budget
+// (nil while its rate-limit cache is unreadable) and one row per account
+// that draws one, none in single mode.
+func webBudgetViews(rl RateLimits, rlOK bool, windows []ModelWindow, now time.Time, accounts []webAccountFacts) (*webBudget, []webAccountView) {
+	var rows []webAccountView
+	for _, a := range accounts {
+		if a.BadgeOnly {
+			continue
+		}
+		av := webAccountView{Name: a.Name, Color: a.Color}
+		if a.RLOK {
+			av.webBudget = webBudgetFor(a.RL, a.Windows, now)
+		}
+		rows = append(rows, av)
+	}
+	var budget *webBudget
+	if rlOK {
+		budget = webBudgetFor(rl, windows, now)
+	}
+	return budget, rows
+}
+
+// budgetView is the current meters, for the remote's header. They are the
+// owner's own budget facts and carry nothing about any session, so the
+// privacy filter has no say in them.
+func (w *webFleet) budgetView() (*webBudget, []webAccountView) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	now := w.taken
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return webBudgetViews(w.rl, w.rlOK, w.windows, now, w.accounts)
 }
 
 // webBudgetFor is one account's budget facts as the page draws them.
