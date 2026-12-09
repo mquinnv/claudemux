@@ -286,6 +286,7 @@ func TestRestartClaudeCmdNoPane(t *testing.T) {
 // carries no pane and leaves the last sighting alone.
 func TestClaudeRestartMsgUpdatesClaudePane(t *testing.T) {
 	m := teardownTestModel()
+	m.followActive = true
 	m.claudePane = "%5"
 	m.claudeRestartBusy = true
 	next, _ := m.Update(claudeRestartMsg{note: "restart failed"})
@@ -296,6 +297,21 @@ func TestClaudeRestartMsgUpdatesClaudePane(t *testing.T) {
 	next, _ = m.Update(claudeRestartMsg{note: "resuming claude…", pane: "%42"})
 	if got := next.(model).claudePane; got != "%42" {
 		t.Errorf("success: claudePane = %q, want %%42", got)
+	}
+
+	// A pinned head tracks no claude pane, so its probes stay off; the
+	// restart still clears claudeGone and bumps restartGen, and its next `c`
+	// finds the restarted pane by its option (findClaudePane).
+	pinned := teardownTestModel()
+	pinned.followActive = false
+	pinned.claudePane = ""
+	pinned.claudeGone = true
+	pinned.claudeRestartBusy = true
+	next, _ = pinned.Update(claudeRestartMsg{note: "restarting claude…", pane: "%42"})
+	got := next.(model)
+	if got.claudePane != "" || got.claudeGone || got.restartGen != 1 || got.claudeRestartBusy {
+		t.Errorf("pinned: claudePane=%q gone=%v gen=%d busy=%v, want \"\", false, 1, false",
+			got.claudePane, got.claudeGone, got.restartGen, got.claudeRestartBusy)
 	}
 }
 

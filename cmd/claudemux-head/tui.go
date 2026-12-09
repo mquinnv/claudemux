@@ -549,6 +549,10 @@ type model struct {
 	launchRec       launchRecord
 	launchRecPane   launchRecord
 	launchRecUnread bool
+	// claudePaneUnfound: the startup search for the pane carrying claude's
+	// command (findClaudePane) got no answer from tmux, so the poll searches
+	// again while the head still has no claude pane (seedLaunchState).
+	claudePaneUnfound bool
 	// cmdMissPane is the claude pane whose command the poll could not
 	// recover, so it does not ask again until the pane changes (see
 	// mirrorLaunchRecord).
@@ -1278,27 +1282,7 @@ func (m model) pollData() tea.Cmd {
 	reader := m.reader
 	rlPath := m.rateLimitsPath
 	selfPane := m.selfPane
-	superseded := make(map[string]string, len(m.superseded))
-	for k, v := range m.superseded {
-		superseded[k] = v
-	}
-	in := claudePollIn{
-		follow:        m.followActive,
-		selfPane:      selfPane,
-		paneDir:       m.paneDir,
-		lastPane:      m.claudePane,
-		jsonlPath:     m.jsonlPath,
-		projectsDir:   claudeProjectsPath(),
-		waitingSince:  m.waitingSince,
-		superseded:    superseded,
-		launchRec:     m.launchRec,
-		launchRecPane: m.launchRecPane,
-		cmdMissPane:   m.cmdMissPane,
-		restartGen:    m.restartGen,
-	}
-	if m.launchRecUnread {
-		in.readRecord = readLaunchRecord
-	}
+	in := m.claudePollIn()
 	return func() tea.Msg {
 		// One shared read answers every tmux question this poll asks; see
 		// tmuxsnap.go for why it is not six execs of our own.
@@ -1323,8 +1307,39 @@ func (m model) pollData() tea.Cmd {
 	}
 }
 
+// claudePollIn copies what pollClaude needs out of the model, before the
+// poll's goroutine starts (superseded is cloned: the goroutine must not share
+// the model's map).
+func (m model) claudePollIn() claudePollIn {
+	superseded := make(map[string]string, len(m.superseded))
+	for k, v := range m.superseded {
+		superseded[k] = v
+	}
+	in := claudePollIn{
+		follow:        m.followActive,
+		selfPane:      m.selfPane,
+		paneDir:       m.paneDir,
+		lastPane:      m.claudePane,
+		jsonlPath:     m.jsonlPath,
+		projectsDir:   claudeProjectsPath(),
+		waitingSince:  m.waitingSince,
+		superseded:    superseded,
+		launchRec:     m.launchRec,
+		launchRecPane: m.launchRecPane,
+		cmdMissPane:   m.cmdMissPane,
+		restartGen:    m.restartGen,
+	}
+	if m.launchRecUnread {
+		in.readRecord = pollReadLaunchRecord
+	}
+	if m.claudePaneUnfound {
+		in.findPane = findClaudePane
+	}
+	return in
+}
+
 // claudePollIn is what pollClaude needs from the model, copied before the
-// poll's goroutine starts.
+// poll's goroutine starts (model.claudePollIn).
 type claudePollIn struct {
 	follow            bool
 	selfPane, paneDir string
@@ -1341,6 +1356,12 @@ type claudePollIn struct {
 	// empty and tmux lists no live claude: then the record is all a restart
 	// has to go on, and nothing else will fill it.
 	readRecord func(selfPane string) (launchRecord, error)
+	// findPane repeats the startup search for the pane carrying claude's
+	// command (findClaudePane); nil unless that search got no answer
+	// (claudePaneUnfound). Called only for a following head with no claude
+	// pane while tmux lists no live claude: the state in which the found pane
+	// is what keeps claudeGoneFrom from relying on the record alone.
+	findPane   func(self string) (id string, dead, ok bool)
 	restartGen int // the model's restartGen when the poll started; echoed back
 }
 
@@ -1354,7 +1375,12 @@ type claudePollOut struct {
 	launchRec     launchRecord
 	launchRecPane launchRecord // what the head pane holds after this poll
 	launchRecRead bool         // readRecord answered: the startup read's failure is made good
-	cmdMissPane   string       // the claude pane whose command could not be recovered, "" when none (see mirrorLaunchRecord)
+	// foundPaneRead: findPane answered (or the search is moot: a claude pane
+	// is known or listed live), so the startup search's failure is made good;
+	// foundPane is the pane it found, "" for none.
+	foundPaneRead bool
+	foundPane     string
+	cmdMissPane   string // the claude pane whose command could not be recovered, "" when none (see mirrorLaunchRecord)
 	// restartGen is the model's restartGen when this poll started. A poll
 	// that started before a restart succeeded read tmux before claude was
 	// there, so its claudeGone is ignored (see model.restartGen).
@@ -1389,13 +1415,25 @@ func pollClaude(hp headPoll, in claudePollIn, mirror mirrorFunc) claudePollOut {
 		cmdMissPane:   in.cmdMissPane,
 		restartGen:    in.restartGen,
 	}
-	if in.readRecord != nil && hp.ok && in.launchRec == (launchRecord{}) &&
-		len(claudePaneCandidates(hp.listing, in.selfPane)) == 0 {
+	noLive := hp.ok && len(claudePaneCandidates(hp.listing, in.selfPane)) == 0
+	if in.readRecord != nil && noLive && in.launchRec == (launchRecord{}) {
 		if rec, err := in.readRecord(in.selfPane); err == nil {
 			out.launchRec, out.launchRecPane, out.launchRecRead = rec, rec, true
 		}
 	}
-	out.claudeGone = claudeGoneFrom(hp, in.selfPane, in.lastPane, out.launchRec)
+	lastPane := in.lastPane
+	if in.follow && in.findPane != nil && hp.ok {
+		if lastPane != "" || !noLive {
+			// The search is moot: the head has a claude pane, or the poll
+			// is about to bind one from the live listing.
+			out.foundPaneRead = true
+		} else if id, _, ok := in.findPane(in.selfPane); ok {
+			out.foundPaneRead, out.foundPane = true, id
+			// This poll's verdict uses it too, as the seeded pane would have.
+			lastPane = id
+		}
+	}
+	out.claudeGone = claudeGoneFrom(hp, in.selfPane, lastPane, out.launchRec)
 	if !in.follow {
 		return out
 	}
@@ -2006,6 +2044,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.launchRecRead {
 			m.launchRecUnread = false
 		}
+		if msg.foundPaneRead {
+			m.claudePaneUnfound = false
+			if msg.foundPane != "" && m.claudePane == "" && m.followActive {
+				m.claudePane = msg.foundPane
+			}
+		}
 		m.cmdMissPane = msg.cmdMissPane
 		if msg.lineageOK {
 			m.sessionName, m.lineage = msg.sessionName, msg.lineage
@@ -2208,8 +2252,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The pane claude now runs in: a recreated one the poll has not seen,
 		// and may never list if that claude dies at once (see
 		// claudeRestartMsg). The next `c` then respawns it in place.
+		//
+		// Not for a pinned head, which tracks no claude pane (pollClaude): the
+		// permit, quiet and trust probes aim at claudePane, and after `n` that
+		// pane runs a session the pinned head is not watching. Its next `c`
+		// still finds the restarted pane, live or dead, by the claude command
+		// option it carries (findClaudePane): a recreate sets it, and the
+		// launcher set it on every pane it started, which a respawn keeps.
+		// (A pane from before the launcher recorded the option has none; a
+		// pinned head on one is left as it was before this pane was known.)
 		if msg.pane != "" {
-			m.claudePane = msg.pane
+			if m.followActive {
+				m.claudePane = msg.pane
+			}
 			// claude is starting there; a poll already in flight may still
 			// say it is gone, and is ignored (see restartGen).
 			m.claudeGone = false

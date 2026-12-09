@@ -124,11 +124,38 @@ func parseLaunchRecord(out string) launchRecord {
 // zero with the error when tmux could not be asked; the failure is logged.
 // The restart merges what it returns with the model's own record
 // (mergeLaunchRecord), so a zero read matters when the model holds nothing
-// either. When tmux answered, `c` then reports "no claude pane, and no launch
-// record kept" (no lastPane and no session: nothing says a claude ran here)
-// or "no claude pane, and no launch command kept" (a claude ran, but nothing
-// says how to start one); when it did not, "tmux not answering".
+// either. When tmux answered and no claude pane is left, `c` then reports "no
+// claude pane, and no launch record kept" when there is no lastPane and the
+// merged record has neither a session nor a command (nothing says a claude
+// ran here, nor how to start one), and "no claude pane, and no launch command
+// kept" when a claude ran (lastPane, or a session) but there is no command. A
+// command with no session and no lastPane is enough for `n`, which starts
+// fresh; `c` there reports "no session recorded — n to start fresh". When
+// tmux did not answer, "tmux not answering".
 func readLaunchRecord(selfPane string) (launchRecord, error) {
+	rec, err := readLaunchRecordQuiet(selfPane)
+	if err != nil {
+		teardownLogf("launch-record read pane=%s err=%v stderr=%q", selfPane, err, tmuxStderr(err))
+	}
+	return rec, err
+}
+
+// pollReadLaunchRecord is readLaunchRecord for the poll's retry
+// (launchRecUnread), which runs every poll while tmux keeps failing: its
+// failures go through launchRecordLogf's own slot, one line per distinct
+// failure rather than one a poll.
+func pollReadLaunchRecord(selfPane string) (launchRecord, error) {
+	rec, err := readLaunchRecordQuiet(selfPane)
+	if err != nil {
+		launchRecordLogf(launchLogRecordRead, "launch-record read pane=%s err=%v stderr=%q", selfPane, err, tmuxStderr(err))
+	} else {
+		launchRecordLogReset(launchLogRecordRead)
+	}
+	return rec, err
+}
+
+// readLaunchRecordQuiet is readLaunchRecord without the log line.
+func readLaunchRecordQuiet(selfPane string) (launchRecord, error) {
 	if selfPane == "" {
 		return launchRecord{}, nil
 	}
@@ -136,7 +163,6 @@ func readLaunchRecord(selfPane string) (launchRecord, error) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", selfPane, launchRecordFormat).Output()
 	if err != nil {
-		teardownLogf("launch-record read pane=%s err=%v stderr=%q", selfPane, err, tmuxStderr(err))
 		return launchRecord{}, err
 	}
 	return parseLaunchRecord(string(out)), nil
@@ -155,12 +181,18 @@ func readLaunchRecord(selfPane string) (launchRecord, error) {
 //
 // A failed record read is retried by the poll (launchRecUnread) while the
 // record is still empty and no live claude is listed: that is the state in
-// which the record is all a restart has to go on.
-func seedLaunchState(m model, rec launchRecord, recErr error, claudePane string) model {
+// which the record is all a restart has to go on. A failed claude-pane search
+// (paneOK false) is retried the same way (claudePaneUnfound) while the head
+// still has no claude pane and none is listed live: without it, a dead claude
+// a re-executed head never saw is not called gone until `c` searches itself.
+func seedLaunchState(m model, rec launchRecord, recErr error, claudePane string, paneOK bool) model {
 	m.launchRec, m.launchRecPane = rec, rec
 	m.launchRecUnread = recErr != nil && m.selfPane != ""
-	if m.followActive && claudePane != "" {
-		m.claudePane = claudePane
+	if m.followActive {
+		if claudePane != "" {
+			m.claudePane = claudePane
+		}
+		m.claudePaneUnfound = !paneOK && m.selfPane != ""
 	}
 	return m
 }
@@ -171,11 +203,11 @@ func startupLaunchState(m model) model {
 		return m
 	}
 	rec, err := readLaunchRecord(m.selfPane)
-	pane := ""
+	pane, paneOK := "", true
 	if m.followActive {
-		pane, _, _ = findClaudePane(m.selfPane)
+		pane, _, paneOK = findClaudePane(m.selfPane)
 	}
-	return seedLaunchState(m, rec, err, pane)
+	return seedLaunchState(m, rec, err, pane, paneOK)
 }
 
 // mergeLaunchRecord fills next's empty fields from prev: a read that could not
@@ -212,7 +244,15 @@ func mergeLaunchRecord(prev, next launchRecord) launchRecord {
 // they mean "not known this time", never "forget". The one exception is a cwd
 // next dropped that prev had: mergeLaunchRecord drops a cwd only when it is
 // known to be wrong (another session's), so it is unset, or a later
-// readLaunchRecord would merge it back. Every writer goes through here.
+// readLaunchRecord would merge it back. Every writer in the head goes through
+// here.
+//
+// The cwd (set or unset) goes before the session: tmux runs a `;` chain in
+// order and stops at the first command that fails. A chain cut short then
+// leaves, at worst, the old session beside the new cwd (or none) — a record
+// already stale, since its session is not the one running, and rewritten by
+// the mirror's retry — never the running session beside the previous
+// session's cwd, the pairing mergeLaunchRecord exists to prevent.
 func launchRecordSetArgs(selfPane string, prev, next launchRecord) []string {
 	var args []string
 	add := func(cmd ...string) {
@@ -228,10 +268,10 @@ func launchRecordSetArgs(selfPane string, prev, next launchRecord) []string {
 	}
 	set(claudeCmdOption, next.cmd)
 	set(claudeCwdOption, next.cwd)
-	set(claudeSessionOption, next.session)
 	if next.cwd == "" && prev.cwd != "" {
 		add("set-option", "-p", "-u", "-t", selfPane, claudeCwdOption)
 	}
+	set(claudeSessionOption, next.session)
 	return args
 }
 
@@ -241,7 +281,8 @@ func launchRecordSetArgs(selfPane string, prev, next launchRecord) []string {
 // literal ";". Only the final character matters: a ";" inside a value is
 // kept as it is. bin/claudemux's own `tmux set -p … @claudemux_claude_cmd`
 // at launch does not escape, so a launch command ending in ";" would be
-// stored cut short on both panes (and mirrored as cut). The launcher builds
+// stored with its escaping lost on both panes (a %q-quoted `\;` read back as
+// a bare ";"), and mirrored that way. The launcher builds
 // that command itself (claude_base_cmd) and it ends in the %q-quoted session
 // name or `/color` prompt; only a session name ending in ";" would hit this,
 // and the launcher is left as it is for that.
@@ -263,7 +304,8 @@ func launchRecordStale(have launchRecord, cwd, session string, cmdMissed bool) b
 		(session != "" && session != have.session)
 }
 
-// launchRecordLog dedups mirrorLaunchRecord's failure lines. The mirror runs
+// launchRecordLog dedups mirrorLaunchRecord's failure lines, and those of the
+// poll's re-read of the record (pollReadLaunchRecord). The mirror runs
 // on every poll that finds the record stale, and a write that keeps failing
 // keeps it stale: one line per distinct failure, not one a second. Each kind
 // of failure (the command read, the write) has its own slot, so two that
@@ -275,8 +317,9 @@ var launchRecordLog struct {
 
 // The launchRecordLog slots.
 const (
-	launchLogCmdRead = "cmd-read"
-	launchLogWrite   = "write"
+	launchLogCmdRead    = "cmd-read"
+	launchLogWrite      = "write"
+	launchLogRecordRead = "record-read" // the poll's retry of a failed startup read
 )
 
 // launchRecordLogf logs a mirror failure of kind unless it is the line that
@@ -516,8 +559,8 @@ func resumeDirFor(sessionCwd, cwd, workDir, jsonlPath string) string {
 // it is the restarted session's (cwdFor), else the followed session's cwd
 // (m.sessionCwd) — moved, when resuming, to the transcript's project dir
 // (recreateCwd, resumeDirFor); or, when that is nothing, the cwd of the
-// launch record merged with the head pane's (again only the resumed
-// session's).
+// launch record merged with the head pane's (when resuming, only if it is the
+// resumed session's).
 func recreateDir(cwd, fallback string, exists func(string) bool) string {
 	if cwd != "" && exists(cwd) {
 		return cwd
@@ -852,11 +895,14 @@ func recreateClaudePane(selfPane, launchDir, cwd string, rec launchRecord, resum
 	// start command it would fall back to carries this recreate's cd and
 	// --resume; claudeCommandFromStart strips them). So one retry before the
 	// failure is written off as cosmetic: the head pane still holds the
-	// command.
+	// command. The note says so, since a re-executed or pinned head will not
+	// recognise the pane as claude's.
+	tagged := true
 	setCmd := []string{"set-option", "-p", "-t", pane, claudeCmdOption, tmuxLiteral(rec.cmd)}
 	if _, err := run(setCmd...); err != nil {
 		if _, err = run(setCmd...); err != nil {
 			teardownLogf("claude-recreate cmd-option pane=%s err=%v stderr=%q", pane, err, tmuxStderr(err))
+			tagged = false
 		}
 	}
 	if _, err := run(args...); err != nil {
@@ -875,5 +921,9 @@ func recreateClaudePane(selfPane, launchDir, cwd string, rec launchRecord, resum
 	if _, err := run("select-pane", "-t", pane); err != nil {
 		teardownLogf("claude-recreate select pane=%s err=%v stderr=%q", pane, err, tmuxStderr(err))
 	}
-	return restartedMsg(pane, resumeID)
+	msg := restartedMsg(pane, resumeID)
+	if !tagged {
+		msg.note += " (pane not tagged)"
+	}
+	return msg
 }

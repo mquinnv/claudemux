@@ -1477,7 +1477,8 @@ directory it was last working in (when resuming, the one whose project holds
 the session's transcript) while that still exists, otherwise the directory
 the session was opened in (the one `claudemux` resolved it to, not the shell's
 current directory). It resumes the session the status pane follows,
-or the session recorded when the status pane follows none. The status pane
+or the session recorded when the status pane follows none and no `claude` is
+running. The status pane
 keeps a copy of the launch command on its own pane, and a status pane that
 follows its session (the default, not one pinned with `--session`) adds that
 directory and the session id once it has seen a live `claude` with a
