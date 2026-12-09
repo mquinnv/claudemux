@@ -20,6 +20,11 @@ type sleepRecord struct {
 	sessionRecord
 	SleptAt int64 `json:"slept_at"`
 	Created int64 `json:"created"`
+	// ParentCreated is the parent's #{session_created} as the session's
+	// handoff link recorded it (parentCreatedOption), 0 when it had none or
+	// the record predates the field. The lobby links the sleeper under its
+	// parent only while the live session of that name still has this stamp.
+	ParentCreated int64 `json:"parent_created,omitempty"`
 	// DeferOnCreated and DeferOnSeen are the defer's link to its blocker as
 	// it stood when the session went to sleep.
 	DeferOnCreated string `json:"defer_on_created,omitempty"`

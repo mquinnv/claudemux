@@ -51,6 +51,7 @@ func sleepRecordFor(hb sessionRecord, sess swSession, paneSessionID string, reas
 	r.DeferOnCreated = link.Created
 	r.SleptAt = now.Unix()
 	r.Created = sess.Created
+	r.ParentCreated = sess.ParentCreated
 	r.Color, r.Emoji, r.Model, r.Summary = sess.Color, sess.Emoji, sess.Model, sess.Summary
 	r.Context = sess.Context
 	return r
@@ -101,18 +102,26 @@ func sleepSessionCmd(sess swSession, reason string, link deferLink, wait bool) t
 }
 
 // mergeSleepTmux folds sleepHeadCmd's display-message output (writeRecordCmd's
-// four fields plus a trailing #{session_created}) into r. The created field is
-// split off first: parseSessionNamePath cuts its tail only once, so left on it
-// would corrupt the account. created is 0 when it did not parse.
-func mergeSleepTmux(r sessionRecord, out string) (sessionRecord, int64, bool) {
+// four fields plus a trailing #{session_created} and parent-created stamp)
+// into r. The two stamps are split off first: parseSessionNamePath cuts its
+// tail only once, so left on it they would corrupt the account. Each stamp is
+// 0 when it did not parse (the parent one is empty for a session with no
+// handoff link).
+func mergeSleepTmux(r sessionRecord, out string) (sessionRecord, int64, int64, bool) {
 	line := strings.TrimRight(out, "\n")
+	j := strings.LastIndex(line, "\t")
+	if j < 0 {
+		return r, 0, 0, false
+	}
+	parentCreated, _ := strconv.ParseInt(strings.TrimSpace(line[j+1:]), 10, 64)
+	line = line[:j]
 	i := strings.LastIndex(line, "\t")
 	if i < 0 {
-		return r, 0, false
+		return r, 0, 0, false
 	}
 	created, _ := strconv.ParseInt(strings.TrimSpace(line[i+1:]), 10, 64)
 	r, ok := mergeTmuxRecord(r, line[:i])
-	return r, created, ok
+	return r, created, parentCreated, ok
 }
 
 // sleepLinkFor is the link a head sleep records. editValue is the mark `S`
@@ -134,17 +143,20 @@ func sleepHeadCmd(rec sleepRecord, pane, workDir string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), sleepTmuxTimeout)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", pane,
-			"#{session_name}\t#{session_path}\t#{"+parentOption+"}\t#{"+accountOption+"}\t#{session_created}").Output()
+			"#{session_name}\t#{session_path}\t#{"+parentOption+"}\t#{"+accountOption+"}\t#{session_created}\t#{"+parentCreatedOption+"}").Output()
 		if err != nil {
 			return sleepFailedMsg{name: rec.SessionName, err: fmt.Errorf("tmux: %w", err)}
 		}
-		sr, created, ok := mergeSleepTmux(rec.sessionRecord, string(out))
+		sr, created, parentCreated, ok := mergeSleepTmux(rec.sessionRecord, string(out))
 		if !ok {
 			return sleepFailedMsg{name: rec.SessionName, err: fmt.Errorf("cannot read the tmux session")}
 		}
 		rec.sessionRecord = sr
 		if created != 0 {
 			rec.Created = created
+		}
+		if parentCreated != 0 {
+			rec.ParentCreated = parentCreated
 		}
 		if workDir != "" {
 			rec.Color, _ = projectStyleFor(ctx, workDir)

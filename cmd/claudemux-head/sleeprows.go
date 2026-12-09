@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -24,22 +25,23 @@ const swSleepStaleGrace = 15 * time.Second
 // stay empty: there is no tmux session to read them from.
 func sleeperSession(r sleepRecord) swSession {
 	return swSession{
-		Name:        r.SessionName,
-		Deferred:    true,
-		DeferWait:   r.DeferWait,
-		DeferReason: r.DeferReason,
-		Topic:       r.Topic,
-		Summary:     r.Summary,
-		Model:       r.Model,
-		Color:       r.Color,
-		Emoji:       r.Emoji,
-		Context:     r.Context,
-		Account:     r.Account,
-		Created:     r.Created,
-		Parent:      r.Parent,
-		Project:     projectOfPath(r.LaunchDir),
-		Sleeping:    true,
-		SleptAt:     r.SleptAt,
+		Name:          r.SessionName,
+		Deferred:      true,
+		DeferWait:     r.DeferWait,
+		DeferReason:   r.DeferReason,
+		Topic:         r.Topic,
+		Summary:       r.Summary,
+		Model:         r.Model,
+		Color:         r.Color,
+		Emoji:         r.Emoji,
+		Context:       r.Context,
+		Account:       r.Account,
+		Created:       r.Created,
+		Parent:        r.Parent,
+		ParentCreated: r.ParentCreated,
+		Project:       projectOfPath(r.LaunchDir),
+		Sleeping:      true,
+		SleptAt:       r.SleptAt,
 	}
 }
 
@@ -91,11 +93,15 @@ func mergeSleepersAt(snap swSnapshot, recs []sleepRecord, liveIDs map[string]str
 	if len(add) == 0 {
 		return out, stale, collisions
 	}
-	// The record keeps the parent's name but not its creation stamp, and
-	// swArrangeFamilies links only on a matching stamp. Trust the name: the
-	// parent is whatever session now has it, the same call reboot restore
-	// makes when it relinks by name (swRelinkCmd).
+	// swArrangeFamilies links only on a matching parent stamp, which the
+	// record carries (ParentCreated). A record written before that field
+	// has none: for those, trust the name — the parent is whatever session
+	// now has it, the same call reboot restore makes when it relinks by name
+	// (swRelinkCmd).
 	for i := range add {
+		if add[i].ParentCreated != 0 {
+			continue
+		}
 		if c, ok := created[add[i].Parent]; ok && add[i].Parent != add[i].Name {
 			add[i].ParentCreated = c
 		}
@@ -130,7 +136,7 @@ func swRowState(sess swSession, now time.Time, snoozed bool) (string, lipgloss.S
 	if sess.Sleeping {
 		text := "asleep"
 		if sess.SleptAt > 0 {
-			text += " " + formatDuration(now.Sub(time.Unix(sess.SleptAt, 0)))
+			text += " " + swSleepAge(now.Sub(time.Unix(sess.SleptAt, 0)))
 		}
 		return emojiCell("") + " " + text, swUnknownStyle
 	}
@@ -146,6 +152,17 @@ func swRowState(sess swSession, now time.Time, snoozed bool) (string, lipgloss.S
 		style = swWaitStyle
 	}
 	return state, style
+}
+
+// swSleepAge is a sleeper's age for its state cell: formatDuration up to 99
+// hours, whole days past that. formatDuration's hours keep growing
+// ("1000h0m"), and `asleep ` plus that would overflow swStateColW, while a
+// sleep that long only needs saying in days.
+func swSleepAge(d time.Duration) string {
+	if d < 100*time.Hour {
+		return formatDuration(d)
+	}
+	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
 }
 
 // swSleeperPreviewLines is what the preview box shows for a sleeper in place

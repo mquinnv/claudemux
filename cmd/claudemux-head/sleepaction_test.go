@@ -29,8 +29,11 @@ func TestSleepRecordForPrefersPaneID(t *testing.T) {
 }
 
 func TestSleepRecordForCarriesLink(t *testing.T) {
-	sess := swSession{Name: "me", Created: 55, Color: "aabbcc", Emoji: "E", Model: "opus", Summary: "sum", Context: 42}
+	sess := swSession{Name: "me", Created: 55, Color: "aabbcc", Emoji: "E", Model: "opus", Summary: "sum", Context: 42, ParentCreated: 44}
 	got := sleepRecordFor(sessionRecord{SessionID: "id"}, sess, "", " waiting on ci ", deferLink{On: "ci", Created: "77"}, true, time.Unix(1234, 0))
+	if got.ParentCreated != 44 {
+		t.Errorf("ParentCreated = %d, want the lobby row's 44", got.ParentCreated)
+	}
 	if !got.Deferred || !got.DeferWait {
 		t.Errorf("Deferred/DeferWait = %v/%v, want true/true", got.Deferred, got.DeferWait)
 	}
@@ -100,17 +103,21 @@ func TestSleepCmdWritesRemovesKills(t *testing.T) {
 
 func TestMergeSleepTmux(t *testing.T) {
 	hb := sessionRecord{Account: "head-acct"}
-	r, created, ok := mergeSleepTmux(hb, "sess\t/work/dir\tparent\tacct\t1733000000\n")
-	if !ok || r.SessionName != "sess" || r.LaunchDir != "/work/dir" || r.Parent != "parent" || r.Account != "acct" || created != 1733000000 {
-		t.Errorf("got %+v created %d ok %v", r, created, ok)
+	r, created, parentCreated, ok := mergeSleepTmux(hb, "sess\t/work/dir\tparent\tacct\t1733000000\t1732000000\n")
+	if !ok || r.SessionName != "sess" || r.LaunchDir != "/work/dir" || r.Parent != "parent" || r.Account != "acct" || created != 1733000000 || parentCreated != 1732000000 {
+		t.Errorf("got %+v created %d parentCreated %d ok %v", r, created, parentCreated, ok)
 	}
-	// No account set in tmux: the head's own survives.
-	r, created, ok = mergeSleepTmux(hb, "sess\t/work/dir\t\t\t1733000000\n")
-	if !ok || r.Account != "head-acct" || created != 1733000000 {
-		t.Errorf("empty account: got %+v created %d ok %v", r, created, ok)
+	// No account or parent set in tmux: the head's own account survives and
+	// the parent stamp is 0.
+	r, created, parentCreated, ok = mergeSleepTmux(hb, "sess\t/work/dir\t\t\t1733000000\t\n")
+	if !ok || r.Account != "head-acct" || created != 1733000000 || parentCreated != 0 {
+		t.Errorf("empty account: got %+v created %d parentCreated %d ok %v", r, created, parentCreated, ok)
 	}
-	if _, _, ok := mergeSleepTmux(hb, "garbage"); ok {
+	if _, _, _, ok := mergeSleepTmux(hb, "garbage"); ok {
 		t.Error("garbage must not parse")
+	}
+	if _, _, _, ok := mergeSleepTmux(hb, "sess\t1733000000"); ok {
+		t.Error("a line missing the leading fields must not parse")
 	}
 }
 

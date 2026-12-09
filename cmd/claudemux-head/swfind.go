@@ -174,7 +174,9 @@ func (m swModel) findKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.endFind()
-		if m.sel < len(m.snap.Sessions) && m.cond.client != "" {
+		// A sleeper has no tmux session: switching to "name:" could
+		// prefix-match a live one (sleeping api, live api-v2).
+		if m.sel < len(m.snap.Sessions) && m.cond.client != "" && !m.snap.Sessions[m.sel].Sleeping {
 			return m, swSwitchCmd(m.cond.client, m.snap.Sessions[m.sel].Name, nil)
 		}
 		return m, nil

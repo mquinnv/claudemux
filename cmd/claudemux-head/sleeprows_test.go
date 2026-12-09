@@ -258,8 +258,54 @@ func TestSleepingRowKeysAreNoOps(t *testing.T) {
 				k, cmd != nil, got.deferring, got.snap.Sessions[0].Priority)
 		}
 	}
+	// Find, then enter: the query matches the sleeper, but there is no tmux
+	// session to switch to ("nap:" could prefix-match a live "nap-v2").
+	f := m
+	f.startFind()
+	f.findInput = "nap"
+	next, cmd := f.Update(sleepKeyMsg("enter"))
+	if cmd != nil {
+		t.Errorf("find-enter on a sleeping row must not switch the client")
+	}
+	if next.(swModel).finding {
+		t.Errorf("find-enter must still close the prompt")
+	}
 	if argvs := swFleetRestartArgs([]swSession{{Name: "nap", Sleeping: true, HeadPane: "%3"}}); len(argvs) != 0 {
 		t.Errorf("fleet restart must skip sleepers, got %v", argvs)
+	}
+}
+
+func TestSleepingRowStateFitsColumn(t *testing.T) {
+	now := time.Now()
+	for _, age := range []time.Duration{90 * time.Second, 3 * time.Hour, 99 * time.Hour, 100 * time.Hour, 60 * 24 * time.Hour, 5000 * 24 * time.Hour} {
+		s := swSession{Name: "nap", Deferred: true, Sleeping: true, SleptAt: now.Add(-age).Unix()}
+		text, _ := swRowState(s, now, false)
+		if w := lipgloss.Width(text); w > swStateColW {
+			t.Errorf("age %v: state %q is %d cells, over the %d-cell column", age, text, w, swStateColW)
+		}
+	}
+	s := swSession{Sleeping: true, SleptAt: now.Add(-60 * 24 * time.Hour).Unix()}
+	if text, _ := swRowState(s, now, false); !strings.Contains(text, "asleep 60d") {
+		t.Errorf("60-day sleep = %q, want asleep 60d", text)
+	}
+}
+
+// The record's own parent stamp wins over the by-name fill, so a parent name
+// now held by a stranger does not adopt the sleeper.
+func TestMergeSleepersUsesRecordParentCreated(t *testing.T) {
+	snap := liveSnap(swSession{Name: "boss", State: "Thinking", Created: 1600000099})
+	kid := testSleepRecord("kid", "sid-3")
+	kid.Parent = "boss"
+	kid.ParentCreated = 1600000000 // the original boss, long gone
+	out, _, _ := mergeSleepers(snap, []sleepRecord{kid}, nil)
+	k, ok := out.session("kid")
+	if !ok || k.ParentLink != "" || k.From != "boss" {
+		t.Errorf("kid = %+v, want an orphan from boss (stamp mismatch)", k)
+	}
+	kid.ParentCreated = 1600000099
+	out, _, _ = mergeSleepers(snap, []sleepRecord{kid}, nil)
+	if k, _ := out.session("kid"); k.ParentLink != "boss" {
+		t.Errorf("kid.ParentLink = %q, want boss when the stamp matches", k.ParentLink)
 	}
 }
 
