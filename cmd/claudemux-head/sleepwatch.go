@@ -112,12 +112,17 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 		act, markSeen := sleepWatchStep(r, w, rows, asleep, now, m.deferAutoNudge)
 		switch {
 		case markSeen:
-			if err := markSleeperSeen(sleepDirFn(), r); err != nil {
+			wrote, err := markSleeperSeen(sleepDirFn(), r)
+			if err != nil {
 				m.undeferNote = name + " blocker seen, not saved: " + err.Error()
 				continue
 			}
-			r.DeferOnSeen = true
-			m.sleepers[name] = r
+			// Nothing written (the record moved on, or is gone): the shown
+			// copy is left as the disk has it, and the next poll reads that.
+			if wrote {
+				r.DeferOnSeen = true
+				m.sleepers[name] = r
+			}
 		case act == watchClearNudge:
 			link := deferLink{On: r.DeferOn, Created: r.DeferOnCreated}
 			gone := judgeBlocker(link, r.DeferOnSeen, rows, true, asleep) == blockerGone
@@ -135,27 +140,31 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 // markSleeperSeen sets DeferOnSeen in r's record on disk. The file is read
 // again first, so an edit (`S`) or a relink written since the poll read it is
 // not overwritten with the poll's copy; a record whose link has changed
-// meanwhile, or that is gone (woken), is left alone.
-func markSleeperSeen(dir string, r sleepRecord) error {
+// meanwhile, or that is gone (woken), is left alone. wrote says whether the
+// flag was written.
+func markSleeperSeen(dir string, r sleepRecord) (wrote bool, err error) {
 	if dir == "" {
-		return errors.New("no sleep record dir")
+		return false, errors.New("no sleep record dir")
 	}
 	data, err := os.ReadFile(sessionRecordFile(dir, r.SessionName))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	var cur sleepRecord
 	if err := json.Unmarshal(data, &cur); err != nil {
-		return err
+		return false, err
 	}
 	if cur.DeferOn != r.DeferOn || cur.DeferOnCreated != r.DeferOnCreated || cur.DeferOnSeen {
-		return nil
+		return false, nil
 	}
 	cur.DeferOnSeen = true
-	return writeSleepRecord(dir, cur)
+	if err := writeSleepRecord(dir, cur); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // swStaleReconciledMsg reports a stale record's reconcile. kept means the
