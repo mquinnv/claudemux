@@ -1,0 +1,226 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strconv"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// The lobby's watch over each sleeper's linked blocker, and its cleanup of
+// stale sleep records. A sleeper has no head, so nothing else watches its
+// blocker. See docs/superpowers/specs/2026-12-09-sleep-deferred-sessions-design.md,
+// "A sleeper whose blocker finishes".
+
+// sleepWatchStep is the head's watchDefer for a sleep record: the same
+// judgeBlocker verdict folded into the same deferWatch grace machine. A
+// sleeper is idle at its prompt by definition, so OwnIdle is always true and
+// OwnWorking always false. markSeen asks the caller to write DeferOnSeen into
+// the record, the record being the sleeper's only copy of its defer mark.
+func sleepWatchStep(r sleepRecord, w *deferWatch, rows []fleetRow, asleep sleepingSet, now time.Time, nudge bool) (action deferWatchAction, markSeen bool) {
+	mark := sleepRecordMark(r)
+	verdict := blockerHold
+	if mark.Link.set() {
+		verdict = judgeBlocker(mark.Link, mark.Seen, rows, true, asleep)
+	}
+	action, _ = w.step(deferWatchInput{
+		Now: now, Mark: mark, MarkOK: true, Verdict: verdict,
+		OwnIdle: true, OwnWorking: false, NudgeEnabled: nudge,
+	})
+	return action, action == watchMarkSeen
+}
+
+// sleepRecordMark is the defer mark a sleep record stands for.
+func sleepRecordMark(r sleepRecord) deferMark {
+	raw := deferOnValue
+	if r.DeferWait {
+		raw = deferWaitValue
+	}
+	return deferMark{
+		Raw: raw, Reason: r.DeferReason,
+		Link: deferLink{On: r.DeferOn, Created: r.DeferOnCreated},
+		Seen: r.DeferOnSeen,
+	}
+}
+
+// watchSleepers runs sleepWatchStep for every shown sleeper once per
+// snapshot. recs is every record the poll read, hidden ones included: a
+// record hidden by a live session of its name still holds its own waiters
+// until the reconcile relinks them. A sleeper whose wake is in flight is
+// skipped. A wake that fails to launch leaves the record, so the watch starts
+// a fresh grace and tries again once it runs out.
+func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
+	if m.sleepWatch == nil {
+		m.sleepWatch = map[string]*deferWatch{}
+	}
+	for name := range m.sleepWatch {
+		if _, ok := m.sleepers[name]; !ok {
+			delete(m.sleepWatch, name)
+		}
+	}
+	if len(m.sleepers) == 0 {
+		return nil
+	}
+	rows := fleetFromSnapshot(m.snap.Sessions)
+	asleep := sleepingSetOf(recs)
+	names := make([]string, 0, len(m.sleepers))
+	for name := range m.sleepers {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var cmds []tea.Cmd
+	for _, name := range names {
+		if m.waking[name] {
+			continue
+		}
+		r := m.sleepers[name]
+		w := m.sleepWatch[name]
+		if w == nil {
+			w = &deferWatch{}
+			m.sleepWatch[name] = w
+		}
+		act, markSeen := sleepWatchStep(r, w, rows, asleep, now, m.deferAutoNudge)
+		switch {
+		case markSeen:
+			if err := markSleeperSeen(sleepDirFn(), r); err != nil {
+				m.undeferNote = name + " blocker seen, not saved: " + err.Error()
+				continue
+			}
+			r.DeferOnSeen = true
+			m.sleepers[name] = r
+		case act == watchClearNudge:
+			link := deferLink{On: r.DeferOn, Created: r.DeferOnCreated}
+			gone := judgeBlocker(link, r.DeferOnSeen, rows, true, asleep) == blockerGone
+			cmds = append(cmds, m.wakeStart(name, wakeNudge, deferNudgeText(r.DeferOn, gone, r.DeferReason)))
+		case act == watchClear:
+			cmds = append(cmds, m.wakeStart(name, wakeUndefer, ""))
+		}
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	return tea.Batch(cmds...)
+}
+
+// markSleeperSeen sets DeferOnSeen in r's record on disk. The file is read
+// again first, so an edit (`S`) or a relink written since the poll read it is
+// not overwritten with the poll's copy; a record whose link has changed
+// meanwhile, or that is gone (woken), is left alone.
+func markSleeperSeen(dir string, r sleepRecord) error {
+	if dir == "" {
+		return errors.New("no sleep record dir")
+	}
+	data, err := os.ReadFile(sessionRecordFile(dir, r.SessionName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var cur sleepRecord
+	if err := json.Unmarshal(data, &cur); err != nil {
+		return err
+	}
+	if cur.DeferOn != r.DeferOn || cur.DeferOnCreated != r.DeferOnCreated || cur.DeferOnSeen {
+		return nil
+	}
+	cur.DeferOnSeen = true
+	return writeSleepRecord(dir, cur)
+}
+
+// swStaleReconciledMsg reports a stale record's reconcile. kept means the
+// listing failed and the record was left for the next poll; err without kept
+// means it was deleted but some waiters were not relinked.
+type swStaleReconciledMsg struct {
+	name string
+	err  error
+	kept bool
+}
+
+// swStaleReconcileCmd is what the lobby calls, a variable so tests can swap
+// it.
+var swStaleReconcileCmd = staleReconcileCmd
+
+// staleReconcileCmd retires a stale sleep record: one whose session is live
+// again with the record's own claude (a wake whose listing failed, or a sleep
+// whose kill failed). Its waiters, live and asleep, are linked to the
+// record's stamp; they are moved onto the live session's stamp first, and
+// only then is the record deleted. Until then the record holds them
+// (judgeBlocker), where deleting it first would read as "blocker gone".
+//
+// A listing failure keeps the record for the next poll to retry. A live
+// session with the record's own stamp never restarted, so its waiters'
+// links, seen flag included, are still right and are left alone.
+func staleReconcileCmd(r sleepRecord) tea.Cmd {
+	return func() tea.Msg {
+		name := r.SessionName
+		done := swStaleReconciledMsg{name: name}
+		rows, links, newCreated, err := wakeListing(name)
+		if err != nil {
+			done.err, done.kept = err, true
+			return done
+		}
+		oldCreated := strconv.FormatInt(r.Created, 10)
+		failed := 0
+		if newCreated != oldCreated {
+			for _, a := range wakeRelinkArgs(name, oldCreated, newCreated, rows, links) {
+				if wakeTmuxRun(a) != nil {
+					failed++
+				}
+			}
+			failed += relinkSleepRecords(sleepDirFn(), name, oldCreated, newCreated)
+		}
+		// Deleted even when some relinks failed, as a wake does: those
+		// waiters keep the old stamp and read their blocker as gone.
+		removeSleepRecord(sleepDirFn(), name)
+		if failed > 0 {
+			noun := "waiters"
+			if failed == 1 {
+				noun = "waiter"
+			}
+			done.err = fmt.Errorf("%d %s not relinked", failed, noun)
+		}
+		return done
+	}
+}
+
+// staleReconcile starts the reconcile of each stale record not already in
+// flight. It shares the wake's in-flight guard: a wake of the same name
+// does this work itself.
+func (m *swModel) staleReconcile(stale []string, recs []sleepRecord) tea.Cmd {
+	var cmds []tea.Cmd
+	for _, n := range stale {
+		if m.waking[n] {
+			continue
+		}
+		for _, r := range recs {
+			if r.SessionName != n {
+				continue
+			}
+			if m.waking == nil {
+				m.waking = map[string]bool{}
+			}
+			m.waking[n] = true
+			cmds = append(cmds, swStaleReconcileCmd(r))
+			break
+		}
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	return tea.Batch(cmds...)
+}
+
+// staleReconciled ends a reconcile. A failed listing is not worth a note: the
+// record is kept and the next poll tries again.
+func (m *swModel) staleReconciled(msg swStaleReconciledMsg) {
+	delete(m.waking, msg.name)
+	if msg.err != nil && !msg.kept {
+		m.undeferNote = "stale sleep record " + msg.name + ": " + msg.err.Error()
+	}
+}

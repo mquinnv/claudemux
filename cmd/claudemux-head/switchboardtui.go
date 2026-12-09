@@ -487,6 +487,11 @@ type swModel struct {
 	// the status line.
 	sleepers        map[string]sleepRecord
 	sleepCollisions []string
+	// sleepWatch is the grace machine for each sleeper's linked blocker
+	// (sleepwatch.go), by sleeper name. deferAutoNudge is defer.auto_nudge,
+	// as the head reads it: whether that watch's wake also types a nudge.
+	sleepWatch     map[string]*deferWatch
+	deferAutoNudge bool
 }
 
 func newSwModel(selfPane string) swModel {
@@ -1200,11 +1205,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		// A stale record's session is running again with the same claude, so
-		// the record is only a leftover. Unlinking a few small files is
-		// cheap enough to do here rather than round-trip through a Cmd.
-		for _, n := range stale {
-			removeSleepRecord(sleepDirFn(), n)
-		}
+		// the record is only a leftover. Its waiters are relinked to the live
+		// session before it is deleted, which reads tmux: a Cmd, not here.
+		reconcile := m.staleReconcile(stale, msg.sleepers)
 		// The selection follows the session, not the index it used to sit at:
 		// deferring a row sinks it below the others (swArrangeFamilies), and an
 		// index kept through that reshuffle would silently leave the cursor —
@@ -1264,7 +1267,10 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		now := time.Now()
 		// Before the conductor: a note typed now starts undeferHold, which
 		// must already count when the conductor decides below.
-		wakes := m.firePendingWakes(now)
+		wakes := tea.Batch(m.firePendingWakes(now), reconcile,
+			// A sleeper's blocker watch runs on the poll's own clock, the
+			// time its rows were read.
+			m.watchSleepers(msg.at, msg.sleepers))
 		if !m.standby && !m.creating && !m.finding && !m.createBusy && !m.deferring && !m.undeferHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) {
 			if act, ok := m.cond.step(m.snap, now); ok {
 				return m, tea.Batch(swNextTick(),
@@ -1410,6 +1416,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case swWokeMsg:
 		cmd := m.woke(msg)
 		return m, cmd
+	case swStaleReconciledMsg:
+		m.staleReconciled(msg)
+		return m, nil
 	case sleepFailedMsg:
 		m.undeferNote = "sleep " + msg.name + " failed: " + msg.err.Error()
 		return m, nil
@@ -2529,6 +2538,7 @@ func runSwitchboard(stderr io.Writer) int {
 	}
 	m := newSwModel(selfPane)
 	m.accountDirs = accountDirsOf(cfg.Claude)
+	m.deferAutoNudge = cfg.Defer.AutoNudge
 	web, werr := startSwitchboardWeb(cfg, tailscaleIPv4, tailscaleStatusAllow)
 	if werr != nil {
 		m.webErr = werr.Error()

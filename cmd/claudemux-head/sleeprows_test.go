@@ -219,6 +219,7 @@ func TestSnapshotMsgMergesSleepers(t *testing.T) {
 	if err := writeSleepRecord(dir, stale); err != nil {
 		t.Fatal(err)
 	}
+	reconciled := recordReconciles(t)
 	m := swTestModel()
 	snap := m.snap
 	next, _ := m.Update(swSnapshotMsg{at: time.Now(), snap: snap,
@@ -234,8 +235,10 @@ func TestSnapshotMsgMergesSleepers(t *testing.T) {
 	if !reflect.DeepEqual(got.sleepCollisions, []string{"web"}) {
 		t.Errorf("sleepCollisions = %v, want [web]", got.sleepCollisions)
 	}
-	if len(readSleepRecords(dir)) != 0 {
-		t.Error("the stale record for api must be deleted")
+	// The stale record for api is retired by the reconcile (sleepwatch.go),
+	// which relinks its waiters before it deletes it.
+	if len(*reconciled) != 1 || (*reconciled)[0].SessionName != "api" {
+		t.Errorf("reconciles = %+v, want the stale api record", *reconciled)
 	}
 }
 
