@@ -405,8 +405,7 @@ func TestWriteRecordIfSessionStandsAgainstRealTmux(t *testing.T) {
 func TestRecordWriteWarnsOncePerCondition(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(warnLogDirEnv, dir)
-	recordWriteHealth.failing = ""
-	t.Cleanup(func() { recordWriteHealth.failing = "" })
+	resetRecordWriteHealth(t)
 
 	recordWriteFailed("tmux lookup", "lookup failed %d", 1)
 	recordWriteFailed("tmux lookup", "lookup failed %d", 2)
@@ -437,5 +436,49 @@ func TestRecordRetryMsgSetsRetry(t *testing.T) {
 	next, _ := m.update(recordRetryMsg{})
 	if !next.(model).recordRetry {
 		t.Error("recordRetry not set by recordRetryMsg")
+	}
+}
+
+// resetRecordWriteHealth clears recordWriteHealth, the package-wide record
+// of a failing write, now and again when the test ends, so no test inherits
+// another's failure (which would turn its first warning into a repeat).
+func resetRecordWriteHealth(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		recordWriteHealth.mu.Lock()
+		recordWriteHealth.failing = ""
+		recordWriteHealth.mu.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+// The kill deadline's record check, against the fake tmux: a session lookup
+// that fails or answers nothing decides nothing, so nothing is written, the
+// warning log says so, and the cmd asks for a retry (recordRetryMsg).
+func TestWriteRecordIfSessionStandsLookupFailure(t *testing.T) {
+	for _, env := range []string{"FAKE_FAIL_LOOKUP", "FAKE_EMPTY_LOOKUP"} {
+		t.Run(env, func(t *testing.T) {
+			log := fakeEndTmux(t, "")
+			t.Setenv(env, "1")
+			warnDir := t.TempDir()
+			t.Setenv(warnLogDirEnv, warnDir)
+			dir := filepath.Join(t.TempDir(), "records")
+			now := time.Unix(1_800_000_000, 0)
+			r := sessionRecord{SessionID: "abc", State: "exiting", LastSeen: now.Unix()}
+			if msg := writeRecordIfSessionStandsCmd("%0", dir, r, now)(); msg != (recordRetryMsg{}) {
+				t.Errorf("msg = %#v, want recordRetryMsg", msg)
+			}
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Errorf("record dir stat err = %v, want nothing written", err)
+			}
+			if b, _ := os.ReadFile(log); strings.Contains(string(b), "has-session") {
+				t.Errorf("tmux log = %q, want no session check after a failed lookup", b)
+			}
+			w, err := os.ReadFile(filepath.Join(warnDir, warnLogName))
+			if err != nil || !strings.Contains(string(w), "session lookup for %0 failed") {
+				t.Errorf("warning log = %q (err %v), want the failed lookup", w, err)
+			}
+		})
 	}
 }

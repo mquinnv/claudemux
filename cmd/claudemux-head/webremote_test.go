@@ -2609,7 +2609,7 @@ func TestRemotePageEndButton(t *testing.T) {
 	for _, want := range []string{
 		"Background agents and shells it is running stop too.",
 		// Force types C-u before /exit, so a draft at the desk goes.
-		"A half-typed prompt at the desk is cleared; if it cannot be, nothing is sent.",
+		"A one-line draft in the prompt at the desk is erased first; a longer draft, or one that cannot be cleared, stops the force end with nothing submitted.",
 		// The lobby's headless list reaches the page for endedToast.
 		"S.headless = q.headless || [];",
 		// The button taps through onEndTap for the session on screen

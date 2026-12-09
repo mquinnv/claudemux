@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -87,10 +89,11 @@ func warnLogPath() string {
 // debug lines stay on teardownLogf alone.
 //
 // Like teardownLogf it is safe from any goroutine and fails silently: it
-// never writes to stdout or stderr (that would corrupt the TUI's frame), and
-// a log it cannot open or rotate is simply skipped. The file is opened per
-// call because warnings are rare; that also means a rotation done by another
-// head takes effect at once.
+// never writes to stdout or stderr (that would corrupt the TUI's frame). A
+// log it cannot rotate is truncated; one it cannot open is skipped. Each of
+// those failures is mirrored to teardownLogf. The file is opened per call
+// because warnings are rare; that also means a rotation done by another head
+// takes effect at once.
 func warnLogf(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	teardownLogf("WARN %s", msg)
@@ -101,24 +104,38 @@ func warnLogf(format string, args ...any) {
 	warnLogMu.Lock()
 	defer warnLogMu.Unlock()
 	// warnLogMu serialises this process only; heads are separate processes.
-	// Two heads that both see the file over the cap both rename: the second
-	// moves the fresh file (a line or two, or none) over the first's
-	// warnings.log.1, losing the rotated megabyte. Warnings are rare and the
-	// window is one stat-to-rename, so the race is accepted rather than
-	// locked across processes. A rename that fails (a read-only .1, say)
-	// truncates instead, so the log still never grows past the cap.
+	// Two heads that both see the file over the cap both try to rename it.
+	// If the first has already started the fresh file, the second moves that
+	// (a line or two) over the first's warnings.log.1, losing the rotated
+	// megabyte. If not, the second's rename finds no file (ENOENT), which is
+	// another head's rotation and is left alone. Warnings are rare and the
+	// window is one stat-to-rename, so the race is accepted rather than locked
+	// across processes. A rename that fails for any other reason (a
+	// warnings.log.1 that is a directory, say) truncates the log instead, so
+	// it still stays near the cap, and the fresh file's first line says so.
+	rotation := ""
 	if info, err := os.Stat(path); err == nil && info.Size() > warnLogMaxBytes {
-		if err := os.Rename(path, path+".1"); err != nil {
-			_ = os.Truncate(path, 0)
+		if err := os.Rename(path, path+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if terr := os.Truncate(path, 0); terr != nil {
+				teardownLogf("warnLogf: rotating %s failed (rename: %v), and so did truncating it: %v", path, err, terr)
+			} else {
+				rotation = fmt.Sprintf("rotation failed (rename: %v); log truncated", err)
+			}
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		teardownLogf("warnLogf: creating %s failed: %v", filepath.Dir(path), err)
 		return
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
+		teardownLogf("warnLogf: opening %s failed: %v", path, err)
 		return
 	}
 	defer f.Close()
-	fmt.Fprintf(f, "%s pid=%d %s\n", time.Now().Format(time.RFC3339), os.Getpid(), msg)
+	stamp := time.Now().Format(time.RFC3339)
+	if rotation != "" {
+		fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), rotation)
+	}
+	fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), msg)
 }

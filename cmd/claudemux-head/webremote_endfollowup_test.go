@@ -177,7 +177,7 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 		"tap.ready": map[string]any{"sheets": []any{map[string]any{"title": "End t1?",
 			"body": "The wrap-up finished. Exits claude and closes the tmux session.", "label": "End session"}}, "toasts": list()},
 		"tap.force": map[string]any{"sheets": []any{map[string]any{"title": "Force end t2?",
-			"body":  "Skips the wrap-up check: exits claude and closes the tmux session as it stands. A half-typed prompt at the desk is cleared; if it cannot be, nothing is sent. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.",
+			"body":  "Skips the wrap-up check: exits claude and closes the tmux session as it stands. A one-line draft in the prompt at the desk is erased first; a longer draft, or one that cannot be cleared, stops the force end with nothing submitted. Uncommitted or unpushed work in its worktree stays on disk. Background agents and shells it is running stop too.",
 			"label": "Force end"}}, "bodies": []any{map[string]any{"name": "t2", "force": true}}, "pending": true},
 		"tap.busy": map[string]any{"sheets": list(), "toasts": list("! t3 is busy; wait for it to finish its turn."), "polled": true},
 		// (g) A stale queue warns once and gives up END_GIVEUP_MS after the tap.

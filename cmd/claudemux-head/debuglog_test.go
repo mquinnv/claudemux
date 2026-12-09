@@ -59,7 +59,8 @@ func TestWarnLogfRotatesOverCap(t *testing.T) {
 }
 
 // A rotation whose rename fails (here .1 is a non-empty directory) truncates
-// the log instead, so it still never grows past the cap.
+// the log instead, so it stays near the cap, and the fresh log's first line
+// says the rotation failed.
 func TestWarnLogfTruncatesWhenRotationFails(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(warnLogDirEnv, dir)
@@ -77,8 +78,15 @@ func TestWarnLogfTruncatesWhenRotationFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(data) > 200 || !strings.Contains(string(data), "after a failed rotation") {
-		t.Errorf("log = %d bytes, want truncated to only the new line", len(data))
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(data) > 2000 || len(lines) != 2 {
+		t.Fatalf("log = %d bytes, %d lines, want truncated to the rotation note and the new line", len(data), len(lines))
+	}
+	if !strings.Contains(lines[0], "rotation failed (rename: ") || !strings.HasSuffix(lines[0], "); log truncated") {
+		t.Errorf("first line = %q, want the rotation failure", lines[0])
+	}
+	if !strings.HasSuffix(lines[1], "after a failed rotation") {
+		t.Errorf("second line = %q, want the warning", lines[1])
 	}
 }
 

@@ -823,3 +823,109 @@ func TestSetTeardownNoteDoesNotGrow(t *testing.T) {
 		t.Errorf("note = %q, want %q", m.teardownNote, want)
 	}
 }
+
+// remoteExitPromptNote over every real prompt fixture, with claude's vim mode
+// off and on: the idle screens a remote /exit meets (an agent panel under
+// the footer, a suggested prompt, a one-line draft) pass, and only a box in
+// vim NORMAL mode or a screen with no box refuses. A fixture added without a
+// verdict here fails, so each new screen is decided.
+func TestRemoteExitPromptNoteFixtures(t *testing.T) {
+	const unrecognised = "the prompt isn't recognised"
+	want := map[string][2]string{ // {vim off, vim on}
+		"prompt_agentpanel.txt": {"", ""},
+		"prompt_asking.txt":     {unrecognised, unrecognised},
+		"prompt_bare.txt":       {"", ""},
+		"prompt_draft.txt":      {"", ""},
+		"prompt_empty.txt":      {"", ""},
+		"prompt_exit_typed.txt": {"", ""},
+		// No "-- INSERT --" footer: only vim mode makes that NORMAL.
+		"prompt_normal.txt":     {"", remoteExitVimNormalNote},
+		"prompt_suggestion.txt": {"", ""},
+		"prompt_trydraft.txt":   {"", ""},
+	}
+	files, err := filepath.Glob("testdata/prompt_*.txt")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no prompt fixtures (err %v)", err)
+	}
+	for _, f := range files {
+		name := filepath.Base(f)
+		w, ok := want[name]
+		if !ok {
+			t.Errorf("%s: no verdict decided for this fixture", name)
+			continue
+		}
+		raw := readFixture(t, name)
+		for i, vim := range []bool{false, true} {
+			if got := remoteExitPromptNote(raw, vim); got != w[i] {
+				t.Errorf("%s vim=%v: note = %q, want %q", name, vim, got, w[i])
+			}
+		}
+	}
+	// A draft spanning two rows is refused before typing, vim on or off.
+	draft := readFixture(t, "prompt_draft.txt")
+	const line = "please look at the half typed draft"
+	twoRows := strings.Replace(draft, line, line+"\n  and a second line", 1)
+	if twoRows == draft {
+		t.Fatalf("prompt_draft.txt no longer holds %q", line)
+	}
+	for _, vim := range []bool{false, true} {
+		if got := remoteExitPromptNote(twoRows, vim); got != remoteExitMultiLineNote {
+			t.Errorf("two-row draft vim=%v: note = %q, want %q", vim, got, remoteExitMultiLineNote)
+		}
+	}
+}
+
+// promptBoxText reads the one line in claude's input box, whatever is drawn
+// around it.
+func TestPromptBoxText(t *testing.T) {
+	rule := strings.Repeat("─", 30)
+	footer := "  -- INSERT -- ⏵⏵ auto mode on\n"
+	for _, c := range []struct {
+		name   string
+		screen string
+		text   string
+		ok     bool
+	}{
+		{name: "/exit typed, command menu below the box",
+			screen: "● Done.\n" + rule + "\n❯ /exit\n" + rule + "\n  /exit      Exit the CLI\n  /export    Export the conversation\n  /extra-usage  Configure extra usage\n",
+			text:   "/exit", ok: true},
+		{name: "/exit typed, real capture (menu above the box)", screen: readFixture(t, "prompt_exit_typed.txt"), text: "/exit", ok: true},
+		{name: "dim-only placeholder reads empty",
+			screen: rule + "\n\x1b[39m❯ \x1b[2mTry \"fix typecheck errors\"\x1b[0m\n" + rule + "\n" + footer, text: "", ok: true},
+		{name: "real placeholder", screen: readFixture(t, "prompt_empty.txt"), text: "", ok: true},
+		{name: "NBSP after the glyph", screen: readFixture(t, "prompt_draft.txt"), text: "please look at the half typed draft", ok: true},
+		{name: "two lines in the box", screen: rule + "\n❯ first line\n  second line\n" + rule + "\n" + footer},
+		{name: "no glyph", screen: rule + "\n  1. Yes\n" + rule + "\n" + footer},
+		{name: "adjacent rules", screen: "out\n" + rule + "\n" + rule + "\n" + footer},
+		{name: "a single rule", screen: "out\n" + rule + "\n" + footer},
+		{name: "no rules", screen: "some output\nand more\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			text, ok := promptBoxText(c.screen)
+			if text != c.text || ok != c.ok {
+				t.Errorf("promptBoxText = (%q, %v), want (%q, %v)", text, ok, c.text, c.ok)
+			}
+		})
+	}
+}
+
+// promptBoxHolds looks inside the box only: claude's command menu, drawn
+// above the box in the real capture, also says /exit.
+func TestPromptBoxHolds(t *testing.T) {
+	rule := strings.Repeat("─", 30)
+	for _, c := range []struct {
+		name   string
+		screen string
+		want   bool
+	}{
+		{"real capture with /exit typed", readFixture(t, "prompt_exit_typed.txt"), true},
+		{"/exit on the box's second row", rule + "\n❯ draft\n  /exit\n" + rule + "\n", true},
+		{"/exit only in the menu above the box", "  /exit   Exit the CLI\n" + rule + "\n❯ draft\n" + rule + "\n", false},
+		{"empty box", readFixture(t, "prompt_empty.txt"), false},
+		{"no box", "/exit\n", false},
+	} {
+		if got := promptBoxHolds(c.screen, exitCommandText); got != c.want {
+			t.Errorf("%s: promptBoxHolds = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

@@ -579,7 +579,7 @@ const teardownKeyDelay = 250 * time.Millisecond
 // TUI.
 const teardownTmuxTimeout = 2 * time.Second
 
-// teardownKillTimeout bounds the kill (model.teardownKilling): a kill that
+// teardownKillTimeout bounds the kill (model.killing): a kill that
 // has neither taken the head down nor reported killFailedMsg this long after
 // it started is aborted as failed (model.abortKillFailed). kill-session can
 // exit 0 and leave the head standing (a grouped session whose windows live
@@ -703,6 +703,11 @@ type promptKeysError struct {
 func (e *promptKeysError) Error() string { return string(e.stage) + ": " + e.err.Error() }
 func (e *promptKeysError) Unwrap() error { return e.err }
 
+// exitCommandText is what the exit commits type into claude's prompt: the
+// desk's (teardownSendCmd) and the remote's (remoteExitCmd). Sends and the
+// handlers compare against it to tell the /exit from the wrap-up command.
+const exitCommandText = "/exit"
+
 // teardownSendCancelledNote is teardownSendCmd's answer when the commit was
 // cancelled before its Enter and the typed text was cleared again. The
 // handler drops it (the phase or gen no longer matches); it is named for the
@@ -710,8 +715,8 @@ func (e *promptKeysError) Unwrap() error { return e.err }
 const teardownSendCancelledNote = "cancelled before the Enter"
 
 // errPromptKeysCancelled is sendPromptKeys' answer when its beforeEnter said
-// no: the text is typed, unsubmitted, and the caller decides what to do
-// with it (see clearUnsubmitted).
+// no (a cancel or a refusal): the text is typed, unsubmitted, and the caller
+// decides what to do with it (see clearUnsubmitted).
 var errPromptKeysCancelled = errors.New("cancelled before Enter")
 
 // promptKeysFailedAt is the stage err (from sendPromptKeys) failed at, "" when
@@ -743,8 +748,10 @@ func promptKeysFailedAt(err error) promptKeysStage {
 // teardownKeyDelay.
 //
 // beforeEnter, when non-nil, is asked right before the Enter: false skips it
-// and returns errPromptKeysCancelled with the text still typed. nil submits
-// unconditionally.
+// and returns errPromptKeysCancelled with the text still typed. It says no
+// both for a cancel (the commit was aborted) and for a refusal (remoteExitCmd
+// reading the box again and finding it holds something else), so the caller
+// tells the two apart itself. nil submits unconditionally.
 func sendPromptKeys(pane, text string, beforeEnter func() bool) error {
 	pre, enter, ok := promptKeysArgs(pane, text)
 	if !ok {
@@ -769,9 +776,11 @@ func sendPromptKeys(pane, text string, beforeEnter func() bool) error {
 
 // clearUnsubmitted is the best-effort cleanup after sendPromptKeys' Enter
 // (or its literal text, which a killed send-keys -l can leave partly typed)
-// failed: text sits typed but unsubmitted in claude's prompt, where the next
-// Enter anyone presses would submit it. One C-u clears the line. It reports
-// whether the clear went through, and logs either way.
+// failed, or its beforeEnter said no (a cancel, or remoteExitCmd's refusal
+// of what the box held): text sits typed but unsubmitted in claude's prompt,
+// where the next Enter anyone presses would submit it. One C-u clears the
+// cursor's line. It reports whether tmux took the clear, not what the box
+// holds afterwards, and logs either way.
 func clearUnsubmitted(pane, text string) bool {
 	args, ok := sendClearArgs(pane)
 	if !ok {
@@ -813,7 +822,22 @@ func tagTeardownSent(gen int, send tea.Cmd) tea.Cmd {
 // set by abortTeardown): read right before the Enter, so an esc during
 // teardownKeyDelay submits nothing and the typed text is cleared again. nil
 // submits unconditionally (the wrap-up).
+//
+// Every answer that says text was left typed (leftTyped) also goes to the
+// warning log: the next Enter at the desk would submit it.
 func teardownSendCmd(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cmd {
+	send := teardownSend(selfPane, paneDir, text, cancelled)
+	return func() tea.Msg {
+		msg := send()
+		if s, ok := msg.(teardownSentMsg); ok && s.leftTyped {
+			warnLogf("teardown: %q may be left typed in claude's prompt (self=%s): %s", text, selfPane, s.note)
+		}
+		return msg
+	}
+}
+
+// teardownSend is teardownSendCmd's send, before its left-typed warning.
+func teardownSend(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
 		_, _, pane, ok := mappedTranscript(selfPane, paneDir)
 		if !ok || pane == "" {
@@ -847,17 +871,17 @@ func teardownSendCmd(selfPane, paneDir, text string, cancelled *atomic.Bool) tea
 			if (stage == promptStageEnter || stage == promptStageText) && !clearUnsubmitted(pane, text) {
 				// The desk's /exit comes this way too: name what was left.
 				left := "wrap-up"
-				if text == "/exit" {
-					left = "/exit"
+				if text == exitCommandText {
+					left = exitCommandText
 				}
 				return teardownSentMsg{note: left + " left typed in prompt", keepNote: true, leftTyped: true}
 			}
-			if text == "/exit" && stage == promptStageEnter {
+			if text == exitCommandText && stage == promptStageEnter {
 				// The desk's /exit: "wrap-up didn't submit" would be wrong,
 				// and the handler's generic "claude didn't exit" hides why.
 				return teardownSentMsg{note: "couldn't submit /exit", keepNote: true}
 			}
-			if text == "/exit" {
+			if text == exitCommandText {
 				// The C-u or the literal send failed (a partial /exit was
 				// cleared): /exit was never typed, so neither "wrap-up didn't
 				// submit" nor the handler's "claude didn't exit" fits.

@@ -256,9 +256,10 @@ func endResultCmd(pane, value string) tea.Cmd {
 	}
 }
 
-// publishEndResult queues a verdict for Update to write (see its endResults
-// flush, the only one), so the paths that reach one (handleEndRequest's refusals, and
-// abortTeardown, which returns no cmd) need not thread a cmd through.
+// publishEndResult queues a verdict for Update to write (Update's endResults
+// flush is the only writer), so the paths that reach one (handleEndRequest's
+// refusals, and abortTeardown, which returns no cmd) need not thread a cmd
+// through.
 func (m model) publishEndResult(at time.Time, verdict endVerdict, reason string) model {
 	m.endResults = append(append([]string(nil), m.endResults...), endResultValue(at, verdict, reason))
 	return m
@@ -325,13 +326,19 @@ func remoteExitScreenNote(capture string, err error) string {
 		return "couldn't read the screen"
 	}
 	if remoteDialogUp(capture) {
-		return "a dialog is still open"
+		return remoteExitDialogOpenNote
 	}
 	if claudeWorkingUp(capture) {
 		return "claude is working"
 	}
 	return ""
 }
+
+// remoteExitDialogOpenNote is remoteExitScreenNote's refusal of a screen
+// showing a dialog. After remoteExitCmd's Escape it reads "Escape sent, but
+// a dialog is still open": the Escape went in, but whether it closed the
+// dialog it was sent to (and another opened) or nothing closed is not known.
+const remoteExitDialogOpenNote = "a dialog is still open"
 
 // remoteDialogUp reports whether capture shows a dialog parsePaneDialog or
 // permissionDialogUp knows: the one test both remoteExitScreenNote's refusal
@@ -381,17 +388,43 @@ const remoteExitCancelledNote = "cancelled before typing"
 
 // remoteExitNotClearedNote is remoteExitCmd's refusal when the input box,
 // read again after "/exit" was typed, holds anything else: C-u clears only
-// the cursor's line, so part of a multi-line draft (or of one whose cursor
-// sat mid-line) survived, and the Enter would have submitted it with /exit.
-// The typed line is cleared again and nothing is submitted.
+// the cursor's line, so part of a draft survived (a multi-line one that grew
+// after the first check, say, or one whose cursor sat mid-line), and the
+// Enter would have submitted it with /exit. The typed line is cleared again
+// and nothing is submitted.
 const remoteExitNotClearedNote = "prompt not empty after clearing"
 
+// remoteExitMultiLineNote is remoteExitPromptNote's refusal of a box that
+// spans more than one row: C-u clears only the cursor's line, so the rest of
+// the draft would be left, and the check after typing would refuse anyway,
+// with part of the draft already erased. A long one-line draft that wraps
+// onto a second row reads the same and is refused too: the screen cannot
+// tell a wrap from a newline.
+const remoteExitMultiLineNote = "prompt holds a multi-line draft"
+
+// remoteExitVimNormalNote is remoteExitPromptNote's refusal of a box in vim
+// NORMAL mode, and remoteExitVimUnknownNote replaces it when that reading
+// rests on a vim mode assumed because claude's config could not be read
+// (see remoteExitVimMode): the person on the phone should fix the config,
+// not look for a mode the prompt may not be in.
+const (
+	remoteExitVimNormalNote  = "prompt is in vim normal mode"
+	remoteExitVimUnknownNote = "couldn't read claude's editor setting"
+)
+
 // remoteExitVimMode reports whether claude's editor is in vim mode, the
-// claudeVimMode rule (assumed on when no config parses). A var so tests pin
-// it instead of reading the real home's config.
-var remoteExitVimMode = func() bool {
+// claudeVimMode rule (assumed on when no config parses), and whether it was
+// assumed (no config file parsed) rather than read. A var so tests pin it
+// instead of reading the real home's config.
+//
+// The head reads its own config dir (its CLAUDE_CONFIG_DIR, else its home),
+// which may differ from the claude pane's when that claude was started with
+// another CLAUDE_CONFIG_DIR; the web remote's own vimMode has the same
+// limit.
+var remoteExitVimMode = func() (vim, assumed bool) {
 	home, _ := os.UserHomeDir()
-	return vimModeFrom(claudeVimModeDetail(os.Getenv, home))
+	v, parsed := claudeVimModeDetail(os.Getenv, home)
+	return vimModeFrom(v, parsed), !parsed
 }
 
 // remoteExitPromptNote judges the input box in a capture-pane -e of the
@@ -399,33 +432,35 @@ var remoteExitVimMode = func() bool {
 // may be typed into, otherwise why not. It uses the web remote's own reading
 // (remotePromptState): a box in vim NORMAL mode would run "/exit" as motions,
 // and a screen with no recognisable box gives nothing to check the typed
-// text against afterwards. A draft is fine here: C-u clears it, and
-// remoteExitCmd checks the box again before the Enter.
+// text against afterwards. A one-line draft is fine here: C-u clears it, and
+// remoteExitCmd checks the box again before the Enter. A draft spanning more
+// than one row is refused (remoteExitMultiLineNote).
 func remoteExitPromptNote(raw string, vim bool) string {
 	switch _, code := remotePromptState(raw, vim); code {
 	case "vim_normal":
-		return "prompt is in vim normal mode"
+		return remoteExitVimNormalNote
 	case "unrecognized":
 		return "the prompt isn't recognised"
+	case "draft":
+		// remotePromptState found the "❯" line under the top rule; a box
+		// promptBoxText cannot read as one line spans several rows.
+		if _, ok := promptBoxText(raw); !ok {
+			return remoteExitMultiLineNote
+		}
 	}
 	return ""
 }
 
-// promptBoxText is the text in claude's input box in a capture-pane -e (raw,
-// escapes kept): the one line between the last two rules, after the "❯",
-// with dim ghost text (a placeholder or a suggested prompt) read as "". ok is
-// false when there is no such box, or it holds more than one line. Unlike
-// promptEmpty it does not bound what follows the bottom rule: typing "/exit"
-// opens claude's command menu under the box.
-func promptBoxText(raw string) (text string, ok bool) {
+// promptBoxRows is claude's input box in a capture-pane -e (raw, escapes
+// kept): the raw lines between the last two rules, nil when there are not
+// two rules. Unlike promptEmpty it does not bound what follows the bottom
+// rule: claude may draw its command menu around the box once "/exit" is
+// typed.
+func promptBoxRows(raw string) []string {
 	rawLines := strings.Split(strings.TrimRight(raw, "\n \t"), "\n")
-	lines := make([]string, len(rawLines))
-	for i, l := range rawLines {
-		lines[i] = ansi.Strip(l)
-	}
 	bottom, top := -1, -1
-	for i := len(lines) - 1; i >= 0; i-- {
-		if !isRuleLine(lines[i]) {
+	for i := len(rawLines) - 1; i >= 0; i-- {
+		if !isRuleLine(ansi.Strip(rawLines[i])) {
 			continue
 		}
 		if bottom < 0 {
@@ -435,17 +470,42 @@ func promptBoxText(raw string) (text string, ok bool) {
 		top = i
 		break
 	}
-	if top < 0 || bottom-top != 2 {
+	if top < 0 {
+		return nil
+	}
+	return rawLines[top+1 : bottom]
+}
+
+// promptBoxText is the text in claude's input box in a capture-pane -e (raw,
+// escapes kept): the one line between the last two rules, after the "❯",
+// with dim ghost text (a placeholder or a suggested prompt) read as "". ok is
+// false when there is no such box, or it holds more (or fewer) than one
+// line.
+func promptBoxText(raw string) (text string, ok bool) {
+	rows := promptBoxRows(raw)
+	if len(rows) != 1 {
 		return "", false
 	}
-	rest, found := strings.CutPrefix(strings.TrimSpace(lines[top+1]), "❯")
+	rest, found := strings.CutPrefix(strings.TrimSpace(ansi.Strip(rows[0])), "❯")
 	if !found {
 		return "", false
 	}
-	if dimOnly(rawLines[top+1]) {
+	if dimOnly(rows[0]) {
 		return "", true
 	}
 	return strings.TrimSpace(rest), true
+}
+
+// promptBoxHolds reports whether any row of claude's input box (see
+// promptBoxRows) contains text: what remoteExitCmd reads after clearing a
+// refused /exit, to tell whether it is still there.
+func promptBoxHolds(raw, text string) bool {
+	for _, row := range promptBoxRows(raw) {
+		if strings.Contains(ansi.Strip(row), text) {
+			return true
+		}
+	}
+	return false
 }
 
 // stripLines is raw with every line's escapes removed: the plain capture the
@@ -479,16 +539,20 @@ func stripLines(raw string) string {
 //     prompt is not harmless, see remoteExitDismissArgs) and proceeds on the
 //     clean screen.
 //  3. The input box on that screen is judged by remoteExitPromptNote: vim
-//     NORMAL mode, or no box it recognises, refuses before anything is
-//     typed.
+//     NORMAL mode, a draft spanning more than one row, or no box it
+//     recognises, refuses before anything is typed. A vim NORMAL reading
+//     that rests on an assumed vim mode (no claude config parsed) refuses as
+//     remoteExitVimUnknownNote instead.
 //  4. Only then does sendPromptKeys send C-u and "/exit", and only if the
 //     commit was not cancelled meanwhile. Right before the Enter the signal
-//     is read again and the box captured again: the Enter goes only to a box
-//     holding exactly "/exit" (promptBoxText). Anything else (what C-u left
-//     of a multi-line draft, say) refuses as remoteExitNotClearedNote. A
-//     failed, cancelled or refused Enter leaves "/exit" typed in the prompt,
-//     and a failed literal send may leave part of it, so each is cleared
-//     best-effort.
+//     is read again, the box captured again, and the signal read once more:
+//     the Enter goes only to a box holding exactly "/exit" (promptBoxText).
+//     Anything else (what C-u left of a draft, say) refuses as
+//     remoteExitNotClearedNote. A failed, cancelled or refused Enter leaves
+//     "/exit" typed in the prompt, and a failed literal send may leave part
+//     of it, so each is cleared best-effort; after a refusal's clear the box
+//     is read once more, and an "/exit" still in it is reported as left
+//     typed.
 //
 // From step 2's Escape on, a refusal or a cancel says the dialog was closed
 // and is flagged dialogClosed (see afterEscape inside).
@@ -498,9 +562,21 @@ func stripLines(raw string) string {
 // reason (see abortTeardown). A send whose commit was already cancelled is
 // dropped by the handler, except that a "left typed" warning (leftTyped) or
 // a dialog the Escape already answered (dialogClosed) is still shown on the
-// chip. The desk keys keep teardownSendCmd: someone at
-// the pane can see the screen.
+// chip. Every left-typed answer also goes to the warning log. The desk keys
+// keep teardownSendCmd: someone at the pane can see the screen.
 func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.Bool) tea.Cmd {
+	send := remoteExitSend(selfPane, paneDir, kind, cancelled)
+	return func() tea.Msg {
+		msg := send()
+		if s, ok := msg.(teardownSentMsg); ok && s.leftTyped {
+			warnLogf("remote end: /exit may be left typed in claude's prompt (self=%s): %s", selfPane, s.note)
+		}
+		return msg
+	}
+}
+
+// remoteExitSend is remoteExitCmd's send, before its left-typed warning.
+func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
 		isCancelled := func(step string) bool {
 			if cancelled != nil && cancelled.Load() {
@@ -546,13 +622,20 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 		// dismissed, a permission prompt rejected), or the refusal reads as if
 		// nothing on the pane was touched, and is flagged dialogClosed so the
 		// handler shows it even when a cancel meanwhile makes it drop the
-		// answer: claude's state changed with nobody watching.
+		// answer: claude's state changed with nobody watching. A dialog still
+		// on screen after the Escape says only that the Escape went in.
 		afterEscape := func(note string, leftTyped bool) teardownSentMsg {
-			if dismissed {
-				warnLogf("remote end: %s on %s after the Escape closed a dialog", note, pane)
-				return teardownSentMsg{note: "dialog closed, then " + note, keepNote: true, leftTyped: leftTyped, dialogClosed: true}
+			if !dismissed {
+				return teardownSentMsg{note: note, keepNote: true, leftTyped: leftTyped}
 			}
-			return teardownSentMsg{note: note, keepNote: true, leftTyped: leftTyped}
+			if !leftTyped { // remoteExitCmd warns of a left-typed answer itself
+				warnLogf("remote end: %s on %s after the Escape", note, pane)
+			}
+			full := "dialog closed, then " + note
+			if note == remoteExitDialogOpenNote {
+				full = "Escape sent, but " + note
+			}
+			return teardownSentMsg{note: full, keepNote: true, leftTyped: leftTyped, dialogClosed: true}
 		}
 		if note != "" {
 			teardownLogf("remote end: screen check on %s refused: %s (state=%v capture err=%v dismissed=%v)", pane, note, kind, err, dismissed)
@@ -561,16 +644,23 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 		// The input box itself: C-u clears only the cursor's line, and in vim
 		// NORMAL mode "/exit" would run as motions, so either way the Enter
 		// could submit text nobody on the phone saw.
-		if note := remoteExitPromptNote(raw, remoteExitVimMode()); note != "" {
+		vim, assumed := remoteExitVimMode()
+		if note := remoteExitPromptNote(raw, vim); note != "" {
+			if note == remoteExitVimNormalNote && assumed {
+				// The box reads as NORMAL only because no footer says INSERT
+				// and vim mode was assumed on: claude's config did not parse.
+				warnLogf("remote end: refusing on %s: no claude config file parsed, so vim mode was assumed and the prompt reads as NORMAL", pane)
+				note = remoteExitVimUnknownNote
+			}
 			teardownLogf("remote end: prompt check on %s refused: %s (dismissed=%v)", pane, note, dismissed)
 			return afterEscape(note, false)
 		}
-		if isCancelled("/exit") {
+		if isCancelled(exitCommandText) {
 			return afterEscape(remoteExitCancelledNote, false)
 		}
 		// refusal is set by beforeEnter when the box, read again after the
 		// literal, holds anything but exactly "/exit": what is left of a
-		// multi-line draft, or a cursor C-u did not reach.
+		// draft, or a cursor C-u did not reach.
 		refusal := ""
 		beforeEnter := func() bool {
 			if cancelled != nil && cancelled.Load() {
@@ -581,25 +671,34 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 			switch {
 			case err != nil:
 				refusal = "couldn't read the prompt"
-			case !ok || text != "/exit":
+			case !ok || text != exitCommandText:
 				refusal = remoteExitNotClearedNote
 			default:
-				return true
+				// The capture took a tmux round trip: a cancel that landed
+				// meanwhile still stops the Enter.
+				return cancelled == nil || !cancelled.Load()
 			}
 			teardownLogf("remote end: not submitting on %s: %s (box=%q ok=%v err=%v)", pane, refusal, text, ok, err)
 			return false
 		}
-		err = sendPromptKeys(pane, "/exit", beforeEnter)
+		err = sendPromptKeys(pane, exitCommandText, beforeEnter)
 		if errors.Is(err, errPromptKeysCancelled) {
 			if refusal != "" {
-				if !clearUnsubmitted(pane, "/exit") {
+				if !clearUnsubmitted(pane, exitCommandText) {
 					return afterEscape("/exit may be left typed in prompt", true)
+				}
+				// The C-u went in, but it clears only the cursor's line: read
+				// the box again, and if /exit is still there say so.
+				if raw, err := (execRemoteTmux{}).capture(pane, true, 0); err == nil && promptBoxHolds(raw, exitCommandText) {
+					teardownLogf("remote end: /exit still in %s's prompt after the clear", pane)
+					return afterEscape("/exit may be left typed in prompt", true)
+				} else if err != nil {
+					teardownLogf("remote end: reading %s's prompt after the clear failed: %v", pane, err)
 				}
 				return afterEscape(refusal, false)
 			}
 			teardownLogf("remote end: commit cancelled before the Enter on %s; clearing /exit", pane)
-			if !clearUnsubmitted(pane, "/exit") {
-				teardownLogf("remote end: /exit may be left typed in %s's prompt after a cancel", pane)
+			if !clearUnsubmitted(pane, exitCommandText) {
 				return afterEscape("/exit may be left typed in prompt", true)
 			}
 			return afterEscape(remoteExitCancelledNote, false)
@@ -611,19 +710,19 @@ func remoteExitCmd(selfPane, paneDir string, kind StateKind, cancelled *atomic.B
 				// "/exit" is in the prompt, unsubmitted: the next Enter anyone
 				// presses would end the session after the phone was told it
 				// stayed up. Clear it, and say on the chip if that failed too.
-				if clearUnsubmitted(pane, "/exit") {
+				if clearUnsubmitted(pane, exitCommandText) {
 					return teardownSentMsg{note: "couldn't submit /exit", keepNote: true}
 				}
 				return teardownSentMsg{note: "/exit typed but not submitted", keepNote: true, leftTyped: true}
 			case promptStageText:
 				// A send-keys -l killed part-way may have typed some of it.
-				if !clearUnsubmitted(pane, "/exit") {
+				if !clearUnsubmitted(pane, exitCommandText) {
 					return teardownSentMsg{note: "/exit may be left typed in prompt", keepNote: true, leftTyped: true}
 				}
 			}
 			return teardownSentMsg{note: "couldn't type /exit", keepNote: true}
 		}
-		return teardownSentMsg{pane: pane, sent: "/exit"}
+		return teardownSentMsg{pane: pane, sent: exitCommandText}
 	}
 }
 

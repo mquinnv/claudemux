@@ -71,9 +71,9 @@ func recordWriteSucceeded(session string) {
 
 // recordDue reports whether a heartbeat should be written now: inside tmux,
 // bound to a session that can be resumed, not tearing down (a write racing
-// the teardown's delete would bring the record back), and either the one
-// retry of a kill-failure rewrite is owed (recordRetry, which the poll
-// clears as it writes), the interval has passed, or the published state or
+// the teardown's delete would bring the record back), and either a retry is
+// owed (recordRetry, which the poll clears as it writes), the interval has
+// passed, or the published state or
 // defer mark changed — so a record never says Idle about a session that
 // died mid-turn a few seconds later, nor loses a blocker typed just before a
 // reboot.
@@ -263,9 +263,10 @@ func mergeTmuxRecord(r sessionRecord, out string) (sessionRecord, bool) {
 //
 // A failed (or empty) lookup decides nothing: the pane may be gone with its
 // session, or tmux was slow. It goes to the warning log and asks for a retry
-// (recordRetryMsg): a head still running to receive it is one whose session
-// stands, and the next poll writes the record; a head the kill took never
-// reads the message.
+// (recordRetryMsg): a head still running to receive it is most likely one
+// whose session stands, and the next poll writes the record; a head the kill
+// took never reads the message. A kill that lands only after that write
+// leaves a stale record behind, as a heartbeat written just before it would.
 func writeRecordIfSessionStandsCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd {
 	write := writeRecordCmd(selfPane, dir, r, at)
 	return func() tea.Msg {

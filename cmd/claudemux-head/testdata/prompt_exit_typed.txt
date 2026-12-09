@@ -1,0 +1,40 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.339[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mOpus 5.5 · Claude Ultra[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m/tmp/project · [38;5;114m]8;id=example;https://claude.ai/code/session_EXAMPLE?from=cli\/rc[39m]8;;\
+
+[38;5;246m  ⎿  SessionStart:startup says: ○○○ example hook: session started[39m
+[38;5;246m  ⎿  SessionStart:startup says: example hook: nothing to report[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  [38;5;153m❯ /[1mexit[0m[38;5;153m                                                           [1mExit[0m[38;5;153m the CLI
+[39m  [38;5;246m  /context7-mcp                                                   This skill should be used when the user asks about libraries, frameworks, API references,[39m
+                                                                    [38;5;246mor needs code examples. Activates for setup questions, code generation involving librarie…[39m
+  [38;5;246m  /context7:context7-mcp                                          This skill should be used when the user asks about libraries, frameworks, API references,[39m
+                                                                    [38;5;246mor needs code examples. Activates for setup questions, code generation involving librarie…[39m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [38;5;153m/exit[39m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[39m  [38;5;246m-- INSERT --[39m [38;5;220m⏵⏵ auto mode on[38;5;246m (shift+tab to cycle)[39m

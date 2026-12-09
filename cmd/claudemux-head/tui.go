@@ -170,9 +170,12 @@ type model struct {
 	lastRecordAt    time.Time
 	lastRecordState string
 	lastRecordDefer string
-	// recordRetry makes recordDue true for one more write. Set by the
-	// kill-failure rewrite (abortKillFailed), whose record was deleted ahead
-	// of the kill and whose own write may fail without a message: it buys one
+	// recordRetry makes recordDue true for one more write. Set by every
+	// path that rewrites a record deleted ahead of the kill: abortKillFailed
+	// on an explicit kill failure, whose own write may fail without a
+	// message; the recordRetryMsg handler, for a deadline abort whose session
+	// lookup failed (writeRecordIfSessionStandsCmd); and the killFailedMsg
+	// handler for a kill failing after its deadline abort. It buys one
 	// immediate retry, by the next poll, rather than waiting out
 	// sessionRecordInterval. It is one-shot, not "until a write lands": the
 	// poll clears it as it issues that retry (and a recordWrittenMsg clears it
@@ -472,27 +475,17 @@ type model struct {
 	// worktree still exists).
 	teardownBlockReason string
 	teardownProbing     bool
-	// teardownKilling marks the kill in flight: claudeGoneMsg reported claude
-	// gone and started killSessionCmd. While it is set the exit wait neither
-	// re-probes (each probe would start another kill) nor applies
-	// teardownExitTimeout (a "claude didn't exit" abort would publish a false
-	// failed verdict while the kill is still running), and esc is ignored
-	// (claude is already gone and the kill cannot be called back), as is a
-	// session rotation (switchSession). Any abortTeardown clears it (a
-	// killFailedMsg, the teardownKillTimeout deadline), and so does a new
-	// commit; a kill that lands takes the head with the session.
-	teardownKilling bool
 	// teardownKillEscAt stamps the last esc pressed while the kill was in
 	// flight, which it cannot stop: for teardownNoteTTL the Exiting chip says
 	// so (teardownChipText) rather than leaving the key unanswered.
 	teardownKillEscAt time.Time
-	// teardownKillAt stamps the start of the kill (teardownKilling), set only
-	// when a kill was actually issued (zero otherwise). A kill
-	// still unresolved teardownKillTimeout later aborts as a failed kill (see
-	// abortKillFailed): kill-session can exit 0 and leave the head standing
-	// (a grouped session whose windows live on), and without a deadline the
-	// head would sit in Exiting forever, publishing no verdict and refusing
-	// every later request as "already exiting".
+	// teardownKillAt stamps the start of the kill, set only when a kill was
+	// actually issued (zero otherwise); non-zero is the kill in flight (see
+	// killing). A kill still unresolved teardownKillTimeout later aborts as a
+	// failed kill (see abortKillFailed): kill-session can exit 0 and leave the
+	// head standing (a grouped session whose windows live on), and without a
+	// deadline the head would sit in Exiting forever, publishing no verdict
+	// and refusing every later request as "already exiting".
 	teardownKillAt time.Time
 	// teardownExitPane is the pane /exit was typed into, reported by its
 	// teardownSentMsg. The exit wait watches this pane and no other (see
@@ -937,14 +930,14 @@ func (m *model) switchSession(jsonlPath string, now time.Time) tea.Cmd {
 	// certifying a submission that never happened and removing the only bound
 	// on how long teardownSent can sit there. Aborting says why instead.
 	//
-	// Except while the kill is in flight (teardownKilling), as with esc: claude
+	// Except while the kill is in flight (killing), as with esc: claude
 	// is gone and kill-session is running, so the kill usually still lands.
 	// Aborting would publish "failed" to the phone and rewrite the session
 	// record for a session about to vanish. The kill's own outcome
 	// (killFailedMsg, or the teardownKillTimeout deadline) settles it.
 	teardownLogf("switchSession phase=%v from=%s to=%s", m.teardown, m.jsonlPath, jsonlPath)
 	switch {
-	case m.teardown == teardownExiting && m.teardownKilling:
+	case m.teardown == teardownExiting && m.killing():
 		teardownLogf("switchSession: not aborting, the kill is in flight gen=%d", m.teardownGen)
 	case m.teardown != teardownIdle:
 		*m = m.abortTeardown("session rotated", now)
@@ -1656,13 +1649,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		warnLogf("Update: step returned %T, not model; %s queued end result(s) not written", next, lost)
 		return next, cmd
 	}
-	if len(nm.endResults) > 0 {
-		cmds := []tea.Cmd{cmd}
-		for _, v := range nm.endResults {
-			cmds = append(cmds, endResultCmd(nm.selfPane, v))
+	if n := len(nm.endResults); n > 0 {
+		// One option holds one verdict, and concurrent writes of several
+		// would land in no fixed order: only the last queued is written, so
+		// the option ends up holding it. Any it replaces go to the log.
+		for _, v := range nm.endResults[:n-1] {
+			teardownLogf("remote end: verdict %q replaced by a later one in the same step; not written", v)
 		}
+		last := nm.endResults[n-1]
 		nm.endResults = nil
-		return nm, tea.Batch(cmds...)
+		return nm, tea.Batch(cmd, endResultCmd(nm.selfPane, last))
 	}
 	return next, cmd
 }
@@ -1703,7 +1699,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// for teardownChip's TTL branch, so this doesn't leave a stray
 			// abort reason on the status line.
 			if m.teardown != teardownIdle {
-				if m.teardownKilling {
+				if m.killing() {
 					// claude is already gone and the kill is running: it
 					// cannot be called back, and an abort here would only
 					// publish a false verdict. The kill lands (taking the
@@ -1944,7 +1940,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.teardownAuto && !m.teardownInWorktree))
 			}
 		case teardownExiting:
-			if m.teardownKilling {
+			if m.killing() {
 				// claude is gone and the kill is running; its failure, if
 				// any, aborts through killFailedMsg. A kill that has neither
 				// landed nor failed by teardownKillTimeout counts as failed:
@@ -2367,7 +2363,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case claudeGoneMsg:
 		m.teardownProbing = false
-		if m.teardown != teardownExiting || !msg.gone || m.teardownKilling {
+		if m.teardown != teardownExiting || !msg.gone || m.killing() {
 			return m, nil
 		}
 		// Ended on purpose: never offer this session back after a reboot.
@@ -2375,7 +2371,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// with it; a failed kill writes the record back (killFailedMsg).
 		removeSessionRecord(sessionRecordDir(), m.recordName)
 		kill := tagKillFailed(m.teardownGen, killSessionCmd(m.selfPane))
-		m.teardownKilling = kill != nil
 		if kill != nil {
 			// The deadline's start, only for a kill actually issued.
 			m.teardownKillAt = time.Now()
@@ -2695,7 +2690,7 @@ func truncateRunes(s string, max int) string {
 // judging a directory other than the one the user is looking at, and "dirty
 // tree" alone sends them to check the wrong one.
 func (m model) teardownChipText(now time.Time) string {
-	if m.teardown == teardownExiting && m.teardownKilling &&
+	if m.teardown == teardownExiting && m.killing() &&
 		!m.teardownKillEscAt.IsZero() && now.Sub(m.teardownKillEscAt) < teardownNoteTTL {
 		return "⏻ " + teardownKillEscNote
 	}
@@ -2710,7 +2705,7 @@ func (m model) teardownChipText(now time.Time) string {
 // arrived after its attempt was cancelled: sent (the text submitted) went in
 // regardless.
 func teardownSentLateNote(sent string) string {
-	if sent == "/exit" {
+	if sent == exitCommandText {
 		return "/exit was already sent; claude may exit"
 	}
 	if sent == "" {
@@ -2718,6 +2713,17 @@ func teardownSentLateNote(sent string) string {
 	}
 	return "wrap-up was already sent"
 }
+
+// killing reports the kill in flight: claudeGoneMsg reported claude gone and
+// started killSessionCmd (teardownKillAt is set). While it holds the exit
+// wait neither re-probes (each probe would start another kill) nor applies
+// teardownExitTimeout (a "claude didn't exit" abort would publish a false
+// failed verdict while the kill is still running), and esc is ignored
+// (claude is already gone and the kill cannot be called back), as is a
+// session rotation (switchSession). Any abortTeardown ends it (a
+// killFailedMsg, the teardownKillTimeout deadline), and so does a new
+// commit; a kill that lands takes the head with the session.
+func (m model) killing() bool { return !m.teardownKillAt.IsZero() }
 
 // teardownKillEscNote answers an esc pressed while the kill is in flight.
 const teardownKillEscNote = "closing the tmux session; esc can't stop it"
@@ -3595,7 +3601,7 @@ func (m model) teardownKey() (model, tea.Cmd) {
 // and the Enter is not sent.
 func (m model) commitTeardownExit(now time.Time) (model, tea.Cmd) {
 	cancel := new(atomic.Bool)
-	return m.commitTeardownExitWith(now, time.Time{}, cancel, teardownSendCmd(m.selfPane, m.paneDir, "/exit", cancel))
+	return m.commitTeardownExitWith(now, time.Time{}, cancel, teardownSendCmd(m.selfPane, m.paneDir, exitCommandText, cancel))
 }
 
 // commitTeardownExitWith is commitTeardownExit with the caller's own /exit
@@ -3618,7 +3624,6 @@ func (m model) commitTeardownExitWith(now, remoteAt time.Time, cancel *atomic.Bo
 	m.teardownAt = now
 	m.endRemoteAt = remoteAt
 	m.endExitCancel = cancel
-	m.teardownKilling = false
 	m.teardownKillAt = time.Time{}
 	m.teardownKillEscAt = time.Time{}
 	m.teardownProbing = false
@@ -3956,9 +3961,10 @@ const killFailedNote = "couldn't close the tmux session"
 //
 // deadline marks the teardownKillTimeout path. There the kill may still land,
 // so the record is written only once has-session confirms the session still
-// stands (writeRecordIfSessionStandsCmd), and no retry is owed: a head that
-// survives rewrites it at its next heartbeat. An explicit killFailedMsg is
-// proof enough, so its write is unconditional.
+// stands (writeRecordIfSessionStandsCmd), and no retry is owed unless the
+// session lookup fails (recordRetryMsg): otherwise a head that survives
+// rewrites it at its next heartbeat. An explicit killFailedMsg is proof
+// enough, so its write is unconditional.
 //
 // lastRecordAt, lastRecordState and lastRecordDefer (recordDue's bookkeeping,
 // which the heartbeat advances as it issues a write) are not advanced here;
@@ -4008,7 +4014,6 @@ func (m model) abortTeardown(note string, now time.Time) model {
 	m.teardownBlocked = false
 	m.teardownBlockReason = ""
 	m.teardownProbing = false
-	m.teardownKilling = false
 	m.teardownKillAt = time.Time{}
 	m.teardownExitPane = ""
 	m.teardownSubmitted = false
