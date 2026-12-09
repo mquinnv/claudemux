@@ -155,13 +155,17 @@ func launchWaits(followActive bool, selfPane string) bool {
 // the path to adopt and the route that chose it ("mapped", "mru-fallback",
 // "continued-in"), or "" to keep the current binding.
 //
-// claudeGone is "tmux answered, and this session has no claude pane": the
-// claude exited and its pane closed. The MRU fallback is then skipped. It
-// exists for a tmux read that failed, which looks like no pane; when the read
-// succeeded, the newest transcript in the dir is never this session's. A
-// project dir is shared by every session launched from that repo, so the
-// fallback adopted whichever sibling wrote last, and the orphaned head showed
-// another session's topic and state.
+// claudeGone is "tmux answered, and this session has no live claude pane
+// (it exited; a clean exit also closes the pane), though one ran here" — see
+// claudeGoneFrom. A crashed claude whose dead pane is still on screen counts
+// too: listPanes filters dead panes. The MRU fallback is then skipped. It
+// exists for a tmux read that failed, which looks like no pane, and for the
+// launch window before claude starts (a shell or the op_env `boot` holder),
+// which is why claudeGone requires a claude to have run. Once one has run
+// and gone, the newest transcript in the dir is a different one: a project
+// dir is shared by every session launched from that repo, so the fallback
+// adopted whichever sibling wrote last, and the orphaned head showed another
+// session's topic and state.
 func followTarget(mapped string, haveClaudePane, claudeGone bool, jsonlPath string, waitingSince time.Time, superseded map[string]string, projectsDir string) (string, string) {
 	if claudeGone {
 		haveClaudePane = false
@@ -189,11 +193,12 @@ func followTarget(mapped string, haveClaudePane, claudeGone bool, jsonlPath stri
 	} else if claudeGone {
 		// No fallback: see claudeGone above.
 	} else if mra := followFallback(jsonlPath, waitingSince); mra != "" {
-		// "No claude pane at all" — a wedged or slow tmux (listPanes has a
-		// 2s deadline) looks identical to a genuinely absent pane here, and
-		// this fallback then adopts whichever transcript in the dir was
-		// touched last (while waiting, only one touched since the wait
-		// began — see followFallback).
+		// No claude pane seen, and not claudeGone: reached only when tmux
+		// failed to answer (a wedged or slow tmux; listPanes has a 2s
+		// deadline) or before any claude has run here (a shell or the boot
+		// holder in its pane). This fallback then adopts whichever
+		// transcript in the dir was touched last (while waiting, only one
+		// touched since the wait began — see followFallback).
 		return mra, "mru-fallback"
 	}
 	// The current binding itself may have been continued elsewhere with no

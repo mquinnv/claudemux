@@ -264,7 +264,7 @@ func TestClaudePaneIsSticky(t *testing.T) {
 
 // Outside tmux the command reports the failure rather than shelling out.
 func TestRestartClaudeCmdNoPane(t *testing.T) {
-	msg := restartClaudeCmd("", "/nonexistent", "", "", launchRecord{}, 0)()
+	msg := restartClaudeCmd("", "/nonexistent", "/launch", "", "", launchRecord{}, headShape{})()
 	got, ok := msg.(claudeRestartMsg)
 	if !ok {
 		t.Fatalf("got %T, want claudeRestartMsg", msg)

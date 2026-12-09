@@ -125,7 +125,8 @@ func TestFollowTargetWaitingWithUnmappedPane(t *testing.T) {
 	if next, via := followTarget(fresh, true, false, placeholder, since, nil, t.TempDir()); next != fresh || via != "mapped" {
 		t.Fatalf("followTarget(mapped) = (%q, %q), want (%q, mapped)", next, via, fresh)
 	}
-	// No claude pane at all: the fallback, narrowed by the wait.
+	// No claude pane seen (read failed or claude not yet started): the
+	// fallback, narrowed by the wait.
 	if next, via := followTarget("", false, false, placeholder, since, nil, t.TempDir()); next != fresh || via != "mru-fallback" {
 		t.Fatalf("followTarget(no pane) = (%q, %q), want (%q, mru-fallback)", next, via, fresh)
 	}

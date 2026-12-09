@@ -1213,8 +1213,9 @@ create_session() {
   tmux set -p -t "$claude_pane" @claudemux_claude_cmd "$claude_cmd"
   # And a copy on the head's pane. A clean exit closes claude's pane
   # (remain-on-exit=failed keeps only failures), taking its option with it;
-  # the head's pane outlives it, and `c` splits a new claude pane from this
-  # copy (cmd/claudemux-head/clauderecreate.go). The head keeps it current.
+  # the head's pane outlives it, and `c` recreates claude's pane from this
+  # copy (cmd/claudemux-head/clauderecreate.go). A head that follows the
+  # session (the default; not one pinned with --session) keeps it current.
   tmux set -p -t "$head_pane" @claudemux_claude_cmd "$claude_cmd"
 
   # With an op_env, claude's launch is handed to a background injector so the
