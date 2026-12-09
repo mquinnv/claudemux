@@ -150,7 +150,7 @@ func TestBuildSwSnapshotStripsBadgeFromTopic(t *testing.T) {
 func TestPublishedStateKindRoundTrips(t *testing.T) {
 	kinds := []StateKind{
 		StateIdle, StateThinking, StateTool, StateAwaiting, StateError,
-		StateCompacting, StateBackground, StateAsking, StateWaiting, StateUnsure,
+		StateCompacting, StateBackground, StateAsking, StateWaiting, StateUnsure, StateBlocked,
 	}
 	for _, k := range kinds {
 		v := statePublishValue(State{Kind: k, ToolName: "Bash", BgCount: 2})

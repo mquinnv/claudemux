@@ -75,6 +75,15 @@ func main() {
 		os.Exit(2)
 	}
 
+	// `session model` is how bin/claudemux restores a resumed session's model.
+	if len(os.Args) > 1 && os.Args[1] == "session" {
+		if len(os.Args) > 2 && os.Args[2] == "model" {
+			os.Exit(runSessionModel(os.Args[3:], os.Stdout, os.Stderr))
+		}
+		fmt.Fprintln(os.Stderr, "usage: claudemux-head session model [--config-dir DIR] <session-id>")
+		os.Exit(2)
+	}
+
 	// `boot` holds a pane and then execs its trailing command, so it must be
 	// dispatched before flag.Parse() for the same reason `config` is: the
 	// command after `--` is not this binary's to parse.

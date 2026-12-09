@@ -87,8 +87,8 @@ func buildRemoteDetail(in remoteInputs) remoteDetail {
 		case in.Sess.State == "Idle":
 			fillIdle(&d, in)
 		case isWaiting(in.Sess.State):
-			// Asking, Awaiting or an ask tool call, but no dialog we can
-			// see: never guess at keys.
+			// Asking, Awaiting, an ask tool call or Blocked, but no dialog
+			// we can see: never guess at keys.
 			d.Kind, d.Note = "desk", noteAtDesk
 		default:
 			// Opened from the fleet list while busy.

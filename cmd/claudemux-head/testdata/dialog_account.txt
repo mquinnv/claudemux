@@ -1,0 +1,18 @@
+⏺ Both agents are running. I'll pick the results up when they report back.
+
+✻ Waiting for 2 background agents to finish
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  This session belongs to another account
+
+  Started as    someone@example.co.uk (someone@example.c's …
+  Logged in as  someone@example.com
+
+  ❯ Exit Claude Code
+    Change login
+    Copy to someone@example.com and continue
+    Continue, and don't ask again for someone@example.co.uk (…) → someone@example.com
+
+  Enter to confirm · Esc to exit
+

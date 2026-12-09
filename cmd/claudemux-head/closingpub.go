@@ -144,10 +144,16 @@ func swCloseTier(closing, state string) int {
 }
 
 // swClosingText is closingText with the row's state folded in, so a wrap-up
-// that is asking its question does not read as blocked.
+// that is asking its question does not read as blocked, and one stuck on a
+// Blocked dialog (a "Blocked:<reason>" state — the account dialog) does not
+// read as still wrapping up: it matches the BLOCKED badge swCloseBadgeLabel
+// gives that row.
 func swClosingText(closing, state string) string {
 	if swCloseAsking(closing, state) {
 		return "⏻ wrap-up needs an answer"
+	}
+	if _, blocked := publishedBlocked(state); blocked && closing == "wrapup" {
+		return closingText("blocked")
 	}
 	return closingText(closing)
 }
@@ -166,7 +172,9 @@ var swCloseStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("204"))
 //     either phase, or ended with the gate still shut. The waiting orange,
 //     filled, because the session is waiting on the human exactly as an
 //     Idle row is. CONFIRM is the question; BLOCKED means the wrap-up
-//     stopped with the gate shut and nothing pending to answer.
+//     stopped with the gate shut and nothing pending to answer, or is
+//     stuck on a dialog that is not its question (a "Blocked:<reason>"
+//     state — the account dialog).
 //   - ready: the gate is open (or `X` armed the direct kill); one more key
 //     in the head ends the session. Filled rose.
 var (
@@ -187,13 +195,21 @@ const swCloseBadgeLabelW = 7
 // waiting is waiting on the human. The head publishes "blocked" for a wrap-up
 // that rests with the worktree still there, a pending question included, so a
 // question in either phase is CONFIRM and BLOCKED is left for a wrap-up that
-// stopped without one.
+// stopped without one — and for a "wrapup" row whose state is
+// "Blocked:<reason>" (the account dialog), which is waiting on the human but
+// not on the wrap-up's confirmation.
 func swCloseBadgeLabel(closing, state string) (string, lipgloss.Style) {
 	if swCloseAsking(closing, state) {
 		return "CONFIRM", swBadgeCloseWaitStyle
 	}
 	switch closing {
 	case "wrapup":
+		// A wrap-up that landed on a Blocked dialog (the account dialog) is
+		// waiting on the human, but not on /done's confirmation: CONFIRM
+		// would name a question that is not there.
+		if _, blocked := publishedBlocked(state); blocked {
+			return "BLOCKED", swBadgeCloseWaitStyle
+		}
 		if isWaiting(state) {
 			return "CONFIRM", swBadgeCloseWaitStyle
 		}

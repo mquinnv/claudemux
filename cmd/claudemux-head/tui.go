@@ -145,11 +145,13 @@ type model struct {
 	// dialog the hook's marker (same dir) announced — see permit.go.
 	permit permitWatch
 	// quiet watches the pane for a dialog no hook announced, while the
-	// transcript is still and the state says busy (permit.go). quietBusy and
-	// quietLast are the inputs recompute saw, before any dialog override.
-	quiet     quietWatch
-	quietBusy bool
-	quietLast time.Time
+	// transcript is still and the state says busy — or Idle with the trail
+	// the account dialog leaves (permit.go, blocked.go). quietArmed and
+	// quietLast are the inputs recompute saw, after askOverride and before
+	// the permit and quiet overrides.
+	quiet      quietWatch
+	quietArmed bool
+	quietLast  time.Time
 	// trust tracks whether the claude pane is showing the folder trust
 	// dialog, which blocks a session before any hook or transcript exists —
 	// see trust.go. claudeUnmapped is the poll's half of its gate: a claude
@@ -718,9 +720,9 @@ func (m *model) recomputeFromEvents(now time.Time) {
 	bgCount, bgOldest := m.bg.outstanding(now)
 	m.state = classifyState(m.allEvents, bgCount, bgOldest, m.bg.unsure(), now)
 	m.state = askOverride(m.state, m.allEvents, askMarkerTime(m.askDir, m.sessionID))
-	m.quietBusy = quietBusy(m.state)
+	m.quietArmed = quietArmed(m.state, m.allEvents)
 	m.quietLast = lastEventTime(m.allEvents)
-	m.quiet.rebind(m.quietBusy, m.quietLast)
+	m.quiet.rebind(m.quietArmed, m.quietLast)
 	permit := readPermitMarker(m.askDir, m.sessionID)
 	m.state = permitOverride(m.state, permit, m.permit.confirmed(permit))
 	m.state = quietOverride(m.state, m.quiet)
@@ -1325,6 +1327,10 @@ type dataMsg struct {
 // fires a spurious extra call by itself, while Thinking/Tool ending the turn
 // as either Idle OR Background still does. Unsure is a turn-ended verdict
 // too — Idle with doubt attached — so it sits on the same side.
+//
+// Blocked is on the other side, with Asking and Awaiting, so Idle → Blocked →
+// Idle fires one call with nothing new to summarize. That is acceptable: the
+// account dialog is rare, and canSummarize bounds the call like any other.
 func turnEndedByIdle(kind StateKind) bool {
 	return kind == StateIdle || kind == StateBackground || kind == StateUnsure
 }
@@ -1761,7 +1767,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.permit.probing = true
 			cmds = append(cmds, permitProbeCmd(m.claudePane, permit.At))
 		}
-		if m.quiet.probeDue(m.quietBusy, m.quietLast, m.claudePane, now) {
+		if m.quiet.probeDue(m.quietArmed, m.quietLast, m.claudePane, now) {
 			m.quiet.probing = true
 			cmds = append(cmds, quietProbeCmd(m.claudePane, m.quiet.anchor))
 		}
@@ -1966,7 +1972,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case quietProbeMsg:
-		m.quiet.observe(msg.anchor, msg.up, msg.ok, time.Now())
+		m.quiet.observe(msg.anchor, msg.dialog, msg.ok, time.Now())
 		return m, nil
 
 	case trustProbeMsg:
@@ -2053,11 +2059,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.note != "" {
 			note := msg.note
-			if m.teardown == teardownExiting {
+			if m.teardown == teardownExiting && !msg.blocked {
 				// This send was the "/exit", not the wrap-up command — its
 				// failure note ("wrap-up didn't submit") would be a lie here.
 				// Reuse the exit-timeout wording instead of inventing a
-				// fourth abort reason.
+				// fourth abort reason. A blocked note is kept: it names the
+				// dialog the human has to answer (see exitBlockedNote).
 				note = "claude didn't exit"
 			}
 			return m.abortTeardown(note, time.Now()), nil
@@ -3289,6 +3296,14 @@ func (m model) teardownKey() (model, tea.Cmd) {
 		if m.selfPane == "" {
 			return m, nil // not in tmux: nothing to type into, nothing to kill
 		}
+		if m.state.Kind == StateBlocked {
+			// The wrap-up's text would be refused and its Enter would pick
+			// whichever choice the dialog has selected — by default, exiting
+			// Claude Code. Say why nothing happened instead.
+			m.teardownNote = teardownBlockedNote(m.state.ToolName)
+			m.teardownNoteAt = time.Now()
+			return m, nil
+		}
 		m.teardown = teardownSent
 		m.teardownAt = time.Now()
 		m.teardownPrompt = m.lastTyped
@@ -3306,7 +3321,9 @@ func (m model) teardownKey() (model, tea.Cmd) {
 			return m, nil
 		}
 		m.teardownSubmitted = false
-		return m, teardownSendCmd(m.selfPane, m.paneDir, m.teardownCmdText)
+		// The state check above is only as fresh as the last poll; the send
+		// looks at the pane itself before it types (see teardownWrapUpCmd).
+		return m, teardownWrapUpCmd(m.selfPane, m.paneDir, m.teardownCmdText)
 
 	case teardownReady:
 		m.teardown = teardownExiting
