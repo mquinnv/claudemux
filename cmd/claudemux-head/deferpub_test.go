@@ -200,10 +200,10 @@ func TestDeferWaitValue(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("deferValueArgs(wait) = %v, want %v", got, want)
 	}
-	if b := ansi.Strip(swDeferBadgeText(true)); b != "  WAIT " {
-		t.Errorf("swDeferBadgeText(true) = %q, want %q", b, "  WAIT ")
+	if b := ansi.Strip(swDeferBadgeText(swSession{DeferWait: true})); b != "  WAIT " {
+		t.Errorf("swDeferBadgeText(swSession{DeferWait: true}) = %q, want %q", b, "  WAIT ")
 	}
-	if lipgloss.Width(swDeferBadgeText(true)) > lipgloss.Width(swDeferBadgeText(false)) {
+	if lipgloss.Width(swDeferBadgeText(swSession{DeferWait: true})) > lipgloss.Width(swDeferBadgeText(swSession{})) {
 		t.Error("WAIT must not be wider than DEFER, which the topic reserve measures")
 	}
 }

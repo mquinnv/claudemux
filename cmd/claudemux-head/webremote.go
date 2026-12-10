@@ -219,6 +219,13 @@ type webRemote struct {
 	// doneCommand is teardown.command when it is a slash command, else "":
 	// what the page's /done button types (empty hides the button).
 	doneCommand string
+	// sleepFn and wakeFn are the lobby's sleep and wake paths
+	// (sleepremote.go), installed by setLobbyFns once the tea.Program
+	// exists; nil until then, when the endpoints answer 503 nolobby.
+	// lobbyMu guards both.
+	lobbyMu sync.Mutex
+	sleepFn func(name, reason string, edit bool) error
+	wakeFn  func(name, note string, undefer bool) error
 }
 
 // remoteTokenError is why the remote's API is off. Error is the detail for
@@ -382,6 +389,8 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 	api("POST /api/remote/send", r.handleSend)
 	api("POST /api/remote/key", r.handleKey)
 	api("POST /api/remote/defer", r.handleDefer)
+	api("POST /api/remote/sleep", r.handleSleep)
+	api("POST /api/remote/wake", r.handleWake)
 	api("GET /api/remote/projects", r.handleProjects)
 	api("POST /api/remote/new", r.handleNew)
 }
@@ -454,7 +463,12 @@ type remoteSession struct {
 	Model       string `json:"model,omitempty"`
 	Deferred    bool   `json:"deferred"`
 	DeferReason string `json:"defer_reason,omitempty"`
-	Closing     string `json:"closing,omitempty"`
+	// Sleeping and SleptAt (RFC 3339) as on the status page: a sleeping
+	// session has no pane, so the page shows Wake, Undefer and Edit
+	// blocker in place of the screen and composer.
+	Sleeping bool   `json:"sleeping,omitempty"`
+	SleptAt  string `json:"slept_at,omitempty"`
+	Closing  string `json:"closing,omitempty"`
 	// Queue is the 1-based place in the conduct queue, 0 when not queued.
 	Queue int  `json:"queue"`
 	Pane  bool `json:"pane"`
@@ -549,6 +563,9 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 	if s.Deferred {
 		rs.DeferReason = sanitizeDeferReason(s.DeferReason)
 	}
+	if s.Sleeping {
+		rs.Sleeping, rs.SleptAt, rs.State = true, webSleptAt(s.SleptAt), "asleep"
+	}
 	return rs
 }
 
@@ -616,11 +633,11 @@ func (r *webRemote) lookup(name string) (swSession, bool) {
 // bottom of its claude pane, whether its prompt is empty, and the summary
 // model's suggestions for the current episode.
 type remoteSessionView struct {
-	Session     remoteSession      `json:"session"`
-	Screen      string             `json:"screen"`
+	Session remoteSession `json:"session"`
+	Screen  string        `json:"screen"`
 	// ScreenColor is Screen's lines as captured, SGR escapes kept, so the
 	// page can draw the pane in its own colors. Same line count as Screen.
-	ScreenColor string `json:"screen_color,omitempty"`
+	ScreenColor string             `json:"screen_color,omitempty"`
 	PromptEmpty bool               `json:"prompt_empty"`
 	Suggestions remoteSuggestState `json:"suggestions"`
 	// ScreenError says why Screen is empty when the pane could not be read.
@@ -835,6 +852,13 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	}
 	v := remoteSessionView{Session: toRemoteSession(s, pos)}
 	v.Session.Children = remoteChildren(all)[s.Name]
+	if s.Sleeping {
+		// No pane to capture, no transcript to read and nothing to draft
+		// for: the page shows the record's facts and the wake buttons.
+		v.Suggestions = remoteSuggestState{Status: suggestStatusOff}
+		remoteJSON(w, v)
+		return
+	}
 	captured := false
 	question := "" // dialogQuestion of the captured screen
 	if s.ClaudePane != "" {
@@ -1136,6 +1160,11 @@ func (r *webRemote) target(w http.ResponseWriter, name, episode string, send boo
 	if !ok {
 		r.forgetAnswered(name)
 		remoteError(w, http.StatusNotFound, "gone", "no session named "+strconv.Quote(name))
+		return s, false
+	}
+	// A sleeper has no pane: say what it is rather than "no claude pane".
+	if s.Sleeping {
+		remoteAsleep(w, name)
 		return s, false
 	}
 	if s.ClaudePane == "" {
@@ -1641,7 +1670,9 @@ func (r *webRemote) handleDefer(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.writeMu.Lock()
-	defer r.writeMu.Unlock()
+	// Unlocked early for a sleeper, whose edit waits on the lobby.
+	unlock := sync.OnceFunc(r.writeMu.Unlock)
+	defer unlock()
 	if err := req.Context().Err(); err != nil {
 		teardownLogf("remote: defer=%v for %s dropped, client gone: %v", body.On, body.Name, err)
 		return
@@ -1649,6 +1680,10 @@ func (r *webRemote) handleDefer(w http.ResponseWriter, req *http.Request) {
 	s, ok := r.lookup(body.Name)
 	if !ok {
 		remoteError(w, http.StatusNotFound, "gone", "no session named "+strconv.Quote(body.Name))
+		return
+	}
+	if s.Sleeping {
+		r.deferSleeper(w, s, body, unlock)
 		return
 	}
 	// A pane id resolves to its session for session-scoped options, and

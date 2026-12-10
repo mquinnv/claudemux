@@ -1726,7 +1726,7 @@ func TestSwModelDeferKeyEmptyListNoop(t *testing.T) {
 // rather than written down, so it moves with the layout — it was 97 before
 // the emoji marker and badge columns added four cells to the chrome.
 func swDeferNarrowestW() int {
-	return swRowChromeW + swTopicColMinW + lipgloss.Width(swDeferBadgeText(false))
+	return swRowChromeW + swTopicColMinW + lipgloss.Width(swDeferBadgeText(swSession{}))
 }
 
 func TestSwModelViewShowsDeferBadge(t *testing.T) {

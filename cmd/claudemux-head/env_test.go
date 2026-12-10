@@ -30,6 +30,10 @@ func TestMain(m *testing.M) {
 	// cache, stay out of the real ~/.claude/claudemux/poll, where a live head
 	// is the poller.
 	snapshotDir = func() string { return filepath.Join(xdg, "poll") }
+	// Sleep records and heartbeat records likewise: a test that forgets to
+	// swap these must never write or delete the real ~/.claude/claudemux.
+	sleepDirFn = func() string { return filepath.Join(xdg, "sleeping") }
+	heartbeatDirFn = func() string { return filepath.Join(xdg, "sessions") }
 	code := m.Run()
 	os.RemoveAll(xdg)
 	os.Exit(code)

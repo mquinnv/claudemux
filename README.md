@@ -356,7 +356,8 @@ project color with the project's `description:` under it, the action emoji and
 state, time in it, context %, model, and topic with the running summary (or last
 prompt) under it. Sessions being torn down sit in a separate rose panel below,
 with how far each teardown has got, and deferred sessions in a cyan panel under
-that, with the blocker each is waiting on. It refreshes itself every three seconds and dims
+that, with the blocker each is waiting on (a sleeping session wears a `SLEEP`
+pill there and says how long it has been asleep). It refreshes itself every three seconds and dims
 with "lobby not reachable" when the lobby is gone.
 
 Two more `web:` keys shape what teammates see:
@@ -382,7 +383,7 @@ no authentication: reachability is the tailnet's job, which is why the
 off the tailnet can reach it. `web.listen: ":7474"` would bind every interface,
 including whatever Wi-Fi the laptop is on; don't. The page is plain HTTP over
 the tailnet's WireGuard tunnel, and never acts on a session — nothing on it can
-defer, jump, or type. The phone remote below is different: it can defer, type
+defer, jump, or type. The phone remote below is different: it can defer, sleep, wake, type
 and press keys, including Esc, which interrupts a turn. It cannot jump. Because
 it acts on sessions, it is off by default and needs a token on top of the
 tailnet.
@@ -527,6 +528,29 @@ For each waiting session it shows:
   when nothing else is waiting. Defer sets the lobby's `d` mark (free text only: it never links to
   another session, and clearing it doesn't message the session), so a session you
   defer leaves both queues.
+- **Sleep**, beside Defer: the lobby's `s`. It asks for the blocker (pre-filled
+  with anything typed, or the current blocker), defers the session and shuts
+  its tmux session down. Like the lobby, it only sleeps an idle session; a busy
+  one is refused, with the reason under the blocker box. On a wide screen `S`
+  opens it (`s` stays Skip).
+- **A sleeping session** (`SLEEP` in the list) has no screen and no keyboard,
+  since it has no pane: its view shows the summary, the blocker and the last
+  prompt, with **Wake** (brings it back, still deferred, without moving the
+  desk), **Undefer** (asks what unblocked it, wakes it, types your note once
+  its prompt is empty, and clears the defer: the lobby's `s` on a sleeper)
+  and **Edit blocker** (rewrites the recorded blocker without waking it: the
+  lobby's `S`). On a wide screen `s` is Undefer and `S` Edit blocker there.
+  Sending, keys and Defer's clear are refused with "asleep" until it wakes.
+  These go through the lobby, which runs its own keys' code for them:
+  `POST /api/remote/sleep {name, reason}` and
+  `POST /api/remote/wake {name, note, undefer}`, plus
+  `POST /api/remote/defer {name, on: true, reason}` on a sleeping name for
+  Edit blocker. They answer 409 `busy` (sleep refused, with the lobby's
+  reason), 409 `asleep` / `awake` / `waking`, 404 `gone`, 400 `note` (a
+  note without `undefer`), 502 `launch` (a wake whose launcher failed, with
+  its last stderr line), 504 `timeout` (the lobby did not finish: 5 seconds
+  for a sleep or edit, the launcher's 30 seconds plus 10 for a wake; a wake
+  carries on) and 503 `nolobby` before the lobby is up.
 
 Tap **＋** to start a new session. The picker lists the projects under
 `launch.project_dirs`: each root's directories, and one level further down
@@ -633,6 +657,19 @@ row. On a deferred row it asks why the session is unblocked instead. `D` edits t
 below), `v` hides or shows the preview box, `Esc`
 returns to the session you came from (tmux's per-client last session), `n`
 starts a new session, `/` finds a session by name or PR number, `q` quits.
+
+`s` puts the selected session to sleep: it asks for the blocker as `d` does,
+defers the session, then shuts its tmux session down (only while Claude is idle;
+otherwise the prompt stays open and says why). `S` does the same with the blocker
+pre-filled. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes it
+(relaunched on the same conversation, still deferred) and then jumps to it; `s`
+asks what unblocked it, wakes it, and once its prompt is ready sends the note and
+clears the defer (an empty line wakes it and clears the defer silently); `S` edits
+its blocker without waking it; `X` twice (within five seconds) forgets it, deleting
+its sleep record, for a sleeper that can no longer wake (its launch directory is
+gone, say). Sessions deferred on a sleeper keep waiting, and follow it when it
+wakes. When a sleeper's blocker finishes, the lobby wakes it on its own; if that
+wake fails to launch, the lobby stops retrying it until you wake it by hand.
 
 `p` marks the selected session **first**: whenever it is waiting, the conductor
 takes you there before any other waiting session, including ones about to close.
@@ -1394,10 +1431,10 @@ Sessions cloned with `-n` share one `.claudemux.yml`, so `remix-2` restores to
 
 **Refreshing the summary.** Summaries normally land on their own, when a turn
 ends, and no more often than `summary.min_interval`. Click the status pane and
-press `s` to run one now — the interval is skipped, because a refresh you asked
+press `u` to run one now — the interval is skipped, because a refresh you asked
 for should not quietly do nothing just because an edge fired seconds ago. While
 the call is out the pane shows `⟳ summarizing`; an armed teardown takes that
-slot back, since it is the one that needs an answer. `s` does nothing when there
+slot back, since it is the one that needs an answer. `u` does nothing when there
 is no API key, and a second press while a call is in flight is ignored rather
 than billed twice. A pinned tab stays pinned: the summary and topic refresh, the
 window name does not.
@@ -1417,7 +1454,7 @@ marker was recognized.
 **Deferring from the status pane.** Press `d` to defer this session, or on a deferred
 one to ask why it is unblocked — the same mark the lobby's `d` sets on the
 selected row (see **Deferring a session** above). Either way the prompt takes the
-chip's place on the top line, and `D` re-opens the blocker prompt pre-filled to edit the blocker without
+chip's place on the top line, `s` does the same but also puts the session to sleep (defers it, then shuts its tmux session down, only while Claude is idle; `S` pre-fills the blocker), and `D` re-opens the blocker prompt pre-filled to edit the blocker without
 clearing the defer; the pane then shows a `◆ defer: <blocker>` chip while it's
 set, and the mark persists on the tmux session itself, so it survives a head
 restart and is visible to the lobby with no head running at all. With a lobby

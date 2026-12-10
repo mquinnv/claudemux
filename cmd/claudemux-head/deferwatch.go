@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,6 +17,9 @@ type fleetRow struct {
 	Name, Created, State string
 	Deferred             bool
 	Parent               string // @claudemux_parent, for ordering completion
+	// ParentCreated is @claudemux_parent_created. Only the wake's listing
+	// (parseWakeListing) reads it, to relink a woken parent's children.
+	ParentCreated string
 }
 
 // fleetFormat is the list-sessions row parseFleet reads, built from the option
@@ -50,12 +54,29 @@ const (
 	blockerGone                          // no live session with that name and creation time
 )
 
+// sleepingSet maps a sleeping session's name to its Created stamp as a
+// decimal string, the form deferLink.Created uses.
+type sleepingSet map[string]string
+
+func sleepingSetOf(recs []sleepRecord) sleepingSet {
+	set := make(sleepingSet, len(recs))
+	for _, r := range recs {
+		set[r.SessionName] = strconv.FormatInt(r.Created, 10)
+	}
+	return set
+}
+
 // judgeBlocker decides whether the blocker is out of the way. An unreadable
 // listing always holds: a failed tmux read is not evidence the blocker is
 // gone. The creation stamp is part of the identity so a recycled name is
 // "gone", not "still working".
-func judgeBlocker(link deferLink, seen bool, rows []fleetRow, rowsOK bool) blockerVerdict {
+func judgeBlocker(link deferLink, seen bool, rows []fleetRow, rowsOK bool, asleep sleepingSet) blockerVerdict {
 	if !rowsOK {
+		return blockerHold
+	}
+	// A sleeper has no tmux session but is not gone: it holds its waiters.
+	// The stamp must match, so a recycled name still reads as gone.
+	if c, ok := asleep[link.On]; ok && c == link.Created {
 		return blockerHold
 	}
 	for _, r := range rows {
