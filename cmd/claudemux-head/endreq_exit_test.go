@@ -286,8 +286,10 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		wantCalls  []string
 		wantMsg    teardownSentMsg
 	}{
+		// The success after an Escape is flagged dialogClosed: an abort out
+		// of the exit wait then says the dialog was closed.
 		{name: "dialog closed then exit", kind: StateAsking, screen: dialog, afterEsc: prompt,
-			wantCalls: []string{capture, esc, capture, clear, exit, capture, enter}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit"}},
+			wantCalls: []string{capture, esc, capture, clear, exit, capture, enter}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit", dialogClosed: true}},
 		{name: "at rest: no Escape", kind: StateIdle, screen: prompt,
 			wantCalls: []string{capture, clear, exit, capture, enter}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit"}},
 		// The state is a poll old: the dialog it saw has already gone, so no
@@ -311,10 +313,11 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "dialog closed, then claude is working", keepNote: true, dialogClosed: true}},
 		{name: "dialog still on screen sends no keys", kind: StateAsking, screen: dialog,
 			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "Escape sent, but a dialog is still open", keepNote: true, dialogClosed: true}},
-		// The Escape went in but the screen could not be read again: the
-		// refusal still says the dialog was answered.
+		// The Escape went in but the screen could not be read again: nothing
+		// says the dialog closed, so the refusal says only that the Escape
+		// was sent, still flagged dialogClosed.
 		{name: "Escape then unreadable screen", kind: StateAsking, screen: dialog, afterEsc: "\n",
-			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "dialog closed, then couldn't read the screen", keepNote: true, dialogClosed: true}},
+			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "Escape sent, but couldn't read the screen", keepNote: true, dialogClosed: true}},
 		// The state says a dialog is up, but claude resumed since the poll:
 		// an Escape would interrupt the running turn, so nothing is sent.
 		{name: "state says dialog, screen shows a running turn: no Escape", kind: StateAsking,
@@ -463,7 +466,7 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		// for want of a footer, so the refusal names the config instead.
 		{name: "assumed vim mode refuses as an unreadable setting", kind: StateIdle, screen: normal, vimAssumed: true,
 			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: remoteExitVimUnknownNote, keepNote: true}},
-		// A real capture of claude with /exit typed (its command menu drawn
+		// A real (sanitized) capture of claude with /exit typed (its command menu drawn
 		// above the box): the box reads exactly /exit and the Enter goes in.
 		{name: "real /exit typed screen", kind: StateIdle, screen: prompt, afterText: readFixture(t, "prompt_exit_typed.txt"),
 			wantCalls: []string{capture, clear, exit, capture, enter}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit"}},
@@ -471,8 +474,9 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		{name: "Escape then vim normal mode", kind: StateAsking, screen: dialog, afterEsc: normal,
 			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "dialog closed, then prompt is in vim normal mode", keepNote: true, dialogClosed: true}},
 		// After an Escape, a failed literal send (cleared and read back
-		// clean) or a failed Enter (cleared and read back clean) still says
-		// the dialog was answered, flagged dialogClosed.
+		// clean), a failed Enter (cleared and read back clean), or a failed
+		// Enter whose clear fails too (left typed) still says the dialog was
+		// answered, flagged dialogClosed.
 		{name: "Escape then send failure", kind: StateAsking, screen: dialog, afterEsc: prompt, env: []string{"FAKE_FAIL_SEND"},
 			wantCalls: []string{capture, esc, capture, clear, exit, clear, capture},
 			wantMsg:   teardownSentMsg{note: "dialog closed, then couldn't type /exit", keepNote: true, dialogClosed: true}},
@@ -482,6 +486,30 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		{name: "Escape then Enter and clear failure", kind: StateAsking, screen: dialog, afterEsc: prompt, env: []string{"FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR"},
 			wantCalls: []string{capture, esc, capture, clear, exit, capture, enter, capture, capture, capture, clear},
 			wantMsg:   teardownSentMsg{note: "dialog closed, then /exit typed but not submitted", keepNote: true, leftTyped: true, dialogClosed: true}},
+		// After an Escape, the left-typed answers of the other failure sites
+		// say the dialog was answered too: a failed Enter whose clear lands
+		// but leaves /exit in the box, a failed literal send whose clear
+		// fails, and a failed literal send that left a partial "/ex" (the
+		// fake shows it from the Escape on; see the row without an Escape).
+		{name: "Escape then Enter failure whose clear leaves /exit in the box", kind: StateAsking, screen: dialog, afterEsc: prompt, env: []string{"FAKE_FAIL_ENTER"},
+			afterClear: readFixture(t, "prompt_exit_typed.txt"),
+			wantCalls:  []string{capture, esc, capture, clear, exit, capture, enter, capture, capture, capture, clear, capture, capture, capture},
+			wantMsg:    teardownSentMsg{note: "dialog closed, then /exit may be left typed in prompt", keepNote: true, leftTyped: true, dialogClosed: true}},
+		{name: "Escape then send and clear failure", kind: StateAsking, screen: dialog, afterEsc: prompt, env: []string{"FAKE_FAIL_SEND", "FAKE_FAIL_RECLEAR"},
+			wantCalls: []string{capture, esc, capture, clear, exit, clear},
+			wantMsg:   teardownSentMsg{note: "dialog closed, then /exit may be left typed in prompt", keepNote: true, leftTyped: true, dialogClosed: true}},
+		{name: "Escape then send failure leaving a partial /ex", kind: StateAsking, screen: dialog, afterEsc: strings.Replace(prompt, "❯", "❯ /ex", 1), env: []string{"FAKE_FAIL_SEND"},
+			wantCalls: []string{capture, esc, capture, clear, exit, clear, capture, capture, capture},
+			wantMsg:   teardownSentMsg{note: "dialog closed, then /exit may be left typed in prompt", keepNote: true, leftTyped: true, dialogClosed: true}},
+		// After an Escape, a failed Enter that landed (confirmed) or that
+		// nothing verified (unverified) is a success flagged dialogClosed.
+		{name: "Escape then Enter that failed but landed", kind: StateAsking, screen: dialog, afterEsc: prompt, env: []string{"FAKE_FAIL_ENTER", "FAKE_ENTER_LANDS"},
+			wantCalls: []string{capture, esc, capture, clear, exit, capture, enter, capture},
+			wantMsg:   teardownSentMsg{pane: "%1", sent: "/exit", dialogClosed: true}},
+		{name: "Escape then Enter failure with no box after it", kind: StateAsking, screen: dialog, afterEsc: prompt, env: []string{"FAKE_FAIL_ENTER"},
+			afterEnter: "some output\nand no input box\n",
+			wantCalls:  []string{capture, esc, capture, clear, exit, capture, enter, capture, capture, capture},
+			wantMsg:    teardownSentMsg{pane: "%1", sent: "/exit", unverified: true, dialogClosed: true}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -864,7 +892,7 @@ func TestForceOnBlockedWrapUpPassesCurrentKind(t *testing.T) {
 			sent = append(sent, s)
 		}
 	}
-	if want := (teardownSentMsg{pane: "%1", sent: "/exit", gen: m.teardownGen}); len(sent) != 1 || sent[0] != want {
+	if want := (teardownSentMsg{pane: "%1", sent: "/exit", dialogClosed: true, gen: m.teardownGen}); len(sent) != 1 || sent[0] != want {
 		t.Errorf("send answers = %#v, want one %#v", sent, want)
 	}
 	var calls []string
@@ -1277,6 +1305,7 @@ func TestLateWrapUpAnswerAfterRemoteForceIgnored(t *testing.T) {
 // A remote exit that succeeds (the keys land, then claude is gone) publishes
 // no verdict: the session is about to disappear.
 func TestRemoteExitSuccessPublishesNothing(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	m := teardownTestModel()
 	m.teardown = teardownReady
 	m, _ = m.commitRemoteExit(time.Now(), time.Now().Add(-time.Second))
@@ -3354,7 +3383,7 @@ func TestRemoteExitCmdSettleSleeps(t *testing.T) {
 			var got []sleep
 			pinSettleSleeps(t, func(d time.Duration) { got = append(got, sleep{d, len(tmuxCalls(t, log))}) })
 			msg := remoteExitCmd("%0", t.TempDir(), "/tmp/s.jsonl", c.kind, new(atomic.Bool))()
-			if want := (teardownSentMsg{pane: "%1", sent: "/exit"}); msg != want {
+			if want := (teardownSentMsg{pane: "%1", sent: "/exit", dialogClosed: c.afterEsc != ""}); msg != want {
 				t.Fatalf("msg = %#v, want %#v", msg, want)
 			}
 			if !reflect.DeepEqual(got, c.want) {
@@ -3516,14 +3545,80 @@ func TestLateUnverifiedAnswerDuringNewAttempt(t *testing.T) {
 	}
 }
 
-// A recommit starts its exit wait verified: teardownSentUnverified from an
-// earlier attempt does not carry over.
+// A recommit starts its exit wait verified and with no Escape:
+// teardownSentUnverified and teardownEscaped from an earlier attempt do not
+// carry over.
 func TestRecommitResetsUnverified(t *testing.T) {
 	m := teardownTestModel()
 	m.teardown = teardownReady
 	m.teardownSentUnverified = true
+	m.teardownEscaped = true
 	m, _ = m.commitTeardownExitWith(time.Now(), time.Time{}, nil, nil)
 	if m.teardownSentUnverified {
 		t.Error("teardownSentUnverified survived the commit")
+	}
+	if m.teardownEscaped {
+		t.Error("teardownEscaped survived the commit")
+	}
+}
+
+// A remote /exit sent after a successful Escape answers success flagged
+// dialogClosed and writes no warning line. When its exit wait then aborts
+// (a timeout, an esc), the verdict, the chip and the abort's single warning
+// line all say the dialog was closed; the flag is reset with the abort.
+func TestEscapedExitWaitAbortSaysDialogClosed(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name   string
+		msg    tea.Msg
+		reason string
+	}{
+		{"exit wait timed out", tickMsg(now.Add(teardownExitTimeout)), "dialog closed, then claude didn't exit"},
+		{"esc at the pane", tea.KeyMsg{Type: tea.KeyEsc}, "dialog closed, then cancelled at the status pane"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			fakeEndTmux(t, readFixture(t, "dialog_permit_bash.txt"))
+			afterEsc := filepath.Join(t.TempDir(), "after-esc.txt")
+			if err := os.WriteFile(afterEsc, []byte(readFixture(t, "prompt_empty.txt")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("FAKE_AFTER_ESC", afterEsc)
+			warnDir := t.TempDir()
+			t.Setenv(warnLogDirEnv, warnDir)
+			reqAt := now.Add(-3 * time.Second)
+			m := teardownTestModel()
+			m.jsonlPath = "/tmp/s.jsonl"
+			m.teardown = teardownReady
+			m, _ = m.commitTeardownExitWith(now.Add(-time.Second), reqAt, new(atomic.Bool), nil)
+			sent := remoteExitCmd("%0", t.TempDir(), "/tmp/s.jsonl", StateAsking, new(atomic.Bool))().(teardownSentMsg)
+			if want := (teardownSentMsg{pane: "%1", sent: "/exit", dialogClosed: true}); sent != want {
+				t.Fatalf("send answered %#v, want %#v", sent, want)
+			}
+			if got := warnLogTexts(t, warnDir); len(got) != 0 {
+				t.Fatalf("warning lines after the send = %q, want none", got)
+			}
+			sent.gen = m.teardownGen
+			next, _ := m.update(sent)
+			m = next.(model)
+			if m.teardown != teardownExiting || !m.teardownEscaped || m.teardownExitPane != "%1" {
+				t.Fatalf("phase=%v escaped=%v pane=%q, want an exit wait on %%1 after an Escape", m.teardown, m.teardownEscaped, m.teardownExitPane)
+			}
+			next, _ = m.update(c.msg)
+			m = next.(model)
+			if m.teardown != teardownIdle || m.teardownEscaped {
+				t.Fatalf("phase=%v escaped=%v, want aborted and reset", m.teardown, m.teardownEscaped)
+			}
+			if want := endResultValue(reqAt, endVerdictFailed, c.reason); !reflect.DeepEqual(m.endResults, []string{want}) {
+				t.Errorf("results = %q, want %q", m.endResults, want)
+			}
+			if m.teardownNote != c.reason || m.teardownNoteLeftTyped {
+				t.Errorf("chip note = %q (leftTyped=%v), want %q", m.teardownNote, m.teardownNoteLeftTyped, c.reason)
+			}
+			want := `remote end: exit aborted reason="` + c.reason + `" self=`
+			if got := warnLogTexts(t, warnDir); len(got) != 1 || !strings.Contains(got[0], want) {
+				t.Errorf("warning lines = %q, want one containing %q", got, want)
+			}
+		})
 	}
 }

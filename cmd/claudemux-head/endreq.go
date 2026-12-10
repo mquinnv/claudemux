@@ -312,6 +312,10 @@ func remoteExitDismissArgs(pane string, kind StateKind) [][]string {
 	return [][]string{{"send-keys", "-t", pane, "Escape"}}
 }
 
+// remoteExitScreenUnreadNote is remoteExitScreenNote's refusal for a capture
+// that failed or came back blank.
+const remoteExitScreenUnreadNote = "couldn't read the screen"
+
 // remoteExitScreenNote judges a plain capture of the claude pane (and the
 // capture's error) taken right before a remote /exit: "" when the screen
 // shows no dialog and /exit may be typed, otherwise why nothing is typed.
@@ -326,7 +330,7 @@ func remoteExitDismissArgs(pane string, kind StateKind) [][]string {
 // poll (claude's working indicator, see claudeWorkingUp).
 func remoteExitScreenNote(capture string, err error) string {
 	if err != nil || strings.TrimSpace(capture) == "" {
-		return "couldn't read the screen"
+		return remoteExitScreenUnreadNote
 	}
 	if remoteDialogUp(capture) {
 		return remoteExitDialogOpenNote
@@ -706,14 +710,17 @@ func stripLines(raw string) string {
 //     (clearUnverifiedExitCmd; see model.teardownSentUnverified).
 //
 // From step 2's Escape on, a refusal, a failed send or a cancel says the
-// dialog was closed and is flagged dialogClosed (see afterEscape inside). An
+// Escape went in ("dialog closed, then …", or "Escape sent, but …" when a
+// dialog is still up or the screen can't be read) and is flagged
+// dialogClosed (see afterEscape inside); so is a success, whose exit wait,
+// if it aborts, says the dialog was closed (see model.teardownEscaped). An
 // Escape whose send-keys fails types nothing more: the screen is read again
 // (remoteEscapeLanded), and one showing no dialog answers
 // remoteExitEscapeErrNote, flagged dialogClosed (the Escape may have been
 // sent); one that cannot be read, or reads blank, answers
 // remoteExitEscapeUnknownNote, flagged dialogClosed too (nobody knows);
-// anything else "dialog didn't close". The tmux error goes to the warning
-// log either way.
+// one still showing a dialog "dialog didn't close". The tmux error goes to
+// the warning log either way.
 //
 // A current commit's failure keeps its note on the chip (keepNote) rather
 // than reading as "claude didn't exit", and reaches the phone as the abort's
@@ -727,11 +734,12 @@ func stripLines(raw string) string {
 // abort already logged why; a cancel after an Escape is still logged, since
 // the abort's line cannot know an Escape was sent, so nothing else records
 // that claude's dialog was answered) writes one summary line to the warning
-// log here, naming self and jsonl (the session's transcript), a left-typed one with
-// why the box was not verified clear; the send itself adds at most one line
-// of its own (tmux's error, or why vim mode was assumed), and, for a failed
-// Escape, one saying why the dialog could not be checked. abortTeardown
-// does not repeat the summary (see abortTeardownWith's alreadyWarned).
+// log here, naming self and jsonl (the session's transcript), a left-typed
+// one with why the box was not verified clear; a success, after an Escape or
+// not, writes no summary line. The send itself adds at most one line of its
+// own (tmux's error, or why vim mode was assumed), and, for a failed Escape,
+// one saying why the dialog could not be checked. abortTeardown does not
+// repeat the summary (see abortTeardownWith's alreadyWarned).
 func remoteExitCmd(selfPane, paneDir, jsonl string, kind StateKind, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
 		msg, why := remoteExitSend(selfPane, paneDir, kind, cancelled)
@@ -750,18 +758,20 @@ func remoteExitCmd(selfPane, paneDir, jsonl string, kind StateKind, cancelled *a
 // Escape before it) that left nothing typed, whose abort (abortTeardown)
 // already logged why. A cancel after an Escape (dialogClosed) is logged: the
 // abort's line cannot know an Escape was sent, so nothing else records that
-// claude's dialog was answered.
+// claude's dialog was answered. A success (no note), dialogClosed or not, is
+// not: an abort out of its exit wait writes its own line (abortTeardownWith).
 func remoteExitWarned(msg teardownSentMsg) bool {
-	return msg.leftTyped || msg.dialogClosed || (msg.note != "" && !msg.cancelled)
+	return msg.leftTyped || (msg.note != "" && (msg.dialogClosed || !msg.cancelled))
 }
 
 // remoteExitSend is remoteExitCmd's send, before its summary warning. why is
 // set with every left-typed answer: why the box was not verified clear.
 func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.Bool) (msg teardownSentMsg, why string) {
 	msg = func() teardownSentMsg {
+		dismissed := false // the Escape was sent and tmux took it
 		isCancelled := func(step string) bool {
 			if cancelled != nil && cancelled.Load() {
-				teardownLogf("remote end: commit cancelled before %s; nothing typed (self=%s)", step, selfPane)
+				teardownLogf("remote end: commit cancelled before %s (self=%s dismissed=%v)", step, selfPane, dismissed)
 				return true
 			}
 			return false
@@ -774,7 +784,6 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 		raw, err := execRemoteTmux{}.capture(pane, true, 0)
 		capture := stripLines(raw)
 		note := remoteExitScreenNote(capture, err)
-		dismissed := false // the Escape was sent and tmux took it
 		// Only a screen that shows a dialog gets the Escape; any other refusal
 		// ("claude is working": a turn that resumed since the poll) is
 		// returned as is, since an Escape there would interrupt the turn.
@@ -797,12 +806,13 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 					switch remoteEscapeLanded(pane) {
 					case escapeDialogClosed:
 						return teardownSentMsg{note: remoteExitEscapeErrNote, keepNote: true, dialogClosed: true}
-					case escapeUnknown:
+					case escapeDialogUp:
+						return teardownSentMsg{note: "dialog didn't close", keepNote: true}
+					default: // escapeUnknown, or anything unlisted
 						// The Escape may have closed the dialog: say so
 						// (dialogClosed) rather than claim it is still up.
 						return teardownSentMsg{note: remoteExitEscapeUnknownNote, keepNote: true, dialogClosed: true}
 					}
-					return teardownSentMsg{note: "dialog didn't close", keepNote: true}
 				}
 			}
 			dismissed = true
@@ -814,17 +824,18 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 		// afterEscape is the answer for a refusal, a failed send or a cancel
 		// from here on.
 		// After an Escape it says the dialog was answered (a question
-		// dismissed, a permission prompt rejected), or the refusal reads as if
-		// nothing on the pane was touched, and is flagged dialogClosed so the
-		// handler shows it even when a cancel meanwhile makes it drop the
-		// answer: claude's state changed with nobody watching. A dialog still
-		// on screen after the Escape says only that the Escape went in.
+		// dismissed, a permission prompt rejected), since otherwise the
+		// refusal would read as if nothing on the pane was touched, and is
+		// flagged dialogClosed so the handler shows it even when a cancel
+		// meanwhile makes it drop the answer: claude's state changed with
+		// nobody watching. A dialog still on screen after the Escape, or a
+		// screen that can't be read, says only that the Escape went in.
 		afterEscape := func(note string, leftTyped bool) teardownSentMsg {
 			if !dismissed {
 				return teardownSentMsg{note: note, keepNote: true, leftTyped: leftTyped}
 			}
 			full := "dialog closed, then " + note
-			if note == remoteExitDialogOpenNote {
+			if note == remoteExitDialogOpenNote || note == remoteExitScreenUnreadNote {
 				full = "Escape sent, but " + note
 			}
 			return teardownSentMsg{note: full, keepNote: true, leftTyped: leftTyped, dialogClosed: true}
@@ -894,7 +905,7 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 			// so the box is read again after it: an /exit still there, or a
 			// box that cannot be read or found, counts as left typed.
 			if refusal == "" {
-				teardownLogf("remote end: commit cancelled before the Enter on %s; clearing /exit", pane)
+				teardownLogf("remote end: commit cancelled before the Enter on %s; clearing /exit (dismissed=%v)", pane, dismissed)
 			}
 			if err := clearUnsubmitted(pane, exitCommandText); err != nil {
 				why = clearFailedWhyFor(err)
@@ -932,10 +943,10 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 				switch outcome, reason := exitSubmittedDespiteEnterError(selfPane, pane); outcome {
 				case exitSubmitConfirmed:
 					warnLogf("remote end: /exit may have been submitted (Enter timed out) on %s (%s): %v", pane, reason, err)
-					return teardownSentMsg{pane: pane, sent: exitCommandText}
+					return teardownSentMsg{pane: pane, sent: exitCommandText, dialogClosed: dismissed}
 				case exitSubmitUnverified:
 					warnLogf("remote end: /exit may have been submitted (Enter timed out) on %s (unverified: %s): %v", pane, reason, err)
-					return teardownSentMsg{pane: pane, sent: exitCommandText, unverified: true}
+					return teardownSentMsg{pane: pane, sent: exitCommandText, unverified: true, dialogClosed: dismissed}
 				default:
 					warnLogf("remote end: submitting /exit on %s failed (%s): %v", pane, reason, err)
 				}
@@ -967,7 +978,7 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 			}
 			return afterEscape("couldn't type /exit", false)
 		}
-		return teardownSentMsg{pane: pane, sent: exitCommandText}
+		return teardownSentMsg{pane: pane, sent: exitCommandText, dialogClosed: dismissed}
 	}()
 	return msg, why
 }
@@ -1642,9 +1653,9 @@ const unverifiedExitNoBoxWhy = "no prompt box on screen; not cleared"
 
 // applyUnverifiedExitCleared takes clearUnverifiedExitCmd's answer. The
 // verdict is already out (abortTeardown) and stays as it was: the phone
-// keeps "/exit may be left typed in prompt". Only the chip changes, and only while
-// nothing has happened since: the answer's gen is still current and the
-// teardown idle. Otherwise it is only logged, a Left answer included: the
+// keeps "/exit may be left typed in prompt". Only the chip changes, and only
+// while nothing has happened since: the answer's gen is still current and
+// the teardown idle. Otherwise it is only logged, a Left answer included: the
 // clear itself already wrote its outcome to the warning log.
 //
 //   - unverifiedClearLeft: the left-typed warning stays. If it has left the
@@ -1654,8 +1665,8 @@ const unverifiedExitNoBoxWhy = "no prompt box on screen; not cleared"
 //     prompt. If the chip still shows exactly what the abort left
 //     (abortNote), it is replaced by unverifiedExitClearedNote or
 //     unverifiedExitNotOursNote. If something has joined it since (a
-//     refusal), only the left-typed warning is dropped, and only when it is
-//     this abort's remoteExitLeftTypedNote; the rest stays (or, if nothing
+//     refusal), only the left-typed warning is dropped, and only when the
+//     warning reads remoteExitLeftTypedNote; the rest stays (or, if nothing
 //     is left, the cleared or not-ours note takes its place). Otherwise the
 //     chip is left as it is.
 //

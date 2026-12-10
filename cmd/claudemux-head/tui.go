@@ -506,6 +506,15 @@ type model struct {
 	// the commit and the abort, and when claude is seen gone (the /exit
 	// landed).
 	teardownSentUnverified bool
+	// teardownEscaped records that the current exit's send answered success
+	// after its Escape closed claude's dialog (teardownSentMsg.dialogClosed
+	// on a success): a permission prompt was rejected or a question
+	// dismissed. While it is set a remote abort out of the exit wait says
+	// "dialog closed, then " ahead of its reason, on the phone's verdict, on
+	// the chip and in its warning line (abortTeardownWith). Reset with
+	// teardownSentUnverified: by the commit and the abort, and when claude
+	// is seen gone.
+	teardownEscaped bool
 	// teardownProbeAt stamps the last ready-gate probe that was issued, so a
 	// blocked teardown can back off to teardownBlockedProbeInterval instead of
 	// forking git every second for as long as it sits on screen.
@@ -2354,6 +2363,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m = m.clearLeftTypedAfterSend()
 		}
+		if msg.dialogClosed {
+			// The Escape closed claude's dialog before the /exit: an abort
+			// out of the exit wait says so (see teardownEscaped).
+			m.teardownEscaped = true
+		}
 		if m.teardown == teardownExiting {
 			m.teardownExitPane = msg.pane
 		}
@@ -2492,6 +2506,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// claude has left the pane, so an unverified /exit did land: a
 		// failed kill from here on must not say it may be left typed.
 		m.teardownSentUnverified = false
+		m.teardownEscaped = false
 		// Ended on purpose: never offer this session back after a reboot.
 		// Removed before the kill, since a kill that lands takes the head
 		// with it; a failed kill writes the record back (killFailedMsg).
@@ -3792,6 +3807,7 @@ func (m model) commitTeardownExitWith(now, remoteAt time.Time, cancel *atomic.Bo
 	m.teardownGen++
 	m.teardownExitPane = ""
 	m.teardownSentUnverified = false
+	m.teardownEscaped = false
 	m.teardownAt = now
 	m.endRemoteAt = remoteAt
 	m.endExitCancel = cancel
@@ -4176,6 +4192,10 @@ func (m model) abortKillFailed(now time.Time, deadline bool) (model, tea.Cmd) {
 // and clears it if it still holds /exit (clearUnverifiedExitCmd, issued by
 // the caller), and only the chip and the warning log learn that outcome; the
 // phone keeps the wording.
+//
+// A remote exit wait whose send's Escape closed claude's dialog
+// (teardownEscaped) that aborts says "dialog closed, then " ahead of its
+// reason, on the verdict, on the chip and in its warning line.
 func (m model) abortTeardown(note string, now time.Time) model {
 	return m.abortTeardownWith(note, now, false)
 }
@@ -4186,9 +4206,11 @@ func (m model) abortTeardown(note string, now time.Time) model {
 // "exit aborted" line for the same failure.
 func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool) model {
 	unverified := m.teardown == teardownExiting && m.teardownSentUnverified
+	escaped := m.teardown == teardownExiting && m.teardownEscaped
 	m.teardownSentUnverified = false
-	teardownLogf("abort phase=%v note=%q submitted=%v blocked=%v unverified=%v jsonl=%s",
-		m.teardown, note, m.teardownSubmitted, m.teardownBlocked, unverified, m.jsonlPath)
+	m.teardownEscaped = false
+	teardownLogf("abort phase=%v note=%q submitted=%v blocked=%v unverified=%v escaped=%v jsonl=%s",
+		m.teardown, note, m.teardownSubmitted, m.teardownBlocked, unverified, escaped, m.jsonlPath)
 	warn := m.leftTypedWarning(now)
 	if unverified && warn == "" {
 		warn = remoteExitLeftTypedNote
@@ -4201,6 +4223,15 @@ func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool)
 		reason := note
 		if reason == "" {
 			reason = "cancelled at the status pane" // esc at the pane
+		}
+		if escaped {
+			// The send's Escape closed claude's dialog before the /exit,
+			// and nothing else says so: the success answer wrote no
+			// warning line, and the chip would read as if nothing was
+			// answered. The line below is the only one, since a success
+			// left nothing already warned.
+			reason = "dialog closed, then " + reason
+			note = reason
 		}
 		if unverified {
 			reason += "; " + remoteExitLeftTypedNote
