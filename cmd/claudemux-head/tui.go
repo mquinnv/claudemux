@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -2284,11 +2285,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// showDropped puts a dropped answer's dialog-closed note on the chip:
 		// the Escape answered a dialog before the commit was cancelled, and
-		// nothing else says so. A left-typed note is already on the chip
-		// (above); any other live left-typed warning stays ahead of it.
+		// nothing else says so. A note that is not left-typed joins any
+		// live left-typed warning, after it (setTeardownNote). A left-typed
+		// note is already on the chip (above) as the warning itself,
+		// replacing any live one: its send's C-u ran first, so the text the
+		// earlier warning was about was erased.
 		//
-		// A dropped SUCCESS (pane set) means the keys went in after all: the
-		// cancel came too late to stop the Enter. Nothing else would say so,
+		// A dropped SUCCESS (pane set) means the keys went in after all (an
+		// unverified one: may have): the cancel came too late to stop the
+		// Enter. Nothing else would say so,
 		// and for "/exit" claude may now exit under a chip that reads idle.
 		// One sent after an Escape (dialogClosed) says the dialog closed too.
 		showDropped := func(m model) model {
@@ -2304,14 +2309,21 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// one; nothing is typed to clear it, since the attempt it
 				// belonged to is over and someone may be using the prompt.
 				// The warning is the bare teardownSentUnverifiedLateNote,
-				// after any other live left-typed warning (both may hold);
-				// an Escape before it goes in the note after the warning,
-				// so a later note rebuilt from the warning drops it.
+				// after any other live left-typed warning (both may hold),
+				// unless that warning already holds it as one of its
+				// "; "-separated parts (it then stays as is); an Escape before it goes in the note
+				// after the warning, so a later note rebuilt from the
+				// warning (setTeardownNote) does not repeat the
+				// dialog-closed part.
 				warnLogf("unverified send landed after a cancel: %q to %s may be submitted or left typed phase=%v gen=%d current=%d dialogClosed=%v", msg.sent, msg.pane, m.teardown, msg.gen, m.teardownGen, msg.dialogClosed)
 				now := time.Now()
 				warn := teardownSentUnverifiedLateNote
-				if live := m.leftTypedWarning(now); live != "" && live != warn {
-					warn = live + "; " + warn
+				if live := m.leftTypedWarning(now); live != "" {
+					if slices.Contains(strings.Split(live, "; "), warn) {
+						warn = live
+					} else {
+						warn = live + "; " + warn
+					}
 				}
 				note := ""
 				if msg.dialogClosed {

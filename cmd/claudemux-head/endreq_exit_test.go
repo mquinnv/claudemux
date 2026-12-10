@@ -2975,11 +2975,26 @@ func TestClearUnverifiedExitWith(t *testing.T) {
 			}
 			w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))
 			lines := strings.Split(strings.TrimSpace(string(w)), "\n")
-			if len(lines) != 1 || !strings.Contains(lines[0], c.wantWarn) || !strings.Contains(lines[0], "%1") || !strings.Contains(lines[0], "dialogClosed=true") {
-				t.Errorf("warning log = %q, want one line containing %q and dialogClosed=true", w, c.wantWarn)
+			if len(lines) != 1 || !strings.Contains(lines[0], c.wantWarn) || !strings.Contains(lines[0], "%1") || !strings.Contains(lines[0], " (dialogClosed=true)") {
+				t.Errorf("warning log = %q, want one line containing %q and (dialogClosed=true)", w, c.wantWarn)
 			}
 		})
 	}
+	// An exit wait that followed no Escape records dialogClosed=false.
+	t.Run("not escaped", func(t *testing.T) {
+		warnDir := t.TempDir()
+		t.Setenv(warnLogDirEnv, warnDir)
+		got, why := clearUnverifiedExitWith("%1", false, func() (string, error) { return exitBox, nil },
+			func() error { return nil }, func() string { return "" })
+		if got != unverifiedClearDone || why != "" {
+			t.Errorf("outcome = %v (%q), want %v", got, why, unverifiedClearDone)
+		}
+		w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))
+		lines := strings.Split(strings.TrimSpace(string(w)), "\n")
+		if len(lines) != 1 || !strings.Contains(lines[0], "read back clean") || !strings.Contains(lines[0], " (dialogClosed=false)") {
+			t.Errorf("warning log = %q, want one read-back-clean line with (dialogClosed=false)", w)
+		}
+	})
 }
 
 // unverifiedExitClearIn is the answer of the clear cmd (clearUnverifiedExitCmd)
@@ -3051,6 +3066,15 @@ func TestApplyUnverifiedExitCleared(t *testing.T) {
 		},
 			msg:      unverifiedExitClearedMsg{gen: 4, why: unverifiedExitNoBoxWhy, abortNote: abortNote},
 			wantNote: remoteExitLeftTypedNote + "; " + refusal, wantLeft: true},
+		// The joined-since branch with something left after the warning
+		// (rest != ""): an escaped clean answer leaves that refusal alone,
+		// unprefixed, since the prefix belonged to the abort's note.
+		{name: "clean, escaped, a refusal joined the warning since", model: func() model {
+			return aborted().setTeardownNote(refusal, now.Add(-time.Second/2))
+		},
+			msg: unverifiedExitClearedMsg{gen: 4, outcome: unverifiedClearDone,
+				abortNote: remoteExitLeftTypedNote + "; dialog closed, then " + reason, escaped: true},
+			wantNote: refusal, wantNoteAtAt: true},
 		{name: "clean, an unrelated refusal on the chip keeps its expiry", model: func() model {
 			m := aborted()
 			m.teardownNoteAt = now.Add(-2 * teardownNoteTTL)
@@ -3785,11 +3809,13 @@ func TestDroppedEscapedSuccessSaysDialogClosed(t *testing.T) {
 // after an Escape: both warnings stay on the chip, the earlier one first,
 // with the dialog-closed part after them.
 func TestDroppedUnverifiedSuccessKeepsLiveWarning(t *testing.T) {
-	t.Setenv(warnLogDirEnv, t.TempDir())
+	warnDir := t.TempDir()
+	t.Setenv(warnLogDirEnv, warnDir)
 	const wrapUp = "wrap-up may be left typed in prompt"
 	m := teardownTestModel()
 	m.teardown = teardownIdle
-	m = m.setLeftTypedNote(wrapUp, time.Now())
+	wrapUpAt := time.Now().Add(-time.Second)
+	m = m.setLeftTypedNote(wrapUp, wrapUpAt)
 	next, _ := m.Update(teardownSentMsg{pane: "%1", sent: "/exit", unverified: true, dialogClosed: true, gen: m.teardownGen})
 	got := next.(model)
 	wantWarn := wrapUp + "; " + teardownSentUnverifiedLateNote
@@ -3798,6 +3824,54 @@ func TestDroppedUnverifiedSuccessKeepsLiveWarning(t *testing.T) {
 	}
 	if got.teardownNoteWarning != wantWarn {
 		t.Errorf("warning = %q, want %q", got.teardownNoteWarning, wantWarn)
+	}
+	if !got.teardownNoteAt.After(wrapUpAt) {
+		t.Errorf("teardownNoteAt = %v, want it moved past the wrap-up warning's %v", got.teardownNoteAt, wrapUpAt)
+	}
+	var late []string
+	for _, l := range warnLogTexts(t, warnDir) {
+		if strings.Contains(l, "unverified send landed after a cancel") {
+			late = append(late, l)
+		}
+	}
+	if len(late) != 1 || !strings.Contains(late[0], "dialogClosed=true") {
+		t.Errorf("late warning lines = %q, want one with dialogClosed=true", late)
+	}
+}
+
+// A compound live warning that already holds the late note (a wrap-up
+// warning, then one dropped unverified success) does not get it again from
+// a second dropped unverified success.
+func TestDroppedUnverifiedSuccessTwiceKeepsOneLateNote(t *testing.T) {
+	t.Setenv(warnLogDirEnv, t.TempDir())
+	const wrapUp = "wrap-up may be left typed in prompt"
+	m := teardownTestModel()
+	m.teardown = teardownIdle
+	m = m.setLeftTypedNote(wrapUp, time.Now())
+	for range 2 {
+		next, _ := m.Update(teardownSentMsg{pane: "%1", sent: "/exit", unverified: true, gen: m.teardownGen})
+		m = next.(model)
+	}
+	want := wrapUp + "; " + teardownSentUnverifiedLateNote
+	if m.teardownNoteWarning != want || m.teardownNote != want || !m.teardownNoteLeftTyped {
+		t.Errorf("warning = %q, note = %q (leftTyped=%v), want both %q", m.teardownNoteWarning, m.teardownNote, m.teardownNoteLeftTyped, want)
+	}
+	if n := strings.Count(m.teardownNote, teardownSentUnverifiedLateNote); n != 1 {
+		t.Errorf("note %q holds the late note %d times, want once", m.teardownNote, n)
+	}
+}
+
+// A live warning that is exactly the late note is not repeated by another
+// dropped unverified success.
+func TestDroppedUnverifiedSuccessLateNoteAlreadyLive(t *testing.T) {
+	t.Setenv(warnLogDirEnv, t.TempDir())
+	m := teardownTestModel()
+	m.teardown = teardownIdle
+	m = m.setLeftTypedNote(teardownSentUnverifiedLateNote, time.Now())
+	next, _ := m.Update(teardownSentMsg{pane: "%1", sent: "/exit", unverified: true, gen: m.teardownGen})
+	got := next.(model)
+	if got.teardownNoteWarning != teardownSentUnverifiedLateNote || got.teardownNote != teardownSentUnverifiedLateNote || !got.teardownNoteLeftTyped {
+		t.Errorf("warning = %q, note = %q (leftTyped=%v), want both %q", got.teardownNoteWarning, got.teardownNote, got.teardownNoteLeftTyped, teardownSentUnverifiedLateNote)
 	}
 }
 

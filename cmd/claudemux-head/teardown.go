@@ -629,19 +629,26 @@ const teardownKillTimeout = 20 * time.Second
 // Enter at the desk would submit that text (for "/exit", end the session).
 //
 // dialogClosed marks a remote send where an Escape went in, or may have; on
-// a success that implies the dialog closed. The Escape dismisses claude's
-// dialog (answers a question, rejects a permission prompt). On a refusal, a
-// failed send or a cancel, an answer built by afterEscape (in remoteExitCmd)
-// carries a prefix: "dialog closed, then " (dialogClosedPrefix) ahead of
-// the reason, or "Escape sent, but " when a dialog was still up or the
-// screen couldn't be read. A failed Escape send-keys answers with
-// remoteExitEscapeErrNote or remoteExitEscapeUnknownNote instead, which
-// carry neither prefix. The handler shows such a note on the chip even when
-// it drops the answer, keeping a live left-typed warning ahead of it:
-// claude's state changed and nobody else reports it. On a success (no note)
-// it marks an /exit that was submitted, or possibly submitted, after that
-// Escape: the handler records it (model.teardownEscaped), so an abort out
-// of the exit wait says the dialog was closed.
+// a success that implies the dialog closed. The one exception is a failed
+// Escape send-keys whose re-read still shows the dialog: it answers "dialog
+// didn't close" without the flag, though that Escape may have gone in too.
+// The Escape dismisses claude's dialog (answers a question, rejects a
+// permission prompt). On a refusal, a failed send or a cancel, an answer
+// built by afterEscape (in remoteExitCmd) carries a prefix: "dialog closed,
+// then " (dialogClosedPrefix) ahead of the reason, or "Escape sent, but "
+// when a dialog was still up or the screen couldn't be read. A failed
+// Escape send-keys answers with remoteExitEscapeErrNote or
+// remoteExitEscapeUnknownNote instead, which carry neither prefix. The
+// handler shows such a note on the chip even when it drops the answer:
+// claude's state changed and nobody else reports it. A note that is not
+// left-typed joins a live left-typed warning, after it (setTeardownNote); a
+// left-typed one is itself put on the chip as the warning
+// (setLeftTypedNote), replacing any live one. That is harmless: a
+// left-typed answer means the send's C-u ran first, so the text the earlier
+// warning was about was erased. On a success (no note) it marks an /exit
+// that was submitted, or possibly submitted, after that Escape: the handler
+// records a current one (model.teardownEscaped), so an abort out of the
+// exit wait says the dialog was closed.
 //
 // sent is the text submitted, set with pane on success: an answer dropped
 // after a cancel still says what already went in (the handler warns that

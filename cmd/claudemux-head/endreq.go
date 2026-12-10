@@ -1623,7 +1623,7 @@ func clearUnverifiedExitCmd(pane string, gen int, abortNote string, escaped bool
 // claude's dialog).
 func clearUnverifiedExitWith(pane string, escaped bool, capture func() (string, error), clear func() error, readBack func() string) (unverifiedClear, string) {
 	left := func(why string) (unverifiedClear, string) {
-		warnLogf("remote end: /exit may be left typed in claude's prompt on %s (unverified Enter, no exit): %s dialogClosed=%v", pane, why, escaped)
+		warnLogf("remote end: /exit may be left typed in claude's prompt on %s (unverified Enter, no exit): %s (dialogClosed=%v)", pane, why, escaped)
 		return unverifiedClearLeft, why
 	}
 	raw, err := capture()
@@ -1649,7 +1649,7 @@ func clearUnverifiedExitWith(pane string, escaped bool, capture func() (string, 
 		if text == "" {
 			why = "the prompt is empty"
 		}
-		warnLogf("remote end: /exit is no longer in claude's prompt on %s (unverified Enter, no exit): %s; not ours to clear, left alone dialogClosed=%v", pane, why, escaped)
+		warnLogf("remote end: /exit is no longer in claude's prompt on %s (unverified Enter, no exit): %s; not ours to clear, left alone (dialogClosed=%v)", pane, why, escaped)
 		return unverifiedClearNotOurs, why
 	}
 	if err := clear(); err != nil {
@@ -1658,7 +1658,7 @@ func clearUnverifiedExitWith(pane string, escaped bool, capture func() (string, 
 	if why := readBack(); why != "" {
 		return left(why)
 	}
-	warnLogf("remote end: cleared the unverified /exit from claude's prompt on %s after the exit wait; read back clean dialogClosed=%v", pane, escaped)
+	warnLogf("remote end: cleared the unverified /exit from claude's prompt on %s after the exit wait; read back clean (dialogClosed=%v)", pane, escaped)
 	return unverifiedClearDone, ""
 }
 
