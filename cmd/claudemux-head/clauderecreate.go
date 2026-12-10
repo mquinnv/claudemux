@@ -61,12 +61,6 @@ const claudeGoneChip = "no claude pane — c to restart"
 // by. A starting head seeds lastPane from the pane carrying the claude
 // command option (seedLaunchState) so that branch is rarely reached, and the
 // restart searches for such a pane before it splits (findClaudePane).
-//
-// Every claude candidate in hp.listing counts as a live claude, `node` ones
-// included. Callers that know a candidate is not claude's take it out of the
-// listing first: the poll drops unmapped `node` candidates once the head has a
-// claude pane of its own (pollClaude), the restart the panes it found not to
-// be claude's (restartClaudeCmd).
 func claudeGoneFrom(hp headPoll, selfPane, lastPane string, rec launchRecord) bool {
 	if selfPane == "" || !hp.ok {
 		return false
@@ -78,18 +72,6 @@ func claudeGoneFrom(hp headPoll, selfPane, lastPane string, rec launchRecord) bo
 		return !paneListed(hp.listing, lastPane)
 	}
 	return rec.session != ""
-}
-
-// nodeCandidates is the claude candidates in listing that run `node`, which
-// may be a node-shimmed claude or a user's dev server (see pollClaude).
-func nodeCandidates(listing, selfPane string) []string {
-	var node []string
-	for _, p := range claudePaneCandidates(listing, selfPane) {
-		if paneCommandIn(listing, p) == "node" {
-			node = append(node, p)
-		}
-	}
-	return node
 }
 
 // paneListed reports whether pane is one of listing's panes (listPanes'

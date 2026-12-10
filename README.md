@@ -1487,9 +1487,6 @@ tmux does not answer when `c` is pressed, nothing is recreated and the status
 pane says `tmux not answering`. Once it has seen its `claude` go (the
 `no claude pane` chip is up), the status pane keeps showing that session,
 rather than picking up whichever other session in the same project wrote last.
-A `node` process in another pane (a dev server in the shell, say) does not
-count as that `claude` coming back unless `claude`'s hook has recorded it; `c`
-never restarts over such a pane, and recreates `claude` beside it instead.
 
 The status pane follows along on its own — it rebinds to the resumed or new
 session as soon as `claude` announces it. While a session has no transcript yet
