@@ -1782,6 +1782,13 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusConflict, "unknownstate", s.Name+"'s state isn't recognised; end it from its status pane")
 		return
 	}
+	if kind == StateBlocked {
+		// Both verbs refuse it (remoteEndAllowed, remoteForceAllowed), and
+		// waiting will not clear it: say what it is blocked on, not "busy".
+		reason, _ := publishedBlocked(s.State)
+		remoteError(w, http.StatusConflict, "blocked", s.Name+" is "+blockedWhy(reason)+": answer it on its screen. Nothing was typed")
+		return
+	}
 	verb := endVerbEnd
 	if body.Force {
 		verb = endVerbForce

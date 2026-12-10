@@ -316,6 +316,9 @@ func TestHandleEndRequest(t *testing.T) {
 		{name: "force while thinking refused", phase: teardownIdle, kind: StateThinking, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantRefused: busy, wantSeen: true, wantCmd: true},
 		{name: "force while tool refused", phase: teardownIdle, kind: StateTool, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantRefused: busy, wantSeen: true, wantCmd: true},
 		{name: "force while starting refused", phase: teardownIdle, kind: StateWaiting, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantRefused: starting, wantSeen: true, wantCmd: true},
+		// The account dialog: both verbs refuse it, naming it, not "busy".
+		{name: "end from ready on the account dialog refused", phase: teardownReady, kind: StateBlocked, raw: fresh(endVerbEnd), wantPhase: teardownReady, wantRefused: "claude is blocked on a dialog", wantSeen: true, wantCmd: true},
+		{name: "force on the account dialog refused", phase: teardownIdle, kind: StateBlocked, raw: fresh(endVerbForce), wantPhase: teardownIdle, wantRefused: "claude is blocked on a dialog", wantSeen: true, wantCmd: true},
 		{name: "force while compacting refused", phase: teardownSent, kind: StateCompacting, raw: fresh(endVerbForce), wantPhase: teardownSent, wantRefused: busy, wantSeen: true, wantCmd: true},
 		{name: "force while exiting refused", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbForce), wantPhase: teardownExiting, wantRefused: "already exiting", wantSeen: true, wantCmd: true},
 		{name: "end while exiting refused", phase: teardownExiting, kind: StateIdle, raw: fresh(endVerbEnd), wantPhase: teardownExiting, wantRefused: "already exiting", wantSeen: true, wantCmd: true},

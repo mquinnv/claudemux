@@ -642,10 +642,12 @@ const byName = name => S.sessions.find(s => s.name === name);
 // first, and a state the head would not publish is refused (unknownstate),
 // so the button stays hidden rather than offer a sure refusal. Starting is
 // not resting: its screen may be a startup dialog /exit's Enter would answer.
+// Nor is a blocked session (the account dialog): it reads as waiting and not
+// a dialog, but it refuses typed text, and both verbs refuse it.
 const FORCE_RESTING = new Set(['Idle', 'Awaiting', 'Error', 'Asking', 'Tool:AskUserQuestion']);
 const forceRests = st => FORCE_RESTING.has(st) || st.startsWith('Background:') || st.startsWith('Unsure:');
 function endMode(s) {
-  if (s.closing === 'exiting') return '';
+  if (s.closing === 'exiting' || s.blocked) return '';
   if (s.closing === 'ready' && s.waiting && !s.dialog) return 'end';
   return forceRests(s.state || '') ? 'force' : '';
 }
@@ -2402,10 +2404,12 @@ const END_STAMPS_MAX = 8;
 // is only the mid-turn states publishedStateKind knows (Thinking,
 // Compacting, a tool other than AskUserQuestion); any other state is one
 // the page can't place, and the server refuses it as unknownstate, so the
-// sentence says that rather than guess at busy.
+// sentence says that rather than guess at busy. A blocked session says what
+// it is blocked on (s.blocked, the server's blockedWhy wording).
 function endUnavailable(s) {
   const st = s.state || '';
   return s.name + (s.closing === 'exiting' ? ' is already exiting.'
+    : s.blocked ? ' is ' + s.blocked + '; answer it at the desk.'
     : st === 'Starting' ? ' is still starting; wait for it to finish.'
     : st === 'Thinking' || st === 'Compacting' || st.startsWith('Tool:') ? ' is busy; wait for it to finish its turn.'
     : "'s state isn't recognised; end it from its status pane.");

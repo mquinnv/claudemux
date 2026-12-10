@@ -286,6 +286,9 @@ func remoteEndAllowed(kind StateKind) bool {
 // .mcp.json server approval) sit on that screen, and /exit's Enter would
 // confirm the highlighted consent.
 //
+// Blocked (the account dialog) is refused too: it takes no typed text, and
+// the Escape force would send first exits Claude Code there.
+//
 // An allow-list, so a StateKind added later is refused until it is decided
 // here (TestRemoteForceAllowed walks every kind).
 func remoteForceAllowed(kind StateKind) bool {
@@ -1342,6 +1345,9 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		// Stricter than the key: someone at the pane can see a dialog that
 		// opened after the gate did; the phone cannot, and /exit's Enter
 		// would answer it. Only a session genuinely at rest takes `end`.
+		if m.state.Kind == StateBlocked {
+			return m.refuseEndRequest("claude is "+blockedWhy(m.state.ToolName), raw, at, now), consume
+		}
 		if !remoteEndAllowed(m.state.Kind) {
 			return m.refuseEndRequest("claude is busy", raw, at, now), consume
 		}
@@ -1367,6 +1373,11 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		// asking about unpushed work) is exactly what force exists for.
 		if reason := m.remoteStartingReason(); reason != "" {
 			return m.refuseEndRequest(reason, raw, at, now), consume
+		}
+		if m.state.Kind == StateBlocked {
+			// Its Esc exits Claude Code and it refuses typed text: nothing
+			// force does is safe there, and waiting will not clear it.
+			return m.refuseEndRequest("claude is "+blockedWhy(m.state.ToolName), raw, at, now), consume
 		}
 		if !remoteForceAllowed(m.state.Kind) {
 			return m.refuseEndRequest("claude is busy", raw, at, now), consume

@@ -2697,14 +2697,19 @@ func TestRemotePageEndButton(t *testing.T) {
 			t.Errorf("%s = %sms, want between %v and %v", c.name, v[1], c.min, c.max)
 		}
 	}
-	// The page's End session offer is the server's end gate: closing ready
-	// and waiting && !dialog, which must be exactly remoteEndAllowed.
-	if !strings.Contains(page, "if (s.closing === 'ready' && s.waiting && !s.dialog) return 'end';") {
-		t.Error("the page's endMode no longer gates end on ready && waiting && !dialog")
+	// The page's End session offer is the server's end gate: not blocked,
+	// closing ready and waiting && !dialog, which must be exactly
+	// remoteEndAllowed. A blocked session offers neither verb.
+	for _, want := range []string{"if (s.closing === 'exiting' || s.blocked) return '';",
+		"if (s.closing === 'ready' && s.waiting && !s.dialog) return 'end';"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page's endMode lacks %s", want)
+		}
 	}
 	for _, st := range []string{"Idle", "Thinking", "Awaiting", "Error", "Compacting", "Asking", "Tool:AskUserQuestion",
-		"Starting", "Tool:Bash", "Background:2", "Unsure:1", webStateWord(""), "Weird"} {
-		page := isWaiting(st) && !remoteDialog(st)
+		"Starting", "Tool:Bash", "Background:2", "Unsure:1", blockedPublishPrefix + blockedAccount, webStateWord(""), "Weird"} {
+		_, blocked := publishedBlocked(st)
+		page := isWaiting(st) && !remoteDialog(st) && !blocked
 		kind, known := publishedStateKind(st)
 		if server := known && remoteEndAllowed(kind); page != server {
 			t.Errorf("state %q: page offers end = %v, server accepts end = %v", st, page, server)
@@ -2735,10 +2740,11 @@ func TestRemotePageEndButton(t *testing.T) {
 		return false
 	}
 	for _, st := range []string{"Idle", "Thinking", "Awaiting", "Error", "Compacting", "Asking", "Tool:AskUserQuestion",
-		"Starting", "Tool:Bash", "Background:2", "Unsure:1", webStateWord(""), "Weird"} {
+		"Starting", "Tool:Bash", "Background:2", "Unsure:1", blockedPublishPrefix + blockedAccount, webStateWord(""), "Weird"} {
 		kind, known := publishedStateKind(st)
 		server := known && remoteForceAllowed(kind)
-		if got := pageForce(st); got != server {
+		_, blocked := publishedBlocked(st)
+		if got := pageForce(st) && !blocked; got != server {
 			t.Errorf("state %q: page offers force = %v, server accepts force = %v", st, got, server)
 		}
 	}
@@ -3021,6 +3027,7 @@ func TestRemoteEnd(t *testing.T) {
 		mk("awaiting", "Awaiting", ""),
 		mk("readyerr", "Error", "ready"),
 		mk("readystarting", "Starting", "ready"),
+		mk("account", "Blocked:account", "ready"),
 		noHead, noPanes,
 	)
 	_, ft, h := newTestRemote(t, fleet, nil)
@@ -3074,6 +3081,10 @@ func TestRemoteEnd(t *testing.T) {
 		// even through the claude pane.
 		{"nohead", false, 409, "nohead", ""},
 		{"nohead", true, 409, "nohead", ""},
+		// The account dialog: both verbs refuse it as blocked, not busy
+		// (waiting will not clear it).
+		{"account", false, 409, "blocked", ""},
+		{"account", true, 409, "blocked", ""},
 	}
 	for _, c := range cases {
 		before := len(ft.log())
@@ -3096,6 +3107,13 @@ func TestRemoteEnd(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &e)
 	if want := "unknown's state isn't recognised; end it from its status pane"; e.Message != want {
 		t.Errorf("unknown state message = %q, want %q", e.Message, want)
+	}
+	// A blocked session names what it is blocked on.
+	rec = remoteDo(t, h, "POST", "/api/remote/end", testRemoteToken, remoteEndReq{Name: "account", Force: true})
+	e = remoteErrorBody{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &e)
+	if want := "account is on Claude Code's account dialog: answer it on its screen. Nothing was typed"; e.Message != want {
+		t.Errorf("blocked message = %q, want %q", e.Message, want)
 	}
 	// Force on a session still starting says why, not just "busy".
 	rec = remoteDo(t, h, "POST", "/api/remote/end", testRemoteToken, remoteEndReq{Name: "starting", Force: true})

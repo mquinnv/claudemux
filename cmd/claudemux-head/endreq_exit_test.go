@@ -1134,13 +1134,13 @@ func TestTeardownArmSendFailureAborts(t *testing.T) {
 	}
 }
 
-// A wrap-up send whose Enter fails clears the typed text and reads the box
-// back; when that clear fails too, or the box still holds the text every
-// time it is read back, the note says the text was left in the prompt.
 // deskSendLook is the plain capture a desk send (teardownSend) takes before
 // it types: the account-dialog check.
 const deskSendLook = "capture-pane -p -t %1"
 
+// A wrap-up send whose Enter fails clears the typed text and reads the box
+// back; when that clear fails too, or the box still holds the text every
+// time it is read back, the note says the text was left in the prompt.
 func TestTeardownSendCmdEnterFailure(t *testing.T) {
 	typed := []string{"send-keys -t %1 C-u", "send-keys -t %1 -l -- /done", "send-keys -t %1 Enter", "send-keys -t %1 C-u"}
 	const capture = "capture-pane -p -J -t %1 -e"
