@@ -544,6 +544,11 @@ func TestRemoteExitScreenNote(t *testing.T) {
 		{"question", readFixture(t, "dialog_ask_single.txt"), nil, "a dialog is still open"},
 		{"multi-select question", readFixture(t, "dialog_ask_multi.txt"), nil, "a dialog is still open"},
 		{"plan approval", readFixture(t, "dialog_plan.txt"), nil, "a dialog is still open"},
+		// Claude Code's account dialog: refused by name, whatever row is
+		// selected (the phone cannot see the selection).
+		{"account dialog", readFixture(t, "dialog_account.txt"), nil, "claude is on Claude Code's account dialog"},
+		{"account dialog, organization", readFixture(t, "dialog_account_org.txt"), nil, "claude is on Claude Code's account dialog"},
+		{"account dialog, using", readFixture(t, "dialog_account_using.txt"), nil, "claude is on Claude Code's account dialog"},
 		{"unrecognised select dialog", "Do you trust the files in this folder?\n\n❯ 1. Yes, proceed\n  2. No, exit\n\nEnter to confirm · Esc to cancel\n", nil, "a dialog is still open"},
 		// A turn started since the poll: claude's working indicator.
 		{"working", permitRunningCapture, nil, "claude is working"},

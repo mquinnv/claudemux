@@ -329,11 +329,16 @@ const remoteExitScreenUnreadNote = "couldn't read the screen"
 // kept out by the state gate (remoteStartingReason, remoteForceAllowed); this
 // check catches them only when they look like a dialog parsePaneDialog or
 // permissionDialogUp knows. Every doubt refuses: an unreadable or blank pane,
-// any dialog those see, recognised or not, and a turn that started since the
-// poll (claude's working indicator, see claudeWorkingUp).
+// Claude Code's account dialog (accountDialogUp, as remoteExitAccountNote,
+// even with "Exit Claude Code" selected: the phone cannot see the
+// selection), any dialog those see, recognised or not, and a turn that
+// started since the poll (claude's working indicator, see claudeWorkingUp).
 func remoteExitScreenNote(capture string, err error) string {
 	if err != nil || strings.TrimSpace(capture) == "" {
 		return remoteExitScreenUnreadNote
+	}
+	if accountDialogUp(capture) {
+		return remoteExitAccountNote
 	}
 	if remoteDialogUp(capture) {
 		return remoteExitDialogOpenNote
@@ -343,6 +348,12 @@ func remoteExitScreenNote(capture string, err error) string {
 	}
 	return ""
 }
+
+// remoteExitAccountNote is remoteExitScreenNote's refusal of a screen showing
+// Claude Code's account dialog. remoteExitCmd sends that screen no Escape:
+// on the account dialog Escape exits Claude Code, and Enter confirms the
+// selected row.
+var remoteExitAccountNote = "claude is " + blockedWhy(blockedAccount)
 
 // remoteExitDialogOpenNote is remoteExitScreenNote's refusal of a screen
 // showing a dialog. After remoteExitCmd's Escape it reads "Escape sent, but
@@ -671,7 +682,9 @@ func stripLines(raw string) string {
 //     (another may have replaced it since the poll); either way an Escape
 //     only rejects or dismisses, never approves. A dialog over a state that
 //     says none is up (it opened since the poll) is refused, never
-//     dismissed: nobody judged it.
+//     dismissed: nobody judged it. Claude Code's account dialog is refused
+//     on either capture and gets no Escape whatever the state says
+//     (remoteExitAccountNote): Escape there exits Claude Code.
 //     A state that says a dialog is up over a screen showing none gets no
 //     Escape at all (the dialog already went; a stray Escape at an empty
 //     prompt is not harmless, see remoteExitDismissArgs) and proceeds on the
@@ -791,9 +804,11 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 		note := remoteExitScreenNote(capture, err)
 		// Only a screen that shows a dialog gets the Escape; any other refusal
 		// ("claude is working": a turn that resumed since the poll) is
-		// returned as is, since an Escape there would interrupt the turn.
+		// returned as is, since an Escape there would interrupt the turn. The
+		// account dialog gets none either (remoteExitAccountNote): Escape
+		// there exits Claude Code.
 		if dismiss := remoteExitDismissArgs(pane, kind); note != "" && err == nil &&
-			remoteDialogUp(capture) && len(dismiss) > 0 {
+			remoteDialogUp(capture) && !accountDialogUp(capture) && len(dismiss) > 0 {
 			if isCancelled("the Escape") {
 				return teardownSentMsg{note: remoteExitCancelledNote, keepNote: true, cancelled: true}
 			}

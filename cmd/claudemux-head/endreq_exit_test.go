@@ -242,6 +242,7 @@ func tmuxCalls(t *testing.T, log string) []string {
 func TestRemoteExitCmdSequence(t *testing.T) {
 	prompt := readFixture(t, "prompt_empty.txt")
 	dialog := readFixture(t, "dialog_permit_bash.txt")
+	account := readFixture(t, "dialog_account.txt")
 	working := "✻ Cogitating… (3s · esc to interrupt)\n" + prompt
 	normal := readFixture(t, "prompt_normal.txt")
 	draft := readFixture(t, "prompt_draft.txt")
@@ -325,6 +326,13 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: "claude is working", keepNote: true}},
 		{name: "dialog opened since the poll is not dismissed", kind: StateIdle, screen: dialog,
 			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: "a dialog is still open", keepNote: true}},
+		// Claude Code's account dialog: Escape there exits Claude Code and
+		// Enter confirms the selected row, so nothing at all is sent, whether
+		// the state says claude is at rest or on a dialog.
+		{name: "account dialog at rest: no keys", kind: StateIdle, screen: account,
+			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: "claude is on Claude Code's account dialog", keepNote: true}},
+		{name: "account dialog while asking: no Escape", kind: StateAsking, screen: account,
+			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: "claude is on Claude Code's account dialog", keepNote: true}},
 		{name: "blank screen refuses", kind: StateAsking, screen: "",
 			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: "couldn't read the screen", keepNote: true}},
 		// A killed literal send may have typed part of /exit: it is cleared.
