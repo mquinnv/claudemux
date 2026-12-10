@@ -275,7 +275,7 @@ func TestDeferRelinkArgs(t *testing.T) {
 	restored := []lostSession{deferredRec("phenix-1", "phenix-2", true),
 		old, lostRec("phenix-2", "2", "/p", "", 1, false)}
 	created := map[string]int64{"phenix-1": 400, "beejax": 401, "phenix-2": 1763000500}
-	got := deferRelinkArgs(restored, created)
+	got := deferRelinkArgs(restored, created, nil)
 	want := [][]string{
 		{"set-option", "-t", "phenix-1:", deferOnOption, "phenix-2", ";",
 			"set-option", "-t", "phenix-1:", deferOnCreatedOption, "1763000500"},
@@ -301,7 +301,7 @@ func TestDeferRelinkArgs(t *testing.T) {
 // defer stays plain rather than pointing at a missing session.
 func TestDeferRelinkArgsBlockerNotRestored(t *testing.T) {
 	restored := []lostSession{deferredRec("phenix-1", "phenix-2", true)}
-	if got := deferRelinkArgs(restored, map[string]int64{"phenix-1": 400, "phenix-2": 500}); len(got) != 0 {
+	if got := deferRelinkArgs(restored, map[string]int64{"phenix-1": 400, "phenix-2": 500}, nil); len(got) != 0 {
 		t.Errorf("deferRelinkArgs = %v, want none", got)
 	}
 }
@@ -309,7 +309,7 @@ func TestDeferRelinkArgsBlockerNotRestored(t *testing.T) {
 func TestDeferRelinkArgsNotDeferred(t *testing.T) {
 	restored := []lostSession{deferredRec("phenix-1", "phenix-2", false),
 		lostRec("phenix-2", "2", "/p", "", 1, false)}
-	if got := deferRelinkArgs(restored, map[string]int64{"phenix-2": 500}); len(got) != 0 {
+	if got := deferRelinkArgs(restored, map[string]int64{"phenix-2": 500}, nil); len(got) != 0 {
 		t.Errorf("deferRelinkArgs = %v, want none", got)
 	}
 }

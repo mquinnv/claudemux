@@ -154,7 +154,24 @@ func launchWaits(followActive bool, selfPane string) bool {
 // pane was seen at all), the current binding and its waiting anchor, return
 // the path to adopt and the route that chose it ("mapped", "mru-fallback",
 // "continued-in"), or "" to keep the current binding.
-func followTarget(mapped string, haveClaudePane bool, jsonlPath string, waitingSince time.Time, superseded map[string]string, projectsDir string) (string, string) {
+//
+// claudeGone is "tmux answered, and this session has no live claude pane
+// (it exited; a clean exit also closes the pane), though one ran here" — see
+// claudeGoneFrom. A crashed claude whose dead pane is still on screen counts
+// too: listPanes filters dead panes. The MRU fallback is then skipped. It
+// exists for a tmux read that failed, which looks like no pane, and for the
+// launch window before claude starts (a shell or the op_env `boot` holder),
+// which is why claudeGone requires a claude to have run. Once one has run
+// and gone, the newest transcript in the dir is a different one: a project
+// dir is shared by every session launched from that repo, so the fallback
+// adopted whichever sibling wrote last, and the orphaned head showed another
+// session's topic and state.
+func followTarget(mapped string, haveClaudePane, claudeGone bool, jsonlPath string, waitingSince time.Time, superseded map[string]string, projectsDir string) (string, string) {
+	// claudeGone already implies !haveClaudePane (claudeGoneFrom requires no
+	// live candidate); the override is defensive.
+	if claudeGone {
+		haveClaudePane = false
+	}
 	if haveClaudePane {
 		// mapped is "" when the pane's live cwd is known but its transcript
 		// isn't yet — keep the current binding then rather than adopting an
@@ -175,12 +192,20 @@ func followTarget(mapped string, haveClaudePane bool, jsonlPath string, waitingS
 				return mra, "mru-fallback"
 			}
 		}
+	} else if claudeGone {
+		// No fallback: see claudeGone above.
 	} else if mra := followFallback(jsonlPath, waitingSince); mra != "" {
-		// "No claude pane at all" — a wedged or slow tmux (listPanes has a
-		// 2s deadline) looks identical to a genuinely absent pane here, and
-		// this fallback then adopts whichever transcript in the dir was
-		// touched last (while waiting, only one touched since the wait
-		// began — see followFallback).
+		// No claude pane seen, and not claudeGone: reached when tmux failed
+		// to answer (a wedged or slow tmux; the shared poll read has a 2s
+		// deadline), before any claude has run here (a shell or the boot holder in its
+		// pane), while the head's last claude pane is still listed but not
+		// yet running claude (a respawn or recreate starting), outside tmux,
+		// or when a claude ran and went unseen and the head pane's record
+		// names no session (the launcher records only the command; the
+		// session is added once a head has followed a mapped transcript).
+		// This fallback then adopts whichever transcript in the dir was
+		// touched last (while waiting, only one touched since the wait began
+		// — see followFallback).
 		return mra, "mru-fallback"
 	}
 	// The current binding itself may have been continued elsewhere with no

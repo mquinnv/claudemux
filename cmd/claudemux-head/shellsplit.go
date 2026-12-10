@@ -25,11 +25,8 @@ type shellSplitMsg struct{ note string }
 // launch.shell_size, then the default. An illegal value at either level is
 // skipped rather than handed to tmux, where it would fail the split.
 func shellSplitSize(configPath, launchSize string) string {
-	if size := projectDeclaredShellSize(configPath); legalShellSize.MatchString(size) {
+	if size := declaredShellSize(configPath, launchSize); size != "" {
 		return size
-	}
-	if legalShellSize.MatchString(launchSize) {
-		return launchSize
 	}
 	return defaultShellSplitSize
 }

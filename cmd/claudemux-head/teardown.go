@@ -301,10 +301,11 @@ func teardownTurnEnded(kind StateKind) bool {
 	return true
 }
 
-// teardownAwaitingAnswer reports whether claude is stopped on a question or a
-// permission prompt: the turn has paused, but the wrap-up has not finished.
+// teardownAwaitingAnswer reports whether claude is stopped on a question, a
+// permission prompt or a blocking dialog: claude is resting, but the wrap-up
+// has not finished.
 func teardownAwaitingAnswer(kind StateKind) bool {
-	return kind == StateAsking || kind == StateAwaiting
+	return kind == StateAsking || kind == StateAwaiting || kind == StateBlocked
 }
 
 // teardownGateOpen reports whether the second `x` press should be offered.
@@ -671,6 +672,9 @@ const teardownKillTimeout = 20 * time.Second
 // after an Escape (dialogClosed) still gets one, since the abort's line
 // cannot know an Escape was sent, so nothing else records that claude's
 // dialog was answered (remoteExitWarned).
+//
+// blocked marks a note that reports the account dialog: nothing was typed,
+// and the note is shown as it is for the /exit send too.
 type teardownSentMsg struct {
 	note, pane   string
 	sent         string
@@ -679,6 +683,7 @@ type teardownSentMsg struct {
 	dialogClosed bool
 	unverified   bool
 	cancelled    bool
+	blocked      bool
 	gen          int
 }
 
@@ -884,7 +889,67 @@ func tagTeardownProbe(gen int, probe tea.Cmd) tea.Cmd {
 	}
 }
 
+// wrapUpUnreadNote is the status-line reason for a wrap-up that was not typed
+// because the claude pane could not be captured, or came back blank. It
+// differs from the note for a send that failed ("wrap-up didn't submit"):
+// here no key was sent at all.
+const wrapUpUnreadNote = "can't read claude's screen; wrap-up not sent"
+
+// teardownBlockedNote is the status-line reason for refusing to type the
+// wrap-up into a session stopped on a blocking dialog.
+func teardownBlockedNote(reason string) string {
+	return "can't wrap up: " + blockedWhy(reason)
+}
+
+// wrapUpRefusal decides, from a fresh capture of the claude pane, whether the
+// wrap-up may be typed into it: "" to go ahead, otherwise the abort note.
+//
+// teardownKey already refuses a session whose state is Blocked, but
+// that state lags the screen by up to a poll (and by the quiet watch's own
+// delay). sendPromptKeys ends in an Enter, and on the account dialog Enter
+// confirms the selected row, by default "Exit Claude Code". A capture that
+// failed refuses too, and so does a blank one (paneBlank), with a note of
+// their own (wrapUpUnreadNote): nothing is typed into a pane that could not be
+// read.
+func wrapUpRefusal(capture string, captureOK bool) string {
+	if !captureOK || paneBlank(capture) {
+		return wrapUpUnreadNote
+	}
+	if accountDialogUp(capture) {
+		return teardownBlockedNote(blockedAccount)
+	}
+	return ""
+}
+
+// exitBlockedNote is the status-line reason for not typing "/exit" onto an
+// account dialog whose selection is not known to be "Exit Claude Code".
+const exitBlockedNote = `can't exit: the account dialog isn't on "Exit Claude Code"`
+
+// accountExitSelected reports whether a capture for which accountDialogUp
+// holds has its one selection marker ("❯") on the "Exit Claude Code" row. No
+// marker under the title, or more than one, is false.
+func accountExitSelected(capture string) bool {
+	lines := strings.Split(capture, "\n")
+	marked, exit := 0, false
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "This session belongs to another") {
+			break
+		}
+		if row, ok := strings.CutPrefix(line, "❯"); ok {
+			marked++
+			exit = strings.TrimSpace(row) == "Exit Claude Code"
+		}
+	}
+	return marked == 1 && exit
+}
+
 // teardownSendCmd types text into the session's claude pane and submits it.
+// It is the "/exit" send; the wrap-up goes through teardownWrapUpCmd. Both
+// capture the pane first. On the account dialog the Enter confirms the
+// selected row, so the "/exit" is typed there only while that row is "Exit
+// Claude Code" (accountExitSelected) and is otherwise refused with
+// exitBlockedNote.
 //
 // The pane is resolved here rather than cached on the model so it is always
 // the pane whose transcript the head currently follows, even if the session
@@ -898,7 +963,20 @@ func tagTeardownProbe(gen int, probe tea.Cmd) tea.Cmd {
 // Every answer that says text was left typed (leftTyped) also goes to the
 // warning log: the next Enter at the desk would submit it.
 func teardownSendCmd(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cmd {
-	send := teardownSend(selfPane, paneDir, text, cancelled)
+	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, false, cancelled))
+}
+
+// teardownWrapUpCmd is teardownSendCmd for the wrap-up command, which is
+// stricter (see wrapUpRefusal): it is never typed onto the account dialog,
+// whatever row is selected, nor into a pane whose capture failed or came back
+// blank. It is never cancelled before its Enter.
+func teardownWrapUpCmd(selfPane, paneDir, text string) tea.Cmd {
+	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, true, nil))
+}
+
+// warnLeftTyped wraps a send: an answer saying text was left typed also goes
+// to the warning log.
+func warnLeftTyped(selfPane, text string, send tea.Cmd) tea.Cmd {
 	return func() tea.Msg {
 		msg := send()
 		if s, ok := msg.(teardownSentMsg); ok && s.leftTyped {
@@ -908,8 +986,9 @@ func teardownSendCmd(selfPane, paneDir, text string, cancelled *atomic.Bool) tea
 	}
 }
 
-// teardownSend is teardownSendCmd's send, before its left-typed warning.
-func teardownSend(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cmd {
+// teardownSend is the send behind teardownSendCmd and teardownWrapUpCmd,
+// before its left-typed warning. mustRead is the wrap-up's stricter check.
+func teardownSend(selfPane, paneDir, text string, mustRead bool, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
 		_, _, pane, ok := mappedTranscript(selfPane, paneDir)
 		if !ok || pane == "" {
@@ -919,11 +998,32 @@ func teardownSend(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cm
 			// handler shows it as is either way.
 			return teardownSentMsg{note: "no claude pane", keepNote: true}
 		}
+		// Its own deadline, like every tmux call here (see sendPromptKeys).
+		ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+		out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
+		cancel()
+		if err == nil && paneBlank(out) {
+			err = errPaneBlank // a blank pane is an unread one
+		}
+		if err != nil {
+			teardownLogf("teardown: capture pane=%s failed: %v", pane, err)
+		}
+		switch {
+		case mustRead:
+			if note := wrapUpRefusal(out, err == nil); note != "" {
+				return teardownSentMsg{note: note, blocked: err == nil}
+			}
+		case err != nil:
+			// An unread pane does not stop the "/exit": it is typed without
+			// the check, and the exit wait aborts if claude stays.
+		case accountDialogUp(out) && !accountExitSelected(out):
+			return teardownSentMsg{note: exitBlockedNote, blocked: true}
+		}
 		var beforeEnter func() bool
 		if cancelled != nil {
 			beforeEnter = func() bool { return !cancelled.Load() }
 		}
-		err := sendPromptKeys(pane, text, beforeEnter)
+		err = sendPromptKeys(pane, text, beforeEnter)
 		if errors.Is(err, errPromptKeysCancelled) {
 			// Cancelled at the desk during the key delay: the answer is
 			// dropped (the phase moved on), but the typed text must not sit

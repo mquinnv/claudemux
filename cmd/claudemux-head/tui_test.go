@@ -1208,7 +1208,7 @@ func TestUpdateDataMsgRotationReturnsSummarizeCmd(t *testing.T) {
 	}
 
 	// Deliberately NOT executed — running it would make a network call.
-	got, cmd := m.Update(dataMsg{time: now, activeJSONL: newp, rateLimitErr: errors.New("no rate limits in this test")})
+	got, cmd := m.Update(dataMsg{time: now, claudePollOut: claudePollOut{activeJSONL: newp}, rateLimitErr: errors.New("no rate limits in this test")})
 	next := got.(model)
 
 	if next.jsonlPath != newp {
@@ -2377,21 +2377,21 @@ func TestPinnedIndicatorRenders(t *testing.T) {
 	}
 }
 
-// `s` forces a Haiku refresh. The rate floor here is an hour and the last call
+// `u` forces a Haiku refresh. The rate floor here is an hour and the last call
 // was just now, so an automatic caller could not fire — proving the key skips
 // the floor rather than merely riding a window that happened to be open.
-func TestRefreshKeyForcesSummarize(t *testing.T) {
+func TestHeadUKeyRefreshesSummary(t *testing.T) {
 	now := time.Now()
 	m := model{ready: true, summarizer: &Summarizer{}, minSummaryInterval: time.Hour, lastSummaryAt: now}
 	if m.canSummarize(now) {
 		t.Fatal("test setup: the rate floor must be closed for this to prove anything")
 	}
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}})
 	if cmd == nil {
-		t.Fatal("s must issue a summarize call even inside the rate floor")
+		t.Fatal("u must issue a summarize call even inside the rate floor")
 	}
 	if !next.(model).summarizing {
-		t.Error("s must mark the call in flight")
+		t.Error("u must mark the call in flight")
 	}
 }
 
@@ -2399,15 +2399,15 @@ func TestRefreshKeyForcesSummarize(t *testing.T) {
 // two billed calls in the air.
 func TestRefreshKeyRespectsInFlight(t *testing.T) {
 	m := model{ready: true, summarizer: &Summarizer{}, summarizing: true}
-	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}}); cmd != nil {
-		t.Error("s must not issue a second call while one is in flight")
+	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}}); cmd != nil {
+		t.Error("u must not issue a second call while one is in flight")
 	}
 }
 
 func TestRefreshKeyWithoutSummarizer(t *testing.T) {
 	m := model{ready: true}
-	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}}); cmd != nil {
-		t.Error("s must be a no-op with no summarizer (no API key)")
+	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}}); cmd != nil {
+		t.Error("u must be a no-op with no summarizer (no API key)")
 	}
 }
 
@@ -2694,7 +2694,7 @@ func TestUpdateDataMsgSameSessionMovePreservesTeardown(t *testing.T) {
 	m.teardownAuto = true
 	m.teardownSubmitted = true
 
-	next, _ := m.Update(dataMsg{time: time.Now(), activeJSONL: newp,
+	next, _ := m.Update(dataMsg{time: time.Now(), claudePollOut: claudePollOut{activeJSONL: newp},
 		rateLimitErr: errors.New("no rate limits in this test")})
 	got := next.(model)
 
@@ -2735,7 +2735,7 @@ func TestUpdateDataMsgRotationAbortsTeardown(t *testing.T) {
 	m.teardown = teardownSent
 	m.teardownSubmitted = true
 
-	next, _ := m.Update(dataMsg{time: time.Now(), activeJSONL: newp,
+	next, _ := m.Update(dataMsg{time: time.Now(), claudePollOut: claudePollOut{activeJSONL: newp},
 		rateLimitErr: errors.New("no rate limits in this test")})
 	got := next.(model)
 
@@ -2775,7 +2775,7 @@ func TestUpdateDataMsgMoveArmsWrapUpFromReseed(t *testing.T) {
 	m.reader = newEventReader(m.jsonlPath)
 	m.lastTyped = "an earlier prompt"
 
-	next, _ := m.Update(dataMsg{time: time.Now(), activeJSONL: newp,
+	next, _ := m.Update(dataMsg{time: time.Now(), claudePollOut: claudePollOut{activeJSONL: newp},
 		rateLimitErr: errors.New("no rate limits in this test")})
 	got := next.(model)
 

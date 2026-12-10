@@ -1,0 +1,14 @@
+⏺ Done: the migration ran cleanly against staging.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  This session belongs to another account
+
+  Started as    someone@example.co.uk
+  Using         API key (ANTHROPIC_API_KEY)
+
+  ❯ Exit Claude Code
+    Copy to API key and continue
+
+  Enter to confirm · Esc to exit
+

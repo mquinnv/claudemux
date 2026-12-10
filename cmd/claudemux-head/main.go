@@ -75,6 +75,15 @@ func main() {
 		os.Exit(2)
 	}
 
+	// `session model` is how bin/claudemux restores a resumed session's model.
+	if len(os.Args) > 1 && os.Args[1] == "session" {
+		if len(os.Args) > 2 && os.Args[2] == "model" {
+			os.Exit(runSessionModel(os.Args[3:], os.Stdout, os.Stderr))
+		}
+		fmt.Fprintln(os.Stderr, "usage: claudemux-head session model [--config-dir DIR] <session-id>")
+		os.Exit(2)
+	}
+
 	// `boot` holds a pane and then execs its trailing command, so it must be
 	// dispatched before flag.Parse() for the same reason `config` is: the
 	// command after `--` is not this binary's to parse.
@@ -189,6 +198,14 @@ func main() {
 	}
 
 	m := newModel(cfg, jsonlPath, sessionID, followActive)
+	// The launch record a previous head left on this pane, and the pane that
+	// carries claude's command, read before the first poll: a head
+	// re-executed next to a claude pane that already closed needs the record
+	// to know a claude was here (claudeGoneFrom) and which session `c`
+	// should resume; one next to a claude pane that is running something
+	// else for the moment needs the pane, so it is not called gone. See
+	// seedLaunchState.
+	m = startupLaunchState(m)
 	p := tea.NewProgram(m, tea.WithAltScreen())
 
 	final, err := p.Run()

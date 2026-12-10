@@ -136,8 +136,9 @@ up with the secrets in its environment rather than without them.
 Run `claudemux` with no arguments to open a **switchboard** (`claudemux switch` does the
 same thing, explicitly): a full-screen lobby session that watches
 every claudemux session and automatically carries your tmux client to whichever one
-is waiting on input — Claude's turn ended, or it asked you a question — sessions about
-to close first (ready to tear down, then a wrap-up waiting on an answer), then oldest first,
+is waiting on input — Claude's turn ended, or it asked you a question — sessions you've
+put first (`p`, see below) ahead of everything, then sessions about to close (ready to
+tear down, then a wrap-up waiting on an answer), then oldest first,
 skipping any session you've deferred (see **Deferring a session** below).
 Answer, and it moves you to the next waiting session; when nothing waits, you're
 returned to the lobby — unless the session you're in is the only one there is, in
@@ -356,7 +357,8 @@ project color with the project's `description:` under it, the action emoji and
 state, time in it, context %, model, and topic with the running summary (or last
 prompt) under it. Sessions being torn down sit in a separate rose panel below,
 with how far each teardown has got, and deferred sessions in a cyan panel under
-that, with the blocker each is waiting on. It refreshes itself every three seconds and dims
+that, with the blocker each is waiting on (a sleeping session wears a `SLEEP`
+pill there and says how long it has been asleep). It refreshes itself every three seconds and dims
 with "lobby not reachable" when the lobby is gone.
 
 Two more `web:` keys shape what teammates see:
@@ -382,7 +384,7 @@ no authentication: reachability is the tailnet's job, which is why the
 off the tailnet can reach it. `web.listen: ":7474"` would bind every interface,
 including whatever Wi-Fi the laptop is on; don't. The page is plain HTTP over
 the tailnet's WireGuard tunnel, and never acts on a session — nothing on it can
-defer, jump, or type. The phone remote below is different: it can defer, type
+defer, jump, or type. The phone remote below is different: it can defer, sleep, wake, type
 and press keys, including Esc, which interrupts a turn. It cannot jump. Because
 it acts on sessions, it is off by default and needs a token on top of the
 tailnet.
@@ -474,8 +476,8 @@ reason in its title row where the URL would be. Fix it and restart the lobby
 
 The same server can also serve a **phone remote** at `/remote`: the
 switchboard's conductor, on your phone. It walks the sessions waiting on you
-in the lobby's own order (sessions about to close first, then oldest first,
-deferred ones never), shows one at a time, and moves to the next once you've
+in the lobby's own order (sessions marked first, then sessions about to close,
+then oldest first, deferred ones never), shows one at a time, and moves to the next once you've
 answered. It's laid out for a phone held in one hand, and it can be added to
 the home screen.
 
@@ -527,6 +529,29 @@ For each waiting session it shows:
   when nothing else is waiting. Defer sets the lobby's `d` mark (free text only: it never links to
   another session, and clearing it doesn't message the session), so a session you
   defer leaves both queues.
+- **Sleep**, beside Defer: the lobby's `s`. It asks for the blocker (pre-filled
+  with anything typed, or the current blocker), defers the session and shuts
+  its tmux session down. Like the lobby, it only sleeps an idle session; a busy
+  one is refused, with the reason under the blocker box. On a wide screen `S`
+  opens it (`s` stays Skip).
+- **A sleeping session** (`SLEEP` in the list) has no screen and no keyboard,
+  since it has no pane: its view shows the summary, the blocker and the last
+  prompt, with **Wake** (brings it back, still deferred, without moving the
+  desk), **Undefer** (asks what unblocked it, wakes it, types your note once
+  its prompt is empty, and clears the defer: the lobby's `s` on a sleeper)
+  and **Edit blocker** (rewrites the recorded blocker without waking it: the
+  lobby's `S`). On a wide screen `s` is Undefer and `S` Edit blocker there.
+  Sending, keys and Defer's clear are refused with "asleep" until it wakes.
+  These go through the lobby, which runs its own keys' code for them:
+  `POST /api/remote/sleep {name, reason}` and
+  `POST /api/remote/wake {name, note, undefer}`, plus
+  `POST /api/remote/defer {name, on: true, reason}` on a sleeping name for
+  Edit blocker. They answer 409 `busy` (sleep refused, with the lobby's
+  reason), 409 `asleep` / `awake` / `waking`, 404 `gone`, 400 `note` (a
+  note without `undefer`), 502 `launch` (a wake whose launcher failed, with
+  its last stderr line), 504 `timeout` (the lobby did not finish: 5 seconds
+  for a sleep or edit, the launcher's 30 seconds plus 10 for a wake; a wake
+  carries on) and 503 `nolobby` before the lobby is up.
 
 Tap **＋** to start a new session. The picker lists the projects under
 `launch.project_dirs`: each root's directories, and one level further down
@@ -673,9 +698,31 @@ below — so you can stop the conductor without coming back here first.
 
 Keys in the lobby: `Space` toggles conducting/standby, `j`/`k` select, `Enter`
 jumps to a session (and pauses conducting), `d` defers the selected
-row. On a deferred row it asks why the session is unblocked instead. `D` edits that row's blocker, `p` hides or shows the preview box, `Esc`
+row. On a deferred row it asks why the session is unblocked instead. `D` edits that row's blocker, `p` puts the selected session first (see
+below), `v` hides or shows the preview box, `Esc`
 returns to the session you came from (tmux's per-client last session), `n`
 starts a new session, `/` finds a session by name or PR number, `q` quits.
+
+`s` puts the selected session to sleep: it asks for the blocker as `d` does,
+defers the session, then shuts its tmux session down (only while Claude is idle;
+otherwise the prompt stays open and says why). `S` does the same with the blocker
+pre-filled. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes it
+(relaunched on the same conversation, still deferred) and then jumps to it; `s`
+asks what unblocked it, wakes it, and once its prompt is ready sends the note and
+clears the defer (an empty line wakes it and clears the defer silently); `S` edits
+its blocker without waking it; `X` twice (within five seconds) forgets it, deleting
+its sleep record, for a sleeper that can no longer wake (its launch directory is
+gone, say). Sessions deferred on a sleeper keep waiting, and follow it when it
+wakes. When a sleeper's blocker finishes, the lobby wakes it on its own; if that
+wake fails to launch, the lobby stops retrying it until you wake it by hand.
+
+`p` marks the selected session **first**: whenever it is waiting, the conductor
+takes you there before any other waiting session, including ones about to close.
+The row wears a `FIRST` badge. The mark stays through every turn until you press
+`p` on the row again. It only changes the order: a first session that is busy,
+deferred, or one you just walked away from is still skipped. It lives on the tmux
+session as `@claudemux_priority`, so it survives lobby and head restarts, and the
+phone remote's queue follows it too.
 
 `/` opens a find prompt on the status line. As you type, the selection jumps to
 the session whose name matches best (a prefix first, then the start of a later
@@ -697,7 +744,7 @@ links it to GitHub.
 
 A fleet longer than the pane scrolls: the list follows the selection, and a
 `↑ N more · ↓ N more` line says how many sessions are off screen in each
-direction. Hiding the preview with `p` gives its rows to the list.
+direction. Hiding the preview with `v` gives its rows to the list.
 
 Restore uses three launcher options `claudemux` gained for this (see
 **Configuration** for the rest of the flags):
@@ -1043,6 +1090,7 @@ launch:
   shell_size: ""
   shell_command: ""
   project_dirs: []
+  model: ""
 
 teardown:
   command: /done
@@ -1157,6 +1205,16 @@ web:
   `claudemux -w <existing-session>` attaches without marking it, silently ignoring
   `-w`, the same way name/color only apply at creation. Combine with `-n` to force a
   new session if you need `-w`/`-W` to take effect.
+- `launch.model` — consumed by `claudemux`, not the TUI. Passed to `claude` as
+  `--model <value>` on every fresh launch: an alias (`opus`, `sonnet`, `fable`) or a full
+  model id. Claude Code's `/model` saves its pick as the default for every later session,
+  so one `/model fable` for a hard task quietly becomes the model for the next ten easy
+  ones. This pins new claudemux sessions back to a known model. The flag lasts only for
+  that session, and `/model` mid-session still works. A resume (`-r`, reboot restore)
+  instead gets the model the session last ran on, read from its transcript
+  (`claudemux-head session model <id>`), so a session you moved to fable comes back on
+  fable. A resume with no answer in its transcript yet falls back to `launch.model`.
+  Empty (the default) passes nothing on a fresh launch.
 - `launch.project_dirs` — consumed by `claudemux`, not the TUI. The roots to search by
   name for a launch query that is not a real directory. A directory named *exactly* the
   query wins before zoxide is consulted (zoxide matches substrings, so `pa` would
@@ -1418,10 +1476,10 @@ Sessions cloned with `-n` share one `.claudemux.yml`, so `remix-2` restores to
 
 **Refreshing the summary.** Summaries normally land on their own, when a turn
 ends, and no more often than `summary.min_interval`. Click the status pane and
-press `s` to run one now — the interval is skipped, because a refresh you asked
+press `u` to run one now — the interval is skipped, because a refresh you asked
 for should not quietly do nothing just because an edge fired seconds ago. While
 the call is out the pane shows `⟳ summarizing`; an armed teardown takes that
-slot back, since it is the one that needs an answer. `s` does nothing when there
+slot back, since it is the one that needs an answer. `u` does nothing when there
 is no API key, and a second press while a call is in flight is ignored rather
 than billed twice. A pinned tab stays pinned: the summary and topic refresh, the
 window name does not.
@@ -1441,7 +1499,7 @@ marker was recognized.
 **Deferring from the status pane.** Press `d` to defer this session, or on a deferred
 one to ask why it is unblocked — the same mark the lobby's `d` sets on the
 selected row (see **Deferring a session** above). Either way the prompt takes the
-chip's place on the top line, and `D` re-opens the blocker prompt pre-filled to edit the blocker without
+chip's place on the top line, `s` does the same but also puts the session to sleep (defers it, then shuts its tmux session down, only while Claude is idle; `S` pre-fills the blocker), and `D` re-opens the blocker prompt pre-filled to edit the blocker without
 clearing the defer; the pane then shows a `◆ defer: <blocker>` chip while it's
 set, and the mark persists on the tmux session itself, so it survives a head
 restart and is visible to the lobby with no head running at all. With a lobby
@@ -1489,6 +1547,28 @@ back as they were. This is a kill, not a polite exit: the running `claude` is
 terminated on the spot, which is the only thing that works on a hung one. Nothing
 that had reached the transcript is lost, and a `claude` that already exited (its
 pane held on screen with the error) is restarted in place the same way.
+
+Whenever a `claude` that was running has no live pane any more — it crashed and
+its dead pane is still on screen, or it exited cleanly and tmux closed the pane
+(claudemux has tmux keep only panes whose program failed) — the status pane
+says `no claude pane — c to restart`. It does not say this while a freshly
+launched `claude` is still starting up. `c` respawns a dead pane in place; if tmux removed the pane, it
+puts a new `claude` pane back where the old one was (beside the shell, or above
+or below the status pane, as the layout had it). The new `claude` starts in the
+directory it was last working in (when resuming, the one whose project holds
+the session's transcript) while that still exists, otherwise the directory
+the session was opened in (the one `claudemux` resolved it to, not the shell's
+current directory). It resumes the session the status pane follows,
+or the session recorded when the status pane follows none and no `claude` is
+running. The status pane
+keeps a copy of the launch command on its own pane, and a status pane that
+follows its session (the default, not one pinned with `--session`) adds that
+directory and the session id once it has seen a live `claude` with a
+transcript, so this works even after the status pane itself was restarted. If
+tmux does not answer when `c` is pressed, nothing is recreated and the status
+pane says `tmux not answering`. Once it has seen its `claude` go (the
+`no claude pane` chip is up), the status pane keeps showing that session,
+rather than picking up whichever other session in the same project wrote last.
 
 The status pane follows along on its own — it rebinds to the resumed or new
 session as soon as `claude` announces it. While a session has no transcript yet

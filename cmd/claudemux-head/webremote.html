@@ -116,20 +116,12 @@ main {
 .pill.wait { background: color-mix(in srgb, var(--wait) 20%, transparent); color: var(--wait); }
 .pill.busy { background: color-mix(in srgb, var(--busy) 18%, transparent); color: var(--busy); }
 .pill.defer { background: color-mix(in srgb, var(--defer) 18%, transparent); color: var(--defer); }
+/* A sleeping session (only its record is left): the defer colors, solid. */
+.pill.sleep { background: var(--defer); color: var(--bg); }
+.sleep-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .meta { padding: 0 14px 12px 28px; }
 .facts { color: var(--faint); font-size: 12px; margin-top: 4px; display: flex; gap: 10px; flex-wrap: wrap; }
 
-.focus {
-  margin: 0 14px 14px; padding: 10px 12px; border-radius: 10px;
-  background: var(--panel2); border-left: 3px solid var(--accent);
-}
-.focus-label {
-  font-size: 11px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px;
-}
-.focus-text {
-  font-size: 15px; line-height: 1.4; white-space: pre-wrap; word-break: break-word;
-}
-.focus.permit .focus-text, .focus.plan .focus-text, .focus.dialog .focus-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 .opts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .opt {
   display: flex; align-items: center; gap: 10px; text-align: left;
@@ -138,59 +130,37 @@ main {
 }
 .opt .keynum { flex: none; }
 .opt-desc { display: block; font-weight: 400; font-size: 13px; color: var(--dim); margin-top: 2px; }
-.focus-header { font-size: 12px; color: var(--dim); margin-bottom: 4px; white-space: pre-wrap; }
 
-/* ---------- context excerpt (above the focus) ---------- */
-.context { margin: 0 14px 10px; }
-.ctx-toggle {
-  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
-  padding: 8px 10px; border-radius: 10px; background: var(--panel2);
-  font-size: 13px; font-weight: 650; color: var(--dim);
+/* ---------- the screen: the page's main display ----------
+   Drawn like the terminal it comes from, dark in both color schemes,
+   because the pane's colors are picked for its own background. */
+.screen-card {
+  margin-top: 14px; background: #0d1117; border-color: #2a3340;
+  --t0: #484f58; --t1: #ff7b72; --t2: #3fb950; --t3: #d29922; --t4: #58a6ff; --t5: #bc8cff; --t6: #39c5cf; --t7: #b1bac4;
+  --t8: #6e7681; --t9: #ffa198; --t10: #56d364; --t11: #e3b341; --t12: #79c0ff; --t13: #d2a8ff; --t14: #56d4dd; --t15: #f0f6fc;
 }
-.ctx-toggle .ctx-caret { color: var(--faint); transition: transform .15s; }
-.context.open .ctx-toggle .ctx-caret { transform: rotate(90deg); }
-.ctx-toggle .ctx-q { color: var(--accent); }
-.ctx-body {
-  display: none; margin-top: 6px; padding: 6px 2px;
-  max-height: 45vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
-}
-.context.open .ctx-body { display: block; }
-.ctx-trunc { color: var(--faint); font-size: 12px; font-style: italic; margin: 2px 0 8px; }
-.ctx-item { margin: 0 0 8px; font-size: 14px; line-height: 1.4; word-break: break-word; }
-.ctx-who { display: block; font-size: 11px; font-weight: 700; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; font-style: normal; }
-.ctx-prompt, .ctx-queued { color: var(--dim); font-style: italic; white-space: pre-wrap; padding-left: 10px; border-left: 3px solid var(--line); }
-.ctx-queued { border-left-color: var(--accent); }
-.ctx-text { white-space: pre-wrap; }
-.ctx-code {
-  display: block; margin: 4px 0; padding: 6px 8px; border-radius: 8px; background: var(--panel2);
-  font-size: 12px; line-height: 1.35; white-space: pre-wrap; overflow-x: auto;
-}
-.ctx-tool {
-  display: flex; gap: 8px; align-items: baseline; max-width: 100%; margin: 0 0 6px;
-  padding: 4px 9px; border-radius: 8px; background: var(--chip); border: 1px solid var(--chip-line);
-  font-size: 12px; white-space: nowrap; overflow: hidden;
-}
-.ctx-tool b { flex: none; }
-.ctx-tool .ctx-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
-
-.screen-card { margin-top: 18px; background: var(--panel2); }
 .screen-bar {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--line);
-  font-size: 12px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
+  padding: 6px 10px 6px 14px; border-bottom: 1px solid #2a3340;
+  font-size: 11px; font-weight: 700; color: #8b98a8; text-transform: uppercase; letter-spacing: .06em;
 }
 .screen {
   margin: 0; padding: 10px 12px; font-size: 11px; line-height: 1.35;
   white-space: pre-wrap; word-break: break-word;
-  max-height: 30vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  color: var(--text);
+  max-height: 55vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  color: #e6edf3; background: #0d1117;
 }
-.screen.tall { max-height: 70vh; }
+.screen.tall { max-height: 85vh; }
+.screen .b { font-weight: 700; }
+.screen .d { opacity: .6; }
+.screen .i { font-style: italic; }
+.screen .u { text-decoration: underline; }
+.screen .s { text-decoration: line-through; }
 .screen-toggle {
   font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0;
-  padding: 5px 11px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--dim);
+  padding: 4px 11px; border-radius: 999px; background: #161b22; border: 1px solid #2a3340; color: #8b98a8;
 }
+
 
 /* ---------- replies ---------- */
 .section-label {
@@ -287,6 +257,12 @@ a.prchip:hover { text-decoration: underline; }
 .prchip .ck-pending { color: var(--pr-pending); }
 .prchip .ck-fail { color: var(--pr-closed); }
 .side-filter { display: none; }
+/* Group-by toggle (Status | Project), in the sidebar's filter bar and the
+   phone sheet's header. */
+.groupby { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+.groupby button { background: none; border: 0; color: var(--dim); font: inherit; font-size: 12px; font-weight: 600; padding: 4px 10px; cursor: pointer; }
+.groupby button[aria-pressed="true"] { background: var(--chip); color: var(--text); }
+.side-filter .groupby { margin-top: 8px; }
 .row.hit { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
 .help { padding: 18px 20px; }
 .help h2 { margin: 0 0 10px; font-size: 18px; }
@@ -393,20 +369,19 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   width: 100%; font: 16px ui-monospace, Menlo, monospace; padding: 14px; border-radius: 12px;
   border: 1px solid var(--line); background: var(--panel); color: var(--text); margin: 10px 0;
 }
-/* ---------- wide (desktop): sidebar | center | screen ---------- */
+/* ---------- wide (desktop): sidebar | center ---------- */
 #sidebar { display: none; }
 .kbd-hint { display: none; }
 .kbd-only { display: none; }
 @media (min-width: 1200px) {
   :root {
-    --side-w: clamp(320px, 22vw, 400px); --screen-w: clamp(420px, 36vw, 720px);
+    --side-w: clamp(320px, 22vw, 400px); --center-w: 1200px;
     /* The center column's edges, for the fixed composer and toast. Once the
-       window is wider than the grid (680 + 24 + screen), main centers it and
-       half the spare room sits on each side; without it the composer runs
-       under the screen. */
-    --center-free: max(0px, (100vw - var(--side-w) - 32px - 704px - var(--screen-w)) / 2);
+       window is wider than the column, main centers it and half the spare
+       room sits on each side. */
+    --center-free: max(0px, (100vw - var(--side-w) - 32px - var(--center-w)) / 2);
     --center-l: calc(var(--side-w) + var(--center-free));
-    --center-r: calc(var(--screen-w) + 24px + var(--center-free));
+    --center-r: var(--center-free);
   }
   #sidebar {
     display: block; position: fixed; top: var(--head-h, 53px); left: 0; bottom: 0; width: var(--side-w);
@@ -439,43 +414,21 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .m-acct { flex: 1 1 0; }
   .meter { max-width: 190px; }
   .row.current { border-color: var(--accent); background: var(--panel2); }
+  /* One center column, wide enough for a terminal: the screen is the main
+     display, with the decision above it and the replies under it. */
   main {
     max-width: none; margin-left: var(--side-w);
-    display: grid; grid-template-columns: minmax(0, 680px) var(--screen-w);
-    column-gap: 24px; align-items: start; justify-content: center;
+    display: grid; grid-template-columns: minmax(0, var(--center-w));
+    align-items: start; justify-content: center;
   }
-  main > * { grid-column: 1; }
   body.no-token main { display: block; max-width: 640px; margin: 0 auto; }
-  /* The right column is "why": the context excerpt over the screen, both
-     sticky beside the decision. A max-height, not a height: the column is
-     only as tall as its cards, so a short session does not make the page
-     scroll. */
-  .right-col {
-    --col-h: calc(100vh - var(--head-h, 53px) - 24px);
-    grid-column: 2; grid-row: 1 / span 50;
-    position: sticky; top: calc(var(--head-h, 53px) + 12px);
-    max-height: var(--col-h);
-    /* main's bottom padding clears the composer under the center column;
-       the right column has no composer under it, so it reaches into that
-       padding instead of growing the page past the viewport. */
-    margin-bottom: calc(-1 * (var(--composer-h, 140px) + var(--kb) + 16px));
-    display: flex; flex-direction: column; gap: 12px; min-height: 0;
+  .screen, .screen.tall {
+    max-height: max(260px, min(60vh, calc(100vh - var(--head-h, 53px) - var(--composer-h, 140px) - 260px)));
+    font-size: 12.5px;
   }
-  /* The screen takes what the excerpt leaves, and shrinks (scrolling inside)
-     when both do not fit; since the excerpt stops at 45%, the screen keeps
-     the rest. */
-  .screen-card { margin-top: 0; display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
-  .screen, .screen.tall { max-height: calc(100vh - var(--head-h, 53px) - 80px); min-height: 0; font-size: 12.5px; }
-  /* The excerpt keeps its content height up to its cap and never shrinks
-     below it; the cap is sized off the viewport, not the column. */
-  .right-col .context {
-    margin: 0; flex: 0 0 auto; max-height: calc(var(--col-h) * .45); min-height: 0;
-    display: flex; flex-direction: column; background: var(--panel2);
-  }
-  .right-col .ctx-body { max-height: none; flex: 1 1 auto; min-height: 0; margin: 0; padding: 10px 12px; border: 0; }
   .screen-toggle { display: none; }
   .composer { left: var(--center-l); right: var(--center-r); }
-  .composer-inner { max-width: 680px; }
+  .composer-inner { max-width: var(--center-w); }
   #listBtn { display: none; }
   #newSheet {
     inset: 8vh auto auto 50%; transform: translateX(-50%);
@@ -487,11 +440,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .toast { left: var(--center-l); right: var(--center-r); margin: 0 auto; }
   .confirm-back { align-items: center; justify-content: center; }
   .confirm { max-width: 480px; border-radius: 20px; border: 1px solid var(--line); }
-  /* The decision gets the room: bigger question, options in a grid. */
-  .focus { padding: 16px; }
-  .focus-label { font-size: 13px; color: var(--accent); }
-  .focus-text { font-size: 17px; }
-  .focus.permit .focus-text, .focus.plan .focus-text { font-size: 14px; }
+  /* The answers get the room: options in a grid. */
   .opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
   /* A long unbroken label (a path) must wrap inside its cell, not spill. */
   .opt { min-width: 0; }
@@ -518,7 +467,8 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 </header>
 
 <aside id="sidebar" class="hidden">
-  <div class="side-filter"><input id="sideFilter" type="search" placeholder="Search sessions  ⌘F" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+  <div class="side-filter"><input id="sideFilter" type="search" placeholder="Search sessions  ⌘F" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="groupby" role="group" aria-label="Group sessions by"><button type="button" data-group="status">Status</button><button type="button" data-group="project">Project</button></div></div>
   <div id="sideList"></div>
 </aside>
 
@@ -529,6 +479,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     <div class="actions" id="actions">
       <button class="act primary" id="skipBtn">Skip ⏭</button>
       <button class="act" id="deferBtn">Defer</button>
+      <button class="act" id="sleepBtn" title="Defer it and shut its tmux session down; wake it from the list">Sleep</button>
       <button class="act hidden" id="doneBtn" title="Wrap up: run the wrap-up command in this session">/done</button>
       <button class="act hidden" id="endBtn">End session</button>
       <button class="act" id="escBtn">Esc</button>
@@ -536,7 +487,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
       <button class="act kbd-only" id="helpBtn" title="Keyboard shortcuts (?)">?</button>
     </div>
     <div class="target" id="target"></div>
-    <div class="inputrow">
+    <div class="inputrow" id="inputRow">
       <textarea id="input" rows="1" placeholder="Message…" enterkeyhint="send" autocapitalize="sentences" autocomplete="off"></textarea>
       <button class="send" id="sendBtn" aria-label="Send">↑</button>
     </div>
@@ -546,6 +497,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 <div class="sheet hidden" id="sheet">
   <div class="sheet-head">
     <span class="sheet-title">Sessions</span>
+    <div class="groupby" role="group" aria-label="Group sessions by"><button type="button" data-group="status">Status</button><button type="button" data-group="project">Project</button></div>
     <button class="hbtn" id="sheetClose">Done</button>
   </div>
   <div id="sheetList"></div>
@@ -629,7 +581,6 @@ const S = {
   sending: false,     // a typed message is in flight
   setupError: hashTokenError,
   screenTall: false,
-  contextOpen: { name: null, open: false }, // phone: the Context row's state, per session on screen
   endPending: new Map(), // name → pending end (see watchEnd): end requests sent, awaiting each session's exit
   endStamps: new Map(),  // name → stamps of this page's earlier end requests for it (see noteEndStamp)
   queueAt: 0,            // when the last queue poll succeeded (ms)
@@ -1004,6 +955,11 @@ async function doSend(name, episode, text, opts = {}) {
       // Either the session moved on, or it was already answered and is
       // still moving on: the server's message says which.
       toast(e.message, { err: true }); pollQueue();
+    } else if (e.code === 'blocked') {
+      // A dialog nothing may type into (the account dialog): nothing was
+      // typed, and no Replace or Dismiss offer. Refresh so the page shows
+      // the blocked card instead of the composer it sent from.
+      toast(e.message, { err: true, duration: 8000 }); pollQueue(); pollDetail();
     } else if (e.code === 'partial') {
       // The session was changed before the failure: show how, and refresh
       // so the screen matches what actually landed.
@@ -1043,15 +999,24 @@ async function offerReplaceAfterDismiss(name, text, opts) {
 // ("moved") if the dialog no longer says that there, e.g. a multi-question
 // dialog that moved to its next question (same episode) before this page
 // caught up. The question matters because questions often share labels
-// (Yes/No).
+// (Yes/No). The question is sent as the offer gives it: text, '' (an
+// unrecognised dialog: the lobby refuses the digit once a recognised
+// question has replaced it or no dialog is on screen), or left out when the
+// page saw no dialog (not checked). Keys sent without an offer (arrows,
+// Enter, Esc) skip the check.
 async function doKey(name, episode, key, advance, okMsg, offer) {
   try {
-    await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer && offer.question || undefined });
+    await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer ? offer.question : undefined });
     if (okMsg) toast(okMsg, { duration: 1400 });
     if (advance) pollQueue();
     pollDetail();
   } catch (e) {
     if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollDetail(); return; }
+    // An Esc or Enter the lobby would not send: on the account dialog Esc
+    // exits Claude Code and Enter confirms the selected row. Re-read the
+    // queue and the detail, which show the blocked card once the session
+    // is published as Blocked.
+    if (e.code === 'blocked') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); pollDetail(); return; }
     if (handleWriteFailure(e, name)) return;
     toast(e.message, { err: true });
     if (e.code === 'moved') { pollQueue(); pollDetail(); }
@@ -1068,12 +1033,17 @@ function afterAnswer(name, episode) {
 
 // ---------- rendering ----------
 function stateClass(s) {
+  if (s.sleeping) return 'sleep';
   if (s.deferred) return 'defer';
   if (s.waiting) return 'wait';
   return 'busy';
 }
 function swatch(color) { const d = el('div', 'swatch'); if (color) d.style.background = color; return d; }
-function stateText(s) { return (s.state_emoji ? s.state_emoji + ' ' : '') + s.state; }
+function stateText(s) {
+  // A sleeper: SLEEP and how long, as the lobby row says it.
+  if (s.sleeping) return 'SLEEP' + (s.slept_at ? ' · ' + ago(s.slept_at) : '');
+  return (s.state_emoji ? s.state_emoji + ' ' : '') + s.state;
+}
 
 function render() {
   $('conn').classList.toggle('off', !S.online);
@@ -1327,148 +1297,126 @@ function makeScreenCard() {
   SCR.name = null; SCR.text = null;
 }
 
-const FOCUS_LABEL = { ask: 'Question', permit: 'Permission', plan: 'Plan ready', dialog: 'Dialog open (not recognised; check the screen)', message: 'Claude said' };
 
-// The context excerpt (what happened since your last prompt) is kept across
-// polls like the screen card: rebuilt only when its payload changes, so a
-// scroll in it survives. A finger or wheel on it holds re-renders the same
-// way (screenActivity). scroll is where to put it once it's back in the page.
-const CTX = { node: null, body: null, name: null, sig: null, scroll: null };
+// xtermColor is color n of the 256: the 16 named ones are the screen card's
+// palette (--t0..--t15), then the 6x6x6 cube and the gray ramp.
+function xtermColor(n) {
+  if (n < 16) return 'var(--t' + n + ')';
+  if (n < 232) {
+    n -= 16;
+    const v = c => c ? 55 + c * 40 : 0;
+    return 'rgb(' + v(Math.floor(n / 36)) + ',' + v(Math.floor(n / 6) % 6) + ',' + v(n % 6) + ')';
+  }
+  const g = 8 + (n - 232) * 10;
+  return 'rgb(' + g + ',' + g + ',' + g + ')';
+}
 
-// ctxTextItem renders Claude's text, with ``` fenced parts in mono blocks.
-function ctxTextItem(text) {
-  const wrap = el('div', 'ctx-item ctx-text');
-  const parts = text.split('```');
-  parts.forEach((part, i) => {
-    if (i % 2 === 0) {
-      // Prose: the newlines next to a fence are the block's own edges.
-      if (i > 0) part = part.replace(/^\n+/, '');
-      if (i < parts.length - 1) part = part.replace(/\n+$/, '');
-      if (part) wrap.append(document.createTextNode(part));
-      return;
+// renderAnsi fills pre with a capture drawn in its SGR colors and
+// attributes. The text goes in as text nodes, never as markup; any other
+// escape (an OSC 8 link, a cursor move) is dropped.
+function renderAnsi(pre, text) {
+  const frag = document.createDocumentFragment();
+  const re = /\x1b\[([0-9;:]*)m|\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[()][A-Za-z0-9]|\x1b[^[\]()]/g;
+  let st = {}, last = 0, m;
+  const put = s => {
+    if (!s) return;
+    let fg = st.fg, bg = st.bg;
+    if (st.rev) { const t = fg; fg = bg || '#0d1117'; bg = t || '#e6edf3'; }
+    const cls = [st.b && 'b', st.d && 'd', st.i && 'i', st.u && 'u', st.s && 's'].filter(Boolean).join(' ');
+    if (!fg && !bg && !cls) { frag.append(document.createTextNode(s)); return; }
+    const sp = document.createElement('span');
+    if (cls) sp.className = cls;
+    if (fg) sp.style.color = fg;
+    if (bg) sp.style.backgroundColor = bg;
+    sp.textContent = s;
+    frag.append(sp);
+  };
+  while ((m = re.exec(text))) {
+    put(text.slice(last, m.index));
+    last = re.lastIndex;
+    if (m[1] === undefined) continue;
+    const p = m[1].split(/[;:]/).map(x => x === '' ? 0 : +x);
+    for (let i = 0; i < p.length; i++) {
+      const c = p[i];
+      if (c === 0) st = {};
+      else if (c === 1) st.b = true;
+      else if (c === 2) st.d = true;
+      else if (c === 3) st.i = true;
+      else if (c === 4) st.u = true;
+      else if (c === 7) st.rev = true;
+      else if (c === 9) st.s = true;
+      else if (c === 22) st.b = st.d = false;
+      else if (c === 23) st.i = false;
+      else if (c === 24) st.u = false;
+      else if (c === 27) st.rev = false;
+      else if (c === 29) st.s = false;
+      else if (c >= 30 && c <= 37) st.fg = xtermColor(c - 30);
+      else if (c >= 90 && c <= 97) st.fg = xtermColor(c - 82);
+      else if (c >= 40 && c <= 47) st.bg = xtermColor(c - 40);
+      else if (c >= 100 && c <= 107) st.bg = xtermColor(c - 92);
+      else if (c === 39) st.fg = null;
+      else if (c === 49) st.bg = null;
+      else if (c === 38 || c === 48) {
+        let col = null;
+        if (p[i + 1] === 5) { col = xtermColor((p[i + 2] | 0) & 255); i += 2; }
+        else if (p[i + 1] === 2) { col = 'rgb(' + (p[i + 2] | 0) + ',' + (p[i + 3] | 0) + ',' + (p[i + 4] | 0) + ')'; i += 4; }
+        if (c === 38) st.fg = col; else st.bg = col;
+      }
     }
-    // A fence: drop its info string (```go) and the trailing newline.
-    const nl = part.indexOf('\n');
-    let code = nl >= 0 && !/\s/.test(part.slice(0, nl).trim()) ? part.slice(nl + 1) : part;
-    code = code.replace(/\n$/, '');
-    wrap.append(el('code', 'ctx-code mono', code));
+  }
+  put(text.slice(last));
+  pre.replaceChildren(frag);
+}
+
+// renderSleeper is a sleeping session's view. It has no pane, so nothing
+// here reads a screen or offers to type (the lobby refuses both with
+// "asleep"): the record's summary, blocker and last prompt, and the three
+// ways out, Wake, Undefer and Edit blocker.
+function renderSleeper(s) {
+  const m = document.createDocumentFragment();
+  apiBanner(m);
+  nextBar(m, s);
+  const card = el('div', 'card');
+  const head = el('div', 'sess-head');
+  head.append(swatch(s.color));
+  const t = el('div', 'sess-title');
+  t.append(el('div', 'sess-name', (s.emoji ? s.emoji + ' ' : '') + s.name));
+  if (s.topic) t.append(el('div', 'sess-topic', s.topic));
+  if (s.summary) t.append(el('div', 'sess-doing', s.summary));
+  if (s.prompt) {
+    const p = el('div', 'sess-doing');
+    p.append(el('span', 'lab', 'last prompt: '), s.prompt);
+    t.append(p);
+  }
+  if (s.description) t.append(el('div', 'sess-desc', s.description));
+  const famLine = familyLine(s);
+  if (famLine) t.append(famLine);
+  head.append(t, el('span', 'pill sleep', stateText(s)));
+  card.append(head);
+  const meta = el('div', 'meta');
+  const facts = el('div', 'facts');
+  facts.append(el('span', 'defer-reason', '⏸ blocked on: ' + (s.defer_reason || 'nothing recorded')));
+  if (s.context_pct != null) facts.append(el('span', null, 'ctx ' + s.context_pct + '%'));
+  if (s.model) facts.append(el('span', null, s.model));
+  if (S.pinned) facts.append(el('span', null, '📌 opened from list'));
+  meta.append(facts);
+  card.append(meta);
+  m.append(card);
+  m.append(el('div', 'section-label', 'Asleep'));
+  m.append(el('div', 'note', s.name + ' is asleep: its tmux session is shut down and only its record is kept. Wake brings it back, still deferred; Undefer wakes it and clears the defer.'));
+  const acts = el('div', 'sleep-acts');
+  [['Wake', 'act primary', () => wakeSleeper(s.name)],
+   ['Undefer', 'act', () => undeferSleeper(s.name)],
+   ['Edit blocker', 'act', () => editSleeperBlocker(s.name)]].forEach(([label, cls, fn]) => {
+    const b = el('button', cls, label);
+    b.onclick = fn;
+    acts.append(b);
   });
-  return wrap;
-}
-
-function ctxYouItem(cls, who, text) {
-  const it = el('div', 'ctx-item ' + cls);
-  it.append(el('span', 'ctx-who', who), document.createTextNode(text));
-  return it;
-}
-
-// renderContext returns the .context block for the session on screen, or
-// null when there's nothing to show. The same node comes back while the
-// payload is unchanged; ctxSettle puts its scroll back after the swap.
-function renderContext(ds, d) {
-  if (S.contextOpen.name !== ds.name) S.contextOpen = { name: ds.name, open: false };
-  const cx = d && d.context;
-  const items = cx && cx.items ? cx.items.slice() : [];
-  // Without a dialog the focus card already shows Claude's last message
-  // (tail-capped, so also when the item merely ends with it).
-  let dropped = false;
-  const fc = d && d.focus;
-  if (fc && fc.kind === 'message' && fc.text) {
-    const f = fc.text.trim();
-    for (let j = items.length - 1; j >= 0; j--) {
-      if (items[j].kind !== 'text') continue;
-      const a = (items[j].text || '').trim();
-      if (f && (a === f || a.endsWith(f))) { items.splice(j, 1); dropped = true; }
-      break;
-    }
-  }
-  if (!items.length) { CTX.node = CTX.body = CTX.sig = CTX.name = null; CTX.scroll = null; return null; }
-
-  // Where the old block was scrolled, if it's still on the page.
-  const live = CTX.body && CTX.body.isConnected && CTX.name === ds.name;
-  const top = live ? CTX.body.scrollTop : 0;
-  const atBottom = !live || CTX.body.scrollTop + CTX.body.clientHeight >= CTX.body.scrollHeight - 8;
-
-  const wide = WIDE.matches;
-  const sig = JSON.stringify([ds.name, cx, dropped, wide]);
-  if (CTX.node && CTX.sig === sig) {
-    CTX.scroll = live ? top : 'bottom';
-    return CTX.node;
-  }
-
-  const node = el('div', 'context');
-  const body = el('div', 'ctx-body');
-  if (cx.truncated) body.append(el('div', 'ctx-trunc', 'Earlier activity not shown'));
-  let steps = 0, queued = 0;
-  items.forEach(it => {
-    const text = it.text || '';
-    if (it.kind === 'queued') { queued++; body.append(ctxYouItem('ctx-queued', 'You · queued', text)); return; }
-    steps++;
-    if (it.kind === 'prompt') body.append(ctxYouItem('ctx-prompt', 'You', text));
-    else if (it.kind === 'tool') {
-      const chip = el('div', 'ctx-tool');
-      chip.append(el('b', null, it.tool || 'Tool'));
-      if (text) { const l = el('span', 'ctx-label mono', text); l.title = text; chip.append(l); }
-      body.append(chip);
-    } else body.append(ctxTextItem(text));
-  });
-  // Phone: a collapsed row that opens on tap. Wide: always open, with a
-  // header bar like the screen's.
-  if (wide) {
-    node.classList.add('open', 'card');
-    const bar = el('div', 'screen-bar');
-    bar.append(el('span', null, 'Since your last message'));
-    node.append(bar);
-  }
-  else {
-    const tog = el('button', 'ctx-toggle');
-    tog.append(el('span', 'ctx-caret', '▸'), el('span', null, 'Context · ' + steps + (steps === 1 ? ' step' : ' steps')));
-    if (queued) tog.append(el('span', 'ctx-q', '· ' + queued + ' queued'));
-    tog.onclick = () => {
-      const open = !node.classList.contains('open');
-      node.classList.toggle('open', open);
-      tog.setAttribute('aria-expanded', String(open));
-      S.contextOpen = { name: ds.name, open };
-      if (open) body.scrollTop = body.scrollHeight;
-    };
-    node.classList.toggle('open', S.contextOpen.open);
-    tog.setAttribute('aria-expanded', String(!!S.contextOpen.open));
-    node.append(tog);
-  }
-  body.addEventListener('touchstart', () => { SCR.touching = true; screenActivity(800); }, { passive: true });
-  const up = () => { SCR.touching = false; screenActivity(800); };
-  body.addEventListener('touchend', up, { passive: true });
-  body.addEventListener('touchcancel', up, { passive: true });
-  body.addEventListener('scroll', () => screenActivity(600), { passive: true });
-  body.addEventListener('wheel', () => screenActivity(600), { passive: true });
-  node.append(body);
-  // New items follow the bottom unless you had scrolled up.
-  CTX.scroll = live && !atBottom ? top : 'bottom';
-  CTX.node = node; CTX.body = body; CTX.name = ds.name; CTX.sig = sig;
-  return node;
-}
-
-// rightCol is the wide layout's right column, kept across renders.
-let RIGHT = null;
-function rightCol() {
-  if (!RIGHT) RIGHT = el('div', 'right-col');
-  return RIGHT;
-}
-
-// syncChildren makes parent's children exactly nodes, in order, moving only
-// what is out of place.
-function syncChildren(parent, nodes) {
-  Array.from(parent.children).forEach(c => { if (!nodes.includes(c)) c.remove(); });
-  nodes.forEach((n, i) => { if (parent.children[i] !== n) parent.insertBefore(n, parent.children[i] || null); });
-}
-
-// ctxSettle restores the excerpt's scroll once it is back in the page
-// (moving a node between parents can reset it).
-function ctxSettle() {
-  if (!CTX.body || !CTX.body.isConnected || CTX.scroll == null) return;
-  const b = CTX.body;
-  b.scrollTop = CTX.scroll === 'bottom' ? b.scrollHeight : CTX.scroll;
-  CTX.scroll = null;
+  m.append(acts);
+  if (WIDE.matches) m.append(el('div', 'kbd-hint', 's undefer · S edit blocker · j/k next/prev · ⌘F search · ? help'));
+  $('main').replaceChildren(m);
+  $('composer').classList.add('hidden');
+  setComposerHeight();
 }
 
 function renderDetail() {
@@ -1476,18 +1424,21 @@ function renderDetail() {
   if (!s) { renderEmpty(); return; }
   // Hold the whole re-render while the screen is being scrolled: it is
   // replayed once the finger lifts and momentum settles.
-  // The context excerpt's scroll holds re-renders the same way.
-  const scrolling = (SCR.card && SCR.card.isConnected && SCR.name === s.name) ||
-    (CTX.body && CTX.body.isConnected && CTX.name === s.name);
+  const scrolling = SCR.card && SCR.card.isConnected && SCR.name === s.name;
   if (scrolling && screenBusy()) { SCR.pending = true; return; }
   SCR.pending = false;
   const d = S.detail && S.detail.session.name === s.name ? S.detail : null;
   const ds = d ? d.session : s;
+  // Asleep has its own view: no pane, so no screen and no composer. The
+  // queue's row decides, so a session that just woke leaves it at once.
+  if (s.sleeping) { renderSleeper(s); return; }
   const main = $('main');
   const winY = window.scrollY;
-  // Everything but the screen card is rebuilt into a fragment and swapped in
-  // one go, so the page never collapses (which threw the window to the top).
+  // Everything but the screen card is rebuilt into fragments and swapped in
+  // one go, so the page never collapses (which threw the window to the top):
+  // m goes above the screen, after below it.
   const m = document.createDocumentFragment();
+  const after = document.createDocumentFragment();
   apiBanner(m);
   // A failed refresh is always shown: with an older payload on screen it
   // says how old; with none it says we're retrying.
@@ -1524,23 +1475,10 @@ function renderDetail() {
   head.append(el('span', 'pill ' + stateClass(ds), stateText(ds)));
   card.append(head);
 
-  // Why it's asking: what happened since your last prompt. Phone: a row in
-  // the card above the focus. Wide: the top of the right column (below).
-  const wide = WIDE.matches;
-  const cxNode = renderContext(ds, d);
-  if (cxNode && !wide) card.append(cxNode);
-
-  // What it wants from you, first: the open question, or its last message.
+  // What the session says or asks is not restated here: the screen under
+  // this card shows it whole, where it sits. The focus (an open dialog's
+  // question and rows, read off that screen) only labels the answer buttons.
   const fc = d && d.focus;
-  if (fc && (fc.text || (fc.options && fc.options.length))) {
-    const box = el('div', 'focus ' + fc.kind);
-    box.append(el('div', 'focus-label', FOCUS_LABEL[fc.kind] || 'Now'));
-    // Several questions or a multi-select: the tab strip lists them and
-    // marks the answered ones (a single question's lone tab is skipped).
-    if (fc.header && /\s{2,}/.test(fc.header)) box.append(el('div', 'focus-header', fc.header));
-    if (fc.text) box.append(el('div', 'focus-text', fc.text));
-    card.append(box);
-  }
 
   const meta = el('div', 'meta');
   const facts = el('div', 'facts');
@@ -1556,20 +1494,81 @@ function renderDetail() {
   m.append(card);
 
   // Wide only: what the keyboard does here (the handler is onShortcut).
-  // It sits right under the card, or under the options when there are some,
-  // so it stays above the fold.
+  // It sits right under the screen, or under the options when there are
+  // some.
   const appendKbdHint = () => {
     if (WIDE.matches && (ds.waiting || ds.dialog)) {
-      m.append(el('div', 'kbd-hint', '1–9 choose · j/k next/prev · s skip · d defer · / reply · ⌘F search · ? help'));
+      after.append(el('div', 'kbd-hint', '1–9 choose · j/k next/prev · s skip · d defer · S sleep · / reply · ⌘F search · ? help'));
     }
   };
   if (!(ds.dialog && (fc && fc.options || []).some(o => !o.free && o.n >= 1 && o.n <= 9))) appendKbdHint();
 
-  // Summary-model suggestions.
-  if (ds.waiting) {
+  // Dialog: its choices as labelled buttons, then the raw keys, right under
+  // the screen whose bottom shows the dialog, like the terminal's own input.
+  if (ds.dialog) {
+    after.append(el('div', 'section-label', 'Answer'));
+    // With the dialog's rows read, each choice is a labelled button that
+    // presses its digit; otherwise the bare 1-4 keys. Until a detail poll
+    // has succeeded (no d) neither, just a note: the page has not looked at
+    // the screen yet, so it has no question to send.
+    const rows = (fc && fc.options || []).filter(o => !o.free && o.n >= 1 && o.n <= 9);
+    if (rows.length) {
+      const opts = el('div', 'opts');
+      rows.forEach(o => {
+        const k = String(o.n);
+        const b = el('button', 'opt');
+        b.dataset.key = k;
+        const lab = el('span', null, o.label);
+        if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
+        b.append(el('span', 'keynum', k), lab);
+        b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }));
+        opts.append(b);
+      });
+      after.append(opts);
+      appendKbdHint();
+    }
+    if (!d && !rows.length) after.append(el('div', 'note', 'Reading the screen…'));
+    const keys = el('div', 'keys');
+    if (d && !rows.length) ['1', '2', '3', '4'].forEach(k => {
+      const b = el('button', 'key', k);
+      b.dataset.key = k;
+      b.onclick = () => sendWithUndo('Pressing ' + k + ' in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { question: offeredQuestion(fc) }));
+      keys.append(b);
+    });
+    [['↑', 'Up'], ['↓', 'Down'], ['⏎', 'Enter'], ['Esc', 'Escape']].forEach(([label, k]) => {
+      const b = el('button', 'key small', label);
+      b.onclick = () => doKey(ds.name, ds.episode, k, k === 'Enter');
+      keys.append(b);
+    });
+    after.append(keys);
+  } else if (ds.blocked && d && d.screen) {
+    // Blocked on a dialog nothing may type into (the account dialog): say
+    // so, and offer only the keys that answer it. No Esc (there it exits
+    // Claude Code), no suggestions, quick replies or composer: while the
+    // dialog is on the pane the lobby refuses each of them with "blocked".
+    // The keys need the screen, which shows the row Enter would confirm.
+    after.append(el('div', 'section-label', 'Blocked'));
+    after.append(el('div', 'note bad', ds.name + ' is ' + ds.blocked + '. Nothing can be typed into it: choose an option with the arrows and Enter (check the screen above for which one is selected), or answer it at the desk. Esc is not offered, because there it exits Claude Code.'));
+    const keys = el('div', 'keys');
+    [['↑', 'Up'], ['↓', 'Down'], ['⏎', 'Enter']].forEach(([label, k]) => {
+      const b = el('button', 'key small', label);
+      b.onclick = () => doKey(ds.name, ds.episode, k, k === 'Enter');
+      keys.append(b);
+    });
+    after.append(keys);
+  } else if (ds.blocked) {
+    after.append(el('div', 'section-label', 'Blocked'));
+    // No detail and no error yet: the first poll is still out.
+    after.append(el('div', 'note bad', ds.name + ' is ' + ds.blocked + (d || detailErr
+      ? ', and its screen can’t be read from here, so no keys are offered: answer it at the desk.'
+      : '. Loading its screen…')));
+  }
+
+  // Summary-model suggestions, under the screen.
+  if (ds.waiting && !ds.blocked) {
     const lab = el('div', 'section-label');
     lab.append(el('span', 'spark', '✦'), document.createTextNode(' Suggested'));
-    m.append(lab);
+    after.append(lab);
     const box = el('div', 'suggestions');
     const sg = d ? d.suggestions : { status: 'pending' };
     if (!S.suggestOn || sg.status === 'off') {
@@ -1604,57 +1603,39 @@ function renderDetail() {
     } else if (sg.status === 'error' || !sg.items || !sg.items.length) {
       box.append(el('div', 'note', 'Nothing to suggest for this one.'));
     } else {
-      // Drafted for another question of the same dialog (answered at the
-      // desk, say): none of them, text or key, fits this one. The lobby
-      // redrafts on its next look when the dialog still asks a question
-      // (see needsCallLocked).
-      const stale = (sg.question || '') !== dialogFocusQuestion(fc);
+      // Drafted for another question (answered at the desk, say, or the
+      // dialog has closed and the published state hasn't caught up): none of
+      // them, text or key, fits this one. The lobby redrafts on its next
+      // look when the dialog still asks a question (see needsCallLocked).
+      // The one exception is a dialog the page sees but can't read (typing
+      // into the free-text row at the desk reads as an unrecognised dialog):
+      // the text chips still fit and only the key chips go, since their
+      // question can't be checked (suggestionChip drops them). With no
+      // dialog in focus at all the chips are stale, not unread, so a text
+      // chip drafted for the closed dialog can't reach the prompt. That
+      // includes a draft for an unrecognised dialog: it carries no question
+      // (so asked === now === ''), but key chips are only drafted while a
+      // dialog is up, so a question-less draft with any key chip was written
+      // for a dialog and is stale once none is in focus. (suggestionChip
+      // still drops such key chips as a second line of defence.)
+      const now = dialogFocusQuestion(fc), asked = sg.question || '';
+      const noDialog = !fc || fc.kind === 'message';
+      const unread = asked !== '' && now === '' && !!fc && fc.kind === 'dialog';
+      const draftedForDialog = asked === '' && sg.items.some(it => it.key);
+      const stale = (asked !== now && !unread) || (draftedForDialog && noDialog);
       const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
       if (chips.length) box.append(...chips);
-      else box.append(el('div', 'note', stale ? 'These suggestions were for an earlier question.' : 'Nothing to suggest for this one.'));
+      if (unread && sg.items.some(it => it.key)) box.append(el('div', 'note', 'Can’t read the question right now; key picks hidden.'));
+      // Once the question has closed there is no later one to redraft for
+      // (needsCallLocked only redrafts on a new non-empty question), so the
+      // note doesn't promise one.
+      else if (!chips.length) box.append(el('div', 'note', !stale ? 'Nothing to suggest for this one.' : noDialog ? 'The question these were for has closed.' : 'These suggestions were for an earlier question.'));
     }
-    m.append(box);
+    after.append(box);
   }
-
-  // Dialog: the raw keys, under the summary model's labelled picks.
-  if (ds.dialog) {
-    m.append(el('div', 'section-label', 'Answer'));
-    // With the dialog's rows read, each choice is a labelled button that
-    // presses its digit; otherwise the bare 1-4 keys.
-    const rows = (fc && fc.options || []).filter(o => !o.free && o.n >= 1 && o.n <= 9);
-    if (rows.length) {
-      const opts = el('div', 'opts');
-      rows.forEach(o => {
-        const k = String(o.n);
-        const b = el('button', 'opt');
-        b.dataset.key = k;
-        const lab = el('span', null, o.label);
-        if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
-        b.append(el('span', 'keynum', k), lab);
-        b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: fc.text }));
-        opts.append(b);
-      });
-      m.append(opts);
-      appendKbdHint();
-    }
-    const keys = el('div', 'keys');
-    if (!rows.length) ['1', '2', '3', '4'].forEach(k => {
-      const b = el('button', 'key', k);
-      b.dataset.key = k;
-      b.onclick = () => sendWithUndo('Pressing ' + k + ' in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { question: dialogFocusQuestion(fc) }));
-      keys.append(b);
-    });
-    [['↑', 'Up'], ['↓', 'Down'], ['⏎', 'Enter'], ['Esc', 'Escape']].forEach(([label, k]) => {
-      const b = el('button', 'key small', label);
-      b.onclick = () => doKey(ds.name, ds.episode, k, k === 'Enter');
-      keys.append(b);
-    });
-    m.append(keys);
-  }
-
   // Fixed replies: always available while waiting at a prompt.
-  if (ds.waiting && !ds.dialog && S.replies.length) {
-    m.append(el('div', 'section-label', 'Quick replies'));
+  if (ds.waiting && !ds.dialog && !ds.blocked && S.replies.length) {
+    after.append(el('div', 'section-label', 'Quick replies'));
     const row = el('div', 'fixed-row');
     S.replies.forEach(r => {
       const b = el('button', 'fixed', r);
@@ -1662,52 +1643,45 @@ function renderDetail() {
       attachLongPress(b, () => loadIntoComposer(r));
       row.append(b);
     });
-    m.append(row);
+    after.append(row);
   }
-
-  // The terminal itself goes last: the replies above are what you came
-  // for, and the screen is there to check them against. Wide: it lives in
-  // the kept right column (RIGHT), under the excerpt.
-  const host = wide ? rightCol() : main;
-  let keep = null, screenNode = null;
+  // The terminal itself: the main display, under the session's card and
+  // over everything you answer with (after). It is drawn in the pane's own
+  // colors when the lobby sent them.
+  let keep = null;
   if (d && d.screen_error) {
     const sc = el('div', 'card screen-card');
     sc.append(el('div', 'note bad', 'Couldn’t read the terminal: ' + d.screen_error));
-    if (wide) screenNode = sc; else m.append(sc);
+    m.append(sc);
   } else if (d && d.screen) {
     // Reuse the live card for the same session; a new one otherwise.
-    const reuse = SCR.card && SCR.card.isConnected && SCR.card.parentNode === host && SCR.name === s.name;
+    const reuse = SCR.card && SCR.card.isConnected && SCR.card.parentNode === main && SCR.name === s.name;
     if (!reuse) makeScreenCard();
     const pre = SCR.pre;
+    const text = d.screen_color || d.screen;
     SCR.tog.textContent = S.screenTall ? 'Less' : 'More';
     const tallChanged = pre.classList.contains('tall') !== S.screenTall;
     pre.classList.toggle('tall', S.screenTall);
-    if (!reuse || SCR.text !== d.screen || tallChanged) {
+    if (!reuse || SCR.text !== text || tallChanged) {
       // Follow the bottom only if you were already there (or it's new).
       const atBottom = !reuse || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
       const top = pre.scrollTop;
-      if (SCR.text !== d.screen) pre.textContent = d.screen;
-      SCR.text = d.screen; SCR.name = s.name;
+      if (SCR.text !== text) {
+        if (d.screen_color) renderAnsi(pre, text); else pre.textContent = text;
+      }
+      SCR.text = text; SCR.name = s.name;
       if (reuse) pre.scrollTop = atBottom ? pre.scrollHeight : top;
       else requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
     }
-    if (wide) screenNode = SCR.card;
-    else if (reuse) keep = SCR.card;
+    if (reuse) keep = SCR.card;
     else m.append(SCR.card);
   }
-  if (wide) {
-    // The right column is "why": the excerpt over the screen. Nodes already
-    // in place stay put, so their scroll is never disturbed.
-    syncChildren(host, [cxNode, screenNode].filter(Boolean));
-    if (host.parentNode === main) keep = host; else m.append(host);
-  }
 
-  // Swap: drop everything but the kept node (the screen card, or the wide
-  // right column), put the new content above it, then hold the window where
-  // it was.
+  // Swap: drop everything but the kept screen card, put the new content
+  // around it, then hold the window where it was.
   Array.from(main.childNodes).forEach(n => { if (n !== keep) n.remove(); });
   main.insertBefore(m, keep);
-  ctxSettle();
+  main.append(after);
   if (window.scrollY !== winY) window.scrollTo(0, winY);
 
   renderComposer(ds);
@@ -1719,16 +1693,31 @@ function dialogFocusQuestion(fc) {
   return fc && fc.kind !== 'message' && fc.kind !== 'dialog' && fc.text || '';
 }
 
+// The question a digit's offer carries: the dialog's question, '' for a
+// dialog the page sees but can't read (the lobby refuses the digit once a
+// recognised question has replaced it or no dialog is on screen), or
+// undefined when the page has no question for it (no dialog in view, or a
+// recognised one with no prompt text), so the lobby doesn't check the
+// question (it still checks the pane for a blocked session and the
+// account dialog).
+function offeredQuestion(fc) {
+  return fc && fc.kind === 'dialog' ? '' : dialogFocusQuestion(fc) || undefined;
+}
+
 // A key chip is shown only while the dialog asks the question it was
 // drafted for (question, from the suggestions), and carries that question
-// and the option at its digit, so the lobby's "moved" guard checks it
+// (or, for a chip drafted with no question, what offeredQuestion(fc)
+// gives) and the option at its digit, so the lobby's "moved" guard checks it
 // against what the chip was written for, not against the page. A chip for
 // an earlier question, or whose digit names no button row (or a free-text
-// row), is dropped (null).
+// row), is dropped (null). So is a chip drafted with no question once no
+// dialog is in focus (none, or a message): offeredQuestion would give it
+// no question, and the lobby would send its digit unchecked.
 function suggestionChip(s, it, fc, question) {
   let offer;
   if (it.key) {
     if ((question || '') !== dialogFocusQuestion(fc)) return null;
+    if (!question && (!fc || fc.kind === 'message')) return null;
     const rows = fc && fc.options || [];
     let label;
     if (rows.length) {
@@ -1736,7 +1725,7 @@ function suggestionChip(s, it, fc, question) {
       if (!o || o.free) return null;
       label = o.label;
     }
-    if (label || question) offer = { label, question };
+    offer = { label, question: question || offeredQuestion(fc) };
   }
   const wrap = el('div', 'sugg' + (it.key ? ' key-sugg' : ''));
   const send = el('button', 'sugg-send');
@@ -1776,7 +1765,11 @@ function renderComposer(s) {
   c.classList.remove('hidden');
   const tgt = $('target'); tgt.textContent = '';
   tgt.append(document.createTextNode('to '), el('b', null, s.name));
-  if (s.dialog) tgt.append(document.createTextNode(' · question open: sending will offer to dismiss it'));
+  // A blocked session takes no typed text at all: no input row, and the
+  // target line says why (the card above has the keys that do work).
+  $('inputRow').classList.toggle('hidden', !!s.blocked);
+  if (s.blocked) tgt.append(document.createTextNode(' · blocked: nothing can be typed into this dialog'));
+  else if (s.dialog) tgt.append(document.createTextNode(' · question open: sending will offer to dismiss it'));
   else if (!s.waiting) tgt.append(document.createTextNode(' · busy: your message queues behind the turn'));
   $('skipBtn').classList.toggle('hidden', !!S.pinned || !s.waiting);
   $('queueBtn').classList.toggle('hidden', !S.pinned);
@@ -1785,13 +1778,16 @@ function renderComposer(s) {
   // button) only at an idle prompt: never into a dialog (it would become an
   // answer), never queued behind a turn, and never on a session already
   // closing (resting at its prompt mid-teardown: a second run is the duplicate
-  // the head's teardown exists to prevent).
-  $('doneBtn').classList.toggle('hidden', !S.doneCommand || !!s.closing || !(s.waiting && !s.dialog));
+  // the head's teardown exists to prevent). Nor on a blocked session, whose
+  // dialog refuses typed text.
+  $('doneBtn').classList.toggle('hidden', !S.doneCommand || !!s.closing || !(s.waiting && !s.dialog && !s.blocked));
   if (S.doneCommand) {
     $('doneBtn').textContent = S.doneCommand;
     $('doneBtn').title = 'Wrap up: run ' + S.doneCommand + ' in this session';
   }
   renderEndBtn($('endBtn'), s);
+  // (A blocked session is waiting and not a dialog, so its Esc is hidden
+  // here too: on the account dialog Esc exits Claude Code.)
   $('escBtn').classList.toggle('hidden', s.waiting && !s.dialog);
   $('escBtn').textContent = s.waiting ? 'Esc' : 'Interrupt';
   setComposerHeight();
@@ -1885,8 +1881,11 @@ function ago(iso) {
 }
 
 // ---------- list sheet ----------
-// The list's groups, shared by the sheet (phone) and the sidebar (wide).
-function sessionGroups() {
+// groupBy picks how the list is grouped: 'status' (waiting, closing,
+// working, deferred) or 'project'. Remembered per browser.
+const GROUP_KEY = 'claudemux.remote.groupBy';
+let groupBy = store.get(GROUP_KEY) === 'project' ? 'project' : 'status';
+function statusGroups() {
   return [
     ['Waiting', S.queue.map(byName).filter(Boolean)],
     ['Closing', S.sessions.filter(s => s.closing && !s.deferred && !s.queue)],
@@ -1894,6 +1893,43 @@ function sessionGroups() {
     ['Deferred', S.sessions.filter(s => s.deferred)],
   ];
 }
+// projectGroups: one group per project, alphabetical, sessions without a
+// known project last. Inside a group rows keep the status order (queue
+// first, then closing, working, deferred), so what needs you still leads.
+function projectGroups() {
+  const order = [], seen = new Set();
+  const take = s => { if (!seen.has(s.name)) { seen.add(s.name); order.push(s); } };
+  statusGroups().forEach(([, rows]) => rows.forEach(take));
+  S.sessions.forEach(take);
+  const by = new Map();
+  order.forEach(s => {
+    const k = s.project || '';
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(s);
+  });
+  const keys = [...by.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
+  return keys.map(k => {
+    const rows = by.get(k);
+    const badge = (rows.find(s => s.emoji) || {}).emoji;
+    const waiting = rows.filter(s => s.queue).length;
+    return [(badge ? badge + ' ' : '') + (k || 'Other'), rows, waiting ? waiting + ' waiting' : ''];
+  });
+}
+// The list's groups, shared by the sheet (phone) and the sidebar (wide):
+// [label, rows, note].
+function sessionGroups() { return groupBy === 'project' ? projectGroups() : statusGroups(); }
+function syncGroupBy() {
+  document.querySelectorAll('.groupby button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.group === groupBy)));
+}
+document.querySelectorAll('.groupby button').forEach(b => b.addEventListener('click', () => {
+  if (groupBy === b.dataset.group) return;
+  groupBy = b.dataset.group;
+  store.set(GROUP_KEY, groupBy);
+  syncGroupBy();
+  if (WIDE.matches) renderSidebar();
+  if (!$('sheet').classList.contains('hidden')) renderSheet();
+}));
+syncGroupBy();
 // familyOrder lays one list's rows out as trees: a row whose parent (the
 // server-validated handoff link) is in the same list sits under it, children
 // in launch order; every other row keeps its place. A child whose parent is
@@ -1934,17 +1970,17 @@ function familyOrder(rows) {
 let sideQuery = '';
 function matchesQuery(s, q) {
   if (!q) return true;
-  return [s.name, s.topic, s.summary, s.description, s.pr, s.defer_reason, s.prompt]
+  return [s.name, s.topic, s.summary, s.description, s.pr, s.defer_reason, s.prompt, s.project]
     .some(v => v && v.toLowerCase().includes(q));
 }
 function fillSessionList(list, q) {
   list.textContent = '';
   let shown = 0;
-  sessionGroups().forEach(([label, all]) => {
+  sessionGroups().forEach(([label, all, note]) => {
     const rows = all.filter(s => matchesQuery(s, q));
     shown += rows.length;
     if (!rows.length) return;
-    list.append(el('div', 'group-label', label + ' · ' + rows.length));
+    list.append(el('div', 'group-label', label + ' · ' + rows.length + (note ? ' · ' + note : '')));
     familyOrder(rows).forEach(([s, fam]) => list.append(sessionRow(s, fam)));
   });
   if (!S.sessions.length) list.append(el('div', 'note', 'No sessions.'));
@@ -1957,7 +1993,7 @@ function renderSheet() { fillSessionList($('sheetList')); }
 let sidebarSig = null;
 function renderSidebar() {
   const side = $('sidebar'), list = $('sideList');
-  const sig = JSON.stringify([S.current, sideQuery, S.sessions.length, sessionGroups().map(([label, rows]) => [label, rows.map(s =>
+  const sig = JSON.stringify([S.current, sideQuery, S.sessions.length, sessionGroups().map(([label, rows, note]) => [label, note, rows.map(s =>
     [s.name, s.emoji, s.color, stateText(s), stateClass(s), s.queue, !!s.deferred, s.defer_reason, s.summary, s.topic, s.prompt,
      s.pr, s.pr_state, s.pr_checks, s.parent, s.from, s.children])])]);
   if (sig === sidebarSig && list.childNodes.length) return;
@@ -2190,19 +2226,19 @@ function confirmSheet(title, body, goLabel, onGo) {
   btns.append(go, no); c.append(btns); back.append(c); host.append(back);
 }
 
-// reasonSheet asks for a defer reason. It opens prefilled with whatever
-// is in the composer (the old way to give one), keeps the typed reason on
-// a failed save so it can be shortened, and closes only when onGo
-// resolves to true. Return saves; the reason may be left empty.
+// reasonSheet asks for one short line: a defer or sleep reason, a sleeper's
+// blocker, or what unblocked it. The caller words it ({title, body,
+// goLabel}). It opens with prefill, keeps the typed text on a failed save
+// so it can be shortened, and closes only when onGo resolves to true.
+// Return saves; the line may be left empty.
 const DEFER_REASON_MAX = 200; // remoteDeferReasonMaxRunes in webremote.go
-function reasonSheet(name, prefill, onGo) {
+function reasonSheet({ title, body, goLabel }, prefill, onGo) {
   const host = $('confirmHost'); host.textContent = '';
   const back = el('div', 'confirm-back lift');
   const c = el('div', 'confirm');
-  c.append(el('div', 'confirm-title', 'Defer ' + name),
-    el('div', 'confirm-body', 'Why are you parking it? Shown beside the DEFER badge.'));
+  c.append(el('div', 'confirm-title', title), el('div', 'confirm-body', body));
   const box = el('textarea', 'reason-input');
-  box.rows = 2; box.placeholder = 'Reason (optional)';
+  box.rows = 2; box.placeholder = 'Optional';
   box.setAttribute('enterkeyhint', 'done'); box.setAttribute('autocapitalize', 'sentences');
   box.value = prefill;
   const meta = el('div', 'reason-meta');
@@ -2216,7 +2252,7 @@ function reasonSheet(name, prefill, onGo) {
   };
   box.addEventListener('input', () => { err.textContent = ''; recount(); });
   const btns = el('div', 'confirm-btns');
-  const go = el('button', 'cbtn go', 'Defer');
+  const go = el('button', 'cbtn go', goLabel);
   const no = el('button', 'cbtn', 'Cancel');
   let busy = false;
   const submit = async () => {
@@ -2277,6 +2313,11 @@ async function sendTyped() {
     else toast('Pick a session first; your draft is kept', { err: true, duration: 3000 });
     return;
   }
+  // The input row is hidden for a blocked session, but Return in a box
+  // that still has focus must not send either.
+  if (s.blocked) { toast(s.name + ' is ' + s.blocked + '; nothing can be typed into it. Your draft is kept.', { err: true, duration: 6000 }); return; }
+  // Likewise a sleeper's composer is hidden; it has no pane to type into.
+  if (s.sleeping) { toast(s.name + ' is asleep — wake it first. Your draft is kept.', { err: true, duration: 6000 }); return; }
   S.sending = true; $('sendBtn').disabled = true;
   try {
     // Typed text has already been read and edited: no undo window.
@@ -2310,7 +2351,7 @@ $('doneBtn').onclick = () => {
     pollQueue();
     return;
   }
-  if (!s.waiting || s.dialog) {
+  if (!s.waiting || s.dialog || s.blocked) {
     toast(s.name + ' is no longer at an idle prompt; ' + cmd + ' not sent.', { err: true, duration: 6000 });
     pollQueue();
     return;
@@ -2602,7 +2643,8 @@ function settleEndPending() {
 }
 
 $('deferBtn').onclick = async () => {
-  const s = byName(S.current); if (!s) return;
+  // A sleeper's defer is cleared by Undefer (it has to wake first).
+  const s = byName(S.current); if (!s || s.sleeping) return;
   if (s.deferred) {
     try {
       await api('/api/remote/defer', { name: s.name, on: false, reason: '' });
@@ -2617,7 +2659,7 @@ $('deferBtn').onclick = async () => {
   // Text typed in the composer seeds the reason; it is cleared from the
   // composer only once the defer lands.
   const fromComposer = input.value.trim();
-  reasonSheet(s.name, fromComposer, async (reason, showErr) => {
+  reasonSheet({ title: 'Defer ' + s.name, body: 'Why are you parking it? Shown beside the DEFER badge.', goLabel: 'Defer' }, fromComposer, async (reason, showErr) => {
     try {
       await api('/api/remote/defer', { name: s.name, on: true, reason });
       if (fromComposer && input.value.trim() === fromComposer) { input.value = ''; autosize(); }
@@ -2636,6 +2678,91 @@ $('deferBtn').onclick = async () => {
     }
   });
 };
+// ---------- sleep ----------
+// Sleep, Wake, Undefer and Edit blocker all go through the lobby, which
+// runs its own keys' code for them (sleepremote.go).
+
+// sleepFailure reports a sleep or wake that did not land.
+function sleepFailure(e, name) {
+  if (e.code === 'unconfirmed' || e.code === 'timeout') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
+  else if (!handleWriteFailure(e, name)) { toast(e.message, { err: true, duration: 6000 }); pollQueue(); }
+}
+
+// Sleep: the lobby's s. A busy session is refused (409 busy) with the
+// lobby's reason in the sheet's error line, and the sheet stays open.
+$('sleepBtn').onclick = () => {
+  const s = byName(S.current); if (!s || s.sleeping) return;
+  const name = s.name;
+  const fromComposer = input.value.trim();
+  const prefill = fromComposer || (s.deferred && s.defer_reason) || '';
+  reasonSheet({ title: 'Sleep ' + name, body: 'What is it waiting on? It is deferred and its tmux session shut down; wake it from the list.', goLabel: 'Sleep' }, prefill, async (reason, showErr) => {
+    try {
+      await api('/api/remote/sleep', { name, reason });
+      if (fromComposer && input.value.trim() === fromComposer) { input.value = ''; autosize(); }
+      toast('Put ' + name + ' to sleep' + (reason ? ': ' + reason : ''), { duration: 1600 });
+      pollQueue();
+      return true;
+    } catch (e) {
+      if (e.code === 'busy' || e.code === 'sleep' || e.code === 'long') {
+        showErr('Not slept: ' + e.message);
+        return false;
+      }
+      sleepFailure(e, name);
+      return true;
+    }
+  });
+};
+
+// One wake at a time from this page; the lobby joins duplicates anyway.
+let wakingNow = false;
+async function wakeSleeper(name) {
+  if (wakingNow) return;
+  wakingNow = true;
+  toast('Waking ' + name + '…', { duration: 1400 });
+  try {
+    await api('/api/remote/wake', { name, note: '', undefer: false });
+    toast('Woke ' + name + '; still deferred', { duration: 1600 });
+    pollQueue();
+  } catch (e) {
+    sleepFailure(e, name);
+  } finally { wakingNow = false; }
+}
+
+// Undefer: the lobby's s on a sleeper. The note is typed once the session
+// is up and its prompt is empty; a blank one just clears the defer.
+function undeferSleeper(name) {
+  const s = byName(name); if (!s || !s.sleeping) return;
+  reasonSheet({ title: 'What unblocked ' + name + '?', body: 'Wakes it, tells it this once its prompt is ready, and clears the defer. Leave it empty to just clear the defer.', goLabel: 'Undefer' }, '', async (note, showErr) => {
+    try {
+      await api('/api/remote/wake', { name, note, undefer: true });
+      toast('Woke ' + name + (note ? '; your note follows once it is ready' : '; undeferred'), { duration: 2000 });
+      pollQueue();
+      return true;
+    } catch (e) {
+      if (e.code === 'long') { showErr('Not sent: ' + e.message); return false; }
+      sleepFailure(e, name);
+      return true;
+    }
+  });
+}
+
+// Edit blocker: the lobby's S on a sleeper. It stays asleep.
+function editSleeperBlocker(name) {
+  const s = byName(name); if (!s || !s.sleeping) return;
+  reasonSheet({ title: 'Edit blocker for ' + name, body: 'What is it waiting on? It stays asleep.', goLabel: 'Save' }, s.defer_reason || '', async (reason, showErr) => {
+    try {
+      await api('/api/remote/defer', { name, on: true, reason });
+      toast('Saved ' + name + '’s blocker', { duration: 1400 });
+      pollQueue();
+      return true;
+    } catch (e) {
+      if (e.code === 'long') { showErr('Not saved: ' + e.message); return false; }
+      sleepFailure(e, name);
+      return true;
+    }
+  });
+}
+
 $('conductBtn').onclick = () => { S.conduct = !S.conduct; if (S.conduct) S.pinned = null; pollQueue(); render(); };
 
 // ---------- keyboard / viewport (iOS) ----------
@@ -2696,8 +2823,9 @@ const HELP = [
   [['⌘N', 'n'], 'New session (a browser may keep ⌘N for a new window; n always works)'],
   [['1–9'], 'Choose an option in the open question'],
   [['j', 'k'], 'Next / previous session in the list'],
-  [['s'], 'Skip to the next waiting session (when pinned: back to the queue)'],
+  [['s'], 'Skip to the next waiting session (when pinned: back to the queue); on a sleeping session, Undefer'],
   [['d'], 'Defer this session'],
+  [['S'], 'Sleep this session; on a sleeping session, Edit blocker'],
   [['/', 'r'], 'Reply: focus the message box (Esc leaves it)'],
   [['o'], 'Open this session’s pull request'],
   [['Esc'], 'Dismiss the open question / close a dialog'],
@@ -2762,6 +2890,13 @@ function onShortcut(e) {
     const next = k === 'j';
     const to = i < 0 ? (next ? rows[0] : null) : rows[next ? i + 1 : i - 1];
     if (to) openSession(to.dataset.name); else done = false;
+  } else if ((k === 's' || k === 'S') && byName(S.current) && byName(S.current).sleeping) {
+    // On a sleeper, as in the lobby: s asks what unblocked it, S edits
+    // its blocker.
+    if (k === 's') undeferSleeper(S.current); else editSleeperBlocker(S.current);
+  } else if (k === 'S') {
+    // Sleep. (s stays Skip here: the phone's queue walk needs it.)
+    $('sleepBtn').click();
   } else if (k === 's') {
     // A pinned session has no Skip; the same key goes back to the queue.
     const b = $(S.pinned ? 'queueBtn' : 'skipBtn');
@@ -2775,7 +2910,9 @@ function onShortcut(e) {
     const cur = byName(S.current);
     if (cur && cur.waiting && cur.dialog && !$('escBtn').classList.contains('hidden')) $('escBtn').click(); else done = false;
   } else if (k === '/' || k === 'r') {
-    $('input').focus();
+    // No box to focus on a blocked session (its input row is hidden).
+    const cur = byName(S.current);
+    if (cur && cur.blocked) done = false; else $('input').focus();
   } else if (k === 'n') {
     openNewSheet();
   } else if (k === '?') {

@@ -190,6 +190,14 @@ type LaunchConfig struct {
 	// ties between equally good matches (see findProject). loadConfig expands
 	// a leading `~`, so a caller never has to.
 	ProjectDirs []string `yaml:"project_dirs"`
+	// Model is passed to claude as `--model <value>` on every fresh launch
+	// (not on a --resume, which keeps whatever that session was running).
+	// Claude Code's `/model` persists its pick as the default for every later
+	// session; this pins new sessions back to a known model regardless, and
+	// the flag lasts only for the session it starts. Any value `claude
+	// --model` accepts: an alias (opus, sonnet, fable, haiku) or a full id.
+	// Empty (the default) passes no flag, leaving claude's own default.
+	Model string `yaml:"model"`
 }
 
 // legalShellSize is the set of values `tmux split-window -l` accepts: a
@@ -204,8 +212,15 @@ var legalShellSize = regexp.MustCompile(`^[1-9][0-9]*%?$`)
 
 // legalLayouts are the pane arrangements bin/claudemux knows how to build.
 // Kept as a slice (not a map) because validate() also uses it to render the
-// list of legal values in its error message.
-var legalLayouts = []string{"shell-right", "no-shell", "shell-bottom", "head-bottom"}
+// list of legal values in its error message. Built from the launchLayout
+// constants (clauderecreate.go) so the recreate's layout switch and this list
+// cannot drift apart; the order is onboard.go's 1-4 numbering.
+var legalLayouts = []string{
+	string(layoutShellRight),
+	string(layoutNoShell),
+	string(layoutShellBottom),
+	string(layoutHeadBottom),
+}
 
 // TeardownConfig configures the `x` key in the status pane, which wraps a
 // session up and kills its tmux session.

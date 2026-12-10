@@ -39,12 +39,19 @@ func TestJudgeBlocker(t *testing.T) {
 		{"idle seen", row("Idle", false), true, blockerStopped},
 		{"idle unseen", row("Idle", false), false, blockerHold},
 		{"asking seen", row("Asking", false), true, blockerStopped},
+		{"awaiting seen", row("Awaiting", false), true, blockerStopped},
+		{"tool:ask seen", row("Tool:AskUserQuestion", false), true, blockerStopped},
+		// The account dialog stopped the blocker's turn before it ran.
+		{"blocked seen", row("Blocked:account", false), true, blockerHold},
+		{"blocked unseen", row("Blocked:account", false), false, blockerHold},
+		{"blocked seen deferred", row("Blocked:account", true), true, blockerHold},
+		{"blocked other reason seen", row("Blocked:other", false), true, blockerHold},
 		{"idle seen deferred", row("Idle", true), true, blockerHold},
 		{"starting seen", row("Starting", false), true, blockerHold},
 		{"absent", nil, true, blockerGone},
 	}
 	for _, c := range cases {
-		if got := judgeBlocker(linkA, c.seen, c.rows, true); got != c.want {
+		if got := judgeBlocker(linkA, c.seen, c.rows, true, nil); got != c.want {
 			t.Errorf("%s: got %v want %v", c.name, got, c.want)
 		}
 	}
@@ -52,13 +59,13 @@ func TestJudgeBlocker(t *testing.T) {
 
 func TestBlockerVerdictRecycledName(t *testing.T) {
 	rows := []fleetRow{{Name: "blocker", Created: "999", State: "Thinking"}}
-	if got := judgeBlocker(linkA, true, rows, true); got != blockerGone {
+	if got := judgeBlocker(linkA, true, rows, true, nil); got != blockerGone {
 		t.Fatalf("got %v want blockerGone", got)
 	}
 }
 
 func TestBlockerVerdictUnreadable(t *testing.T) {
-	if got := judgeBlocker(linkA, true, nil, false); got != blockerHold {
+	if got := judgeBlocker(linkA, true, nil, false, nil); got != blockerHold {
 		t.Fatalf("got %v want blockerHold", got)
 	}
 }
@@ -265,5 +272,19 @@ func TestDeferWatchUnlinkedNever(t *testing.T) {
 		if act, _ := w.step(in); act != watchNone {
 			t.Fatalf("verdict %v: got %v", v, act)
 		}
+	}
+}
+
+func TestJudgeBlockerHoldsForSleeper(t *testing.T) {
+	asleep := sleepingSetOf([]sleepRecord{{sessionRecord: sessionRecord{SessionName: "blocker"}, Created: 100}})
+	if got := judgeBlocker(linkA, true, nil, true, asleep); got != blockerHold {
+		t.Fatalf("got %v want blockerHold", got)
+	}
+}
+
+func TestJudgeBlockerSleeperStampMismatchIsGone(t *testing.T) {
+	asleep := sleepingSetOf([]sleepRecord{{sessionRecord: sessionRecord{SessionName: "blocker"}, Created: 999}})
+	if got := judgeBlocker(linkA, true, nil, true, asleep); got != blockerGone {
+		t.Fatalf("got %v want blockerGone", got)
 	}
 }

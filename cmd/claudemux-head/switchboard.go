@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,6 +72,10 @@ type swSession struct {
 	// means anything while the session is busy; the head clears it with the
 	// next unmarked prompt.
 	Stay bool
+	// Priority mirrors @claudemux_priority: the user put this session first
+	// (the lobby's p), so whenever it waits the conductor takes the client
+	// here before any other waiter. See prioritypub.go.
+	Priority bool
 	// Closing mirrors @claudemux_closing: the head's teardown phase (see
 	// closingpub.go), "" when the session is not on its way out. It moves the
 	// row to the closing group and nothing else — the conductor still drives
@@ -106,6 +111,17 @@ type swSession struct {
 	// set by the launcher), "" when the head predates the option or the value
 	// is not a valid account name.
 	Account string
+	// Project is the session's project: the base name of #{session_path}
+	// (its start directory) with any .claude/worktrees/<name> suffix cut, so
+	// a worktree session groups with its checkout. "" when the listing
+	// predates the field.
+	Project string
+	// Sleeping marks a row built from a sleep record (sleeperSession), not
+	// from tmux: the session's tmux session was shut down and it has no
+	// panes. Always Deferred too, so every deferred-row rule applies. SleptAt
+	// is when it went to sleep (unix seconds), the age its state column shows.
+	Sleeping bool
+	SleptAt  int64
 	// The fields below are derived by swArrangeFamilies, never parsed.
 	// Depth is 0 for a top-level row; TreePrefix is the tree-glyph string drawn
 	// before the name ("" at depth 0, 2 cells per level); DetailPrefix is the
@@ -155,13 +171,17 @@ type swSnapshot struct {
 }
 
 // isWaiting reports whether a published state means "paused waiting on
-// input": Claude's turn ended, an AskUserQuestion is pending, or a permission
-// dialog is up ("Awaiting"). Exact-match on statePublishValue strings —
-// anything unknown is not waiting.
+// input": Claude's turn ended, an AskUserQuestion is pending, a permission
+// dialog is up ("Awaiting"), or a dialog that takes no typed answer is up
+// ("Blocked:<reason>"). Exact-match on statePublishValue strings, apart from
+// the Blocked prefix — anything unknown is not waiting.
 // "Tool:AskUserQuestion" stays for heads older than the Asking state, which
 // could publish it in the brief window after a question flushed. "Unsure:N"
 // is deliberately absent: it is Idle the head no longer trusts.
 func isWaiting(state string) bool {
+	if _, blocked := publishedBlocked(state); blocked {
+		return true
+	}
 	return state == "Idle" || state == "Asking" || state == "Awaiting" || state == "Tool:AskUserQuestion"
 }
 
@@ -229,7 +249,7 @@ func forgetBadSwRow(name string) {
 // built from whatever parsed keeps the lobby rendering through transient
 // oddities. Formats (tab-separated):
 //
-//	sessOut:   #{session_name} #{@claudemux_state} #{@claudemux_state_since} #{@claudemux_context} #{@claudemux_summary} #{@claudemux_prompt} #{@claudemux_model} #{@claudemux_color} #{@claudemux_defer} #{@claudemux_defer_reason} #{@claudemux_emoji} #{@claudemux_stay} #{@claudemux_description} #{@claudemux_closing} #{session_created} #{@claudemux_parent} #{@claudemux_parent_created} #{@claudemux_pr} #{@claudemux_account} #{@claudemux_end_result}
+//	sessOut:   #{session_name} #{@claudemux_state} #{@claudemux_state_since} #{@claudemux_context} #{@claudemux_summary} #{@claudemux_prompt} #{@claudemux_model} #{@claudemux_color} #{@claudemux_defer} #{@claudemux_defer_reason} #{@claudemux_emoji} #{@claudemux_stay} #{@claudemux_description} #{@claudemux_closing} #{session_created} #{@claudemux_parent} #{@claudemux_parent_created} #{@claudemux_pr} #{@claudemux_account} #{session_path} #{@claudemux_priority} #{@claudemux_end_result}
 //	paneOut:   #{session_name} #{pane_id} #{pane_current_command} #{window_name}
 //	clientOut: #{client_name} #{client_session} #{client_last_session}
 func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
@@ -273,18 +293,18 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 
 	for _, line := range strings.Split(sessOut, "\n") {
 		f := strings.Split(line, "\t")
-		// 20 fields in production: the stay mark is field 12, the project
+		// 22 fields in production: the stay mark is field 12, the project
 		// description 13, the closing mark 14, then session_created and the
-		// handoff-link pair, the active PR, the account, then the remote end
-		// result. The 13th/14th are optional
-		// so 12- and 13-field listings (older fixtures) still parse; the
-		// family triple is all-or-nothing, so 15 and 16 fields are malformed;
-		// the PR is optional after it, the account after that, and the end
-		// result last.
+		// handoff-link pair, the active PR, the account, the session's start
+		// directory, the priority mark, then the remote end result. The
+		// 13th/14th are optional so 12- and 13-field listings (older
+		// fixtures) still parse; the family triple is all-or-nothing, so 15
+		// and 16 fields are malformed; the PR is optional after it, then the
+		// account, the path, the priority, and the end result last.
 		if f[0] == "" || f[0] == snap.Lobby {
 			continue
 		}
-		if len(f) < 12 || len(f) > 20 || len(f) == 15 || len(f) == 16 {
+		if len(f) < 12 || len(f) > 22 || len(f) == 15 || len(f) == 16 {
 			// Unreadable, but a session with panes (a head pane included)
 			// still exists: list it as headless rather than drop it, or the
 			// page would read a pending end on it as the session having
@@ -326,8 +346,14 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 		if len(f) >= 19 && accountNameRE.MatchString(f[18]) {
 			sess.Account = f[18]
 		}
-		if len(f) == 20 {
-			sess.EndResult = f[19]
+		if len(f) >= 20 {
+			sess.Project = projectOfPath(f[19])
+		}
+		if len(f) >= 21 {
+			sess.Priority = f[20] == "1"
+		}
+		if len(f) == 22 {
+			sess.EndResult = f[21]
 		}
 		if len(f) >= 17 {
 			if c, err := strconv.ParseInt(f[14], 10, 64); err == nil {
@@ -452,4 +478,19 @@ func swGroupOf(sess swSession) swGroup {
 		return swGroupDeferred
 	}
 	return swGroupActive
+}
+
+// projectOfPath names the project a session started in: the base name of
+// dir, after cutting a Claude worktree suffix (<repo>/.claude/worktrees/<x>)
+// so a worktree session groups with its checkout. "" for an empty or root
+// path.
+func projectOfPath(dir string) string {
+	dir = strings.TrimRight(dir, "/")
+	if i := strings.Index(dir, "/.claude/worktrees/"); i >= 0 {
+		dir = dir[:i]
+	}
+	if dir == "" {
+		return ""
+	}
+	return filepath.Base(dir)
 }

@@ -7,10 +7,14 @@ import (
 
 // claude_base_cmd is a pure helper in the bash launcher; source just that
 // function out of the script and run it.
-func claudeBaseCmd(t *testing.T, bin, resume, name, color string) string {
+func claudeBaseCmd(t *testing.T, bin, resume, name, color string, model ...string) string {
 	t.Helper()
-	script := `source <(sed -n '/^claude_base_cmd()/,/^}/p' ` + launcherPath + `); claude_base_cmd "$1" "$2" "$3" "$4"`
-	out, err := exec.Command("bash", "-c", script, "bash", bin, resume, name, color).Output()
+	m := ""
+	if len(model) > 0 {
+		m = model[0]
+	}
+	script := `source <(sed -n '/^claude_base_cmd()/,/^}/p' ` + launcherPath + `); claude_base_cmd "$1" "$2" "$3" "$4" "$5"`
+	out, err := exec.Command("bash", "-c", script, "bash", bin, resume, name, color, m).Output()
 	if err != nil {
 		t.Fatalf("claude_base_cmd(%q,%q,%q,%q): %v", bin, resume, name, color, err)
 	}
@@ -27,6 +31,21 @@ func TestClaudeBaseCmd(t *testing.T) {
 	for _, c := range cases {
 		if got := claudeBaseCmd(t, c.bin, c.resume, c.name, c.color); got != c.want {
 			t.Errorf("claude_base_cmd(%q,%q,%q,%q) = %q, want %q", c.bin, c.resume, c.name, c.color, got, c.want)
+		}
+	}
+}
+
+// --model, a valued flag, lands before -n and the /color prompt.
+func TestClaudeBaseCmdModel(t *testing.T) {
+	cases := []struct{ resume, color, model, want string }{
+		{"", "", "opus", `/b/claude --permission-mode auto --model opus -n p`},
+		{"", "blue", "claude-opus-5-5", `/b/claude --permission-mode auto --model claude-opus-5-5 -n p /color\ blue`},
+		{"abc-123", "", "claude-fable-5-2", `/b/claude --permission-mode auto --model claude-fable-5-2 --resume abc-123 -n p`},
+		{"", "", "", `/b/claude --permission-mode auto -n p`},
+	}
+	for _, c := range cases {
+		if got := claudeBaseCmd(t, "/b/claude", c.resume, "p", c.color, c.model); got != c.want {
+			t.Errorf("claude_base_cmd(resume=%q, color=%q, model=%q) = %q, want %q", c.resume, c.color, c.model, got, c.want)
 		}
 	}
 }

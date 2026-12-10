@@ -383,6 +383,9 @@ func TestSwCloseBadgeByPhase(t *testing.T) {
 		{"blocked", "Idle", "BLOCKED", swBadgeCloseWaitStyle},
 		{"blocked", "Asking", "CONFIRM", swBadgeCloseWaitStyle},
 		{"blocked", "Awaiting", "CONFIRM", swBadgeCloseWaitStyle},
+		// On the account dialog the row is not asking /done's question.
+		{"wrapup", "Blocked:account", "BLOCKED", swBadgeCloseWaitStyle},
+		{"blocked", "Blocked:account", "BLOCKED", swBadgeCloseWaitStyle},
 		{"ready", "Idle", "READY", swBadgeCloseReadyStyle},
 		{"direct", "Busy", "KILL?", swBadgeCloseReadyStyle},
 		{"exiting", "Idle", "EXITING", swBadgeCloseRunStyle},
@@ -436,7 +439,16 @@ func TestSwClosingText(t *testing.T) {
 	if got := swClosingText("wrapup", "Awaiting"); got != "⏻ wrap-up needs an answer" {
 		t.Errorf("wrapup+Awaiting = %q", got)
 	}
-	for _, c := range [][2]string{{"blocked", "Idle"}, {"wrapup", "Thinking"}, {"ready", "Idle"}, {"", "Asking"}} {
+	// A wrap-up stuck on the account dialog is not still wrapping up: the
+	// text agrees with the BLOCKED badge.
+	if got := swClosingText("wrapup", "Blocked:account"); got != "⏻ wrap-up blocked" {
+		t.Errorf("wrapup+Blocked:account = %q", got)
+	}
+	for _, c := range [][2]string{
+		{"blocked", "Idle"}, {"wrapup", "Thinking"}, {"ready", "Idle"}, {"", "Asking"},
+		// Only a wrap-up turn is re-read: any other phase keeps its own text.
+		{"blocked", "Blocked:account"}, {"ready", "Blocked:account"}, {"exiting", "Blocked:account"}, {"", "Blocked:account"},
+	} {
 		if got, want := swClosingText(c[0], c[1]), closingText(c[0]); got != want {
 			t.Errorf("swClosingText(%q, %q) = %q, want %q", c[0], c[1], got, want)
 		}

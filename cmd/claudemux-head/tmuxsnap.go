@@ -275,11 +275,12 @@ func (p parsedSnapshot) forPane(selfPane, preferSession string) headPoll {
 
 // --- the shared poller ----------------------------------------------------
 
-// lastLocalTmuxWrite is when this process last changed a tmux option its own
-// poll reads back (the defer mark). A shared snapshot taken before that write
-// would show the old value and briefly undo it on screen, so such a snapshot
-// is not used for this head (the poller still publishes its own); the head
-// reads tmux itself instead. Unix nanoseconds.
+// lastLocalTmuxWrite is when this process last changed something its own
+// poll reads back (the defer mark, or a claude restart's split or respawn). A
+// shared snapshot taken before that write would show the old state and
+// briefly undo it on screen, so such a snapshot is not used for this head
+// (the poller still publishes its own); the head reads tmux itself instead.
+// Unix nanoseconds.
 //
 // It is per-process: writes to this session's mark by another process (the
 // lobby, or the `defer` CLI) are not covered, and this head may show the old
@@ -287,9 +288,12 @@ func (p parsedSnapshot) forPane(selfPane, preferSession string) headPoll {
 // snapshot it reads may predate the write by up to snapshotMaxAge, and it
 // keeps what it read until its next poll.
 //
-// Only the defer mark needs this guard. The head does publish its own state,
-// defer, emoji and name, which the fleet and lineage rows carry, but it never
-// reads its own values back from them: it takes its defer from the mark, and
+// Two local writes need this guard. The defer mark, and a claude restart's
+// split or respawn (clauderecreate.go, claudereboot.go): a snapshot from
+// before the split does not list the new claude pane, and the poll would call
+// the claude just started gone. The head does publish its own state, defer,
+// emoji and name, which the fleet and lineage rows carry, but it never reads
+// its own values back from them: it takes its defer from the mark, and
 // judgeBlocker reads the blocker's row, not this head's.
 var lastLocalTmuxWrite atomic.Int64
 

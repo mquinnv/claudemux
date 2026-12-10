@@ -1,7 +1,10 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +102,7 @@ func TestClaudeRestartChip(t *testing.T) {
 	tests := []struct {
 		name      string
 		armed     bool
+		busy      bool
 		canResume bool
 		note      string
 		noteAt    time.Time
@@ -110,10 +114,12 @@ func TestClaudeRestartChip(t *testing.T) {
 		{name: "fresh note", note: "restarting claude…", noteAt: now.Add(-time.Second), want: "↻ restarting claude…"},
 		{name: "expired note", note: "restarting claude…", noteAt: now.Add(-2 * teardownNoteTTL), want: ""},
 		{name: "armed outranks a note", armed: true, note: "no claude pane", noteAt: now, want: "↻ restart claude? n new"},
+		{name: "busy: the in-flight note outlives its TTL", busy: true, note: "restarting…", noteAt: now.Add(-2 * teardownNoteTTL), want: "↻ restarting…"},
+		{name: "armed outranks busy", armed: true, busy: true, note: "restarting…", noteAt: now, want: "↻ restart claude? n new"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := claudeRestartChip(tt.armed, tt.canResume, tt.note, tt.noteAt, now); got != tt.want {
+			if got := claudeRestartChip(tt.armed, tt.busy, tt.canResume, tt.note, tt.noteAt, now); got != tt.want {
 				t.Errorf("claudeRestartChip() = %q, want %q", got, tt.want)
 			}
 		})
@@ -250,7 +256,7 @@ func TestClaudeRestartMsgSetsNote(t *testing.T) {
 // that is precisely the pane a restart of a crashed claude has to respawn.
 func TestClaudePaneIsSticky(t *testing.T) {
 	m := teardownTestModel()
-	next, _ := m.Update(dataMsg{time: time.Now(), claudePane: "%7"})
+	next, _ := m.Update(dataMsg{time: time.Now(), claudePollOut: claudePollOut{claudePane: "%7"}})
 	m = next.(model)
 	if m.claudePane != "%7" {
 		t.Fatalf("claudePane = %q, want %%7", m.claudePane)
@@ -264,12 +270,128 @@ func TestClaudePaneIsSticky(t *testing.T) {
 
 // Outside tmux the command reports the failure rather than shelling out.
 func TestRestartClaudeCmdNoPane(t *testing.T) {
-	msg := restartClaudeCmd("", "/nonexistent", "", "")()
+	msg := restartClaudeCmd(restartRequest{paneDir: "/nonexistent", launchDir: "/launch", shape: headShape{}})()
 	got, ok := msg.(claudeRestartMsg)
 	if !ok {
 		t.Fatalf("got %T, want claudeRestartMsg", msg)
 	}
 	if got.note != "no claude pane" {
 		t.Errorf("note = %q, want %q", got.note, "no claude pane")
+	}
+}
+
+// The pane a restart started claude in reaches the model, so a claude that
+// dies at once (kept dead by remain-on-exit, never listed by the poll) is
+// respawned in place by the next `c` rather than split again. A failure
+// carries no pane and leaves the last sighting alone.
+func TestClaudeRestartMsgUpdatesClaudePane(t *testing.T) {
+	m := teardownTestModel()
+	m.followActive = true
+	m.claudePane = "%5"
+	m.claudeRestartBusy = true
+	next, _ := m.Update(claudeRestartMsg{note: "restart failed"})
+	m = next.(model)
+	if m.claudePane != "%5" || m.claudeRestartBusy {
+		t.Errorf("failure: claudePane=%q busy=%v, want %%5 kept and idle", m.claudePane, m.claudeRestartBusy)
+	}
+	next, _ = m.Update(claudeRestartMsg{note: "resuming claude…", pane: "%42"})
+	if got := next.(model).claudePane; got != "%42" {
+		t.Errorf("success: claudePane = %q, want %%42", got)
+	}
+
+	// A pinned head tracks no claude pane, so its probes stay off; the
+	// restart still clears claudeGone and bumps restartGen, and its next `c`
+	// finds the restarted pane by its option (findClaudePane).
+	pinned := teardownTestModel()
+	pinned.followActive = false
+	pinned.claudePane = ""
+	pinned.claudeGone = true
+	pinned.claudeRestartBusy = true
+	next, _ = pinned.Update(claudeRestartMsg{note: "restarting claude…", pane: "%42"})
+	got := next.(model)
+	if got.claudePane != "" || got.claudeGone || got.restartGen != 1 || got.claudeRestartBusy {
+		t.Errorf("pinned: claudePane=%q gone=%v gen=%d busy=%v, want \"\", false, 1, false",
+			got.claudePane, got.claudeGone, got.restartGen, got.claudeRestartBusy)
+	}
+}
+
+// While a fired restart is in flight `c` does not arm: a second restart then
+// would still see the removed pane and split another claude.
+func TestClaudeRestartKeyIgnoredWhileBusy(t *testing.T) {
+	m := teardownTestModel()
+	m.sessionID = "abc"
+	m, _ = pressKey(m, "c")
+	m, cmd := pressKey(m, "n")
+	if cmd == nil || !m.claudeRestartBusy {
+		t.Fatalf("n did not fire (cmd nil=%v, busy=%v)", cmd == nil, m.claudeRestartBusy)
+	}
+	m, _ = pressKey(m, "c")
+	if m.claudeRestartArmed {
+		t.Error("c armed while a restart was in flight")
+	}
+	next, _ := m.Update(claudeRestartMsg{note: "restarting claude…", pane: "%2"})
+	m = next.(model)
+	m, _ = pressKey(m, "c")
+	if !m.claudeRestartArmed {
+		t.Error("c did not arm once the restart reported back")
+	}
+}
+
+// liveClaudeTmux is a session with a live claude in %2 beside the head.
+func liveClaudeTmux(t *testing.T) string {
+	t.Helper()
+	return restartTmux{
+		listing: `%1 @1 claudemux-head /w\n%2 @1 claude /w\n`,
+		paneCmd: "claude -n x",
+	}.install(t)
+}
+
+// A live claude the hook has mapped is respawned in place: never a split, and
+// the outcome names its pane.
+func TestRestartClaudeCmdRespawnsLiveMappedPane(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	transcript := filepath.Join(home, ".claude", "projects", "-w", "sess-1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(transcript, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	paneDir := t.TempDir()
+	mapJSON := `{"session_id":"sess-1","transcript_path":"` + transcript + `","cwd":"/w"}`
+	if err := os.WriteFile(filepath.Join(paneDir, "2.json"), []byte(mapJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	log := liveClaudeTmux(t)
+	msg := restartClaudeCmd(restartRequest{selfPane: "%1", paneDir: paneDir, launchDir: "/launch", lastPane: "%2", resumeID: "sess-1", shape: headShape{rows: 5}})()
+	if got, _ := msg.(claudeRestartMsg); got.note != "resuming claude…" || got.pane != "%2" {
+		t.Fatalf("msg = %#v", msg)
+	}
+	calls := readCalls(t, log)
+	if !strings.Contains(calls, "respawn-pane -k -t %2 exec claude -n x --resume sess-1\n") {
+		t.Errorf("no in-place respawn of %%2:\n%s", calls)
+	}
+	if strings.Contains(calls, "split-window") {
+		t.Errorf("split beside a live claude:\n%s", calls)
+	}
+}
+
+// A live claude the hook has not mapped yet (and the head never saw: no
+// lastPane) is still the session's claude: bindCandidates reports it, so it
+// is respawned in place — never a split, and never "no claude pane yet".
+func TestRestartClaudeCmdRespawnsLiveUnmappedPane(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	log := liveClaudeTmux(t)
+	msg := restartClaudeCmd(restartRequest{selfPane: "%1", paneDir: t.TempDir(), launchDir: "/launch", rec: launchRecord{cmd: "claude", session: "s1"}, shape: headShape{rows: 5}})()
+	if got, _ := msg.(claudeRestartMsg); got.note != "restarting claude…" || got.pane != "%2" {
+		t.Fatalf("msg = %#v", msg)
+	}
+	calls := readCalls(t, log)
+	if !strings.Contains(calls, "respawn-pane -k -t %2 exec claude -n x\n") {
+		t.Errorf("no in-place respawn of %%2:\n%s", calls)
+	}
+	if strings.Contains(calls, "split-window") {
+		t.Errorf("split beside a live claude:\n%s", calls)
 	}
 }

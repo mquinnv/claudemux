@@ -208,6 +208,10 @@ type webSession struct {
 	Deferred    bool   `json:"deferred"`
 	DeferWait   bool   `json:"defer_wait,omitempty"`
 	DeferReason string `json:"defer_reason,omitempty"`
+	// Sleeping marks a session put to sleep (a sleep record, no tmux
+	// session behind it); SleptAt is when, RFC 3339. Always Deferred too.
+	Sleeping bool   `json:"sleeping,omitempty"`
+	SleptAt  string `json:"slept_at,omitempty"`
 	// Closing is the head's teardown phase (closingPublishValue), omitted when
 	// the session is not closing; ClosingLabel is that phase as the page
 	// prints it.
@@ -250,6 +254,15 @@ func webTime(t time.Time) string {
 		return ""
 	}
 	return t.Format(time.RFC3339)
+}
+
+// webSleptAt is a sleep record's slept_at (Unix seconds) as webTime writes
+// it; "" when unset.
+func webSleptAt(unix int64) string {
+	if unix <= 0 {
+		return ""
+	}
+	return webTime(time.Unix(unix, 0).UTC())
 }
 
 // webStateWord is the state as the page prints it: the published value, or
@@ -319,6 +332,9 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 		}
 		if s.Deferred {
 			ws.DeferReason = sanitizeDeferReason(s.DeferReason)
+		}
+		if s.Sleeping {
+			ws.Sleeping, ws.SleptAt, ws.State = true, webSleptAt(s.SleptAt), "asleep"
 		}
 		v.Sessions = append(v.Sessions, ws)
 		v.Counts.Sessions++

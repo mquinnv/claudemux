@@ -235,7 +235,7 @@ func undeferMessage(blocker, text string) string {
 // string. Typing into a permission prompt would answer it with the message's
 // first character, and a question dialog would take it as a menu choice or as
 // the start of a free-text answer; a starting session may not have an input to
-// type into.
+// type into. A blocked one is on a dialog that takes no text at all.
 func undeferBlocked(state, claudePane string) string {
 	switch {
 	case claudePane == "":
@@ -246,6 +246,9 @@ func undeferBlocked(state, claudePane string) string {
 		return "on a question"
 	case state == "Starting":
 		return "still starting"
+	}
+	if reason, ok := publishedBlocked(state); ok {
+		return blockedWhy(reason)
 	}
 	return ""
 }
@@ -337,13 +340,17 @@ var (
 )
 
 // swDeferBadgeText is the lobby row's DEFER badge (WAIT for a handoff's
-// mark), leading separator space included — the exact text the row loop
-// appends after the model column. Extracted so swTopicW's reserve calculation
-// (switchboardtui.go) and the per-row render measure and emit the identical
-// string; if they drifted, a too-small reserve would let clipLine truncate
-// the badge again. The reserve measures DEFER, the wider of the two.
-func swDeferBadgeText(wait bool) string {
-	if wait {
+// mark, SLEEP for a sleeping session whatever its mark), leading separator
+// space included — the exact text the row loop appends after the model
+// column. Extracted so swTopicW's reserve calculation (switchboardtui.go) and
+// the per-row render measure and emit the identical string; if they drifted,
+// a too-small reserve would let clipLine truncate the badge again. The
+// reserve measures DEFER, the widest of the three (SLEEP ties it).
+func swDeferBadgeText(sess swSession) string {
+	if sess.Sleeping {
+		return " " + swBadgeDeferStyle.Render(" SLEEP ")
+	}
+	if sess.DeferWait {
 		return " " + swBadgeDeferStyle.Render(" WAIT ")
 	}
 	return " " + swBadgeDeferStyle.Render(" DEFER ")
@@ -375,7 +382,16 @@ func deferChip(raw, reason string) string {
 // showing because only an exact name links and the difference is otherwise
 // invisible until the blocker goes away and nothing happens.
 func deferPromptText(input string, linked bool) string {
-	text := "◆ blocker: " + input + "▌"
+	return promptText("◆ blocker: ", input, linked)
+}
+
+// sleepPromptText is the same prompt in sleep mode (`s`/`S`).
+func sleepPromptText(input string, linked bool) string {
+	return promptText("◆ sleep: ", input, linked)
+}
+
+func promptText(label, input string, linked bool) string {
+	text := label + input + "▌"
 	if linked {
 		text += " ↳ links"
 	}

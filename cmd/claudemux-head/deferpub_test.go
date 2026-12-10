@@ -200,10 +200,10 @@ func TestDeferWaitValue(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("deferValueArgs(wait) = %v, want %v", got, want)
 	}
-	if b := ansi.Strip(swDeferBadgeText(true)); b != "  WAIT " {
-		t.Errorf("swDeferBadgeText(true) = %q, want %q", b, "  WAIT ")
+	if b := ansi.Strip(swDeferBadgeText(swSession{DeferWait: true})); b != "  WAIT " {
+		t.Errorf("swDeferBadgeText(swSession{DeferWait: true}) = %q, want %q", b, "  WAIT ")
 	}
-	if lipgloss.Width(swDeferBadgeText(true)) > lipgloss.Width(swDeferBadgeText(false)) {
+	if lipgloss.Width(swDeferBadgeText(swSession{DeferWait: true})) > lipgloss.Width(swDeferBadgeText(swSession{})) {
 		t.Error("WAIT must not be wider than DEFER, which the topic reserve measures")
 	}
 }
@@ -258,6 +258,9 @@ func TestUndeferBlocked(t *testing.T) {
 		{"Awaiting", "%2", "on a permission prompt"},
 		{"Starting", "%2", "still starting"},
 		{"Idle", "", "no claude pane"},
+		{"Blocked:account", "%2", "on Claude Code's account dialog"},
+		{"Blocked:other", "%2", "blocked on a dialog"},
+		{"Blocked:account", "", "no claude pane"},
 	} {
 		if got := undeferBlocked(c.state, c.pane); got != c.want {
 			t.Errorf("undeferBlocked(%q, %q) = %q, want %q", c.state, c.pane, got, c.want)

@@ -278,6 +278,9 @@ type swWeb struct {
 	// status line.
 	remote    *remoteHub
 	remoteErr string
+	// phone is the phone remote, nil unless web.control; the lobby
+	// installs its sleep and wake paths on it (setLobbyFns).
+	phone *webRemote
 }
 
 // startSwitchboardWeb reads web.listen and stands the page up. nil, nil
@@ -322,6 +325,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 		}
 	}
 	var extra func(*http.ServeMux)
+	var phone *webRemote
 	if cfg.Web.Control {
 		// register logs tokenErr; passing it through is enough here.
 		token, tokenErr := webRemoteToken(cfg)
@@ -331,8 +335,8 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 		if sum != nil {
 			gen = sum
 		}
-		remote := newWebRemote(fleet, cfg, token, gen)
-		extra = func(mux *http.ServeMux) { remote.register(mux, tokenErr) }
+		phone = newWebRemote(fleet, cfg, token, gen)
+		extra = func(mux *http.ServeMux) { phone.register(mux, tokenErr) }
 	}
 	server, err := startWebServer(addr, webHandlerWith(fleet, allow, hub, extra))
 	if err != nil {
@@ -340,7 +344,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 	}
 	fleet.privacy.start()
 	worker := startHeadlineWorker(fleet, sum, cfg.Web.HeadlineInterval.Duration)
-	return &swWeb{fleet: fleet, worker: worker, server: server, remote: hub, remoteErr: remoteErr}, nil
+	return &swWeb{fleet: fleet, worker: worker, server: server, remote: hub, remoteErr: remoteErr, phone: phone}, nil
 }
 
 func (w *swWeb) addr() string {

@@ -42,7 +42,7 @@ func TestSelectLostCluster(t *testing.T) {
 		rec("d", "4", "Idle", cutoff-60-601),       // outside: closed earlier
 		rec("e", "5", "Idle", cutoff+5),            // written after cutoff: alive now
 	}
-	lost, cluster, newest := selectLost(recs, cutoff, nil, nil)
+	lost, cluster, newest := selectLost(recs, cutoff, nil, nil, nil)
 	if newest != cutoff-60 {
 		t.Errorf("newest = %d, want %d", newest, cutoff-60)
 	}
@@ -67,7 +67,7 @@ func TestSelectLostCluster(t *testing.T) {
 
 func TestSelectLostCutoffBoundary(t *testing.T) {
 	// last_seen == cutoff is NOT before the cutoff: that head was alive at boot.
-	lost, _, _ := selectLost([]loadedRecord{rec("a", "1", "Idle", 500)}, 500, nil, nil)
+	lost, _, _ := selectLost([]loadedRecord{rec("a", "1", "Idle", 500)}, 500, nil, nil, nil)
 	if len(lost) != 0 {
 		t.Fatalf("lost = %v, want none", lostNames(lost))
 	}
@@ -79,7 +79,7 @@ func TestSelectLostExcludesLive(t *testing.T) {
 		rec("b", "2", "Idle", 90),
 		rec("c", "3", "Idle", 90),
 	}
-	lost, cluster, _ := selectLost(recs, 100, map[string]bool{"a": true}, map[string]bool{"2": true})
+	lost, cluster, _ := selectLost(recs, 100, map[string]bool{"a": true}, map[string]bool{"2": true}, nil)
 	if got := lostNames(lost); len(got) != 1 || got[0] != "c" {
 		t.Fatalf("lost = %v, want [c]", got)
 	}
@@ -93,11 +93,11 @@ func TestSelectLostExcludesLive(t *testing.T) {
 }
 
 func TestSelectLostEmpty(t *testing.T) {
-	if lost, cluster, newest := selectLost(nil, 100, nil, nil); len(lost) != 0 || len(cluster) != 0 || newest != 0 {
+	if lost, cluster, newest := selectLost(nil, 100, nil, nil, nil); len(lost) != 0 || len(cluster) != 0 || newest != 0 {
 		t.Fatalf("got %v %v %d", lost, cluster, newest)
 	}
 	// Every record written after the cutoff: nothing to offer.
-	if lost, cluster, _ := selectLost([]loadedRecord{rec("a", "1", "Idle", 200)}, 100, nil, nil); len(lost) != 0 || len(cluster) != 0 {
+	if lost, cluster, _ := selectLost([]loadedRecord{rec("a", "1", "Idle", 200)}, 100, nil, nil, nil); len(lost) != 0 || len(cluster) != 0 {
 		t.Fatalf("got lost=%v cluster=%v", lostNames(lost), cluster)
 	}
 }
@@ -113,7 +113,7 @@ func TestSelectLostDedupesBySessionID(t *testing.T) {
 		rec("old-name", "shared-id", "Idle", 80),
 		rec("new-name", "shared-id", "Idle", 90), // newer: renamed after this heartbeat
 	}
-	lost, cluster, _ := selectLost(recs, 100, nil, nil)
+	lost, cluster, _ := selectLost(recs, 100, nil, nil, nil)
 	got := lostNames(lost)
 	if len(got) != 1 || got[0] != "new-name" {
 		t.Fatalf("lost = %v, want [new-name] (newest LastSeen kept)", got)
@@ -196,5 +196,22 @@ func TestRestoreCutoff(t *testing.T) {
 	}
 	if _, ok := restoreCutoff(0, false, 0, false); ok {
 		t.Errorf("neither: ok, want no offer")
+	}
+}
+
+func TestSelectLostSkipsSleeping(t *testing.T) {
+	recs := []loadedRecord{rec("a", "1", "Idle", 90), rec("b", "2", "Idle", 95)}
+	lost, cluster, _ := selectLost(recs, 100, nil, nil, map[string]bool{"a": true})
+	if got := lostNames(lost); !reflect.DeepEqual(got, []string{"b"}) {
+		t.Fatalf("lost = %v, want [b]", got)
+	}
+	found := false
+	for _, p := range cluster {
+		if p == pathOf("a") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("cluster %v missing sleeping record", cluster)
 	}
 }

@@ -1137,6 +1137,10 @@ func TestTeardownArmSendFailureAborts(t *testing.T) {
 // A wrap-up send whose Enter fails clears the typed text and reads the box
 // back; when that clear fails too, or the box still holds the text every
 // time it is read back, the note says the text was left in the prompt.
+// deskSendLook is the plain capture a desk send (teardownSend) takes before
+// it types: the account-dialog check.
+const deskSendLook = "capture-pane -p -t %1"
+
 func TestTeardownSendCmdEnterFailure(t *testing.T) {
 	typed := []string{"send-keys -t %1 C-u", "send-keys -t %1 -l -- /done", "send-keys -t %1 Enter", "send-keys -t %1 C-u"}
 	const capture = "capture-pane -p -J -t %1 -e"
@@ -1168,8 +1172,9 @@ func TestTeardownSendCmdEnterFailure(t *testing.T) {
 			if got := teardownSendCmd("%0", t.TempDir(), "/done", nil)(); got != c.msg {
 				t.Errorf("msg = %#v, want %#v", got, c.msg)
 			}
-			if got := tmuxCalls(t, log); !reflect.DeepEqual(got, c.calls) {
-				t.Errorf("tmux calls = %q, want %q", got, c.calls)
+			// The send looks at the pane first (the account-dialog check).
+			if got, want := tmuxCalls(t, log), append([]string{deskSendLook}, c.calls...); !reflect.DeepEqual(got, want) {
+				t.Errorf("tmux calls = %q, want %q", got, want)
 			}
 		})
 	}
@@ -1212,7 +1217,7 @@ func TestTeardownSendCmdTextFailure(t *testing.T) {
 			if got := teardownSendCmd("%0", t.TempDir(), "/done", nil)(); got != c.msg {
 				t.Errorf("msg = %#v, want %#v", got, c.msg)
 			}
-			if got, want := tmuxCalls(t, log), c.calls; !reflect.DeepEqual(got, want) {
+			if got, want := tmuxCalls(t, log), append([]string{deskSendLook}, c.calls...); !reflect.DeepEqual(got, want) {
 				t.Errorf("tmux calls = %q, want %q", got, want)
 			}
 		})
@@ -1260,8 +1265,8 @@ func TestTeardownSendCmdExitNotTyped(t *testing.T) {
 			if got != want {
 				t.Fatalf("msg = %#v, want %#v", got, want)
 			}
-			if calls := tmuxCalls(t, log); !reflect.DeepEqual(calls, c.calls) {
-				t.Errorf("tmux calls = %q, want %q", calls, c.calls)
+			if calls, want := tmuxCalls(t, log), append([]string{deskSendLook}, c.calls...); !reflect.DeepEqual(calls, want) {
+				t.Errorf("tmux calls = %q, want %q", calls, want)
 			}
 			m := teardownTestModel()
 			m.teardown = teardownExiting
@@ -1438,6 +1443,7 @@ func TestRemoteEndAllowed(t *testing.T) {
 		StateAsking:     false,
 		StateWaiting:    false,
 		StateUnsure:     false,
+		StateBlocked:    false,
 	}
 	// The same walk as TestRemoteForceAllowed: until statePublishValue has
 	// no name for the kind, and at least through StateUnsure.
@@ -1615,8 +1621,8 @@ func TestDeskCommitCancelledBeforeEnter(t *testing.T) {
 			if got, ok := msg.(teardownSentMsg); !ok || got != c.want {
 				t.Errorf("msg = %#v, want %#v", msg, c.want)
 			}
-			if got := tmuxCalls(t, log); !reflect.DeepEqual(got, c.calls) {
-				t.Errorf("tmux calls = %q, want %q (no Enter, then a clear)", got, c.calls)
+			if got, want := tmuxCalls(t, log), append([]string{deskSendLook}, c.calls...); !reflect.DeepEqual(got, want) {
+				t.Errorf("tmux calls = %q, want %q (no Enter, then a clear)", got, want)
 			}
 			w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))
 			if warned := strings.Contains(string(w), "may be left typed"); warned != c.want.leftTyped {
@@ -1794,26 +1800,28 @@ func TestCommitRemoteExitRecordsStamp(t *testing.T) {
 	}
 }
 
-// The lobby's listing carries the end result as its 20th field, after the
-// account; a 19-field listing (an older poll) leaves it empty.
+// The lobby's listing carries the end result as its 22nd field, after the
+// account, the session path and the priority mark; a 21-field listing (an
+// older poll) leaves it empty, and a 23-field one is malformed.
 func TestBuildSwSnapshotReadsEndResult(t *testing.T) {
 	row := func(extra ...string) string {
 		f := []string{"api", "Idle", "1754700000", "37", "sum", "prompt", "m", "c", "", "", "", "", "desc", "ready",
-			"1754600000", "", "", "", "work"}
+			"1754600000", "", "", "", "work", "/tmp/api", "1"}
 		return strings.Join(append(f, extra...), "\t") + "\n"
 	}
 	panes := "api\t%1\tclaudemux-head\tt\n"
 	s := buildSwSnapshot(row("1754700000123456789 refused claude is busy"), panes, "", "%9")
 	if len(s.Sessions) != 1 || s.Sessions[0].EndResult != "1754700000123456789 refused claude is busy" ||
-		s.Sessions[0].Account != "work" || s.Sessions[0].Closing != "ready" {
-		t.Fatalf("20 fields: %+v", s.Sessions)
+		s.Sessions[0].Account != "work" || s.Sessions[0].Closing != "ready" || !s.Sessions[0].Priority ||
+		s.Sessions[0].Project != projectOfPath("/tmp/api") {
+		t.Fatalf("22 fields: %+v", s.Sessions)
 	}
 	s = buildSwSnapshot(row(), panes, "", "%9")
-	if len(s.Sessions) != 1 || s.Sessions[0].EndResult != "" || s.Sessions[0].Account != "work" {
-		t.Fatalf("19 fields: %+v", s.Sessions)
+	if len(s.Sessions) != 1 || s.Sessions[0].EndResult != "" || s.Sessions[0].Account != "work" || !s.Sessions[0].Priority {
+		t.Fatalf("21 fields: %+v", s.Sessions)
 	}
 	if s = buildSwSnapshot(row("x", "y"), panes, "", "%9"); len(s.Sessions) != 0 {
-		t.Fatalf("21 fields parsed: %+v", s.Sessions)
+		t.Fatalf("23 fields parsed: %+v", s.Sessions)
 	}
 }
 
@@ -1940,7 +1948,7 @@ func TestRotationAbortOfRemoteExitWritesVerdict(t *testing.T) {
 	m, _ = m.commitRemoteExit(now, reqAt)
 	sig := m.endExitCancel
 
-	next, cmd := m.Update(dataMsg{time: now, activeJSONL: newp, rateLimitErr: os.ErrNotExist})
+	next, cmd := m.Update(dataMsg{time: now, claudePollOut: claudePollOut{activeJSONL: newp}, rateLimitErr: os.ErrNotExist})
 	got := next.(model)
 	if got.teardown != teardownIdle || got.teardownNote != "session rotated" || !sig.Load() {
 		t.Fatalf("phase=%v note=%q cancelled=%v, want a rotation abort with the send cancelled",
@@ -3735,7 +3743,7 @@ func TestEscapedExitWaitAbortSaysDialogClosed(t *testing.T) {
 				m.jsonlPath = filepath.Join(dir, "sess-1.jsonl")
 				m.sessionID = "sess-1"
 				m.reader = newEventReader(m.jsonlPath)
-				abort = dataMsg{time: now, activeJSONL: newp, rateLimitErr: os.ErrNotExist}
+				abort = dataMsg{time: now, claudePollOut: claudePollOut{activeJSONL: newp}, rateLimitErr: os.ErrNotExist}
 			}
 			m.teardown = teardownReady
 			m, _ = m.commitTeardownExitWith(now.Add(-time.Second), reqAt, new(atomic.Bool), nil)

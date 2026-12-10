@@ -95,8 +95,15 @@ func claudePaneCandidates(listing, self string) []string {
 // Excluding dead panes restores exactly the pre-command-pane semantics: a pane
 // that is no longer running claude is not a candidate.
 func listPanes(self string) string {
+	out, _ := listPanesErr(self)
+	return out
+}
+
+// listPanesErr is listPanes with the failure kept, for a caller that logs it.
+// The error is nil when self is "" (outside tmux: nothing was asked).
+func listPanesErr(self string) (string, error) {
 	if self == "" {
-		return ""
+		return "", nil
 	}
 	// Callers run inside tea.Cmds (teardown, shell split, reboot, defer
 	// nudge), so a wedged tmux server must never hang them. The
@@ -109,9 +116,9 @@ func listPanes(self string) string {
 		"-f", "#{==:#{pane_dead},0}",
 		"-F", "#{pane_id} #{window_id} #{pane_current_command} #{pane_current_path}").Output()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return string(out)
+	return string(out), nil
 }
 
 // panePaths maps each pane id to its live cwd (pane_current_path) from a
