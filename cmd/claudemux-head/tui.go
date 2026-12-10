@@ -2024,7 +2024,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// the chip, for this gen while idle: the verdict is already
 				// out and stays conservative.
 				// escaped is read here too, before the abort resets it: the
-				// clear's answer keeps the abort's "dialog closed, then ".
+				// clear's answer keeps the abort's "dialog closed, then ",
+				// and only for a remote end, the only abort that adds the
+				// prefix.
 				pane, unverified := m.teardownExitPane, m.teardownSentUnverified
 				escaped := m.teardownEscaped && !m.endRemoteAt.IsZero()
 				m = m.abortTeardown("claude didn't exit", now)
@@ -2292,7 +2294,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		showDropped := func(m model) model {
 			late := func(note string) string {
 				if msg.dialogClosed {
-					return "dialog closed, then " + note
+					return dialogClosedPrefix + note
 				}
 				return note
 			}
@@ -2301,8 +2303,23 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// sits typed. A warning either way, kept like a left-typed
 				// one; nothing is typed to clear it, since the attempt it
 				// belonged to is over and someone may be using the prompt.
+				// The warning is the bare teardownSentUnverifiedLateNote,
+				// after any other live left-typed warning (both may hold);
+				// an Escape before it goes in the note after the warning,
+				// so a later note rebuilt from the warning drops it.
 				warnLogf("unverified send landed after a cancel: %q to %s may be submitted or left typed phase=%v gen=%d current=%d dialogClosed=%v", msg.sent, msg.pane, m.teardown, msg.gen, m.teardownGen, msg.dialogClosed)
-				return m.setLeftTypedNote(late(teardownSentUnverifiedLateNote), time.Now())
+				now := time.Now()
+				warn := teardownSentUnverifiedLateNote
+				if live := m.leftTypedWarning(now); live != "" && live != warn {
+					warn = live + "; " + warn
+				}
+				note := ""
+				if msg.dialogClosed {
+					note = "dialog closed before " + msg.sent
+				}
+				m = m.withLeftTypedWarning(warn, note)
+				m.teardownNoteAt = now
+				return m
 			}
 			if msg.pane != "" {
 				warnLogf("send landed after a cancel: %q submitted to %s phase=%v gen=%d current=%d dialogClosed=%v", msg.sent, msg.pane, m.teardown, msg.gen, m.teardownGen, msg.dialogClosed)
@@ -4206,7 +4223,10 @@ func (m model) abortKillFailed(now time.Time, deadline bool) (model, tea.Cmd) {
 //
 // A remote exit wait whose send's Escape closed claude's dialog
 // (teardownEscaped) that aborts says "dialog closed, then " ahead of its
-// reason, on the verdict, on the chip and in its warning line. The flag is
+// reason, on the verdict, on the chip and in its warning line; for an esc
+// at the pane, which otherwise leaves no note of its own, the chip reads
+// "dialog closed, then cancelled at the status pane" (after any live
+// left-typed warning). The flag is
 // reset here, so a caller that needs it afterwards (the timeout's
 // clearUnverifiedExitCmd, whose chip note keeps the prefix) reads it first.
 func (m model) abortTeardown(note string, now time.Time) model {
@@ -4243,7 +4263,7 @@ func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool)
 			// warning line, and the chip would read as if nothing was
 			// answered. The line below is the only one, since a success
 			// left nothing already warned.
-			reason = "dialog closed, then " + reason
+			reason = dialogClosedPrefix + reason
 			note = reason
 		}
 		if unverified {

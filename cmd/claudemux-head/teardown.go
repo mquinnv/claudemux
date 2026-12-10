@@ -628,17 +628,20 @@ const teardownKillTimeout = 20 * time.Second
 // the chip even when it drops the answer as cancelled or stale: the next
 // Enter at the desk would submit that text (for "/exit", end the session).
 //
-// dialogClosed marks a remote send that sent a dismissing Escape, or may
-// have (answered a question, rejected a permission prompt;
-// remoteExitEscapeErrNote, remoteExitEscapeUnknownNote), and then refused,
-// failed or was cancelled: its note begins "dialog closed, then ", or
-// "Escape sent, but " when a dialog was still up or the screen couldn't be
-// read. The handler shows it on the chip even when it drops the answer,
-// keeping a live left-typed warning ahead of it: claude's state changed and
-// nobody else reports it. On a success (no note) it marks an /exit that was
-// submitted, or possibly submitted, after that Escape: the handler records
-// it (model.teardownEscaped), so an abort out of the exit wait says the
-// dialog was closed.
+// dialogClosed marks a remote send where an Escape went in, or may have; on
+// a success that implies the dialog closed. The Escape dismisses claude's
+// dialog (answers a question, rejects a permission prompt). On a refusal, a
+// failed send or a cancel, an answer built by afterEscape (in remoteExitCmd)
+// carries a prefix: "dialog closed, then " (dialogClosedPrefix) ahead of
+// the reason, or "Escape sent, but " when a dialog was still up or the
+// screen couldn't be read. A failed Escape send-keys answers with
+// remoteExitEscapeErrNote or remoteExitEscapeUnknownNote instead, which
+// carry neither prefix. The handler shows such a note on the chip even when
+// it drops the answer, keeping a live left-typed warning ahead of it:
+// claude's state changed and nobody else reports it. On a success (no note)
+// it marks an /exit that was submitted, or possibly submitted, after that
+// Escape: the handler records it (model.teardownEscaped), so an abort out
+// of the exit wait says the dialog was closed.
 //
 // sent is the text submitted, set with pane on success: an answer dropped
 // after a cancel still says what already went in (the handler warns that

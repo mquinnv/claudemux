@@ -660,10 +660,10 @@ func stripLines(raw string) string {
 //  2. Only when the state says claude is stopped on a dialog
 //     (remoteExitDismissArgs: force from a question or a permission prompt;
 //     end never commits there) AND that screen shows some dialog is one
-//     Escape sent, and only if the commit was not cancelled first, given
-//     remoteEscapeSettle (the web remote's own pause after closing a dialog
-//     before typing into the prompt it reveals), and the screen captured
-//     and judged again. The check is that a dialog is on
+//     Escape sent (only if the commit was not cancelled first), then
+//     remoteEscapeSettle waited (the web remote's own pause after closing a
+//     dialog before typing into the prompt it reveals), and the screen
+//     captured and judged again. The check is that a dialog is on
 //     screen while the state says one is up, not that it is the same dialog
 //     (another may have replaced it since the poll); either way an Escape
 //     only rejects or dismisses, never approves. A dialog over a state that
@@ -839,7 +839,7 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 			if !dismissed {
 				return teardownSentMsg{note: note, keepNote: true, leftTyped: leftTyped}
 			}
-			full := "dialog closed, then " + note
+			full := dialogClosedPrefix + note
 			if note == remoteExitDialogOpenNote || note == remoteExitScreenUnreadNote {
 				full = "Escape sent, but " + note
 			}
@@ -1000,6 +1000,10 @@ func clearFailedWhyFor(err error) string {
 // remoteExitLeftTypedNote is remoteExitSend's left-typed answer: /exit may
 // still sit typed, unsubmitted, in claude's prompt.
 const remoteExitLeftTypedNote = "/exit may be left typed in prompt"
+
+// dialogClosedPrefix goes ahead of a note when an Escape closed claude's
+// dialog before what the note reports (see teardownSentMsg.dialogClosed).
+const dialogClosedPrefix = "dialog closed, then "
 
 // remoteExitEscapeErrNote is remoteExitSend's answer when the dismiss
 // Escape's send-keys failed but the screen read again shows no dialog: the
@@ -1579,7 +1583,7 @@ const unverifiedExitNotOursNote = "claude didn't exit; /exit not in prompt"
 // the Update loop.
 func clearUnverifiedExitCmd(pane string, gen int, abortNote string, escaped bool) tea.Cmd {
 	return func() tea.Msg {
-		outcome, why := clearUnverifiedExitWith(pane, func() (string, error) {
+		outcome, why := clearUnverifiedExitWith(pane, escaped, func() (string, error) {
 			return execRemoteTmux{}.capture(pane, true, 0)
 		}, func() error {
 			return clearUnsubmitted(pane, exitCommandText)
@@ -1614,10 +1618,12 @@ func clearUnverifiedExitCmd(pane string, gen int, abortNote string, escaped bool
 // a key typed at the desk, or a dialog opened, in between still meets it (a
 // C-u erases only the cursor's line, back to its start). That is
 // milliseconds, against the exit wait's whole teardownExitTimeout a blind
-// C-u would cover. Every outcome writes one warning line.
-func clearUnverifiedExitWith(pane string, capture func() (string, error), clear func() error, readBack func() string) (unverifiedClear, string) {
+// C-u would cover. Every outcome writes one warning line, which records
+// escaped as dialogClosed (the exit wait followed an Escape that closed
+// claude's dialog).
+func clearUnverifiedExitWith(pane string, escaped bool, capture func() (string, error), clear func() error, readBack func() string) (unverifiedClear, string) {
 	left := func(why string) (unverifiedClear, string) {
-		warnLogf("remote end: /exit may be left typed in claude's prompt on %s (unverified Enter, no exit): %s", pane, why)
+		warnLogf("remote end: /exit may be left typed in claude's prompt on %s (unverified Enter, no exit): %s dialogClosed=%v", pane, why, escaped)
 		return unverifiedClearLeft, why
 	}
 	raw, err := capture()
@@ -1643,7 +1649,7 @@ func clearUnverifiedExitWith(pane string, capture func() (string, error), clear 
 		if text == "" {
 			why = "the prompt is empty"
 		}
-		warnLogf("remote end: /exit is no longer in claude's prompt on %s (unverified Enter, no exit): %s; not ours to clear, left alone", pane, why)
+		warnLogf("remote end: /exit is no longer in claude's prompt on %s (unverified Enter, no exit): %s; not ours to clear, left alone dialogClosed=%v", pane, why, escaped)
 		return unverifiedClearNotOurs, why
 	}
 	if err := clear(); err != nil {
@@ -1652,7 +1658,7 @@ func clearUnverifiedExitWith(pane string, capture func() (string, error), clear 
 	if why := readBack(); why != "" {
 		return left(why)
 	}
-	warnLogf("remote end: cleared the unverified /exit from claude's prompt on %s after the exit wait; read back clean", pane)
+	warnLogf("remote end: cleared the unverified /exit from claude's prompt on %s after the exit wait; read back clean dialogClosed=%v", pane, escaped)
 	return unverifiedClearDone, ""
 }
 
@@ -1678,7 +1684,8 @@ const unverifiedExitNoBoxWhy = "no prompt box on screen; not cleared"
 //     own note had. If something has joined it since (a
 //     refusal), only the left-typed warning is dropped, and only when the
 //     warning reads remoteExitLeftTypedNote; the rest stays (or, if nothing
-//     is left, the cleared or not-ours note takes its place). Otherwise the
+//     is left, the cleared or not-ours note, prefixed as above, takes its
+//     place). Otherwise the
 //     chip is left as it is.
 //
 // teardownNoteAt is set only when the note changes, so a new result shows
@@ -1700,7 +1707,7 @@ func (m model) applyUnverifiedExitCleared(msg unverifiedExitClearedMsg, now time
 			// The abort's note said the Escape closed the dialog; its
 			// replacement keeps saying so. The constants never carry the
 			// prefix, so it goes on once.
-			note = "dialog closed, then " + note
+			note = dialogClosedPrefix + note
 		}
 		switch {
 		case m.teardownNote == msg.abortNote:

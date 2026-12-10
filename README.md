@@ -578,11 +578,12 @@ other than `/exit`), a keystroke couldn't be sent (including an Esc whose failur
 dialog's state unknown), claude hasn't exited after 15 seconds, the tmux session couldn't be
 closed, or someone pressed esc at the status pane before claude quit. If the head's Esc
 has answered a question or rejected a permission prompt and the end then fails or is
-aborted before claude quits, the reason begins "dialog closed, then …"; when a dialog is
-still showing after the Esc, or the screen couldn't be read, it begins "Escape sent, but …"
-instead. An esc at the status pane while the head is still typing reaches the page as plain
-"cancelled at the status pane": only the status pane's note (and the warning log) says the
-dialog was closed. When a keystroke
+aborted before claude quits, the reason begins "dialog closed, then …", unless sending the
+Esc itself failed; when a dialog is still showing after the Esc, or the screen couldn't be
+read, it begins "Escape sent, but …" instead. An abort that lands while the head is still
+typing (an esc at the status pane, a session rotation, the 15-second timeout) reaches the
+page without either prefix (an esc there reads plain "cancelled at the status pane"): only
+the status pane's note (and the warning log) says the Esc was sent. When a keystroke
 couldn't be sent, or a prompt check refused after `/exit` was typed, and `/exit` may be left
 typed in the prompt, the reason says so; after an esc before the Enter, the status pane (not
 the page) warns that `/exit` may be left typed. When the Enter under `/exit` failed and

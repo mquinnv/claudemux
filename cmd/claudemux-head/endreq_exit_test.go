@@ -2839,15 +2839,13 @@ func TestUnverifiedSendExitTimeoutClearsAndWarns(t *testing.T) {
 	if !m.teardownNoteLeftTyped || !strings.Contains(m.teardownNote, remoteExitLeftTypedNote) || !strings.Contains(m.teardownNote, "claude didn't exit") {
 		t.Errorf("chip note = %q (leftTyped=%v), want the left-typed warning and the reason", m.teardownNote, m.teardownNoteLeftTyped)
 	}
-	// The tick's own cmds (its next tick, a poll) are not run: the clear is
-	// the last one the timeout appends.
 	out := cmd()
 	batch, ok := out.(tea.BatchMsg)
 	if !ok || len(batch) == 0 {
-		t.Fatalf("tick cmd answered %T, want a batch ending in the clear", out)
+		t.Fatalf("tick cmd answered %T, want a batch holding the clear", out)
 	}
 	var cleared *unverifiedExitClearedMsg
-	if c, ok := batch[len(batch)-1]().(unverifiedExitClearedMsg); ok {
+	if c, ok := unverifiedExitClearIn(batch); ok {
 		cleared = &c
 	}
 	if cleared == nil || cleared.outcome != unverifiedClearDone || cleared.why != "" || cleared.gen != m.teardownGen ||
@@ -2899,7 +2897,7 @@ func TestUnverifiedExitClearLeftTyped(t *testing.T) {
 // sends the C-u only to a box holding exactly /exit with no dialog up: no
 // box, a dialog, or an unreadable screen keeps the warning (left), and a box
 // holding anything else is not the head's to clear (not ours). Every
-// outcome writes one warning line.
+// outcome writes one warning line, recording dialogClosed.
 func TestClearUnverifiedExitWith(t *testing.T) {
 	prompt := readFixture(t, "prompt_empty.txt")
 	typed := func(text string) string {
@@ -2952,7 +2950,7 @@ func TestClearUnverifiedExitWith(t *testing.T) {
 			warnDir := t.TempDir()
 			t.Setenv(warnLogDirEnv, warnDir)
 			var events []string
-			got, why := clearUnverifiedExitWith("%1", func() (string, error) {
+			got, why := clearUnverifiedExitWith("%1", true, func() (string, error) {
 				events = append(events, "capture")
 				return c.screen, c.captureErr
 			}, func() error {
@@ -2977,11 +2975,27 @@ func TestClearUnverifiedExitWith(t *testing.T) {
 			}
 			w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))
 			lines := strings.Split(strings.TrimSpace(string(w)), "\n")
-			if len(lines) != 1 || !strings.Contains(lines[0], c.wantWarn) || !strings.Contains(lines[0], "%1") {
-				t.Errorf("warning log = %q, want one line containing %q", w, c.wantWarn)
+			if len(lines) != 1 || !strings.Contains(lines[0], c.wantWarn) || !strings.Contains(lines[0], "%1") || !strings.Contains(lines[0], "dialogClosed=true") {
+				t.Errorf("warning log = %q, want one line containing %q and dialogClosed=true", w, c.wantWarn)
 			}
 		})
 	}
+}
+
+// unverifiedExitClearIn is the answer of the clear cmd (clearUnverifiedExitCmd)
+// in a tick's batch, found by its message type. It scans from the end, where
+// the timeout appends the clear, so the tick's own cmds (a one-second
+// tea.Tick, a poll) run only when no later cmd is the clear.
+func unverifiedExitClearIn(batch tea.BatchMsg) (unverifiedExitClearedMsg, bool) {
+	for i := len(batch) - 1; i >= 0; i-- {
+		if batch[i] == nil {
+			continue
+		}
+		if c, ok := batch[i]().(unverifiedExitClearedMsg); ok {
+			return c, true
+		}
+	}
+	return unverifiedExitClearedMsg{}, false
 }
 
 // applyUnverifiedExitCleared changes the chip only for the current gen
@@ -3062,6 +3076,26 @@ func TestApplyUnverifiedExitCleared(t *testing.T) {
 		},
 			msg:      unverifiedExitClearedMsg{gen: 4, outcome: unverifiedClearNotOurs, why: "the prompt is empty", abortNote: abortNote},
 			wantNote: unverifiedExitNotOursNote, wantNoteAtAt: true},
+		// After an Escape the abort's note carried "dialog closed, then ";
+		// a not-ours answer replacing it keeps the prefix, once.
+		{name: "not ours, escaped", model: func() model {
+			m := aborted().withLeftTypedWarning(remoteExitLeftTypedNote, "dialog closed, then "+reason)
+			m.teardownNoteAt = abortAt
+			return m
+		},
+			msg: unverifiedExitClearedMsg{gen: 4, outcome: unverifiedClearNotOurs, why: "the prompt holds other text",
+				abortNote: remoteExitLeftTypedNote + "; dialog closed, then " + reason, escaped: true},
+			wantNote: "dialog closed, then " + unverifiedExitNotOursNote, wantNoteAtAt: true},
+		// The joined-since branch with nothing left after the warning
+		// (rest == ""): the escaped clean note takes its place, prefixed.
+		{name: "clean, escaped, the warning alone on the chip", model: func() model {
+			m := aborted().withLeftTypedWarning(remoteExitLeftTypedNote, "")
+			m.teardownNoteAt = abortAt
+			return m
+		},
+			msg: unverifiedExitClearedMsg{gen: 4, outcome: unverifiedClearDone,
+				abortNote: remoteExitLeftTypedNote + "; dialog closed, then " + reason, escaped: true},
+			wantNote: "dialog closed, then " + unverifiedExitClearedNote, wantNoteAtAt: true},
 		{name: "stale gen", model: func() model {
 			m := aborted()
 			m.teardownGen = 5
@@ -3674,6 +3708,7 @@ func TestEscapedExitWaitAbortSaysDialogClosed(t *testing.T) {
 // "dialog closed, then " (unverifiedExitClearedMsg.escaped, read before the
 // abort reset teardownEscaped). The prefix goes on once.
 func TestEscapedUnverifiedExitClearKeepsDialogClosed(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
 	t.Setenv(warnLogDirEnv, t.TempDir())
 	t.Setenv("FAKE_PRETYPED", "/exit")
@@ -3696,9 +3731,9 @@ func TestEscapedUnverifiedExitClearKeepsDialogClosed(t *testing.T) {
 	}
 	batch, ok := cmd().(tea.BatchMsg)
 	if !ok || len(batch) == 0 {
-		t.Fatal("tick cmd answered no batch, want one ending in the clear")
+		t.Fatal("tick cmd answered no batch, want one holding the clear")
 	}
-	cleared, ok := batch[len(batch)-1]().(unverifiedExitClearedMsg)
+	cleared, ok := unverifiedExitClearIn(batch)
 	if !ok || cleared.outcome != unverifiedClearDone || !cleared.escaped || cleared.abortNote != m.teardownNote {
 		t.Fatalf("clear answer = %#v, want a clean clear flagged escaped, carrying the abort's note", cleared)
 	}
@@ -3722,7 +3757,7 @@ func TestDroppedEscapedSuccessSaysDialogClosed(t *testing.T) {
 		note, line string
 	}{
 		{"confirmed", false, "dialog closed, then /exit was already sent; claude may exit", "send landed after a cancel"},
-		{"unverified", true, "dialog closed, then " + teardownSentUnverifiedLateNote, "unverified send landed after a cancel"},
+		{"unverified", true, teardownSentUnverifiedLateNote + "; dialog closed before /exit", "unverified send landed after a cancel"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			warnDir := t.TempDir()
@@ -3737,6 +3772,68 @@ func TestDroppedEscapedSuccessSaysDialogClosed(t *testing.T) {
 			if lines := warnLogTexts(t, warnDir); len(lines) != 1 || !strings.Contains(lines[0], c.line) || !strings.Contains(lines[0], "dialogClosed=true") {
 				t.Errorf("warning lines = %q, want one %q line with dialogClosed=true", lines, c.line)
 			}
+			// The stored warning stays unprefixed: a later note rebuilt from
+			// it must not repeat "dialog closed".
+			if c.unverified && got.teardownNoteWarning != teardownSentUnverifiedLateNote {
+				t.Errorf("warning = %q, want %q", got.teardownNoteWarning, teardownSentUnverifiedLateNote)
+			}
 		})
+	}
+}
+
+// A live wrap-up left-typed warning, then a dropped unverified late success
+// after an Escape: both warnings stay on the chip, the earlier one first,
+// with the dialog-closed part after them.
+func TestDroppedUnverifiedSuccessKeepsLiveWarning(t *testing.T) {
+	t.Setenv(warnLogDirEnv, t.TempDir())
+	const wrapUp = "wrap-up may be left typed in prompt"
+	m := teardownTestModel()
+	m.teardown = teardownIdle
+	m = m.setLeftTypedNote(wrapUp, time.Now())
+	next, _ := m.Update(teardownSentMsg{pane: "%1", sent: "/exit", unverified: true, dialogClosed: true, gen: m.teardownGen})
+	got := next.(model)
+	wantWarn := wrapUp + "; " + teardownSentUnverifiedLateNote
+	if want := wantWarn + "; dialog closed before /exit"; got.teardownNote != want || !got.teardownNoteLeftTyped {
+		t.Errorf("note = %q (leftTyped=%v), want %q (leftTyped=true)", got.teardownNote, got.teardownNoteLeftTyped, want)
+	}
+	if got.teardownNoteWarning != wantWarn {
+		t.Errorf("warning = %q, want %q", got.teardownNoteWarning, wantWarn)
+	}
+}
+
+// The timeout's escaped flag is read only for a remote end
+// (endRemoteAt set): a desk exit wait that somehow has teardownEscaped set
+// issues its clear unflagged, so no "dialog closed, then " reaches the chip.
+func TestDeskExitClearIgnoresEscaped(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
+	t.Setenv(warnLogDirEnv, t.TempDir())
+	t.Setenv("FAKE_PRETYPED", "/exit")
+	now := time.Now()
+	m := teardownTestModel()
+	m.selfPane = "%0"
+	m.teardown = teardownReady
+	m, _ = m.commitTeardownExitWith(now.Add(-time.Second), time.Time{}, nil, nil)
+	m.teardownExitPane = "%1"
+	m.teardownSentUnverified = true
+	m.teardownEscaped = true
+	next, cmd := m.update(tickMsg(now.Add(teardownExitTimeout)))
+	m = next.(model)
+	if m.teardown != teardownIdle {
+		t.Fatalf("phase = %v, want aborted", m.teardown)
+	}
+	if strings.Contains(m.teardownNote, "dialog closed") {
+		t.Errorf("chip note = %q, want no dialog-closed prefix on a desk abort", m.teardownNote)
+	}
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok || len(batch) == 0 {
+		t.Fatal("tick cmd answered no batch, want one holding the clear")
+	}
+	cleared, ok := unverifiedExitClearIn(batch)
+	if !ok {
+		t.Fatal("no clear in the tick's batch")
+	}
+	if cleared.escaped {
+		t.Errorf("clear answer = %#v, want escaped false for a desk exit wait", cleared)
 	}
 }
