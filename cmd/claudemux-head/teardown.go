@@ -628,15 +628,17 @@ const teardownKillTimeout = 20 * time.Second
 // the chip even when it drops the answer as cancelled or stale: the next
 // Enter at the desk would submit that text (for "/exit", end the session).
 //
-// dialogClosed marks a note from a remote send whose Escape closed, or may
-// have closed, a dialog (answered a question, rejected a permission prompt;
-// remoteExitEscapeErrNote, remoteExitEscapeUnknownNote) and that then refused
-// or was cancelled. The handler shows it on the chip even when it drops the
-// answer, keeping a live left-typed warning ahead of it: claude's state
-// changed and nobody else reports it. On a success (no note) it marks an
-// /exit typed after a successful Escape: the handler records it
-// (model.teardownEscaped), so an abort out of the exit wait says the dialog
-// was closed.
+// dialogClosed marks a remote send that sent a dismissing Escape, or may
+// have (answered a question, rejected a permission prompt;
+// remoteExitEscapeErrNote, remoteExitEscapeUnknownNote), and then refused,
+// failed or was cancelled: its note begins "dialog closed, then ", or
+// "Escape sent, but " when a dialog was still up or the screen couldn't be
+// read. The handler shows it on the chip even when it drops the answer,
+// keeping a live left-typed warning ahead of it: claude's state changed and
+// nobody else reports it. On a success (no note) it marks an /exit that was
+// submitted, or possibly submitted, after that Escape: the handler records
+// it (model.teardownEscaped), so an abort out of the exit wait says the
+// dialog was closed.
 //
 // sent is the text submitted, set with pane on success: an answer dropped
 // after a cancel still says what already went in (the handler warns that

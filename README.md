@@ -576,7 +576,13 @@ unreadable and no INSERT footer shown, a multi-line draft, an unrecognised or un
 prompt, a draft still there after clearing, or claude's command menu highlighting something
 other than `/exit`), a keystroke couldn't be sent (including an Esc whose failure left the
 dialog's state unknown), claude hasn't exited after 15 seconds, the tmux session couldn't be
-closed, or someone pressed esc at the status pane before claude quit. When a keystroke
+closed, or someone pressed esc at the status pane before claude quit. If the head's Esc
+has answered a question or rejected a permission prompt and the end then fails or is
+aborted before claude quits, the reason begins "dialog closed, then …"; when a dialog is
+still showing after the Esc, or the screen couldn't be read, it begins "Escape sent, but …"
+instead. An esc at the status pane while the head is still typing reaches the page as plain
+"cancelled at the status pane": only the status pane's note (and the warning log) says the
+dialog was closed. When a keystroke
 couldn't be sent, or a prompt check refused after `/exit` was typed, and `/exit` may be left
 typed in the prompt, the reason says so; after an esc before the Enter, the status pane (not
 the page) warns that `/exit` may be left typed. When the Enter under `/exit` failed and

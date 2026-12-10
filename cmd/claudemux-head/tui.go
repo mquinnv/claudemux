@@ -511,7 +511,9 @@ type model struct {
 	// on a success): a permission prompt was rejected or a question
 	// dismissed. While it is set a remote abort out of the exit wait says
 	// "dialog closed, then " ahead of its reason, on the phone's verdict, on
-	// the chip and in its warning line (abortTeardownWith). Reset with
+	// the chip and in its warning line (abortTeardownWith); a timeout's
+	// clear of an unverified /exit keeps it on the chip note that replaces
+	// the abort's (unverifiedExitClearedMsg.escaped). Reset with
 	// teardownSentUnverified: by the commit and the abort, and when claude
 	// is seen gone.
 	teardownEscaped bool
@@ -2021,10 +2023,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// itself; its answer (unverifiedExitClearedMsg) only updates
 				// the chip, for this gen while idle: the verdict is already
 				// out and stays conservative.
+				// escaped is read here too, before the abort resets it: the
+				// clear's answer keeps the abort's "dialog closed, then ".
 				pane, unverified := m.teardownExitPane, m.teardownSentUnverified
+				escaped := m.teardownEscaped && !m.endRemoteAt.IsZero()
 				m = m.abortTeardown("claude didn't exit", now)
 				if unverified && pane != "" {
-					cmds = append(cmds, clearUnverifiedExitCmd(pane, m.teardownGen, m.teardownNote))
+					cmds = append(cmds, clearUnverifiedExitCmd(pane, m.teardownGen, m.teardownNote, escaped))
 				}
 				return m, tea.Batch(cmds...)
 			}
@@ -2283,19 +2288,25 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A dropped SUCCESS (pane set) means the keys went in after all: the
 		// cancel came too late to stop the Enter. Nothing else would say so,
 		// and for "/exit" claude may now exit under a chip that reads idle.
+		// One sent after an Escape (dialogClosed) says the dialog closed too.
 		showDropped := func(m model) model {
+			late := func(note string) string {
+				if msg.dialogClosed {
+					return "dialog closed, then " + note
+				}
+				return note
+			}
 			if msg.pane != "" && msg.unverified {
 				// Nothing confirmed the Enter: /exit was submitted, or still
 				// sits typed. A warning either way, kept like a left-typed
 				// one; nothing is typed to clear it, since the attempt it
 				// belonged to is over and someone may be using the prompt.
-				warnLogf("unverified send landed after a cancel: %q to %s may be submitted or left typed phase=%v gen=%d current=%d", msg.sent, msg.pane, m.teardown, msg.gen, m.teardownGen)
-				return m.setLeftTypedNote(teardownSentUnverifiedLateNote, time.Now())
+				warnLogf("unverified send landed after a cancel: %q to %s may be submitted or left typed phase=%v gen=%d current=%d dialogClosed=%v", msg.sent, msg.pane, m.teardown, msg.gen, m.teardownGen, msg.dialogClosed)
+				return m.setLeftTypedNote(late(teardownSentUnverifiedLateNote), time.Now())
 			}
 			if msg.pane != "" {
-				note := teardownSentLateNote(msg.sent)
-				warnLogf("send landed after a cancel: %q submitted to %s phase=%v gen=%d current=%d", msg.sent, msg.pane, m.teardown, msg.gen, m.teardownGen)
-				return m.setTeardownNote(note, time.Now())
+				warnLogf("send landed after a cancel: %q submitted to %s phase=%v gen=%d current=%d dialogClosed=%v", msg.sent, msg.pane, m.teardown, msg.gen, m.teardownGen, msg.dialogClosed)
+				return m.setTeardownNote(late(teardownSentLateNote(msg.sent)), time.Now())
 			}
 			if msg.dialogClosed && !msg.leftTyped {
 				m = m.setTeardownNote(msg.note, time.Now())
@@ -4195,7 +4206,9 @@ func (m model) abortKillFailed(now time.Time, deadline bool) (model, tea.Cmd) {
 //
 // A remote exit wait whose send's Escape closed claude's dialog
 // (teardownEscaped) that aborts says "dialog closed, then " ahead of its
-// reason, on the verdict, on the chip and in its warning line.
+// reason, on the verdict, on the chip and in its warning line. The flag is
+// reset here, so a caller that needs it afterwards (the timeout's
+// clearUnverifiedExitCmd, whose chip note keeps the prefix) reads it first.
 func (m model) abortTeardown(note string, now time.Time) model {
 	return m.abortTeardownWith(note, now, false)
 }
