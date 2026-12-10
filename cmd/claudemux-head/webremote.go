@@ -1474,7 +1474,9 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
 	if err := req.Context().Err(); err != nil {
-		teardownLogf("remote: end(force=%v) for %s dropped, client gone: %v", body.Force, body.Name, err)
+		// The only end path that writes nothing without a reply: warn, so a
+		// phone that saw no answer can be matched to this in the log.
+		warnLogf("remote: end(force=%v) for %s dropped before writing, client gone: %v", body.Force, body.Name, err)
 		return
 	}
 	s, ok := r.lookup(body.Name)

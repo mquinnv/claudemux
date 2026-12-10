@@ -2871,6 +2871,51 @@ func TestUnverifiedSendExitTimeoutClearsAndWarns(t *testing.T) {
 	}
 }
 
+// An older left-typed warning (a wrap-up's text left in the prompt) still
+// live on the chip does not hide an unverified exit's own warning: when the
+// exit wait times out, the chip's warning holds both as "; "-separated
+// parts, the older first, and the phone's verdict is the same as with no
+// older warning.
+func TestUnverifiedExitTimeoutJoinsOlderLeftTypedWarning(t *testing.T) {
+	fakeEndTmux(t, readFixture(t, "prompt_empty.txt"))
+	t.Setenv(warnLogDirEnv, t.TempDir())
+	now := time.Now()
+	reqAt := now.Add(-3 * time.Second)
+	m := teardownTestModel()
+	m.selfPane = "%0"
+	m.teardown = teardownReady
+	m, _ = m.commitTeardownExitWith(now.Add(-time.Second), reqAt, new(atomic.Bool), nil)
+	const wrapUp = "/wrap-up may be left typed in prompt"
+	m = m.setLeftTypedNote(wrapUp, now.Add(-time.Second))
+	next, _ := m.update(teardownSentMsg{pane: "%1", sent: "/exit", unverified: true, gen: m.teardownGen})
+	m = next.(model)
+	if !m.teardownSentUnverified || m.teardownNoteWarning != wrapUp {
+		t.Fatalf("unverified=%v warning=%q, want an unverified wait with the wrap-up warning kept",
+			m.teardownSentUnverified, m.teardownNoteWarning)
+	}
+	// The warning lives teardownNoteTTL, shorter than the exit wait: it is
+	// refreshed just before the timeout so it is still live when the wait
+	// aborts.
+	timeout := now.Add(teardownExitTimeout)
+	m = m.setLeftTypedNote(wrapUp, timeout.Add(-time.Second))
+	next, _ = m.update(tickMsg(timeout))
+	m = next.(model)
+	if m.teardown != teardownIdle {
+		t.Fatalf("phase = %v, want aborted", m.teardown)
+	}
+	wantWarn := wrapUp + "; " + remoteExitLeftTypedNote
+	if !m.teardownNoteLeftTyped || m.teardownNoteWarning != wantWarn {
+		t.Errorf("chip warning = %q (leftTyped=%v), want %q", m.teardownNoteWarning, m.teardownNoteLeftTyped, wantWarn)
+	}
+	if want := wantWarn + "; claude didn't exit"; m.teardownNote != want {
+		t.Errorf("chip note = %q, want %q", m.teardownNote, want)
+	}
+	wantVerdict := endResultValue(reqAt, endVerdictFailed, "claude didn't exit; "+remoteExitLeftTypedNote)
+	if !reflect.DeepEqual(m.endResults, []string{wantVerdict}) {
+		t.Errorf("results = %q, want %q", m.endResults, wantVerdict)
+	}
+}
+
 // The timeout's clear over a real (fake) tmux whose C-u fails: the box held
 // /exit, so the C-u was tried; its failure is the why, tmux's error
 // included, and goes to the warning log.

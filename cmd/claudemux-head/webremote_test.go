@@ -1563,6 +1563,8 @@ func TestRemoteSendDismissedIntoADraft(t *testing.T) {
 // Requests whose client left while another write held the lock type nothing
 // once they get it, and answer nothing.
 func TestRemoteWritesDroppedWhenClientGone(t *testing.T) {
+	warnDir := t.TempDir()
+	t.Setenv(warnLogDirEnv, warnDir)
 	s := idleSession()
 	_, ft, h := newTestRemote(t, testFleet(s), nil)
 	ft.screens["%1"] = idleScreen("")
@@ -1633,6 +1635,12 @@ func TestRemoteWritesDroppedWhenClientGone(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls = %q, want only the first send's", got)
+	}
+	// The dropped end request is the one that reaches the warning log.
+	w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))
+	wantWarn := "remote: end(force=true) for a dropped before writing, client gone: context canceled"
+	if !strings.Contains(string(w), wantWarn) {
+		t.Errorf("warning log = %q, want a line containing %q", w, wantWarn)
 	}
 }
 

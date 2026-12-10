@@ -4256,9 +4256,16 @@ func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool)
 	m.teardownEscaped = false
 	teardownLogf("abort phase=%v note=%q submitted=%v blocked=%v unverified=%v escaped=%v jsonl=%s",
 		m.teardown, note, m.teardownSubmitted, m.teardownBlocked, unverified, escaped, m.jsonlPath)
+	// An unverified exit's note joins any live left-typed warning as its own
+	// "; "-separated part (as showDropped does), so the chip says /exit may
+	// be left typed even behind an older warning.
 	warn := m.leftTypedWarning(now)
-	if unverified && warn == "" {
-		warn = remoteExitLeftTypedNote
+	if unverified && !slices.Contains(strings.Split(warn, "; "), remoteExitLeftTypedNote) {
+		if warn == "" {
+			warn = remoteExitLeftTypedNote
+		} else {
+			warn += "; " + remoteExitLeftTypedNote
+		}
 	}
 	if m.endExitCancel != nil {
 		m.endExitCancel.Store(true)

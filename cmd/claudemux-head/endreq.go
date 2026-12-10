@@ -1714,6 +1714,10 @@ func (m model) applyUnverifiedExitCleared(msg unverifiedExitClearedMsg, now time
 			m.clearLeftTyped()
 			m.teardownNote = note
 			m.teardownNoteAt = now
+		// A compound warning (an older left-typed warning with
+		// remoteExitLeftTypedNote joined to it, abortTeardownWith) never
+		// matches here: once a note has joined it, the chip keeps the
+		// whole warning. That is conservative and intended.
 		case m.teardownNoteLeftTyped && m.teardownNoteWarning == remoteExitLeftTypedNote:
 			rest := strings.TrimPrefix(strings.TrimPrefix(m.teardownNote, m.teardownNoteWarning), "; ")
 			if rest == "" {
