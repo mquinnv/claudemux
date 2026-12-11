@@ -46,9 +46,9 @@ func TestLiveSessionIDs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writePane("1", "fresh-id", cutoff+5)  // written by the current tmux server: live
-	writePane("2", "stale-id", cutoff-5)  // pre-reboot leftover: not live
-	writePane("3", "onedge-id", cutoff)   // exactly at cutoff: counts as live
+	writePane("1", "fresh-id", cutoff+5) // written by the current tmux server: live
+	writePane("2", "stale-id", cutoff-5) // pre-reboot leftover: not live
+	writePane("3", "onedge-id", cutoff)  // exactly at cutoff: counts as live
 
 	got := liveSessionIDs(dir, []string{"%1", "%2", "%3", "%4"}, cutoff)
 	want := map[string]bool{"fresh-id": true, "onedge-id": true}

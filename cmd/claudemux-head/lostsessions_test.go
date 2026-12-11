@@ -36,11 +36,11 @@ func sortedStrings(ss []string) []string {
 func TestSelectLostCluster(t *testing.T) {
 	const cutoff = 100_000
 	recs := []loadedRecord{
-		rec("a", "1", "Idle", cutoff-60),           // newest pre-cutoff
-		rec("b", "2", "Thinking", cutoff-60-599),   // inside 10 min of newest
-		rec("c", "3", "Idle", cutoff-60-600),       // exactly on the edge: in
-		rec("d", "4", "Idle", cutoff-60-601),       // outside: closed earlier
-		rec("e", "5", "Idle", cutoff+5),            // written after cutoff: alive now
+		rec("a", "1", "Idle", cutoff-60),         // newest pre-cutoff
+		rec("b", "2", "Thinking", cutoff-60-599), // inside 10 min of newest
+		rec("c", "3", "Idle", cutoff-60-600),     // exactly on the edge: in
+		rec("d", "4", "Idle", cutoff-60-601),     // outside: closed earlier
+		rec("e", "5", "Idle", cutoff+5),          // written after cutoff: alive now
 	}
 	lost, cluster, newest := selectLost(recs, cutoff, nil, nil, nil)
 	if newest != cutoff-60 {
