@@ -1338,7 +1338,7 @@ open_switchboard() {
   tab_color_helper="$(dirname "$(resolve_self "$0")")/claudemux-tab-color"
   if [ -x "$tab_color_helper" ]; then
     tmux set-hook -g client-session-changed \
-      "run-shell -b '$tab_color_helper \"#{client_tty}\" \"#{session_path}\"'"
+      "run-shell -b '$tab_color_helper \"#{client_tty}\" \"#{session_path}\" >/dev/null 2>&1 || true'"
   fi
   # -d's documented contract (see the option's help text above) is "create (or
   # find) the session, print its name to stdout, and exit instead of

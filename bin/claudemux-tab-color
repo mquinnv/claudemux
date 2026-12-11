@@ -12,11 +12,26 @@
 # switchboard lobby, a non-project dir — resets the tab to the terminal
 # default so stale colors never linger.
 
+# Best-effort, always. tmux runs this from a client-session-changed hook, and
+# a hook command that exits non-zero or prints gets "'…' returned 1" (or its
+# output) painted over the user's pane until they dismiss it. The client's tty
+# can vanish between the -w check and the write (terminal closing, tab
+# replaced), so nothing here may fail out loud: stderr goes nowhere, the
+# writes swallow their own errors, and the EXIT trap pins status 0 for
+# anything strict mode still trips on.
 set -euo pipefail
+exec 2>/dev/null
+trap 'exit 0' EXIT
 
 tty="${1:-}"
 dir="${2:-}"
 [ -n "$tty" ] && [ -w "$tty" ] || exit 0
+
+# One write per repaint; a failed open or write is ignored.
+# shellcheck disable=SC2059  # callers pass the format string
+paint() {
+  { printf "$@" > "$tty"; } 2>/dev/null || true
+}
 
 resolver="$(cd "$(dirname "$0")" && pwd)/project-color-resolve.sh"
 [ -f "$resolver" ] || exit 0
@@ -26,12 +41,12 @@ resolver="$(cd "$(dirname "$0")" && pwd)/project-color-resolve.sh"
 hex=""
 [ -n "$dir" ] && hex="$(resolve_project_hex "$dir" 2>/dev/null || true)"
 
-if [ -z "$hex" ]; then
-  printf '\033]6;1;bg;*;default\a' > "$tty"
+if ! [[ "$hex" =~ ^[0-9a-fA-F]{6}$ ]]; then
+  paint '\033]6;1;bg;*;default\a'
   exit 0
 fi
 
 r=$((16#${hex:0:2})); g=$((16#${hex:2:2})); b=$((16#${hex:4:2}))
-printf '\033]6;1;bg;red;brightness;%d\a'   "$r" > "$tty"
-printf '\033]6;1;bg;green;brightness;%d\a' "$g" > "$tty"
-printf '\033]6;1;bg;blue;brightness;%d\a'  "$b" > "$tty"
+paint '\033]6;1;bg;red;brightness;%d\a\033]6;1;bg;green;brightness;%d\a\033]6;1;bg;blue;brightness;%d\a' \
+  "$r" "$g" "$b"
+exit 0
