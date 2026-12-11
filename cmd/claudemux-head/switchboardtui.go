@@ -770,6 +770,9 @@ func (m *swModel) creditRefreshCmd(msg swSnapshotMsg) tea.Cmd {
 // so the page keeps its legacy shape: the same meter rows the lobby draws
 // (an unreadable cache is a row with no budget), then every other configured
 // account as badge-only, so session badges never depend on a cache read.
+// A badge-only account still carries its rate limits when the lobby has
+// them: it draws no meter row, but the phone's New picker reads them to show
+// its usage and decide whether it is maxed (remoteAccountChoices).
 func (m swModel) webAccounts() []webAccountFacts {
 	if !m.claude.Multi() {
 		return nil
@@ -783,7 +786,11 @@ func (m swModel) webAccounts() []webAccountFacts {
 	}
 	for _, n := range m.accountOrder() {
 		if !slices.Contains(rows, n) {
-			out = append(out, webAccountFacts{Name: n, Color: accountColor(m.claude, n), BadgeOnly: true})
+			f := webAccountFacts{Name: n, Color: accountColor(m.claude, n), BadgeOnly: true}
+			if a := m.meters(n); a != nil {
+				f.RL, f.RLOK = a.rateLimits, a.rateOK
+			}
+			out = append(out, f)
 		}
 	}
 	return out
@@ -1033,7 +1040,7 @@ func launchArgs(query, account string) []string {
 
 // launchSession runs `claudemux -n -d [-a account] -- query` and returns the
 // new session's name. The lobby's new-session picker and the phone remote's
-// New button (webnewsession.go, which passes no account) both launch
+// New button (webnewsession.go) both launch
 // through it.
 func launchSession(ctx context.Context, query, account string) (string, error) {
 	cmd := exec.CommandContext(ctx, "claudemux", launchArgs(query, account)...)

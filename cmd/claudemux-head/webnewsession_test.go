@@ -894,3 +894,119 @@ func TestRemoteNewSessionPageTimeoutExceedsServerBudget(t *testing.T) {
 		t.Errorf("NEW_TIMEOUT_MS = %v, want more than the server's budget %v", page, budget)
 	}
 }
+
+// newSessionRemoteAccounts is newSessionRemote with two accounts configured
+// (swPickAccounts: home, the default, and work), recording each launch's
+// account as well as its query.
+func newSessionRemoteAccounts(t *testing.T) (*webRemote, http.Handler, *[][2]string) {
+	t.Helper()
+	r, h, _ := newSessionRemote(t)
+	r.claude = swPickAccounts()
+	var launched [][2]string
+	r.launch = func(ctx context.Context, q, account string) (string, error) {
+		launched = append(launched, [2]string{q, account})
+		return "new-sess", nil
+	}
+	return r, h, &launched
+}
+
+func TestRemoteNewSessionAccount(t *testing.T) {
+	r, h, launched := newSessionRemoteAccounts(t)
+	alpha := filepath.Join(r.projectDirs[0], "alpha")
+	for _, tc := range []struct {
+		body   map[string]string
+		status int
+		code   string
+	}{
+		{map[string]string{"dir": alpha, "account": "work"}, http.StatusOK, ""},
+		{map[string]string{"query": "somewhere", "account": "home"}, http.StatusOK, ""},
+		{map[string]string{"dir": alpha, "account": ""}, http.StatusOK, ""},
+		{map[string]string{"dir": alpha}, http.StatusOK, ""},
+		// Only configured names, exactly.
+		{map[string]string{"dir": alpha, "account": "nope"}, http.StatusBadRequest, "unknown_account"},
+		{map[string]string{"dir": alpha, "account": " work"}, http.StatusBadRequest, "unknown_account"},
+		{map[string]string{"dir": alpha, "account": "Work"}, http.StatusBadRequest, "unknown_account"},
+		{map[string]string{"query": "x", "account": "-a"}, http.StatusBadRequest, "unknown_account"},
+	} {
+		rec := remoteDo(t, h, http.MethodPost, "/api/remote/new", testRemoteToken, tc.body)
+		if rec.Code != tc.status {
+			t.Errorf("%v: got %d %s, want %d", tc.body, rec.Code, rec.Body, tc.status)
+			continue
+		}
+		if tc.code != "" && remoteCode(t, rec) != tc.code {
+			t.Errorf("%v: code %s, want %s", tc.body, rec.Body, tc.code)
+		}
+	}
+	want := [][2]string{{alpha, "work"}, {"somewhere", "home"}, {alpha, ""}, {alpha, ""}}
+	if !reflect.DeepEqual(*launched, want) {
+		t.Errorf("launched %v, want %v", *launched, want)
+	}
+
+	// With no accounts configured, any named account is refused.
+	r.claude = ClaudeConfig{}
+	rec := remoteDo(t, h, http.MethodPost, "/api/remote/new", testRemoteToken, map[string]string{"dir": alpha, "account": implicitAccount})
+	if rec.Code != http.StatusBadRequest || remoteCode(t, rec) != "unknown_account" {
+		t.Errorf("single mode: got %d %s, want 400 unknown_account", rec.Code, rec.Body)
+	}
+}
+
+func TestRemoteProjectsAccounts(t *testing.T) {
+	r, h, _ := newSessionRemote(t)
+	get := func() (remoteProjectsView, string) {
+		t.Helper()
+		rec := remoteDo(t, h, http.MethodGet, "/api/remote/projects", testRemoteToken, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("got %d %s", rec.Code, rec.Body)
+		}
+		var v remoteProjectsView
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v, rec.Body.String()
+	}
+
+	// Single account: no selector fields at all.
+	if _, body := get(); strings.Contains(body, `"accounts"`) || strings.Contains(body, `"default_maxed"`) {
+		t.Errorf("single-account response carries account fields: %s", body)
+	}
+
+	// Several accounts: every one, in Names order, with the lobby's
+	// published usage; a maxed default preselects work.
+	r.claude = swPickAccounts()
+	now := time.Now()
+	maxed := RateLimits{FiveHour: Window{UsedPercent: 100, ResetsAt: now.Add(time.Hour)}}
+	free := RateLimits{FiveHour: Window{UsedPercent: 12, ResetsAt: now.Add(time.Hour)}, SevenDay: Window{UsedPercent: 40, ResetsAt: now.Add(48 * time.Hour)}}
+	r.fleet.publish(swSnapshot{}, maxed, true, nil, now,
+		webAccountFacts{Name: "home", Color: "#111111", RL: maxed, RLOK: true},
+		webAccountFacts{Name: "work", Color: "#222222", RL: free, RLOK: true, BadgeOnly: true})
+	v, _ := get()
+	want := []remoteAccount{
+		{Name: "home", Color: accountColor(r.claude, "home"), Default: true, Meters: true, FiveHour: 100, Maxed: true},
+		{Name: "work", Color: accountColor(r.claude, "work"), Meters: true, FiveHour: 12, Weekly: 40},
+	}
+	if !reflect.DeepEqual(v.Accounts, want) {
+		t.Errorf("accounts = %+v, want %+v", v.Accounts, want)
+	}
+	if v.Account != "work" || !v.DefaultMaxed {
+		t.Errorf("preselect = %q, %v; want work, true", v.Account, v.DefaultMaxed)
+	}
+
+	// Before the lobby has published anything, accounts are listed with
+	// unknown meters and nothing is preselected.
+	r.fleet.publish(swSnapshot{}, RateLimits{}, false, nil, now)
+	v, _ = get()
+	if len(v.Accounts) != 2 || v.Accounts[0].Meters || v.Account != "" || v.DefaultMaxed {
+		t.Errorf("unpublished: %+v", v)
+	}
+}
+
+// The page's New sheet has an account selector and sends the choice with
+// both kinds of launch (startNew adds it to whichever body it is given).
+func TestRemotePageNewSheetAccount(t *testing.T) {
+	page := string(webRemoteHTML)
+	for _, want := range []string{`id="newAcct"`, "v.accounts", "v.default_maxed", "{ account: newAccount }", "(default maxed)", "unknown_account"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("webremote.html has no %s", want)
+		}
+	}
+}

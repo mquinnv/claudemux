@@ -288,6 +288,20 @@ kbd {
 }
 .pick-filter:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)); }
 .row.pick-busy { opacity: .55; pointer-events: none; }
+/* The New sheet's account choice (several accounts only): the .groupby
+   segmented look, wrapping, each account named in its badge colour with its
+   5h / week usage under it, as the lobby's picker shows it. */
+.acct-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 2px; }
+.acct-pick .acct-lab { font-size: 12px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; margin-right: 2px; }
+.acct-pick button {
+  background: none; border: 1px solid var(--line); border-radius: 8px; color: var(--dim);
+  font: inherit; font-size: 13px; font-weight: 600; padding: 5px 10px; cursor: pointer;
+  display: inline-flex; flex-direction: column; align-items: flex-start; line-height: 1.25;
+}
+.acct-pick button[aria-pressed="true"] { background: var(--chip); color: var(--text); border-color: var(--chip-line); }
+.acct-pick .acct-use { font-size: 11px; font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
+.acct-pick .acct-use.bad { color: var(--bad); }
+.acct-pick .acct-note { font-size: 12px; color: var(--bad); }
 .row-go { color: var(--dim); font-size: 13px; flex: none; }
 
 /* ---------- composer ---------- */
@@ -509,6 +523,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     <button class="hbtn" id="newClose">Cancel</button>
   </div>
   <input class="pick-filter" id="newFilter" type="search" placeholder="Filter projects, or type a name or path" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+  <div class="acct-pick hidden" id="newAcct" role="group" aria-label="Account"></div>
   <div id="newList"></div>
 </div>
 
@@ -2026,7 +2041,14 @@ const NEW_TIMEOUT_MS = 40000;
 // newBusy holds the label of the launch in flight ('' when idle), so a
 // second tap says what it's waiting on instead of doing nothing.
 // newKeepFilter keeps the typed text for the next open after a failed launch.
+// newAccounts is the account choices (several accounts only; empty hides the
+// selector), newAccount the chosen one ('' = project default: no -a, so the
+// project's claude_account or the default account applies), and
+// newDefaultMaxed whether the server preselected another account because the
+// default is maxed. newAccountPicked: the user chose this open, so a reload
+// (unknown_dir) keeps their choice instead of the server's preselection.
 let newProjects = null, newRoots = [], newRootErrors = [], newBusy = '', newLoadError = '', newLoadSeq = 0, newKeepFilter = false;
+let newAccounts = [], newAccount = '', newDefaultMaxed = false, newAccountPicked = false;
 function closeNewSheet() { $('newSheet').classList.add('hidden'); }
 // The sheet covers the whole page, so a failure that renders setup or an
 // error page underneath must close it to be seen. A refused token (401) or
@@ -2044,6 +2066,11 @@ async function loadProjects() {
     const v = await api('/api/remote/projects');
     if (seq !== newLoadSeq) return;
     newProjects = v.projects || []; newRoots = v.roots || []; newRootErrors = v.root_errors || [];
+    newAccounts = v.accounts || []; newDefaultMaxed = !!v.default_maxed;
+    // A kept choice that is no longer configured falls back to the server's.
+    if (!newAccountPicked || (newAccount && !newAccounts.some(a => a.name === newAccount))) {
+      newAccount = v.account || ''; newAccountPicked = false;
+    }
   } catch (e) {
     if (seq !== newLoadSeq) return;
     newProjects = newProjects || [];
@@ -2063,6 +2090,7 @@ function openPendingNewSheet() {
 function openNewSheet() {
   if (!newKeepFilter) $('newFilter').value = '';
   newKeepFilter = false;
+  newAccountPicked = false;
   $('newSheet').classList.remove('hidden');
   // Focus only once the sheet is shown: a display:none input can't take it.
   $('newFilter').focus();
@@ -2077,7 +2105,38 @@ function pickRow(title, sub, go, onPick) {
   r.onclick = () => onPick(r);
   return r;
 }
+// The account selector: Project default, then each account in its badge
+// colour with its usage ("5h 40% · wk 12%", "maxed", or "no meters" when the
+// lobby hasn't read its cache). Hidden with one account.
+function acctUsage(a) {
+  if (!a.meters) return 'no meters';
+  return '5h ' + a.five_hour_pct + '% · wk ' + a.weekly_pct + '%' + (a.maxed ? ' · maxed' : '');
+}
+function renderNewAccounts() {
+  const host = $('newAcct');
+  host.classList.toggle('hidden', !newAccounts.length);
+  if (!newAccounts.length) { host.replaceChildren(); return; }
+  const f = document.createDocumentFragment();
+  f.append(el('span', 'acct-lab', 'Account'));
+  const choice = (name, label, sub, color, bad) => {
+    const b = el('button');
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(newAccount === name));
+    const nm = el('span', 'acct-name', label);
+    if (color) nm.style.color = color;
+    b.append(nm);
+    if (sub) b.append(el('span', 'acct-use' + (bad ? ' bad' : ''), sub));
+    b.onclick = () => { newAccount = name; newAccountPicked = true; renderNewAccounts(); };
+    return b;
+  };
+  const def = newAccounts.find(a => a.default);
+  f.append(choice('', 'Project default', def ? 'default: ' + def.name : '', '', false));
+  newAccounts.forEach(a => f.append(choice(a.name, a.name, acctUsage(a), a.color, a.maxed)));
+  if (newDefaultMaxed) f.append(el('span', 'acct-note', '(default maxed)'));
+  host.replaceChildren(f);
+}
 function renderNewSheet() {
+  renderNewAccounts();
   const list = $('newList'); list.textContent = '';
   const q = $('newFilter').value.trim();
   const startFree = r => startNew({ query: q }, q, r);
@@ -2125,6 +2184,9 @@ async function startNew(body, label, row) {
   if (newBusy) { toast('Already starting ' + newBusy + '…', { duration: 2000 }); return; }
   newBusy = label; row.classList.add('pick-busy');
   const go = row.querySelector('.row-go'); if (go) go.textContent = 'Starting…';
+  // Both a tapped project and a typed query carry the chosen account; none
+  // (project default) sends no account field at all.
+  if (newAccount) body = Object.assign({}, body, { account: newAccount });
   try {
     const res = await api('/api/remote/new', body, NEW_TIMEOUT_MS);
     closeNewSheet();
@@ -2155,6 +2217,9 @@ async function startNew(body, label, row) {
         // The directory vanished or left the roots since the list loaded:
         // refresh it (keeping the filter) so the stale row goes away.
         if (e.code === 'unknown_dir') loadProjects();
+        // The account left the config since the list loaded (a lobby
+        // restart): reload, dropping the stale choice.
+        if (e.code === 'unknown_account') { newAccountPicked = false; loadProjects(); }
         // A failed launch may still have left a session behind (the server
         // says to check the list): close the sheet so the list is in view
         // (keeping the typed text for the next open) and refresh it.

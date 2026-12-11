@@ -356,3 +356,70 @@ func TestSwPickWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestPreselectAccount(t *testing.T) {
+	cc := ClaudeConfig{DefaultAccount: "home", Accounts: map[string]ClaudeAccount{
+		"home": {}, "alt": {ConfigDir: "~/.claude-alt"}, "work": {ConfigDir: "~/.claude-work"},
+	}}
+	for _, tc := range []struct {
+		name   string
+		states map[string]acctMeterState
+		want   string
+		maxed  bool
+	}{
+		{"default free", map[string]acctMeterState{"home": acctFree}, "", false},
+		{"default unknown", map[string]acctMeterState{}, "", false},
+		// Names order is alt, home, work: alt is maxed, so work.
+		{"first free other", map[string]acctMeterState{"home": acctMaxed, "alt": acctMaxed, "work": acctFree}, "work", true},
+		{"free beats earlier unknown", map[string]acctMeterState{"home": acctMaxed, "work": acctFree}, "work", true},
+		{"else first unknown", map[string]acctMeterState{"home": acctMaxed, "work": acctMaxed}, "alt", true},
+		{"all maxed", map[string]acctMeterState{"home": acctMaxed, "alt": acctMaxed, "work": acctMaxed}, "", true},
+	} {
+		got, maxed := preselectAccount(cc, func(n string) acctMeterState { return tc.states[n] })
+		if got != tc.want || maxed != tc.maxed {
+			t.Errorf("%s: got %q, %v; want %q, %v", tc.name, got, maxed, tc.want, tc.maxed)
+		}
+	}
+	single := ClaudeConfig{DefaultAccount: "home", Accounts: map[string]ClaudeAccount{"home": {}}}
+	if got, maxed := preselectAccount(single, func(string) acctMeterState { return acctMaxed }); got != "" || maxed {
+		t.Errorf("single account: got %q, %v; want no preselection", got, maxed)
+	}
+}
+
+// The phone's New picker decides from what the lobby publishes
+// (webAccounts), the lobby's own picker from its meters; both go through
+// preselectAccount and must land on the same account, including for an
+// account that has no meter row on screen (published badge-only).
+func TestRemoteAccountChoicesAgreeWithLobby(t *testing.T) {
+	now := time.Now()
+	maxed := RateLimits{FiveHour: Window{UsedPercent: 100, ResetsAt: now.Add(time.Hour)}}
+	free := RateLimits{FiveHour: Window{UsedPercent: 12, ResetsAt: now.Add(time.Hour)}, SevenDay: Window{UsedPercent: 40, ResetsAt: now.Add(48 * time.Hour)}}
+	cc := ClaudeConfig{DefaultAccount: "home", Accounts: map[string]ClaudeAccount{
+		"home": {}, "alt": {ConfigDir: "~/.claude-alt"}, "work": {ConfigDir: "~/.claude-work"},
+	}}
+	type meter struct {
+		ok bool
+		rl RateLimits
+	}
+	for _, tc := range []map[string]meter{
+		{"home": {true, maxed}, "alt": {true, maxed}, "work": {true, free}},
+		{"home": {true, maxed}, "work": {true, maxed}},
+		{"home": {true, free}, "work": {true, free}},
+		{"home": {false, RateLimits{}}},
+	} {
+		m := swPickModel(t, cc)
+		for n, mt := range tc {
+			m.meters(n).rateOK, m.meters(n).rateLimits = mt.ok, mt.rl
+		}
+		wantAcct, wantMaxed := m.swPreselectAccount(now)
+		accts, got, gotMaxed := remoteAccountChoices(cc, m.webAccounts(), now)
+		if got != wantAcct || gotMaxed != wantMaxed {
+			t.Errorf("%v: web preselects %q, %v; lobby %q, %v", tc, got, gotMaxed, wantAcct, wantMaxed)
+		}
+		for _, a := range accts {
+			if a.Maxed != swAccountMaxed(m.meters(a.Name), now) {
+				t.Errorf("%v: %s maxed = %v, lobby says %v", tc, a.Name, a.Maxed, !a.Maxed)
+			}
+		}
+	}
+}

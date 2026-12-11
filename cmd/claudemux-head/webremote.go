@@ -218,6 +218,9 @@ type webRemote struct {
 	// (webnewsession.go). They are a startup snapshot: a lobby restart picks
 	// up changes to launch.project_dirs.
 	projectDirs []string
+	// claude is the `claude:` block, a startup snapshot like projectDirs: the
+	// accounts the New picker offers and a launch may name.
+	claude ClaudeConfig
 	// launch starts a session (launchSession; swapped out by tests).
 	// newWebRemote always sets it, so it is never nil.
 	launch func(ctx context.Context, query, account string) (string, error)
@@ -323,6 +326,7 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		transcript: webRemoteTranscript(),
 
 		projectDirs: slices.Clone(cfg.Launch.ProjectDirs),
+		claude:      cfg.Claude,
 		launch:      launchSession,
 		doneCommand: remoteDoneCommand(cfg.Teardown.Command),
 	}

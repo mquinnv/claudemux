@@ -70,48 +70,87 @@ func swFilterProjects(projects []remoteProject, query string) []int {
 	return append(prefix, other...)
 }
 
-// swAccountMaxed reports whether an account's meters say it is at its limit:
-// the five-hour or the weekly window at 100% and not yet reset. It is the
-// same per-window test (exhaustedWindow) the prepaid-credit gauges use to
-// decide a budget is spent; per-model weekly rows are left out, since one
-// model's cap does not stop a session from starting. Unknown meters (no
-// readable cache) are not maxed — we cannot say, and refusing to pick an
-// account on no evidence would be worse.
+// swAccountMaxed reports whether an account's meters say it is at its limit
+// (rateLimitsMaxed on its cached rate limits). Unknown meters (no readable
+// cache) are not maxed — we cannot say, and refusing to pick an account on
+// no evidence would be worse.
 func swAccountMaxed(a *swAccountMeters, now time.Time) bool {
-	if a == nil || !a.rateOK {
-		return false
-	}
-	return exhaustedWindow(a.rateLimits.FiveHour, now) || exhaustedWindow(a.rateLimits.SevenDay, now)
+	return a != nil && rateLimitsMaxed(a.rateLimits, a.rateOK, now)
 }
 
-// swPreselectAccount is the account the picker starts on. Normally "" (the
-// project default). When the config's default account is maxed it is the
-// first other account known not to be maxed, else the first whose meters are
-// unknown, else still "" — there is nothing better to offer. maxed reports
-// whether the default was maxed, for the note. Single-account configs never
-// preselect: there is no other account to move to.
-func (m *swModel) swPreselectAccount(now time.Time) (account string, maxed bool) {
-	if !m.claude.Multi() {
+// rateLimitsMaxed is the maxed rule on raw rate-limit facts: the five-hour or
+// the weekly window at 100% and not yet reset. It is the same per-window test
+// (exhaustedWindow) the prepaid-credit gauges use to decide a budget is
+// spent; per-model weekly rows are left out, since one model's cap does not
+// stop a session from starting. ok false (no readable cache) is not maxed.
+// The lobby (from its meters) and the phone remote (from the facts the lobby
+// publishes) both decide through this, so they agree on what "maxed" means.
+func rateLimitsMaxed(rl RateLimits, ok bool, now time.Time) bool {
+	return ok && (exhaustedWindow(rl.FiveHour, now) || exhaustedWindow(rl.SevenDay, now))
+}
+
+// acctMeterState is what the preselect rule needs to know about one account.
+type acctMeterState int
+
+const (
+	acctUnknown acctMeterState = iota // no readable rate-limit cache
+	acctFree                          // meters read, not maxed
+	acctMaxed                         // meters read, at a limit
+)
+
+// acctStateOf folds rate-limit facts into an acctMeterState.
+func acctStateOf(rl RateLimits, ok bool, now time.Time) acctMeterState {
+	switch {
+	case !ok:
+		return acctUnknown
+	case rateLimitsMaxed(rl, ok, now):
+		return acctMaxed
+	}
+	return acctFree
+}
+
+// preselectAccount is the account a new-session picker starts on, shared by
+// the lobby's picker and the phone remote's so the two can't drift.
+// Normally "" (the project default). When cc's default account is maxed it is
+// the first other account (in cc.Names order) known not to be maxed, else
+// the first whose meters are unknown, else still "" — there is nothing
+// better to offer. maxed reports whether the default was maxed, for the
+// "(default maxed)" note. Single-account configs never preselect: there is
+// no other account to move to.
+func preselectAccount(cc ClaudeConfig, state func(name string) acctMeterState) (account string, maxed bool) {
+	if !cc.Multi() {
 		return "", false
 	}
-	def := m.claude.Default()
-	if !swAccountMaxed(m.meters(def), now) {
+	def := cc.Default()
+	if state(def) != acctMaxed {
 		return "", false
 	}
 	unknown := ""
-	for _, n := range m.claude.Names() {
+	for _, n := range cc.Names() {
 		if n == def {
 			continue
 		}
-		a := m.meters(n)
-		switch {
-		case a != nil && a.rateOK && !swAccountMaxed(a, now):
+		switch state(n) {
+		case acctFree:
 			return n, true
-		case unknown == "" && (a == nil || !a.rateOK):
-			unknown = n
+		case acctUnknown:
+			if unknown == "" {
+				unknown = n
+			}
 		}
 	}
 	return unknown, true
+}
+
+// swPreselectAccount is preselectAccount over the lobby's own meters.
+func (m *swModel) swPreselectAccount(now time.Time) (account string, maxed bool) {
+	return preselectAccount(m.claude, func(n string) acctMeterState {
+		a := m.meters(n)
+		if a == nil {
+			return acctUnknown
+		}
+		return acctStateOf(a.rateLimits, a.rateOK, now)
+	})
 }
 
 // openNewPicker opens the picker: `n` with accountsFirst false, `N` with it

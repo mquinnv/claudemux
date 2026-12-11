@@ -45,7 +45,8 @@ func newWebFleet() *webFleet { return &webFleet{title: defaultWebTitle} }
 
 // webAccountFacts is one account for the page (multi mode only): the
 // account, its badge colour as "#rrggbb", and its own budget facts. A
-// BadgeOnly account only colours session badges and draws no meter row.
+// BadgeOnly account only colours session badges and draws no meter row (its
+// RL and RLOK may still be set; the New picker reads them).
 type webAccountFacts struct {
 	Name      string
 	Color     string
@@ -109,6 +110,15 @@ func (w *webFleet) headless() []string {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	return append([]string(nil), w.snap.Headless...)
+}
+
+// accountFacts is a copy of the published per-account facts (none in single
+// mode, or before the lobby's first publish), for the remote's New picker.
+// Windows is shared with the holder's copy, which publish never mutates.
+func (w *webFleet) accountFacts() []webAccountFacts {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return append([]webAccountFacts(nil), w.accounts...)
 }
 
 // view is the JSON shape of the current facts, built under the read lock so

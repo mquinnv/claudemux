@@ -560,7 +560,13 @@ typing; Enter starts the top match. Text that isn't a listed project's
 name (ignoring case) can also be started as-is (its Start row comes after any
 matches), and resolves the way `claudemux <query>` does on the command line (a
 claudemux command such as `setup` or `version` is refused). A root the picker
-can't read is named there. The session is built with `claudemux -n -d`,
+can't read is named there. With more than one Claude account configured, an
+**Account** row under the filter offers "Project default" (no `-a`) or each
+account, in its badge colour with its 5h/weekly usage; it starts on the same
+choice as the lobby's picker, so a maxed default account preselects the first
+other account that isn't, with "(default maxed)" beside it. The choice goes
+with a tapped project and a typed name alike, and the lobby refuses an account
+it doesn't have configured. The session is built with `claudemux -n -d`,
 exactly as the lobby's new-session prompt builds it, and the remote switches
 to it as soon as the fleet lists it. If you have a reply half-typed, it waits
 until the composer is empty; opening another session or tapping **Back to

@@ -36,10 +36,67 @@ type remoteProject struct {
 // Group is one contiguous run (the page relies on that to draw one heading
 // per group). RootErrors names each root that exists but couldn't be read,
 // so the page can say why a root shows nothing.
+//
+// The account fields are set only when more than one Claude account is
+// configured, so a single-account page shows no selector: Accounts is the
+// choices besides "project default", Account the one to start on ("" for
+// project default, omitted) and DefaultMaxed whether that preselection was
+// made because the default account is at its limit (preselectAccount, the
+// rule the lobby's picker uses).
 type remoteProjectsView struct {
-	Roots      []string        `json:"roots"`
-	Projects   []remoteProject `json:"projects"`
-	RootErrors []string        `json:"root_errors,omitempty"`
+	Roots        []string        `json:"roots"`
+	Projects     []remoteProject `json:"projects"`
+	RootErrors   []string        `json:"root_errors,omitempty"`
+	Accounts     []remoteAccount `json:"accounts,omitempty"`
+	Account      string          `json:"account,omitempty"`
+	DefaultMaxed bool            `json:"default_maxed,omitempty"`
+}
+
+// remoteAccount is one account choice: its name, badge colour ("#rrggbb"),
+// whether it is the config's default account, and, when the lobby has read
+// its rate-limit cache, its five-hour and weekly used percent (as the
+// lobby's picker shows them, swWindowPct: 0 once a window has reset) and
+// whether it is maxed. Meters false means the usage is unknown.
+type remoteAccount struct {
+	Name     string `json:"name"`
+	Color    string `json:"color"`
+	Default  bool   `json:"default,omitempty"`
+	Meters   bool   `json:"meters"`
+	FiveHour int    `json:"five_hour_pct"`
+	Weekly   int    `json:"weekly_pct"`
+	Maxed    bool   `json:"maxed,omitempty"`
+}
+
+// remoteAccountChoices is the New picker's account choices from cc and the
+// per-account facts the lobby last published (webFleet.accountFacts), so
+// the phone shows the lobby's own meter reads instead of reading the caches
+// again. An account the lobby has not published (before its first poll)
+// counts as unknown. Nothing in single-account mode.
+func remoteAccountChoices(cc ClaudeConfig, facts []webAccountFacts, now time.Time) (accounts []remoteAccount, preselect string, defaultMaxed bool) {
+	if !cc.Multi() {
+		return nil, "", false
+	}
+	byName := map[string]webAccountFacts{}
+	for _, f := range facts {
+		byName[f.Name] = f
+	}
+	state := func(n string) acctMeterState {
+		f := byName[n]
+		return acctStateOf(f.RL, f.RLOK, now)
+	}
+	def := cc.Default()
+	for _, n := range cc.Names() {
+		f := byName[n]
+		a := remoteAccount{Name: n, Color: accountColor(cc, n), Default: n == def, Meters: f.RLOK}
+		if f.RLOK {
+			a.FiveHour = swWindowPct(f.RL.FiveHour, now)
+			a.Weekly = swWindowPct(f.RL.SevenDay, now)
+			a.Maxed = state(n) == acctMaxed
+		}
+		accounts = append(accounts, a)
+	}
+	preselect, defaultMaxed = preselectAccount(cc, state)
+	return accounts, preselect, defaultMaxed
 }
 
 // newSessionQueryRunes bounds a free-text launch query: a project name or a
@@ -164,17 +221,36 @@ func (r *webRemote) handleProjects(w http.ResponseWriter, req *http.Request) {
 	for _, d := range r.projectDirs {
 		roots = append(roots, tildePath(d))
 	}
-	remoteJSON(w, remoteProjectsView{Roots: roots, Projects: projects, RootErrors: rootErrors})
+	v := remoteProjectsView{Roots: roots, Projects: projects, RootErrors: rootErrors}
+	v.Accounts, v.Account, v.DefaultMaxed = remoteAccountChoices(r.claude, r.fleet.accountFacts(), time.Now())
+	remoteJSON(w, v)
 }
 
 // newSessionRequest is handleNew's body: exactly one of Dir, a path the
 // picker listed, or Query, free text the launcher resolves. Dir is checked
 // against the listing so a picker tap starts only what was offered; Query is
 // unrestricted, as on the command line (a path or name the launcher
-// resolves), behind the same token.
+// resolves), behind the same token. Account is optional: "" runs the
+// session on the project default (no -a), anything else must name a
+// configured account exactly (accountError).
 type newSessionRequest struct {
-	Dir   string `json:"dir"`
-	Query string `json:"query"`
+	Dir     string `json:"dir"`
+	Query   string `json:"query"`
+	Account string `json:"account"`
+}
+
+// accountError checks the request's account against cc, returning the
+// error code and message to refuse it with ("" when it is fine). Only
+// configured names pass, matched exactly: the name becomes the launcher's
+// -a argument, so nothing the config doesn't list may reach it.
+func (b newSessionRequest) accountError(cc ClaudeConfig) (code, msg string) {
+	if b.Account == "" {
+		return "", ""
+	}
+	if _, ok := cc.Accounts[b.Account]; !ok {
+		return "unknown_account", "that account isn't configured; refresh and pick again"
+	}
+	return "", ""
 }
 
 // launcherOnlySubcommands are first arguments the launcher (bin/claudemux)
@@ -257,6 +333,16 @@ func (r *webRemote) handleNew(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, status, code, msg)
 		return
 	}
+	if code, msg := body.accountError(r.claude); code != "" {
+		remoteError(w, http.StatusBadRequest, code, msg)
+		return
+	}
+	account := body.Account
+	// For the log lines: which account the session was asked to run on.
+	onAcct := ""
+	if account != "" {
+		onAcct = " on account " + account
+	}
 	// This serializes the remote's own launches: a concurrent request gets
 	// 409 busy rather than queueing behind the first. It does not coordinate
 	// with the lobby's new-session prompt. The page's newBusy flag stops one
@@ -277,30 +363,30 @@ func (r *webRemote) handleNew(w http.ResponseWriter, req *http.Request) {
 	// context keeps the request's values but not its cancellation.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), swLaunchTimeout)
 	defer cancel()
-	name, err := r.launch(ctx, target, "")
+	name, err := r.launch(ctx, target, account)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			// Not a refusal: the launcher may have got far enough to
 			// start a session, so the page must not invite a retry
 			// that would start a second one.
-			teardownLogf("remote: new session for %q timed out after %s: %v", target, swLaunchTimeout, err)
+			teardownLogf("remote: new session for %q%s timed out after %s: %v", target, onAcct, swLaunchTimeout, err)
 			remoteError(w, http.StatusGatewayTimeout, "launch_timeout", "the launch timed out; a session may still have started, check the list")
 			return
 		}
 		if errors.Is(err, errLauncherNotRun) {
 			// The launcher never started, so no session can exist and
 			// there is nothing in the list to check.
-			teardownLogf("remote: new session for %q failed, the launcher didn't run: %v", target, err)
+			teardownLogf("remote: new session for %q%s failed, the launcher didn't run: %v", target, onAcct, err)
 			remoteError(w, http.StatusBadGateway, "launcher_missing", "the lobby "+truncateRunes(err.Error(), 200))
 			return
 		}
 		// The launcher creates the tmux session early and can still fail
 		// after it, so a session may exist despite the error.
-		teardownLogf("remote: new session for %q failed: %v", target, err)
+		teardownLogf("remote: new session for %q%s failed: %v", target, onAcct, err)
 		remoteError(w, http.StatusBadGateway, "launch", "couldn't start the session: "+truncateRunes(err.Error(), 200)+"; check the list before retrying")
 		return
 	}
-	teardownLogf("remote: started session %s for %q", name, target)
+	teardownLogf("remote: started session %s for %q%s", name, target, onAcct)
 	remoteJSON(w, struct {
 		Name string `json:"name"`
 	}{name})
