@@ -220,7 +220,7 @@ type webRemote struct {
 	projectDirs []string
 	// launch starts a session (launchSession; swapped out by tests).
 	// newWebRemote always sets it, so it is never nil.
-	launch func(ctx context.Context, query string) (string, error)
+	launch func(ctx context.Context, query, account string) (string, error)
 	// launchMu serializes the remote's own launches (see handleNew).
 	launchMu sync.Mutex
 	// doneCommand is teardown.command when it is a slash command, else "":

@@ -385,14 +385,20 @@ type swModel struct {
 	// swListWindow), so j/k inside the window never shifts the rows under the
 	// cursor.
 	scroll int
-	// New-session input mode (`n`): creating means the status line is a text
-	// prompt and every printable key is a literal character of createInput.
-	// createBusy marks a launch in flight (one at a time); createErr keeps the
-	// last failed launch's reason on the status line until the next attempt.
+	// New-session picker (`n`/`N`, swnewpicker.go): creating means the
+	// picker is open and the status line is its filter, where every
+	// printable key is a literal character of createInput. newPick is the
+	// picker's listing, highlight and account choice. createBusy marks a
+	// launch in flight (one at a time); createErr keeps the last failed
+	// launch's reason on the status line until the next attempt.
 	creating    bool
 	createInput string
 	createBusy  bool
 	createErr   string
+	newPick     swNewPicker
+	// projectDirs are launch.project_dirs, the roots the picker lists, as
+	// the phone remote's New picker gets them.
+	projectDirs []string
 	// Find mode (`/`, swfind.go): the status line collects a query and the
 	// selection follows the best-matching session name. findPrevName is the
 	// session selected when it opened, for esc to return to.
@@ -976,8 +982,8 @@ func swLastLine(out string) string {
 	return last
 }
 
-// swCreateCmd launches a new claudemux session for query via the launcher
-// script: `claudemux -n -d` builds the session (forcing a new one on a name
+// swCreateCmd launches a new claudemux session for query (on account, or
+// the project's own account when "") via the launcher script: `claudemux -n -d` builds the session (forcing a new one on a name
 // collision, exactly like the user's own `claudemux -n`) and prints its name
 // instead of attaching — attaching is impossible from inside tmux, and the
 // caller here wants to switch-client anyway. The query resolves the same way
@@ -985,14 +991,18 @@ func swLastLine(out string) string {
 // the query, else the best zoxide match, else the best prefix/substring project
 // under launch.project_dirs.
 // The fleet list needs no help picking the session up; the next poll sees it.
-func swCreateCmd(query string) tea.Cmd {
+func swCreateCmd(query, account string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), swLaunchTimeout)
 		defer cancel()
-		name, err := launchSession(ctx, query)
+		name, err := swLaunch(ctx, query, account)
 		return swCreateMsg{name: name, err: err}
 	}
 }
+
+// swLaunch is the launch swCreateCmd runs: launchSession, swapped out by
+// tests that check what the picker launched.
+var swLaunch = launchSession
 
 // swLaunchTimeout is generous: the launcher shells out to tmux, git, and
 // config lookups. Its op_env wait (1Password prompt + read) is backgrounded
@@ -1008,11 +1018,25 @@ const swLaunchWaitDelay = 2 * time.Second
 // session can exist and the caller can say so instead of "check the list".
 var errLauncherNotRun = errors.New("can't run claudemux")
 
-// launchSession runs `claudemux -n -d -- query` and returns the new
-// session's name. The lobby's new-session prompt and the phone remote's New
-// button (webnewsession.go) both launch through it.
-func launchSession(ctx context.Context, query string) (string, error) {
-	cmd := exec.CommandContext(ctx, "claudemux", "-n", "-d", "--", query)
+// launchArgs is the launcher's argv for launchSession: `-n -d`, then
+// `-a account` when one was chosen (the launcher's getopts flag; it outranks
+// the project's claude_account and claude.default_account, and an unknown
+// name fails the launch), then `--` so the query can never be read as a
+// flag. An empty account passes no -a, leaving the choice to the launcher.
+func launchArgs(query, account string) []string {
+	args := []string{"-n", "-d"}
+	if account != "" {
+		args = append(args, "-a", account)
+	}
+	return append(args, "--", query)
+}
+
+// launchSession runs `claudemux -n -d [-a account] -- query` and returns the
+// new session's name. The lobby's new-session picker and the phone remote's
+// New button (webnewsession.go, which passes no account) both launch
+// through it.
+func launchSession(ctx context.Context, query, account string) (string, error) {
+	cmd := exec.CommandContext(ctx, "claudemux", launchArgs(query, account)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// A child of the launcher that inherited the pipes must not keep Run
@@ -1477,35 +1501,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.switchboardHelpKey(msg)
 		}
 		if m.creating {
-			switch msg.String() {
-			case "esc", "ctrl+c":
-				m.creating = false
-				m.createInput = ""
-			case "enter":
-				query := strings.TrimSpace(m.createInput)
-				m.creating = false
-				m.createInput = ""
-				if query != "" {
-					m.createBusy = true
-					m.createErr = ""
-					return m, swCreateCmd(query)
-				}
-			case "backspace":
-				if r := []rune(m.createInput); len(r) > 0 {
-					m.createInput = string(r[:len(r)-1])
-				}
-			default:
-				// Only literal text lands in the query — navigation chords
-				// and function keys are ignored rather than typed. Space is
-				// its own key type in Bubble Tea, and a zoxide query can
-				// legitimately contain one.
-				if msg.Type == tea.KeyRunes && !msg.Alt {
-					m.createInput += string(msg.Runes)
-				} else if msg.Type == tea.KeySpace {
-					m.createInput += " "
-				}
-			}
-			return m, nil
+			return m.newPickKey(msg)
 		}
 		if m.finding {
 			return m.findKey(msg)
@@ -1611,13 +1607,12 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.fleetRestarting = true
 			return m, swRestartFleetCmd(m.snap.Sessions)
-		case "n":
-			// One launch at a time: a second prompt opened while one is in
-			// flight could race it for the client.
+		case "n", "N":
+			// One launch at a time: a second picker opened while one is in
+			// flight could race it for the client. N starts on the account
+			// list (swnewpicker.go); with one account it is just n.
 			if !m.createBusy {
-				m.creating = true
-				m.createInput = ""
-				m.createErr = ""
+				m.openNewPicker(msg.String() == "N", time.Now())
 			}
 		case " ":
 			m.toggleStandby()
@@ -2093,6 +2088,23 @@ func (m swModel) View() string {
 	if m.meterRows() > 0 {
 		b.WriteString(swMetersLine(m, now) + "\n")
 	}
+	if m.creating {
+		// The picker takes the list and preview area, like the restore
+		// picker below; the status line stays its filter and the footer its
+		// key legend, so the screen's top and bottom do not move.
+		b.WriteString("\n")
+		for _, l := range m.newPickLines(now) {
+			b.WriteString(l + "\n")
+		}
+		status := "new session: " + m.createInput + "▌"
+		footer := swStatusStyle.Render(m.newPickFooter())
+		if m.width > 0 {
+			status = clipLine(status, m.width)
+			footer = clipLine(footer, m.width)
+		}
+		b.WriteString("\n" + status + "\n" + footer)
+		return b.String()
+	}
 	if o := m.restore; o != nil {
 		if o.picking {
 			// The strip's own hint text ("r restore all · s select · x
@@ -2305,8 +2317,9 @@ func (m swModel) View() string {
 	if c := swSleepCollisionText(m.sleepCollisions); c != "" {
 		status += " · " + c
 	}
-	// The create flow borrows the status line rather than adding one, so the
-	// layout (and computePreviewLayout's accounting of it) never shifts.
+	// The status texts below borrow the status line rather than adding one,
+	// so the layout (and computePreviewLayout's accounting of it) never
+	// shifts. (The new-session picker draws its own, above.)
 	statusStyled := true
 	// Tinted to match the title badge — conducting green, standby orange — so
 	// both ends of the screen agree about the mode. The create texts keep the
@@ -2319,9 +2332,6 @@ func (m swModel) View() string {
 		statusStyle = swStatusStandbyStyle
 	}
 	switch {
-	case m.creating:
-		status = "new session: " + m.createInput + "▌"
-		statusStyled = false // unstyled so the typed query stands out
 	case m.finding:
 		status = m.findStatus()
 		statusStyled = false
@@ -2374,9 +2384,6 @@ func (m swModel) View() string {
 	// Cosmetic footer, but clipped for the same reason as the rows above it:
 	// consistency, and a narrow pane shouldn't wrap it either.
 	footerText := "? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · R restart · ^R restart all · s sleep · q quit"
-	if m.creating {
-		footerText = "enter create · esc cancel"
-	}
 	if m.finding {
 		footerText = "type a name · ↑↓ next match · enter jump · esc cancel"
 	}
@@ -2589,6 +2596,7 @@ func runSwitchboard(stderr io.Writer) int {
 	m := newSwModel(selfPane)
 	m.accountDirs = accountDirsOf(cfg.Claude)
 	m.deferAutoNudge = cfg.Defer.AutoNudge
+	m.projectDirs = slices.Clone(cfg.Launch.ProjectDirs)
 	web, werr := startSwitchboardWeb(cfg, tailscaleIPv4, tailscaleStatusAllow)
 	if werr != nil {
 		m.webErr = werr.Error()

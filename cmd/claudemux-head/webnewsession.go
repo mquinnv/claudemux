@@ -277,7 +277,7 @@ func (r *webRemote) handleNew(w http.ResponseWriter, req *http.Request) {
 	// context keeps the request's values but not its cancellation.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), swLaunchTimeout)
 	defer cancel()
-	name, err := r.launch(ctx, target)
+	name, err := r.launch(ctx, target, "")
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			// Not a refusal: the launcher may have got far enough to

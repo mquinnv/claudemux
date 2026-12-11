@@ -682,12 +682,28 @@ every session matters more than seeing one. `p` reopens it, and it stays open
 until the fleet fits again. After that, the next time the fleet outgrows the
 box, it closes again.
 
-Press `n` to start a **new session** without leaving the lobby: the status
-line becomes a prompt, you type a project directory, zoxide query, or project
-name — the same thing you'd pass to `claudemux` on the command line — and `Enter` runs
-the equivalent of `claudemux -n` on it. A leading `~` expands here even though
-no shell is involved. The new session joins the list and
-you're switched straight to it; `Esc` cancels. While the prompt is open (or
+Press `n` to start a **new session** without leaving the lobby: a project
+picker opens, listing the same projects the phone remote's New picker does
+(everything under `launch.project_dirs`, labelled with its folder). Typing
+filters it (case-insensitive, name-prefix matches first), `↑`/`↓` or
+`Ctrl+P`/`Ctrl+N` move the highlight, and `Enter` runs the equivalent of
+`claudemux -n` on the highlighted project. If nothing listed matches what you
+typed, `Enter` hands the text to the launcher instead — a project directory,
+zoxide query, or project name, the same thing you'd pass to `claudemux` on
+the command line. A leading `~` expands here even though no shell is
+involved. The new session joins the list and you're switched straight to it;
+`Esc` cancels.
+
+With more than one Claude account configured, the picker also shows an
+**account line**: "project default" (no `-a`, so the project's
+`claude_account` or `claude.default_account` applies) or a chosen account,
+with its colour badge and current 5h/weekly usage. `Tab` cycles forward
+through project default and each account, `Shift+Tab` backwards, and the
+launch passes `-a <account>`. When the default account is maxed out (its 5h or
+weekly window at 100% and not yet reset), the picker starts on the first other
+account that isn't, and says "(default maxed)". `N` opens the same picker on
+the account list first: pick one with `↑`/`↓` and `Enter`, then choose the
+project. While the prompt is open (or
 the launch is in flight) the conductor holds off dispatching you, so being
 carried away mid-keystroke isn't a thing. Under the hood this uses
 `claudemux -d`, which creates the session and prints its name instead of
@@ -701,7 +717,7 @@ jumps to a session (and pauses conducting), `d` defers the selected
 row. On a deferred row it asks why the session is unblocked instead. `D` edits that row's blocker, `p` puts the selected session first (see
 below), `v` hides or shows the preview box, `Esc`
 returns to the session you came from (tmux's per-client last session), `n`
-starts a new session, `/` finds a session by name or PR number, `q` quits.
+starts a new session (`N` picks its account first), `/` finds a session by name or PR number, `q` quits.
 
 `s` puts the selected session to sleep: it asks for the blocker as `d` does,
 defers the session, then shuts its tmux session down (only while Claude is idle;

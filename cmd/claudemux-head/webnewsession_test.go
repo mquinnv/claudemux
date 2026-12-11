@@ -188,7 +188,7 @@ func waitForMarker() error {
 func TestLaunchSessionArgv(t *testing.T) {
 	argsFile := fakeLauncher(t)
 	t.Setenv("FAKE_CLAUDEMUX_MODE", "ok")
-	name, err := launchSession(context.Background(), "--evil")
+	name, err := launchSession(context.Background(), "--evil", "")
 	if err != nil || name != "sess-name" {
 		t.Fatalf("launchSession = %q, %v; want sess-name", name, err)
 	}
@@ -206,17 +206,17 @@ func TestLaunchSessionErrors(t *testing.T) {
 	fakeLauncher(t)
 
 	t.Setenv("FAKE_CLAUDEMUX_MODE", "fail")
-	if _, err := launchSession(context.Background(), "x"); err == nil || err.Error() != "why it failed" {
+	if _, err := launchSession(context.Background(), "x", ""); err == nil || err.Error() != "why it failed" {
 		t.Errorf("stderr failure: err = %v, want %q", err, "why it failed")
 	}
 
 	t.Setenv("FAKE_CLAUDEMUX_MODE", "failquiet")
-	if _, err := launchSession(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "exit status 1") {
+	if _, err := launchSession(context.Background(), "x", ""); err == nil || !strings.Contains(err.Error(), "exit status 1") {
 		t.Errorf("quiet failure: err = %v, want the run error", err)
 	}
 
 	t.Setenv("FAKE_CLAUDEMUX_MODE", "empty")
-	if _, err := launchSession(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "printed no session name") {
+	if _, err := launchSession(context.Background(), "x", ""); err == nil || !strings.Contains(err.Error(), "printed no session name") {
 		t.Errorf("empty stdout: err = %v", err)
 	}
 
@@ -226,7 +226,7 @@ func TestLaunchSessionErrors(t *testing.T) {
 // one that ran and failed: nothing can have started.
 func TestLaunchSessionLauncherNotFound(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	_, err := launchSession(context.Background(), "x")
+	_, err := launchSession(context.Background(), "x", "")
 	if !errors.Is(err, errLauncherNotRun) {
 		t.Fatalf("err = %v, want it to wrap errLauncherNotRun", err)
 	}
@@ -241,7 +241,7 @@ func TestLaunchSessionDeadlineWithLingeringChild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := launchSession(ctx, "x")
+	_, err := launchSession(ctx, "x", "")
 	if d := time.Since(start); d > 4*time.Second {
 		t.Errorf("took %v; the lingering child's pipes held launchSession past its deadline", d)
 	}
@@ -262,7 +262,7 @@ func TestLaunchSessionSuccessWithLingeringChild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	start := time.Now()
-	name, err := launchSession(ctx, "x")
+	name, err := launchSession(ctx, "x", "")
 	if d := time.Since(start); d > 4*time.Second {
 		t.Errorf("took %v; the lingering child's pipes held launchSession", d)
 	}
@@ -279,7 +279,7 @@ func TestLaunchSessionDeadlineAndCancelWording(t *testing.T) {
 	// time to print the stderr line the message must end with.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_, err := launchSession(ctx, "x")
+	_, err := launchSession(ctx, "x", "")
 	if err == nil {
 		t.Fatal("deadline: no error")
 	}
@@ -305,7 +305,7 @@ func TestLaunchSessionDeadlineAndCancelWording(t *testing.T) {
 		markerErr <- waitForMarker()
 		ccancel()
 	}()
-	_, err = launchSession(cctx, "x")
+	_, err = launchSession(cctx, "x", "")
 	if merr := <-markerErr; merr != nil {
 		t.Fatal(merr)
 	}
@@ -336,7 +336,7 @@ func newSessionRemoteAt(t *testing.T, root string) (*webRemote, http.Handler, *[
 	r, _, h := newTestRemote(t, testFleet(), nil)
 	r.projectDirs = []string{root}
 	var launched []string
-	r.launch = func(ctx context.Context, q string) (string, error) {
+	r.launch = func(ctx context.Context, q, _ string) (string, error) {
 		launched = append(launched, q)
 		if q == "boom" {
 			return "", errors.New("no project matches boom")
@@ -454,7 +454,7 @@ func TestRemoteNewSession(t *testing.T) {
 
 func TestRemoteNewSessionLaunchTimeout(t *testing.T) {
 	r, h, _ := newSessionRemote(t)
-	r.launch = func(ctx context.Context, q string) (string, error) {
+	r.launch = func(ctx context.Context, q, _ string) (string, error) {
 		return "", fmt.Errorf("claudemux -d timed out: %w", context.DeadlineExceeded)
 	}
 	rec := remoteDo(t, h, http.MethodPost, "/api/remote/new", testRemoteToken, map[string]string{"query": "x"})
@@ -465,7 +465,7 @@ func TestRemoteNewSessionLaunchTimeout(t *testing.T) {
 
 func TestRemoteNewSessionLauncherMissing(t *testing.T) {
 	r, h, _ := newSessionRemote(t)
-	r.launch = func(ctx context.Context, q string) (string, error) {
+	r.launch = func(ctx context.Context, q, _ string) (string, error) {
 		return "", fmt.Errorf("%w: boom", errLauncherNotRun)
 	}
 	rec := remoteDo(t, h, http.MethodPost, "/api/remote/new", testRemoteToken, map[string]string{"query": "x"})
@@ -492,7 +492,7 @@ func TestRemoteNewSessionOutlivesRequest(t *testing.T) {
 		ok       bool
 	}
 	got := make(chan seen, 1)
-	r.launch = func(ctx context.Context, q string) (string, error) {
+	r.launch = func(ctx context.Context, q, _ string) (string, error) {
 		close(started)
 		<-reqCtx.Done()
 		dl, ok := ctx.Deadline()
@@ -542,7 +542,7 @@ func TestRemoteNewSessionOutlivesRequest(t *testing.T) {
 // WriteTimeout and the server's write fails, so the client gets no response.
 func TestRemoteNewSessionExtendsWriteDeadline(t *testing.T) {
 	r, h, _ := newSessionRemote(t)
-	r.launch = func(ctx context.Context, q string) (string, error) {
+	r.launch = func(ctx context.Context, q, _ string) (string, error) {
 		time.Sleep(400 * time.Millisecond)
 		return "new-sess", nil
 	}
@@ -799,7 +799,7 @@ func TestRemoteNewSessionOneAtATime(t *testing.T) {
 	r, h, _ := newSessionRemote(t)
 	started := make(chan string, 2)
 	release := make(chan struct{})
-	r.launch = func(ctx context.Context, q string) (string, error) {
+	r.launch = func(ctx context.Context, q, _ string) (string, error) {
 		started <- q
 		<-release
 		return "new-sess", nil
