@@ -58,8 +58,9 @@ type into anything.
 ![The new-session picker starting on the account that still has headroom](docs/screenshots/new-session-picker.png)
 
 Pin each session to an account (say work and personal), see 5-hour and weekly meters
-for every account in the lobby, and start new sessions from the lobby with `n`. When the
-default account is at its limit, the picker starts on one that is not.
+for every account in the lobby, and start new sessions from the lobby with `n` or from the remote's New picker, whose
+Account row offers the same choice. When the default account is at its limit, either
+picker starts on one that is not.
 
 ### Hand work across repos
 
@@ -279,7 +280,7 @@ first keypress, so a switch is never a silent teleport.
   >(________|__|_[_______]|
   _/oo OOOOO oo`  ooo  ooo
 ▌ Fix idle detection in background agents
-remix-2 · escorted by claudemux
+webapp-2 · escorted by claudemux
 opus 4.7 · 42% context
 ```
 
@@ -427,9 +428,9 @@ web:
   listen: tailscale:7474
 ```
 
-and the lobby's title row shows the URL it bound — `http://100.64.0.15:7474/`,
+and the lobby's title row shows the URL it bound — `http://100.101.102.103:7474/`,
 or the node's MagicDNS name on that port. Teammates can also just type the
-bare node name — `http://michaels-claudes:7474/` — since MagicDNS makes the
+bare node name — `http://my-mac:7474/` — since MagicDNS makes the
 suffix a search domain; the guard accepts only this node's own short name as
 a bare host, not any other single-label name. The page leads with a one-sentence
 **headline** for the whole fleet (Haiku, same key and `summary.enabled` switch
@@ -449,8 +450,8 @@ Two more `web:` keys shape what teammates see:
 ```yaml
 web:
   listen: tailscale:7474
-  title: What Michael is Working On   # heading and tab title (default "claudemux fleet")
-  hide_private_orgs: [mquinnv]         # keep these owners' PRIVATE repos off the page
+  title: What Alex is working on      # heading and tab title (default "claudemux fleet")
+  hide_private_orgs: [acme-corp]       # keep these owners' PRIVATE repos off the page
 ```
 
 `hide_private_orgs` leaves a session off the page — rows, counts and the
@@ -831,7 +832,7 @@ phone remote's queue follows it too.
 
 `/` opens a find prompt on the status line. As you type, the selection jumps to
 the session whose name matches best (a prefix first, then the start of a later
-word, then any substring, then the letters in order, so `rmx` finds `remix`),
+word, then any substring, then the letters in order, so `wbp` finds `webapp`),
 or whose PR number matches (`412` or `#412` exactly, `#41` as a prefix; a bare
 `#` matches every session with a PR), and rows that don't match dim. `↑`/`↓` (or `Tab`) step through the matches,
 `Enter` jumps to the selected one, and `Esc` puts the cursor back where it was.
@@ -1576,8 +1577,8 @@ are repainted from `color:`. The tab then stays put — summaries keep running,
 but they stop renaming the window — and the status pane shows `⬚ pinned`. Press
 `r` again to hand control back; the current label is re-applied straight away.
 
-Sessions cloned with `-n` share one `.claudemux.yml`, so `remix-2` restores to
-`Remix 2` rather than colliding with `remix`'s `Remix`.
+Sessions cloned with `-n` share one `.claudemux.yml`, so `webapp-2` restores to
+`Webapp 2` rather than colliding with `webapp`'s `Webapp`.
 
 **Refreshing the summary.** Summaries normally land on their own, when a turn
 ends, and no more often than `summary.min_interval`. Click the status pane and
@@ -1691,7 +1692,7 @@ does nothing.
 
 **Handoff breadcrumbs.** A session another Claude session launched (see
 [The handoff skill](#the-handoff-skill)) shows the whole chain in place of its
-project badge — `🐝 beejax › 🚢 beejax-platform` — and `p` switches you to the
+project badge — `🛒 storefront › 🚢 storefront-deploy` — and `p` switches you to the
 parent, one step up. Each step is the project's emoji and `name:`, falling back
 to the session name; a chain deeper than two keeps the root and the parent and
 elides the middle. A link holds only while the parent is still running and is
@@ -1714,7 +1715,7 @@ wrap-up in order:
    ending with the session sitting in a deleted worktree, and stops the `x` you would have
    pressed afterwards from running the whole wrap-up a second time.
 
-   It matches the command's own name, so `/done`, `/ameriglide-core:done` and any other
+   It matches the command's own name, so `/done`, `/my-plugin:done` and any other
    plugin-qualified spelling all count (Claude Code rewrites slash commands, so the
    transcript rarely holds the bare form). `/done-something` and `/undone` are different
    commands and are ignored. Typing it arms the watch in **every** session, worktree or

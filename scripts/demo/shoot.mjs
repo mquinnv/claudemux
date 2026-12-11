@@ -115,7 +115,11 @@ const shots = {
   },
   // The phone remote on the permission prompt at the head of the queue.
   async phone(browser) {
-    const pg = await browser.newPage({ deviceScaleFactor: 3, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    // CLAUDEMUX_DEMO_PHONE_WIDTH checks other phone widths; those shots get
+    // the width in their name, so the README image is always the 390 one.
+    const w = Number(process.env.CLAUDEMUX_DEMO_PHONE_WIDTH || 390);
+    const file = w === 390 ? 'remote-phone.png' : `remote-phone-${w}.png`;
+    const pg = await browser.newPage({ deviceScaleFactor: 3, viewport: { width: w, height: 844 }, isMobile: true, hasTouch: true });
     await pg.goto(`${webURL}/remote#token=${remoteToken}`);
     await pg.waitForFunction(() => document.querySelector('main')?.innerText.includes('npm run db:migrate'), null, { timeout: 15000 });
     await sleep(1500);
@@ -126,9 +130,9 @@ const shots = {
       if (h) window.scrollBy(0, h.getBoundingClientRect().top - 360);
     });
     await sleep(500);
-    await pg.screenshot({ path: path.join(OUT, 'remote-phone.png') });
+    await pg.screenshot({ path: path.join(OUT, file) });
     await pg.close();
-    console.log('shoot: remote-phone.png');
+    console.log(`shoot: ${file}`);
   },
   // The web new-session picker (＋ on the remote).
   async webnew(browser) {
@@ -136,7 +140,11 @@ const shots = {
     await pg.goto(`${webURL}/remote#token=${remoteToken}`);
     await pg.waitForSelector('#sideList .row');
     await pg.click('#newBtn');
-    await pg.waitForFunction(() => document.querySelector('#newList')?.innerText.includes('billing-service'));
+    // The account row: the default (work) is maxed, so personal is chosen.
+    await pg.waitForFunction(() => {
+      const t = document.querySelector('#newSheet')?.innerText ?? '';
+      return t.includes('billing-service') && t.includes('maxed');
+    }, null, { timeout: 15000 });
     await sleep(500);
     await pg.screenshot({ path: path.join(OUT, 'web-new-session.png') });
     await pg.close();

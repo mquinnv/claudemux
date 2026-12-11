@@ -63,7 +63,7 @@ header {
 .brand { font-weight: 700; letter-spacing: -.01em; font-size: 17px; }
 .count {
   font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 999px;
-  background: var(--chip); color: var(--dim);
+  background: var(--chip); color: var(--dim); white-space: nowrap; flex: none;
 }
 .count.hot { background: color-mix(in srgb, var(--wait) 22%, transparent); color: var(--wait); }
 .spacer { flex: 1; }
@@ -73,6 +73,14 @@ header {
   font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
 }
 .hbtn.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.hbtn { white-space: nowrap; flex: none; }
+/* A phone has no room for the label: Conduct shows only its icon (its
+   title and aria-pressed still say what it is). */
+@media (max-width: 430px) {
+  .head-row { gap: 8px; }
+  .brand { font-size: 16px; }
+  #conductBtn .lbl { display: none; }
+}
 .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
 .conn.off { background: var(--bad); }
 /* Budget meters: the lobby's 5h / week / per-model gauges. Phone: their own
@@ -156,6 +164,9 @@ main {
 .screen .i { font-style: italic; }
 .screen .u { text-decoration: underline; }
 .screen .s { text-decoration: line-through; }
+/* A rule (a run of box-drawing dashes) is as wide as the pane; on a narrow
+   screen it is clipped to one line instead of wrapping into several. */
+.screen .rule { display: inline-block; max-width: 100%; overflow: hidden; white-space: pre; vertical-align: bottom; }
 .screen-toggle {
   font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0;
   padding: 4px 11px; border-radius: 999px; background: #161b22; border: 1px solid #2a3340; color: #8b98a8;
@@ -473,7 +484,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     <span class="brand">claudemux</span>
     <span class="count" id="count">…</span>
     <span class="spacer"></span>
-    <button class="hbtn on" id="conductBtn" aria-pressed="true" title="Walk the waiting queue">▶ Conduct</button>
+    <button class="hbtn on" id="conductBtn" aria-pressed="true" title="Walk the waiting queue"><span>▶</span><span class="lbl">Conduct</span></button>
     <button class="hbtn" id="newBtn" aria-label="New session" title="New session">＋</button>
     <button class="hbtn" id="listBtn" aria-label="All sessions">☰</button>
   </div>
@@ -1072,7 +1083,12 @@ function render() {
   const cb = $('conductBtn');
   cb.classList.toggle('on', S.conduct);
   cb.setAttribute('aria-pressed', String(S.conduct));
-  cb.textContent = S.conduct ? '▶ Conduct' : '❚❚ Paused';
+  const ico = document.createElement('span');
+  ico.textContent = S.conduct ? '▶' : '❚❚';
+  const lbl = document.createElement('span');
+  lbl.className = 'lbl';
+  lbl.textContent = S.conduct ? 'Conduct' : 'Paused';
+  cb.replaceChildren(ico, lbl);
   document.body.classList.toggle('no-token', !token);
   $('sidebar').classList.toggle('hidden', !token);
   if (!token) { renderSetup(false); return; }
@@ -1337,9 +1353,13 @@ function renderAnsi(pre, text) {
   let st = {}, last = 0, m;
   const put = s => {
     if (!s) return;
+    // A rule run goes in its own clipping span (see .screen .rule), its
+    // line break after it as plain text.
+    const rule = /^([─━╌╍═┄┅┈┉]{8,})(\r?\n)?$/.exec(s);
+    if (rule && rule[2]) { put(rule[1]); frag.append(document.createTextNode(rule[2])); return; }
     let fg = st.fg, bg = st.bg;
     if (st.rev) { const t = fg; fg = bg || '#0d1117'; bg = t || '#e6edf3'; }
-    const cls = [st.b && 'b', st.d && 'd', st.i && 'i', st.u && 'u', st.s && 's'].filter(Boolean).join(' ');
+    const cls = [rule && 'rule', st.b && 'b', st.d && 'd', st.i && 'i', st.u && 'u', st.s && 's'].filter(Boolean).join(' ');
     if (!fg && !bg && !cls) { frag.append(document.createTextNode(s)); return; }
     const sp = document.createElement('span');
     if (cls) sp.className = cls;
