@@ -1,5 +1,88 @@
 # claudemux
 
+**Run ten Claude Code sessions without losing track of any of them.** claudemux puts
+each session in its own tmux workspace, watches them all from one lobby, and takes you
+straight to whichever one is waiting on you.
+
+![The switchboard: every session's state, PR, account and context on one screen](docs/screenshots/lobby.png)
+
+### See every session at a glance
+
+The switchboard lists the whole fleet: what each session is doing (working, idle,
+asking a question, stopped on a permission prompt), how long it has been that way,
+its context use, model, account and pull request with CI and review status. Sessions
+that one session handed off to another are drawn as a family under it, and the box at
+the bottom previews the selected session's screen.
+
+### The conductor brings you to whoever needs you next
+
+Leave the lobby conducting and it carries your terminal to the next session waiting on
+input, in order: sessions you marked first, then sessions finishing up, then oldest
+first. Answer, and it moves you on. Switch away yourself and it waits until you come back.
+
+### Every session has a status bar
+
+![A session: the head above Claude and a shell](docs/screenshots/session-head.png)
+
+Above each `claude` pane, the head shows the state and how long it has run, the
+handoff parent, the session's PR, the branch, context and rate-limit meters, and a
+one-line summary of the topic and what is happening now, written by Haiku from the
+transcript.
+
+### Blocked work stays out of the way, then comes back
+
+Defer a session (`d`) and the conductor never takes you there. Link the defer to
+another session and it clears itself once that session is done, typing a short nudge
+into Claude (if it is idle at an empty prompt) to go and check the result. Sleep a
+deferred session (`s`) to shut its tmux session down entirely: it keeps a row in the
+lobby, and comes back on the same conversation when you wake it, or on its own once
+the session it is waiting on finishes.
+
+### Answer from your phone, or your glasses
+
+![The remote on a desktop browser: the queue, the live screen and suggested replies](docs/screenshots/remote-desktop.png)
+
+<img src="docs/screenshots/remote-phone.png" alt="The phone remote answering a permission prompt" width="300" align="right">
+
+The lobby can serve a remote over your tailnet: the same waiting queue, a live view of
+each session's screen, answer buttons for questions and permission prompts, and
+suggested replies drafted by Haiku. It is laid out for a phone held in one hand, and
+on a desktop browser it adds the full session list beside a wide terminal view. A companion app for Even G2 glasses walks the same
+queue with a ring tap. Teammates can get a read-only status page instead, which cannot
+type into anything.
+
+<br clear="right">
+
+### Several Claude accounts, one fleet
+
+![The new-session picker starting on the account that still has headroom](docs/screenshots/new-session-picker.png)
+
+Pin each session to an account (say work and personal), see 5-hour and weekly meters
+for every account in the lobby, and start new sessions from the lobby with `n`. When the
+default account is at its limit, the picker starts on one that is not.
+
+### Hand work across repos
+
+When a session finds work that belongs in another repo, the bundled `claudemux-handoff`
+skill starts a peer session there with a self-contained brief and, when the first one
+has nothing else to do, defers it until the peer reports back. The lobby shows them as one family.
+
+![The read-only status page a teammate sees](docs/screenshots/web-status.png)
+
+### Quickstart
+
+```bash
+brew install mquinnv/tap/claudemux     # or see Install below
+claudemux ~/src/my-project             # a session for one project
+claudemux                              # the switchboard
+```
+
+See [Install](#install) for the shell installer, Linux and WSL, and building from source.
+The screenshots are generated from an invented demo fleet by
+[`scripts/demo`](scripts/demo/README.md).
+
+## What it is
+
 A tmux workspace for [Claude Code](https://claude.com/claude-code) sessions. Two pieces
 that ship together:
 
