@@ -42,7 +42,20 @@ import (
 // keyboard is always there too.
 
 //go:embed webremote.html
-var webRemoteHTML []byte
+var webRemoteRawHTML []byte
+
+//go:embed webconductor.js
+var webConductorJS []byte
+
+// webRemoteHTML is the served page: the embedded HTML with webconductor.js
+// spliced in at its marker, once, at package init.
+var webRemoteHTML = spliceWebConductor(webRemoteRawHTML, webConductorJS)
+
+const webConductorMarker = "/*@@WEBCONDUCTOR@@*/"
+
+func spliceWebConductor(page, js []byte) []byte {
+	return bytes.Replace(page, []byte(webConductorMarker), js, 1)
+}
 
 const (
 	// remoteTokenMinLen refuses a token short enough to guess over a tailnet;
