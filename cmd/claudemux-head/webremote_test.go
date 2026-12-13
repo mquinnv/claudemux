@@ -3311,29 +3311,60 @@ func TestRemoteSessionRowFacts(t *testing.T) {
 	s := swSession{Name: "a", Priority: true, Account: "work", Stay: true, State: "Starting",
 		Since: since, Depth: 1, TreePrefix: "└ ", FamilyColor: "aabbcc", Summary: "sum"}
 	rs := toRemoteSession(s, 0)
-	if !rs.Priority || rs.Account != "work" || !rs.Stay || !rs.Booting || rs.Depth != 1 ||
+	if !rs.Priority || !rs.Stay || !rs.Booting || rs.Depth != 1 ||
 		rs.TreePrefix != "└ " || rs.SinceUnix != since.Unix() || rs.FamilyColor != "#aabbcc" {
 		t.Errorf("row facts wrong: %+v", rs)
 	}
-	if rs.Badge != "FIRST" || rs.BadgeKind != "first" {
-		t.Errorf("badge = %q/%q", rs.Badge, rs.BadgeKind)
+	if !reflect.DeepEqual(rs.Badges, []remoteBadge{{"FIRST", "first"}}) {
+		t.Errorf("badges = %+v", rs.Badges)
 	}
 	if len(rs.Detail) != 1 || rs.Detail[0].T != "sum" || rs.Detail[0].K != "text" {
 		t.Errorf("detail = %+v", rs.Detail)
 	}
-	d := toRemoteSession(swSession{Name: "d", Deferred: true, DeferWait: true}, 0)
-	if d.Badge != "WAIT" || d.BadgeKind != "defer" {
-		t.Errorf("defer badge = %q/%q", d.Badge, d.BadgeKind)
+	cases := []struct {
+		name string
+		s    swSession
+		want []remoteBadge
+	}{
+		{"wait", swSession{Deferred: true, DeferWait: true}, []remoteBadge{{"WAIT", "defer"}}},
+		{"defer", swSession{Deferred: true}, []remoteBadge{{"DEFER", "defer"}}},
+		{"sleep", swSession{Deferred: true, Sleeping: true}, []remoteBadge{{"SLEEP", "sleep"}}},
+		{"ready", swSession{Closing: "ready"}, []remoteBadge{{"READY", "close"}}},
+		{"closing beats deferred", swSession{Closing: "ready", Deferred: true}, []remoteBadge{{"READY", "close"}}},
+		{"priority+defer", swSession{Priority: true, Deferred: true, DeferWait: true}, []remoteBadge{{"FIRST", "first"}, {"WAIT", "defer"}}},
+		{"priority+closing", swSession{Priority: true, Closing: "ready"}, []remoteBadge{{"FIRST", "first"}, {"READY", "close"}}},
+		{"none", swSession{}, []remoteBadge{}},
 	}
-	c := toRemoteSession(swSession{Name: "c", Closing: "ready"}, 0)
-	if c.BadgeKind != "close" || c.Badge == "" {
-		t.Errorf("close badge = %q/%q", c.Badge, c.BadgeKind)
+	for _, c := range cases {
+		c.s.Name = "x"
+		got := toRemoteSession(c.s, 0).Badges
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: badges = %+v, want %+v", c.name, got, c.want)
+		}
 	}
-	z := toRemoteSession(swSession{Name: "z", Deferred: true, Sleeping: true}, 0)
-	if z.Badge != "SLEEP" || z.BadgeKind != "sleep" {
-		t.Errorf("sleep badge = %q/%q", z.Badge, z.BadgeKind)
+	if b, _ := json.Marshal(toRemoteSession(swSession{Name: "n"}, 0)); !strings.Contains(string(b), `"badges":[]`) {
+		t.Errorf("badges not an empty array: %s", b)
 	}
-	if n := toRemoteSession(swSession{Name: "n"}, 0); n.Badge != "" || n.SinceUnix != 0 {
+	if n := toRemoteSession(swSession{Name: "n"}, 0); n.SinceUnix != 0 {
 		t.Errorf("plain: %+v", n)
+	}
+}
+
+func TestWebRemoteRowAccount(t *testing.T) {
+	multi := &webRemote{claude: ClaudeConfig{Accounts: map[string]ClaudeAccount{
+		"work": {ConfigDir: "/w"}, "home": {},
+	}}}
+	if got := multi.rowAccount("work"); got != "work" {
+		t.Errorf("named = %q", got)
+	}
+	if got := multi.rowAccount(""); got != "home" {
+		t.Errorf("empty maps to the ~/.claude account, got %q", got)
+	}
+	if got := multi.rowAccount("nobody"); got != "" {
+		t.Errorf("unknown = %q", got)
+	}
+	single := &webRemote{claude: ClaudeConfig{Accounts: map[string]ClaudeAccount{"only": {}}}}
+	if got := single.rowAccount("only"); got != "" {
+		t.Errorf("single mode = %q, want empty", got)
 	}
 }

@@ -528,8 +528,7 @@ type remoteSession struct {
 	DetailPrefix string             `json:"detail_prefix"`
 	FamilyGroup  int                `json:"family_group"`
 	FamilyColor  string             `json:"family_color"`
-	Badge        string             `json:"badge"`
-	BadgeKind    string             `json:"badge_kind"`
+	Badges       []remoteBadge      `json:"badges"`
 	Detail       []remoteDetailPart `json:"detail"`
 }
 
@@ -539,20 +538,39 @@ type remoteDetailPart struct {
 	K string `json:"k"`
 }
 
-// swBadge is the label and kind of the tag a session's row wears on the
-// right: FIRST for a prioritized one, else its group's badge.
-func swBadge(sess swSession) (label, kind string) {
+// remoteBadge is one tag of a row's right-hand badge run: its label and kind
+// (first|defer|close|sleep).
+type remoteBadge struct {
+	T string `json:"t"`
+	K string `json:"k"`
+}
+
+// swBadges are the tags a session's row wears on the right, in the order the
+// terminal draws them: FIRST for a prioritized session, then its group's
+// badge (closing, else deferred/sleeping). Never nil.
+func swBadges(sess swSession) []remoteBadge {
+	out := []remoteBadge{}
 	if sess.Priority {
-		return "FIRST", "first"
+		out = append(out, remoteBadge{"FIRST", "first"})
 	}
 	switch swGroupOf(sess) {
 	case swGroupClosing:
-		label, _ = swCloseBadgeLabel(sess.Closing, sess.State)
-		return label, "close"
+		label, _ := swCloseBadgeLabel(sess.Closing, sess.State)
+		out = append(out, remoteBadge{label, "close"})
 	case swGroupDeferred:
-		return swDeferBadgeLabel(sess)
+		label, kind := swDeferBadgeLabel(sess)
+		out = append(out, remoteBadge{label, kind})
 	}
-	return "", ""
+	return out
+}
+
+// rowAccount is the account the terminal's row shows (swModel.rowAccount):
+// the resolved account in multi mode, "" in single mode.
+func (r *webRemote) rowAccount(raw string) string {
+	if !r.claude.Multi() {
+		return ""
+	}
+	return r.claude.SessionAccount(raw)
 }
 
 // remoteChildren maps each parent to its linked children, in the arranged
@@ -604,7 +622,6 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 		Project:     s.Project,
 
 		Priority:     s.Priority,
-		Account:      s.Account,
 		Stay:         s.Stay,
 		Booting:      s.State == "Starting",
 		Depth:        s.Depth,
@@ -618,7 +635,7 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 	if isHex6(s.FamilyColor) {
 		rs.FamilyColor = "#" + s.FamilyColor
 	}
-	rs.Badge, rs.BadgeKind = swBadge(s)
+	rs.Badges = swBadges(s)
 	rs.Detail = []remoteDetailPart{}
 	for _, p := range swDetailParts(s, false) {
 		rs.Detail = append(rs.Detail, remoteDetailPart{p.Text, p.Kind})
@@ -727,6 +744,7 @@ func (r *webRemote) queueView() remoteQueueView {
 	for _, s := range all {
 		names[s.Name] = true
 		rs := toRemoteSession(s, pos[s.Name])
+		rs.Account = r.rowAccount(s.Account)
 		rs.Children = kids[s.Name]
 		v.Sessions = append(v.Sessions, rs)
 	}
@@ -970,6 +988,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	v := remoteSessionView{Session: toRemoteSession(s, pos)}
+	v.Session.Account = r.rowAccount(s.Account)
 	v.Session.Children = remoteChildren(all)[s.Name]
 	if s.Sleeping {
 		// No pane to capture, no transcript to read and nothing to draft
