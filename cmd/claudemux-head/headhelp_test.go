@@ -71,7 +71,7 @@ func TestSwitchboardQuestionMarkHelp(t *testing.T) {
 	if cmd != nil || !strings.Contains(ansi.Strip(m.View()), "Switchboard shortcuts") {
 		t.Fatal("switchboard did not open help")
 	}
-	if text := ansi.Strip(m.View()); !strings.Contains(text, "Ctrl+R Reload all heads") || !strings.Contains(text, "p Toggle preview") {
+	if text := ansi.Strip(m.View()); !strings.Contains(text, "Ctrl+R Reload all heads") || !strings.Contains(text, "v Toggle preview") {
 		t.Fatal("help omitted switchboard-specific shortcuts")
 	}
 	keys := []tea.KeyMsg{{Type: tea.KeyCtrlR}, {Type: tea.KeySpace}}

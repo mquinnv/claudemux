@@ -18,7 +18,7 @@ var headShortcuts = []string{
 
 var switchboardShortcuts = []string{
 	"j/k/↑↓ Select", "Enter Jump to session", "/ Find session by name or PR #", "Esc Back to last session", "Space Conduct/standby",
-	"p Toggle preview", "n New session (project picker)", "N New session, choose account first", "d Defer (Tab: session) / undefer and say why", "D Edit blocker",
+	"v Toggle preview", "p First (front of the queue)", "n New session (project picker)", "N New session, choose account first", "d Defer (Tab: session) / undefer and say why", "D Edit blocker",
 	"s Sleep / wake+undefer", "S Sleep, edit blocker", "X Forget a sleeper (twice)",
 	"R Reload switchboard", "Ctrl+R Reload all heads", "? Help", "q/Ctrl+C Quit switchboard",
 	"Restore offer: r restore all / s select / x dismiss",
