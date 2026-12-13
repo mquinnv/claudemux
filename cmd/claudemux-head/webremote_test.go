@@ -3398,9 +3398,22 @@ func TestWebRemoteWideHasSessionView(t *testing.T) {
 	for _, want := range []string{
 		"function renderSessionView(",
 		"? keys · space conduct/standby · esc skip · tab reply · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart",
+		// Digits are unique in the view: a key suggestion marks the option
+		// (or bare key) it would press instead of taking a chip of its own,
+		// and text suggestions number on after every digit already shown.
+		"function svNumberChips(chips, root) {",
+		"target.classList.add('suggested')",
+		"const used = Array.from(root.querySelectorAll('[data-key]'))",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
+		}
+	}
+	// The context excerpt stays out (7932cde removed it; the terminal has
+	// none).
+	for _, gone := range []string{"svExcerpt", "sv-ctx-", "since your last message"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("page still has %q", gone)
 		}
 	}
 }

@@ -633,20 +633,6 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .sv-row .sv-lab { color: var(--sw-faint); flex: none; }
   .sv-row .sv-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sw-faint); }
   .sv-row.subject .sv-txt { color: var(--sw-fg); font-weight: 700; }
-  /* The context excerpt: a collapsed rule that opens on click. */
-  .sv-ctx { margin: 0 0 .75em; }
-  .sv-ctx-tog { font: inherit; color: var(--sw-faint); background: none; border: 0; padding: 0 1ch; cursor: pointer; width: 100%; text-align: left; }
-  .sv-ctx-tog:hover { color: var(--sw-fg); }
-  .sv-ctx-body { display: none; max-height: 40vh; overflow-y: auto; padding: .25em 1ch .5em 3ch; border-left: 1px solid var(--sw-border); margin-left: 1ch; }
-  .sv-ctx.open .sv-ctx-body { display: block; }
-  .sv-ctx-trunc { color: var(--sw-unknown); font-style: italic; }
-  .sv-ctx-item { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 .5em; }
-  .sv-ctx-item.you { color: var(--sw-faint); }
-  .sv-ctx-item.you::before { content: '❯ '; }
-  .sv-ctx-item.queued { color: var(--sw-wait); }
-  .sv-ctx-item.queued::before { content: '❯ queued: '; }
-  .sv-ctx-item.tool { color: var(--sw-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sv-ctx-item.tool b { color: var(--sw-fg); }
   /* The live screen: the preview box's frame, as the main body. */
   body.sv .screen-card { margin: 0; border: 1px solid var(--sw-border); border-radius: 0; background: var(--sw-bg); }
   body.sv .screen-bar { border: 0; padding: 0 1ch; font-size: inherit; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--sw-unknown); }
@@ -667,6 +653,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   body.sv .opt, body.sv .sugg-send { padding: 1px 1ch; gap: 1ch; align-items: baseline; }
   body.sv .opt:hover, body.sv .sugg:hover, body.sv .fixed:hover, body.sv .key:hover { background: var(--sw-sel-bg); }
   body.sv .opt { font-weight: 700; }
+  body.sv .opt .opt-mark, body.sv .key.suggested, body.sv .opt-sugg { color: var(--sw-wait); }
   body.sv .opt-desc { font-size: inherit; color: var(--sw-faint); font-weight: 400; margin: 0; }
   body.sv .keynum {
     width: auto; height: auto; border-radius: 0; padding: 0 1ch; background: var(--sw-wait); color: var(--sw-ink); font-weight: 700;
@@ -1760,13 +1747,8 @@ function renderDetail() {
   const detailErr = !d && !!S.detailError;
   nextBar(m, s);
   const wide = WIDE.matches;
-  // Wide: the session head's lines and the context excerpt over the screen,
-  // in place of the card.
-  if (wide) {
-    m.append(svHead(ds, d));
-    const cx = svExcerpt(ds, d);
-    if (cx) m.append(cx);
-  }
+  // Wide: the session head's lines over the screen, in place of the card.
+  if (wide) m.append(svHead(ds));
 
   const card = el('div', 'card');
   const head = el('div', 'sess-head');
@@ -1811,9 +1793,6 @@ function renderDetail() {
   card.append(meta);
 
   if (!wide) m.append(card);
-  // The digits the dialog's own buttons take: suggestions number on from
-  // there (wide only, where 1-9 are keys).
-  let digitsUsed = 0;
 
   // Dialog: its choices as labelled buttons, then the raw keys, right under
   // the screen whose bottom shows the dialog, like the terminal's own input.
@@ -1835,13 +1814,11 @@ function renderDetail() {
         b.append(el('span', 'keynum', k), lab);
         b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }));
         opts.append(b);
-        digitsUsed = Math.max(digitsUsed, o.n);
       });
       after.append(opts);
     }
     if (!d && !rows.length) after.append(el('div', 'note', 'Reading the screen…'));
     const keys = el('div', 'keys');
-    if (d && !rows.length) digitsUsed = 4;
     if (d && !rows.length) ['1', '2', '3', '4'].forEach(k => {
       const b = el('button', 'key', k);
       b.dataset.key = k;
@@ -1937,8 +1914,10 @@ function renderDetail() {
       const draftedForDialog = asked === '' && sg.items.some(it => it.key);
       const stale = (asked !== now && !unread) || (draftedForDialog && noDialog);
       const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
-      if (wide) svNumberChips(chips, digitsUsed);
-      if (chips.length) box.append(...chips);
+      const shown = wide ? svNumberChips(chips, after) : chips;
+      if (shown.length) box.append(...shown);
+      // Wide: every pick became a ✦ on an answer button above.
+      else if (chips.length) box.append(el('div', 'note', 'Marked ✦ on the answers above.'));
       if (unread && sg.items.some(it => it.key)) box.append(el('div', 'note', 'Can’t read the question right now; key picks hidden.'));
       // Once the question has closed there is no later one to redraft for
       // (needsCallLocked only redrafts on a new non-empty question), so the
@@ -2112,7 +2091,7 @@ function renderComposer(s) {
 
 // ---------- the wide session view ----------
 // renderSessionView draws an open session on a wide screen as the
-// terminal's session head: svHead's lines, the context excerpt, the live
+// terminal's session head: svHead's lines, the live
 // screen, the answers (options, numbered suggestions, quick replies), the
 // composer with its action key chips, and the key footer. renderDetail
 // (and renderSleeper) build it: they are what the screen card's scroll
@@ -2214,60 +2193,48 @@ function svHead(ds) {
   if (ds.deferred || ds.sleeping) head.append(row('defer', ds.defer_reason || 'nothing recorded', false, 'sv-defer'));
   return head;
 }
-// SVX keeps the excerpt's open state per session and its node while the
-// payload is unchanged, so a poll does not reset its scroll.
-const SVX = { name: null, open: false, sig: null, node: null };
-// svExcerpt is the context excerpt (what happened since your last message,
-// 2026-12-04 design) as a collapsed line that opens on click; null when
-// the session payload has none.
-function svExcerpt(ds, d) {
-  if (SVX.name !== ds.name) { SVX.name = ds.name; SVX.open = false; SVX.sig = null; SVX.node = null; }
-  const cx = d && d.context;
-  const items = cx && cx.items || [];
-  if (!items.length) return null;
-  const sig = JSON.stringify(cx);
-  if (SVX.node && SVX.sig === sig) return SVX.node;
-  const node = el('div', 'sv-ctx' + (SVX.open ? ' open' : ''));
-  const tog = el('button', 'sv-ctx-tog');
-  const steps = items.filter(it => it.kind !== 'queued').length;
-  const setTog = () => { tog.textContent = (SVX.open ? '▾' : '▸') + ' since your last message · ' + steps + ' step' + (steps === 1 ? '' : 's'); };
-  setTog();
-  const body = el('div', 'sv-ctx-body');
-  if (cx.truncated) body.append(el('div', 'sv-ctx-trunc', 'earlier activity not shown'));
-  items.forEach(it => {
-    const text = it.text || '';
-    if (it.kind === 'prompt') body.append(el('div', 'sv-ctx-item you', text));
-    else if (it.kind === 'queued') body.append(el('div', 'sv-ctx-item queued', text));
-    else if (it.kind === 'tool') {
-      const t = el('div', 'sv-ctx-item tool');
-      t.append(el('b', null, it.tool || 'Tool'), document.createTextNode(text ? ' ' + text : ''));
-      t.title = text;
-      body.append(t);
-    } else body.append(el('div', 'sv-ctx-item', text));
-  });
-  tog.onclick = () => {
-    SVX.open = !SVX.open;
-    node.classList.toggle('open', SVX.open);
-    setTog();
-    if (SVX.open) body.scrollTop = body.scrollHeight;
-  };
-  node.append(tog, body);
-  SVX.node = node; SVX.sig = sig;
-  return node;
-}
-// svNumberChips numbers the text suggestions for 1-9 after the digits the
-// dialog's buttons take (from), so a digit picks them. A key suggestion
-// keeps its dialog digit; the numbering also skips past those.
-function svNumberChips(chips, from) {
-  let n = from;
-  chips.forEach(c => { const k = c.querySelector('[data-key]'); if (k) n = Math.max(n, Number(k.dataset.key) || 0); });
+// svNumberChips makes every digit in the view pick one thing (wide only,
+// where 1-9 are keys). A key suggestion (pressing a dialog digit) gets no
+// chip of its own: it marks the option row, or bare key, that presses the
+// same digit (✦, its label as a second line and title). Text suggestions,
+// and a key suggestion with no button to mark, number on after every
+// digit root (the answers built so far) already shows, up to 9; past 9
+// they carry no digit. It returns the chips to show.
+function svNumberChips(chips, root) {
+  const used = Array.from(root.querySelectorAll('[data-key]')).map(b => Number(b.dataset.key) || 0);
+  let n = Math.max(0, ...used);
+  const keep = [];
   chips.forEach(c => {
-    if (c.classList.contains('key-sugg') || n >= 9) return;
+    const send = c.querySelector('.sugg-send');
+    const lab = c.querySelector('.sugg-label');
+    const label = lab ? lab.textContent : '';
+    if (c.classList.contains('key-sugg')) {
+      const k = send.dataset.key;
+      const target = root.querySelector('.opt[data-key="' + k + '"]') || root.querySelector('.key[data-key="' + k + '"]');
+      if (target) {
+        target.classList.add('suggested');
+        target.title = 'Suggested: ' + label;
+        if (target.classList.contains('opt')) {
+          const text = target.children[1];
+          text.prepend(el('span', 'opt-mark', '✦ '));
+          text.append(el('span', 'opt-desc opt-sugg', '✦ suggested: ' + label));
+        } else target.textContent = '✦ ' + k;
+        return;
+      }
+      // Nothing on screen presses this digit: a chip of its own, numbered
+      // for the view (its click still presses the dialog digit).
+      const num = send.querySelector('.keynum');
+      if (num) num.remove();
+      send.title = 'Presses ' + k + ' in the dialog';
+      delete send.dataset.key;
+    }
+    keep.push(c);
+    if (n >= 9) return;
     n++;
-    const b = c.querySelector('.sugg-send');
-    b.dataset.key = String(n);
-    b.prepend(el('span', 'keynum', String(n)));
+    send.dataset.key = String(n);
+    send.prepend(el('span', 'keynum', String(n)));
   });
+  return keep;
 }
 // svChips labels the action row as the terminal's key chips on a wide
 // screen (d defer, s sleep, x wrap up, X close ...), and puts the phone's
