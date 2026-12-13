@@ -400,7 +400,9 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 .kbd-only { display: none; }
 @media (min-width: 1200px) {
   :root {
-    --side-w: clamp(320px, 22vw, 400px); --center-w: 1200px;
+    /* The card sidebar is gone in wide mode: the switchboard view lists
+       the fleet, so the center column has the whole width. */
+    --side-w: 0px; --center-w: 1200px;
     /* The center column's edges, for the fixed composer and toast. Once the
        window is wider than the column, main centers it and half the spare
        room sits on each side. */
@@ -409,7 +411,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     --center-r: var(--center-free);
   }
   #sidebar {
-    display: block; position: fixed; top: var(--head-h, 53px); left: 0; bottom: 0; width: var(--side-w);
+    display: none; position: fixed; top: var(--head-h, 53px); left: 0; bottom: 0; width: var(--side-w);
     overflow-y: auto; -webkit-overflow-scrolling: touch; z-index: 10;
     padding: 0 10px 16px; border-right: 1px solid var(--line); background: var(--bg);
   }
@@ -454,6 +456,9 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .screen-toggle { display: none; }
   .composer { left: var(--center-l); right: var(--center-r); }
   .composer-inner { max-width: var(--center-w); }
+  /* The switchboard view hides the whole header: its footer keys replace
+     Conduct and + (space, n). The session view keeps them until its own
+     footer and keys land. */
   #listBtn { display: none; }
   #newSheet {
     inset: 8vh auto auto 50%; transform: translateX(-50%);
@@ -474,6 +479,118 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .kbd-hint { display: block; color: var(--faint); font-size: 12px; margin: 4px 2px 12px; }
   /* Alone in the grid, the empty state spans both columns so it centers. */
   .empty { grid-column: 1 / -1; }
+
+  /* ---------- the switchboard view (nothing open) ----------
+     The terminal lobby drawn in HTML: switchboardtui.go's View, its
+     lipgloss colours copied as --sw-* (ANSI 256 index noted). Dark in
+     both themes: it is a terminal. */
+  body.sw {
+    --sw-bg: #101216; --sw-fg: #e4e4e4; --sw-ink: #080808;      /* 232 */
+    --sw-wait: #ffaf00;      /* 214 swWaitStyle */
+    --sw-busy: #00afff;      /* 39 swBusyStyle */
+    --sw-unknown: #626262;   /* 241 swUnknownStyle, model, age */
+    --sw-faint: #9a9a9a;     /* swStatusStyle (faint) */
+    --sw-sel-bg: #3a3a3a;    /* 237 swSelRowBG */
+    --sw-conduct: #00af5f;   /* 35 CONDUCTING badge, status line */
+    --sw-standby: #ffaf00;   /* 214 STANDBY badge, status line */
+    --sw-paused: #626262; --sw-paused-ink: #e4e4e4; /* 241 / 254 */
+    --sw-close: #ff5f87;     /* 204 swCloseStyle */
+    --sw-close-run-bg: #303030; /* 236 */
+    --sw-defer: #00d7ff;     /* 45 swDeferStyle */
+    --sw-pr: #5faf5f;        /* 71 open, checks pass */
+    --sw-pr-draft: #8a8a8a;  /* 245 */
+    --sw-pr-merged: #af87ff; /* 141 */
+    --sw-pr-closed: #d75f5f; /* 167, checks fail */
+    --sw-pr-pending: #d7af00;/* 178 */
+    --sw-border: #626262;    /* 241 swPreviewBorderStyle */
+    --sw-bar-empty: #4a4a4a;
+    --sw-green: #04b575; --sw-yellow: #ffcc00; --sw-red: #ef4444; /* thresholdColor */
+    background: var(--sw-bg); color: var(--sw-fg);
+  }
+  body.sw header { display: none; }
+  body.sw main { display: block; max-width: none; margin: 0; padding: 0; }
+  .sw {
+    position: fixed; inset: 0; display: flex; flex-direction: column; padding: 14px 22px 10px;
+    font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    background: var(--sw-bg); color: var(--sw-fg); white-space: pre;
+  }
+  .sw .banner { white-space: normal; font-family: inherit; }
+  .sw-title b { font-weight: 700; }
+  .sw-mode { font-weight: 700; color: var(--sw-ink); padding: 0 1ch; margin-left: 2ch; }
+  .sw-mode.conducting { background: var(--sw-conduct); }
+  .sw-mode.standby { background: var(--sw-standby); }
+  .sw-mode.paused { background: var(--sw-paused); color: var(--sw-paused-ink); }
+  .sw-title .sw-warn { color: var(--sw-wait); margin-left: 2ch; }
+  .sw-meter { display: flex; align-items: center; padding-left: 1ch; }
+  .sw-bar { flex: 1 1 0; min-width: 6ch; height: 1.05em; position: relative; margin: 0 1ch;
+    background-image: radial-gradient(var(--sw-bar-empty) 0.7px, transparent 0.8px); background-size: 3px 3px; }
+  .sw-bar > i { position: absolute; inset: 0 auto 0 0; display: block; }
+  .sw-meter .sw-pct { display: inline-block; min-width: 10ch; }
+  .sw-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; margin-top: 1.5em; }
+  .sw-row { cursor: default; user-select: none; }
+  .sw-row.sel { background: var(--sw-sel-bg); }
+  .sw-line { display: grid; grid-template-columns: var(--sw-cols); column-gap: 1ch; padding-left: 1ch; }
+  .sw-line > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .sw-line2 > .sw-detail { grid-column: 2 / -1; }
+  .sw-line > .sw-prc { overflow: visible; }
+  .sw-ident { display: flex; }
+  .sw-ident .sw-name { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .sw-row.sel .sw-name { background: var(--sw-fg); color: var(--sw-ink) !important; }
+  .sw-emo { display: inline-block; width: 2ch; margin-right: 1ch; text-align: center; overflow: visible; }
+  .sw-tree, .sw-dim { color: var(--sw-faint); }
+  .sw-topic { font-weight: 700; }
+  .sw-st.wait { color: var(--sw-wait); }
+  .sw-st.busy { color: var(--sw-busy); }
+  .sw-st.unknown, .sw-age, .sw-model { color: var(--sw-unknown); }
+  .sw-age { text-align: right; margin-right: 1ch; }
+  .sw-pr { color: var(--sw-pr); }
+  .sw-pr.draft { color: var(--sw-pr-draft); }
+  .sw-pr.merged { color: var(--sw-pr-merged); }
+  .sw-pr.closed { color: var(--sw-pr-closed); }
+  .sw-ck-pass { color: var(--sw-pr); }
+  .sw-ck-pending { color: var(--sw-pr-pending); }
+  .sw-ck-fail { color: var(--sw-pr-closed); }
+  .sw-badge { font-weight: 700; color: var(--sw-ink); padding: 0 1ch; margin-right: 1ch; }
+  .sw-badge.first, .sw-badge.close-wait { background: var(--sw-wait); }
+  .sw-badge.defer, .sw-badge.sleep { background: var(--sw-defer); }
+  .sw-badge.close-ready { background: var(--sw-close); }
+  .sw-badge.close-run { background: var(--sw-close-run-bg); color: var(--sw-close); }
+  .sw-badge.close-wait, .sw-badge.close-ready, .sw-badge.close-run { display: inline-block; min-width: 9ch; }
+  .sw-d-closing { color: var(--sw-close); }
+  .sw-d-blocker { color: var(--sw-defer); }
+  .sw-d-from, .sw-d-text { color: var(--sw-faint); }
+  .sw-divider { display: flex; align-items: center; padding-left: 1ch; }
+  .sw-divider::after { content: ''; flex: 1; border-top: 1px solid currentColor; margin-left: 1ch; }
+  .sw-divider.closing { color: var(--sw-close); }
+  .sw-divider.deferred { color: var(--sw-defer); }
+  .sw-empty { color: var(--sw-unknown); padding-left: 1ch; }
+  .sw-cbar { display: inline-block; width: 5ch; height: 1.05em; vertical-align: -0.2em; position: relative;
+    background-image: radial-gradient(var(--sw-bar-empty) 0.7px, transparent 0.8px); background-size: 3px 3px; }
+  .sw-cbar > i { position: absolute; inset: 0 auto 0 0; display: block; }
+  .sw-preview {
+    flex: 1 1 0; min-height: 10em; margin: 1.5em 0 0; padding: 0 1ch;
+    border: 1px solid var(--sw-border); display: flex; flex-direction: column; overflow: hidden;
+  }
+  .sw-preview legend { color: var(--sw-unknown); padding: 0 1ch; }
+  .sw-preview pre {
+    flex: 1 1 0; margin: 0; overflow: hidden; font: inherit; white-space: pre; color: var(--sw-fg);
+    display: flex; flex-direction: column; justify-content: flex-end;
+    --t0: #484f58; --t1: #ff7b72; --t2: #3fb950; --t3: #d29922; --t4: #58a6ff; --t5: #bc8cff; --t6: #39c5cf; --t7: #b1bac4;
+    --t8: #6e7681; --t9: #ffa198; --t10: #56d364; --t11: #e3b341; --t12: #79c0ff; --t13: #d2a8ff; --t14: #56d4dd; --t15: #f0f6fc;
+  }
+  .sw-preview pre > .sw-tail { display: block; }
+  .sw-preview pre .b { font-weight: 700; }
+  .sw-preview pre .d { opacity: .6; }
+  .sw-preview pre .i { font-style: italic; }
+  .sw-preview pre .u { text-decoration: underline; }
+  .sw-preview pre .s { text-decoration: line-through; }
+  .sw-status { margin-top: 1.5em; }
+  .sw-status.conducting { color: var(--sw-conduct); }
+  .sw-status.standby { color: var(--sw-standby); }
+  .sw-status.paused { color: var(--sw-faint); }
+  .sw-footer { color: var(--sw-faint); overflow: hidden; text-overflow: ellipsis; }
+  .sw-footer .sw-key[data-act] { cursor: pointer; }
+  .sw-footer .sw-key[data-act]:hover { color: var(--sw-fg); text-decoration: underline; }
 }
 </style>
 </head>
@@ -615,6 +732,12 @@ const S = {
   endPending: new Map(), // name → pending end (see watchEnd): end requests sent, awaiting each session's exit
   endStamps: new Map(),  // name → stamps of this page's earlier end requests for it (see noteEndStamp)
   queueAt: 0,            // when the last queue poll succeeded (ms)
+  // The wide switchboard view (renderSwitchboard): the selected row's name,
+  // which its keys act on, and whether the preview box is shown.
+  sel: '',
+  previewOn: true,
+  budget: null,          // q.budget and q.accounts from the last queue poll,
+  accounts: [],          // for the switchboard's meter rows and account badges
 };
 
 // ---------- API ----------
@@ -851,6 +974,7 @@ async function pollQueue() {
     S.headless = q.headless || [];
     S.doneCommand = q.done_command || '';
     S.queueAt = Date.now();
+    S.budget = q.budget || null; S.accounts = q.accounts || [];
     renderMeters(q);
     S.online = true; S.setupError = ''; S.apiError = '';
     forgetStale();
@@ -1109,10 +1233,11 @@ function render() {
   cb.replaceChildren(ico, lbl);
   document.body.classList.toggle('no-token', !token);
   $('sidebar').classList.toggle('hidden', !token);
+  document.body.classList.toggle('sw', !!token && WIDE.matches && !S.current);
   if (!token) { renderSetup(false); return; }
   if (WIDE.matches) renderSidebar();
   if (!$('sheet').classList.contains('hidden')) renderSheet();
-  if (!S.current) { renderEmpty(); return; }
+  if (!S.current) { if (WIDE.matches) renderSwitchboard(); else renderEmpty(); return; }
   renderDetail();
 }
 
@@ -1146,6 +1271,7 @@ function renderSetup(isSetupErr) {
 }
 
 function renderEmpty() {
+  if (WIDE.matches && token && !S.current) { renderSwitchboard(); return; }
   $('composer').classList.add('hidden');
   setComposerHeight();
   const m = $('main'); m.textContent = '';
@@ -2060,6 +2186,350 @@ function renderSidebar() {
   side.scrollTop = y;
   markSideHit();
 }
+// ---------- the switchboard view (wide, nothing open) ----------
+// The terminal lobby (switchboardtui.go's View) drawn in HTML: title and
+// mode badge, a meter row per account, the session rows in the queue API's
+// order with their closing/deferred rules, the preview box, the status line
+// and the key footer. The rows' facts come from the server as the terminal
+// computes them (tree_prefix, badges, detail, family_*); only layout and
+// colour are decided here. Mouse only for now: a click selects (S.sel), a
+// double click opens (goView).
+const SW_FOOTER = '? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · s sleep · R reload';
+// Footer keys a click can press, for the header buttons they replace.
+const SW_FOOTER_ACTS = {
+  '?': () => showHelp(),
+  'space': () => { setConduct(!S.conduct); pollQueue(); render(); },
+  'n': () => openNewSheet(),
+  'R': () => location.reload(),
+};
+// swGroup values (switchboard.go): where a row is drawn.
+const SW_GROUP_CLOSING = 1, SW_GROUP_DEFERRED = 2;
+const SW_NAME_COL_W = 24, SW_TOPIC_COL_W = 40, SW_STATE_COL_W = 17, SW_AGE_COL_W = 6, SW_CTX_BAR_W = 5,
+  SW_CTX_COL_W = SW_CTX_BAR_W + 5, SW_MODEL_COL_W = 13, SW_BADGE_COL_W = 19;
+// The persistent skeleton: rebuilt sections, never a rebuilt root, so a
+// click landing during a poll's re-render is not lost.
+const SW = { root: null, title: null, meters: null, list: null, preview: null, legend: null, pre: null, status: null, footer: null,
+  lastClick: { name: '', at: 0 } };
+// The preview box's own poll of the selected session (the session panel's
+// endpoint and cadence): name polled, its last payload or error, and the
+// rendered text so an unchanged screen is not redrawn.
+const PV = { name: '', data: null, err: '', timer: null, seq: 0, text: null };
+
+// swDividerAt is the rule drawn above row i ('' for none), as the TUI's
+// swDividerAt: where the closing or deferred family group begins; closing
+// is labelled even at the top of the list.
+function swDividerAt(rows, i) {
+  const g = rows[i].family_group;
+  if (i === 0) return g === SW_GROUP_CLOSING ? 'closing' : '';
+  if (g === rows[i - 1].family_group) return '';
+  if (g === SW_GROUP_CLOSING) return 'closing';
+  if (g === SW_GROUP_DEFERRED) return 'deferred';
+  return '';
+}
+// swDuration is formatDuration: m:ss under an hour, then XhYm.
+function swDuration(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  if (sec < 3600) return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  return Math.floor(sec / 3600) + 'h' + Math.floor((sec % 3600) / 60) + 'm';
+}
+// swSleepAge is the TUI's: formatDuration up to 99 hours, whole days past it.
+function swSleepAge(sec) { return sec < 100 * 3600 ? swDuration(sec) : Math.floor(sec / 86400) + 'd'; }
+// swThreshold is thresholdColor: green, yellow from 70%, red from 85%.
+function swThreshold(pct) { return pct >= 85 ? 'var(--sw-red)' : pct >= 70 ? 'var(--sw-yellow)' : 'var(--sw-green)'; }
+// swCtxBar is renderBar for the context column: a solid fill in the
+// colour over a shaded track, exactly SW_CTX_BAR_W cells wide (block glyphs
+// would not hold a monospace cell in every font).
+function swCtxBar(pct, color) {
+  const bar = el('span', 'sw-cbar'), fill = el('i');
+  fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+  fill.style.background = color;
+  bar.append(fill);
+  return bar;
+}
+function swCell(cls, text) { return el('span', cls, text == null ? '' : text); }
+// swResetText is the meter's "→3:41p" (5h) or "→Sun" (week) suffix.
+function swResetText(iso, clock) {
+  const t = iso ? new Date(iso) : null;
+  if (!t || isNaN(t)) return '';
+  if (!clock) return '→' + t.toLocaleDateString('en-US', { weekday: 'short' });
+  const h = t.getHours(), m = String(t.getMinutes()).padStart(2, '0');
+  return '→' + ((h % 12) || 12) + ':' + m + (h < 12 ? 'a' : 'p');
+}
+function swMeterBar(w) {
+  const pct = Math.min(100, Math.max(0, w.used_pct || 0));
+  const bar = el('span', 'sw-bar'), fill = el('i');
+  fill.style.width = pct + '%';
+  fill.style.background = w.color || swThreshold(pct);
+  bar.append(fill);
+  return bar;
+}
+// swMeterRow is one account's gauges: 5h, wk, then any per-model window,
+// as the lobby's meter rows (the burn gauge needs samples the API does not
+// carry). name is '' in single-account mode.
+function swMeterRow(name, color, nameW, b) {
+  const row = el('div', 'sw-meter');
+  if (nameW) { const n = el('span', null, name.padEnd(nameW + 1)); if (color) n.style.color = color; row.append(n); }
+  const seg = (label, w, clock, first) => {
+    row.append(el('span', 'sw-dim', (first ? '' : ' · ')), el('span', null, label), swMeterBar(w),
+      el('span', 'sw-pct', (w.used_pct || 0) + '%' + swResetText(w.resets_at, clock)));
+  };
+  seg('5h', b.five_hour, true, true);
+  seg('wk', b.weekly, false, false);
+  (b.models || []).forEach(mw => seg(String(mw.name || '').toLowerCase(), mw, false, false));
+  return row;
+}
+function swAccountColor(name) {
+  const a = (S.accounts || []).find(x => x.name === name);
+  return a ? a.color : '';
+}
+// swRowState is swRowState: the state cell's text and class. A snoozed
+// waiting row loses its orange (the user said "not now").
+function swRowState(s, snoozed, now) {
+  if (s.sleeping) {
+    const at = s.slept_at ? Date.parse(s.slept_at) : NaN;
+    return ['', 'asleep' + (isNaN(at) ? '' : ' ' + swSleepAge((now - at) / 1000)), 'unknown'];
+  }
+  if (!s.state || s.state === 'unknown') return ['', 'unknown', 'unknown'];
+  return [s.state_emoji || '', s.state, s.waiting ? (snoozed ? 'unknown' : 'wait') : 'busy'];
+}
+// swCloseLook is the closing badge's look from its label (swCloseBadgeLabel).
+function swCloseLook(label) {
+  if (label === 'CONFIRM' || label === 'BLOCKED') return 'close-wait';
+  if (label === '/DONE' || label === 'EXITING') return 'close-run';
+  return 'close-ready';
+}
+function swRow(s, cols, prW, acctW, now) {
+  const row = el('div', 'sw-row');
+  row.dataset.name = s.name;
+  if (s.name === S.sel) row.classList.add('sel');
+  const gutter = () => { const g = swCell('sw-gut', s.family_color ? '▌' : ' '); if (s.family_color) g.style.color = s.family_color; return g; };
+  const l1 = el('div', 'sw-line');
+  l1.style.setProperty('--sw-cols', cols);
+  const ident = el('span', 'sw-ident');
+  const prefix = s.tree_prefix || '';
+  if (prefix) ident.append(swCell('sw-tree', prefix));
+  ident.append(swCell('sw-emo', s.emoji || ''));
+  const nm = swCell('sw-name', s.name);
+  if (s.color) nm.style.color = s.color;
+  ident.append(nm);
+  l1.append(gutter(), ident);
+  if (prW) {
+    // Not clipped: a check glyph can draw wider than its cell.
+    const pr = el('span', 'sw-prc');
+    if (s.pr) {
+      pr.append(swCell('sw-pr' + (s.pr_state ? ' ' + s.pr_state : ''), s.pr));
+      const ck = PR_CHECKS[s.pr_checks];
+      if (ck) pr.append(' ', swCell('sw-ck-' + s.pr_checks, ck[0]));
+    }
+    l1.append(pr);
+  }
+  if (acctW) {
+    const a = swCell(null, s.account || '');
+    const c = s.account && swAccountColor(s.account);
+    if (c) a.style.color = c;
+    l1.append(a);
+  }
+  l1.append(swCell('sw-topic', s.topic || ''));
+  const [emo, word, cls] = swRowState(s, WebConductor.isSnoozed(S.cond, s, now), now);
+  const st = el('span', 'sw-st ' + cls);
+  st.append(swCell('sw-emo', emo), document.createTextNode(word));
+  l1.append(st);
+  l1.append(swCell('sw-age', s.since_unix ? swDuration(now / 1000 - s.since_unix) : ''));
+  const ctx = el('span', 'sw-ctx');
+  if (s.context_pct != null) {
+    ctx.append(swCtxBar(s.context_pct, swThreshold(s.context_pct)));
+    ctx.append(document.createTextNode(' ' + String(s.context_pct).padStart(3) + '%'));
+  }
+  l1.append(ctx, swCell('sw-model', s.model || ''));
+  const badges = el('span');
+  (s.badges || []).forEach(b => badges.append(swCell('sw-badge ' + (b.k === 'close' ? swCloseLook(b.t) : b.k), b.t)));
+  l1.append(badges, el('span'));
+  row.append(l1);
+  if ((s.detail || []).length) {
+    const l2 = el('div', 'sw-line sw-line2');
+    l2.style.setProperty('--sw-cols', cols);
+    const d = el('span', 'sw-detail');
+    const lead = swCell('sw-tree', (s.detail_prefix || '').padEnd(prefix.length + 3));
+    d.append(lead);
+    s.detail.forEach((p, i) => {
+      if (i) d.append(swCell('sw-dim', ' · '));
+      d.append(swCell('sw-d-' + p.k, p.t));
+    });
+    l2.append(gutter(), d);
+    row.append(l2);
+  }
+  return row;
+}
+function swBuild() {
+  const r = el('div', 'sw');
+  SW.title = el('div', 'sw-title');
+  SW.meters = el('div', 'sw-meters');
+  SW.list = el('div', 'sw-list');
+  SW.preview = el('fieldset', 'sw-preview');
+  SW.legend = el('legend');
+  SW.pre = el('pre');
+  SW.preview.append(SW.legend, SW.pre);
+  SW.status = el('div', 'sw-status');
+  SW.footer = el('div', 'sw-footer');
+  SW_FOOTER.split(' · ').forEach((k, i) => {
+    if (i) SW.footer.append(document.createTextNode(' · '));
+    const span = el('span', 'sw-key', k);
+    const key = k.split(' ')[0];
+    if (SW_FOOTER_ACTS[key]) { span.dataset.act = key; span.title = 'Click or press ' + key; }
+    SW.footer.append(span);
+  });
+  SW.footer.addEventListener('click', e => {
+    const k = e.target instanceof Element && e.target.closest('[data-act]');
+    if (k) SW_FOOTER_ACTS[k.dataset.act]();
+  });
+  // One listener on the list, not one per row: rows are rebuilt every
+  // poll, and a double click is told from two clicks on the same row
+  // within 400ms rather than by dblclick, which a rebuild between the two
+  // clicks would swallow.
+  SW.list.addEventListener('click', e => {
+    const row = e.target instanceof Element && e.target.closest('.sw-row[data-name]');
+    if (!row) return;
+    const name = row.dataset.name, now = Date.now();
+    const twice = SW.lastClick.name === name && now - SW.lastClick.at < 400;
+    SW.lastClick = { name: twice ? '' : name, at: now };
+    if (twice) { goView(name); render(); return; }
+    if (S.sel !== name) { S.sel = name; swMarkSel(); swRenderPreview(); pollPreview(); }
+  });
+  r.append(SW.title, SW.meters, SW.list, SW.preview, SW.status, SW.footer);
+  SW.root = r;
+}
+// swMarkSel moves the highlight without rebuilding the rows.
+function swMarkSel() {
+  SW.list.querySelectorAll('.sw-row').forEach(r => r.classList.toggle('sel', r.dataset.name === S.sel));
+}
+// swPickSel keeps S.sel on a listed session: the last one shown, else the
+// first row.
+function swPickSel() {
+  if (S.sel && byName(S.sel)) return;
+  S.sel = S.lastView && byName(S.lastView) ? S.lastView : (S.sessions[0] ? S.sessions[0].name : '');
+}
+function swMode() {
+  if (!S.conduct) return 'standby';
+  return S.cond.phase === 'paused' ? 'paused' : 'conducting';
+}
+function renderSwitchboard() {
+  $('composer').classList.add('hidden');
+  setComposerHeight();
+  document.body.classList.add('sw');
+  if (!SW.root) swBuild();
+  const m = $('main');
+  if (m.firstChild !== SW.root || m.childNodes.length !== 1) m.replaceChildren(SW.root);
+  const now = Date.now();
+  swPickSel();
+
+  // Title line: the mode badge as swModeBadge, then what is wrong, if anything.
+  const mode = swMode();
+  const title = [el('b', null, 'claudemux switchboard'), el('span', 'sw-mode ' + mode, mode.toUpperCase())];
+  if (!S.online) title.push(el('span', 'sw-warn', 'offline: lobby not reachable, retrying…'));
+  else if (S.apiError) title.push(el('span', 'sw-warn', S.apiError));
+  SW.title.replaceChildren(...title);
+
+  // Meter rows: one per account with a readable budget, else the default's.
+  const accts = (S.accounts || []).filter(a => a.five_hour);
+  const meters = [];
+  if (accts.length) {
+    const nameW = Math.max(...accts.map(a => a.name.length));
+    accts.forEach(a => meters.push(swMeterRow(a.name, a.color, nameW, a)));
+  } else if (S.budget) meters.push(swMeterRow('', '', 0, S.budget));
+  SW.meters.replaceChildren(...meters);
+
+  // Session rows. The PR and account columns are fleet-wide widths (0 when
+  // no row has one), so every row agrees on the grid, as rowPRW/rowAcctW.
+  const rows = S.sessions;
+  let prW = 0, acctW = 0;
+  rows.forEach(s => {
+    if (s.pr) prW = Math.max(prW, s.pr.length + (PR_CHECKS[s.pr_checks] ? 2 : 0));
+    if (s.account) acctW = Math.max(acctW, s.account.length);
+  });
+  const cols = ['1ch', (SW_NAME_COL_W + 3) + 'ch', prW && prW + 'ch', acctW && acctW + 'ch',
+    'minmax(12ch, ' + SW_TOPIC_COL_W + 'ch)', SW_STATE_COL_W + 'ch', SW_AGE_COL_W + 'ch', SW_CTX_COL_W + 'ch',
+    SW_MODEL_COL_W + 'ch', SW_BADGE_COL_W + 'ch', 'minmax(0, 1fr)'].filter(Boolean).join(' ');
+  const y = SW.list.scrollTop;
+  const f = document.createDocumentFragment();
+  if (!rows.length) f.append(el('div', 'sw-empty', S.online ? 'no claudemux sessions' : ''));
+  rows.forEach((s, i) => {
+    const div = swDividerAt(rows, i);
+    if (div) f.append(el('div', 'sw-divider ' + div, '─ ' + div));
+    f.append(swRow(s, cols, prW, acctW, now));
+  });
+  SW.list.replaceChildren(f);
+  SW.list.scrollTop = y;
+
+  swRenderPreview();
+  if (S.previewOn && PV.name !== S.sel) pollPreview();
+
+  // Status line: the conductor's, or standby's own, tinted by mode.
+  const snap = WebConductor.snapFor(S.sessions, S.queue, answeredHeld);
+  let status;
+  if (!S.conduct) {
+    const n = snap.queue.filter(name => { const s = snap.sessions.find(x => x.name === name); return !s || !WebConductor.isSnoozed(S.cond, s, now); }).length;
+    status = 'standby · ' + n + ' waiting — space to conduct';
+  } else status = WebConductor.statusLine(S.cond, snap, now);
+  SW.status.className = 'sw-status ' + mode;
+  SW.status.textContent = status;
+}
+// swRenderPreview draws the preview box for S.sel from PV: the screen's
+// tail in its colours, a sleeper's summary and blocker, or why there is
+// nothing to show (the TUI's preview cases).
+function swRenderPreview() {
+  if (!SW.preview) return;
+  SW.preview.hidden = !S.previewOn;
+  SW.preview.style.display = S.previewOn ? '' : 'none';
+  const s = byName(S.sel);
+  if (!S.previewOn || !s) { SW.legend.textContent = s ? s.name : ''; SW.pre.replaceChildren(); PV.text = null; return; }
+  SW.legend.textContent = s.name;
+  const d = PV.data && PV.data.session && PV.data.session.name === s.name ? PV.data : null;
+  let text, color = false, note = '';
+  if (s.sleeping) note = ['asleep · ' + (s.summary || 'no summary'), s.defer_reason].filter(Boolean).join('\n');
+  else if (!s.pane) note = 'no claude pane';
+  else if (PV.name === s.name && PV.err) note = 'preview unavailable';
+  else if (d && d.screen_error) note = 'preview unavailable';
+  else if (d && (d.screen_color || d.screen)) { text = d.screen_color || d.screen; color = !!d.screen_color; }
+  else note = '';
+  const key = s.name + '\u0000' + (note ? 'n' + note : 't' + text);
+  if (PV.text === key) return;
+  PV.text = key;
+  const tail = el('span', 'sw-tail');
+  if (note) { tail.className = 'sw-tail sw-dim'; tail.textContent = note; }
+  else if (color) renderAnsi(tail, text);
+  else tail.textContent = text || '';
+  SW.pre.replaceChildren(tail);
+}
+// pollPreview polls the selected session's screen while the switchboard
+// shows its preview, at the session panel's cadence; it stops (no re-arm)
+// once the view, the layout or the selection moves on.
+async function pollPreview() {
+  clearTimeout(PV.timer);
+  const live = () => token && WIDE.matches && !S.current && S.previewOn;
+  const s = byName(S.sel);
+  if (!live() || !s || s.sleeping || !s.pane) { PV.seq++; PV.name = s && live() ? s.name : ''; PV.data = null; PV.err = ''; return; }
+  const name = s.name, seq = ++PV.seq;
+  if (PV.name !== name) { PV.name = name; PV.data = null; PV.err = ''; }
+  try {
+    const d = await api('/api/remote/session?name=' + encodeURIComponent(name));
+    if (seq !== PV.seq) return;
+    PV.data = d; PV.err = '';
+  } catch (e) {
+    if (seq !== PV.seq) return;
+    // A gone session drops off the list on the next queue poll; a
+    // connection failure is the queue poll's to report.
+    if (e.code !== 'gone') console.error('preview poll failed:', e);
+    PV.err = e.message || 'error';
+  } finally {
+    if (seq === PV.seq) {
+      if (live() && S.sel === name) PV.timer = setTimeout(pollPreview, document.hidden ? 15000 : 2000);
+      // Stopped: forget the name, so a return to the switchboard restarts it.
+      else PV.name = '';
+    }
+  }
+  try { if (live() && S.sel === name) swRenderPreview(); } catch (e) { pageError(e); }
+}
+
 function closeSheet() { $('sheet').classList.add('hidden'); }
 $('listBtn').onclick = () => { renderSheet(); $('sheet').classList.remove('hidden'); };
 $('sheetClose').onclick = closeSheet;

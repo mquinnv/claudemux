@@ -3368,3 +3368,18 @@ func TestWebRemoteRowAccount(t *testing.T) {
 		t.Errorf("single mode = %q, want empty", got)
 	}
 }
+
+// TestWebRemoteWideHasSwitchboard: the wide page draws the terminal
+// switchboard when nothing is open, with the TUI's title and key footer.
+func TestWebRemoteWideHasSwitchboard(t *testing.T) {
+	page := string(webRemoteHTML)
+	for _, want := range []string{
+		"function renderSwitchboard(",
+		"claudemux switchboard",
+		"? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · s sleep · R reload",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+}
