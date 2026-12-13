@@ -414,6 +414,52 @@ Layout, top to bottom, in the same monospace dark style:
   reply sends.
 - [ ] **Step 5: Commit** `feat(remote): terminal-style session view on wide screens`.
 
+### Task 7b: The train arrival card for conductor moves
+
+**Files:**
+- Modify: `cmd/claudemux-head/webremote.html`
+- Modify: `cmd/claudemux-head/webconductor.js`, `cmd/claudemux-head/webconductor_test.mjs`
+- Test: `cmd/claudemux-head/webremote_test.go`
+
+**Interfaces:**
+- Consumes: Task 5's conductor-driven `goView` (it already knows a move
+  came from `conductTick`), Task 1 fields (`color`, `topic`, `model`,
+  `context_pct`).
+- Produces: `WebConductor.wantsBanner(target) -> bool` (true for a
+  session name, false for `LOBBY` or empty, as `swWantsBanner`).
+  `showArrival(session)` in the page, and the constant `ARRIVAL_HOLD_MS =
+  2000` (= `swBannerHold`).
+
+The card: a centered overlay in the terminal style. The locomotive lines
+are exactly `swBannerTrain` from `banner.go`, with the first three (smoke)
+lines faint. Under them come the caption lines as `renderBannerCard` draws
+them: `▌ <topic>` (gutter and bold topic in the project colour, default
+`#00afff` for 256-colour 39), then `<name> · escorted by claudemux` (name
+in the project colour, suffix faint), then `model · N% context` (faint,
+each part dropped when unknown). It shows only on conductor-driven arrivals
+where `wantsBanner(target)`, and hides after `ARRIVAL_HOLD_MS` or on the
+first keydown, pointerdown or touch. That first keydown is captured, with
+`preventDefault` and `stopPropagation`, so it does not reach `onShortcut` or
+the composer. A new arrival replaces a card that is still showing. The
+session view's head line shows `CONDUCTING → <name>` (green, like the mode
+badge) while `S.conduct` is on and the view was conductor-driven. It shows
+nothing after a manual open.
+
+- [ ] **Step 1: Write the failing tests**
+  - node `wantsBanner`: `wantsBanner('a') === true`,
+    `wantsBanner(LOBBY) === false`, `wantsBanner('') === false`.
+  - Go `TestWebRemoteArrivalCardUsesBannerTrain`: every line of
+    `swBannerTrain`, HTML-escaped, appears in `webRemoteHTML`, along with
+    `escorted by claudemux` and `ARRIVAL_HOLD_MS = 2000`. This keeps the art
+    from drifting from the terminal's.
+- [ ] **Step 2: Run** both. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the tests. Then, on the demo fleet, wide and phone width:
+  answering a session shows the card for the next one, and pressing `1`
+  while the card is up only dismisses it. A manual `enter` shows no card,
+  and the head-line badge appears only after a conductor move.
+- [ ] **Step 5: Commit** `feat(remote): the train announces every conductor move`.
+
 ### Task 8: The terminal's keys, one map per view, and the help overlay
 
 **Files:**

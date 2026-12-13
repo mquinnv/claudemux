@@ -78,6 +78,21 @@ from iTerm does the same thing in the browser.
   This applies to **both** layouts: one conductor in the page. The phone
   keeps its look and buttons; its Skip and Back-to-queue buttons map to the
   same snooze/leave semantics.
+- **Every conductor move is announced with the train, as in iTerm**
+  (Michael, 2026-12-13: "the conducting needs to be more obvious. we've got
+  the train in CLI land, but on the web it has just been switching"). When
+  the conductor (not the user) takes the view to a session, a centered
+  arrival card overlays the page. It shows the same locomotive art as
+  `swBannerTrain` (`banner.go`), the topic with the project-colour `▌`
+  gutter, `<name> · escorted by claudemux`, and `model · N% context`, as
+  `renderBannerCard` does. It holds for 2s (`swBannerHold`) or until the
+  first key or click. Like the tmux popup, that first key only dismisses
+  the card and does nothing else, so a digit pressed in surprise can't
+  answer a session you didn't know you had landed on. No card for manual
+  opens or for the return to the switchboard (`swWantsBanner`). It works
+  in both layouts; on the phone a tap dismisses it. Also, while
+  conducting, the session view's head line carries a persistent
+  `CONDUCTING → <name>` badge, so it is always clear who put you there.
 - **`esc` in the session view is skip, as in iTerm (2a).** It snoozes the
   waiting episode in view; if conducting, the conductor goes straight to the
   next waiting session, and the switchboard shows only when nothing else is
