@@ -708,16 +708,31 @@ function goView(v, opts) {
 
 // conductTick runs the browser's conductor (the lobby's rules, in
 // webconductor.js) after each queue poll, in both layouts. Standby, or a
-// draft in the composer, freezes it: it never yanks the screen out from
-// under your thumbs. An answered episode reads as handed back (snapFor),
-// so the view moves on before the session's state catches up. The move is
-// applied (goView) before anything steps again, so the conductor never
-// mistakes its own move for a walk-away.
+// draft in the composer of the session on screen, freezes it: it never
+// yanks the screen out from under your thumbs. A draft kept on LOBBY (its
+// session vanished) holds nothing there, since the composer is hidden; it
+// arrives in the next session's composer, addressed to it, and a toast
+// says so, so it is sent only by hand to a target you can see. An answered
+// episode reads as handed back (snapFor), so the view moves on before the
+// session's state catches up. The move is applied (goView) before anything
+// steps again, so the conductor never mistakes its own move for a walk-away.
 function conductTick() {
-  if (!WebConductor.shouldTick({ conduct: S.conduct, draft: $('input').value })) return;
+  const draft = $('input').value;
+  if (!WebConductor.shouldTick({ conduct: S.conduct, draft, view: S.view })) return;
   const snap = WebConductor.snapFor(S.sessions, S.queue, answeredHeld);
   const to = WebConductor.settle(S.cond, snap, S.view, Date.now());
-  if (to !== null) goView(to, { byConductor: true });
+  if (to === null) return;
+  goView(to, { byConductor: true });
+  if (to !== WebConductor.LOBBY && draft.trim() !== '') toast('Your draft is kept; it will now go to ' + to, { err: true, duration: 5000 });
+}
+
+// setConduct turns conducting on or off. Entering standby neutralizes the
+// conductor as the lobby's toggleStandby does (onStandbyToggle): resuming
+// never snoozes an escortee you didn't skip, and re-observes from scratch.
+function setConduct(on) {
+  if (S.conduct === on) return;
+  S.conduct = on;
+  WebConductor.onStandbyToggle(S.cond, !on);
 }
 
 // awaitNewTick opens a session just started from the New sheet as soon as
@@ -766,7 +781,7 @@ function sessionVanished(name, droppedWrite) {
   let note = '';
   if ($('input').value.trim() !== '') {
     const pausedNow = S.conduct;
-    S.conduct = false;
+    setConduct(false);
     note = (droppedWrite ? 'nothing was sent; ' : '') + 'your draft is kept' + (pausedNow ? ' and conducting is paused' : '');
     toast(name + ' is gone; ' + note, { err: true, duration: 6000 });
   } else if (droppedWrite) {
@@ -2422,9 +2437,9 @@ async function sendTyped() {
 // Skip and Back to queue both leave for the switchboard: the conductor
 // reads it as a walk-away (snoozing a waiting escortee) and takes the
 // view on to the next waiting session, or back to the only one. Skip
-// drops the draft first; Back to queue refuses while one is typed, since
-// a draft freezes the conductor and the switchboard has no composer to
-// show it in.
+// drops the draft first; Back to queue refuses while one is typed: the
+// draft holds this session, and leaving would carry it to whichever
+// session the conductor picks next.
 function backToQueue() {
   if ($('input').value.trim() !== '') {
     toast('Send or clear your draft first; it holds this session', { err: true, duration: 4000 });
@@ -2872,7 +2887,7 @@ function editSleeperBlocker(name) {
   });
 }
 
-$('conductBtn').onclick = () => { S.conduct = !S.conduct; pollQueue(); render(); };
+$('conductBtn').onclick = () => { setConduct(!S.conduct); pollQueue(); render(); };
 
 // ---------- keyboard / viewport (iOS) ----------
 // iOS Safari doesn't resize the layout viewport for the keyboard, so the

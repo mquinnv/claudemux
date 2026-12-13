@@ -442,3 +442,56 @@ test('settle stops when nothing changes', () => {
   assert.equal(d.phase, 'paused');
   assert.equal(d.pausedCur, 'x');
 });
+
+// ---- review fixes (Task 5, round 1) ----
+
+// toggleStandby (switchboardtui.go): entering standby neutralizes the
+// conductor without snoozing its escortee.
+test('standby then resume elsewhere snoozes nothing', () => {
+  const c = escortTo([waiting('a', 100), waiting('b', 200)], 'a');
+  WC.onStandbyToggle(c, true);
+  assert.equal(c.phase, 'paused');
+  assert.equal(c.escortee, '');
+  // Browsed to b during standby, then resumed there.
+  assert.equal(WC.settle(c, snap(waiting('a', 100), waiting('b', 200)), 'b', NOW), null);
+  assert.equal(c.snoozed.size, 0);
+  assert.equal(c.pausedCur, 'b');
+});
+
+test('standby then resume holds the session a hand-back happened on', () => {
+  const c = escortTo([waiting('a', 100), waiting('b', 200)], 'a');
+  WC.onStandbyToggle(c, true);
+  // a was answered while standby was on; resuming on a first-looks it
+  // instead of moving straight on.
+  assert.equal(WC.settle(c, snap(busy('a'), waiting('b', 200)), 'a', NOW), null);
+  assert.equal(c.phase, 'paused');
+  assert.equal(c.pausedCur, 'a');
+});
+
+test('standby clears a latched hand-back', () => {
+  const c = pauseAt('x', waiting('x', 100), waiting('b', 200));
+  c.pausedHandedBack = true;
+  WC.onStandbyToggle(c, true);
+  assert.equal(c.pausedHandedBack, false);
+  assert.equal(c.pausedCur, '');
+  // Leaving standby changes nothing: paused self-heals at the lobby.
+  WC.onStandbyToggle(c, false);
+  assert.equal(c.phase, 'paused');
+  assert.equal(WC.settle(c, snap(waiting('b', 200)), LOBBY, NOW), 'b');
+});
+
+// A draft holds only the session it is typed for: on LOBBY the composer is
+// hidden, so a kept draft must not freeze the conductor there.
+test('draft on lobby does not freeze the conductor', () => {
+  assert.equal(WC.shouldTick({ conduct: true, draft: 'x', view: LOBBY }), true);
+  assert.equal(WC.shouldTick({ conduct: true, draft: 'x', view: 'a' }), false);
+  assert.equal(WC.shouldTick({ conduct: false, draft: 'x', view: LOBBY }), false);
+});
+
+test('vanish with draft, conduct on, queue non-empty: not stuck on lobby', () => {
+  const c = escortTo([waiting('a', 100), waiting('b', 200)], 'a');
+  const view = WC.afterVanish('a', 'a');
+  assert.equal(view, LOBBY);
+  assert.equal(WC.shouldTick({ conduct: true, draft: 'kept draft', view }), true);
+  assert.equal(WC.settle(c, snap(waiting('b', 200)), view, NOW), 'b');
+});

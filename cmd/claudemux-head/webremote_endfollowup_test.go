@@ -141,7 +141,7 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 		src.WriteString(jsLine(t, page, name) + "\n")
 	}
 	for _, name := range []string{
-		"endMode", "goView", "sessionVanished", "pollQueue", "pollDetail", "endUnavailable", "endAtConfirm", "sendEnd",
+		"endMode", "goView", "setConduct", "sessionVanished", "pollQueue", "pollDetail", "endUnavailable", "endAtConfirm", "sendEnd",
 		"handleWriteFailure", "watchEnd", "noteEndStamp", "endVerdictMatches", "armEndFollowup", "endFailed",
 		"endedToast", "settleEndPending", "renderEndBtn", "onEndTap",
 	} {
@@ -338,7 +338,7 @@ function confirmSheet(title, body, label, go) { sheets.push({ title, body, label
 let S;
 function reset() {
   S = { sessions: [], queue: [], replies: [], headless: [], conduct: true,
-    view: WebConductor.LOBBY, get current() { return this.view === WebConductor.LOBBY ? null : this.view; },
+    cond: WebConductor.create(), view: WebConductor.LOBBY, get current() { return this.view === WebConductor.LOBBY ? null : this.view; },
     detail: null, detailError: '', detailAt: 0, screenTall: false, online: true, endPending: new Map(), endStamps: new Map(), queueAt: now };
   toasts = []; inputEl.value = ''; timers.clear(); queuePayload = null; queueError = null; detailError = null;
   queuePolls = 0; endAnswer = null; endThrows = false; endBodies = []; sheets = [];

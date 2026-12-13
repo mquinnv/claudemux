@@ -259,11 +259,23 @@ const WebConductor = (() => {
   // then dispatch from the lobby); a third is spare.
   const SETTLE_MAX = 3;
 
-  // settle runs step until it returns a view or stops changing phase. A
-  // phase change with no move (a walk-away parks or pauses) is what the
-  // next poll would build on with this same snap; running it now saves the
-  // page a poll's worth of empty lobby after a skip. The caller must apply
-  // a non-null result to its view before it steps again.
+  // settle runs step until it returns a view or stops changing phase, at
+  // most SETTLE_MAX (3) steps; 2 are ever needed.
+  //
+  // Why it exists: the lobby steps on every tick, and its ticks are quick.
+  // The page steps once per queue poll (2s), so a Skip (a walk-away to
+  // LOBBY) would leave the phone on "Nothing is waiting on you" for a
+  // whole poll between "the escortee was left" and "dispatch the next".
+  //
+  // Why it cannot diverge from the lobby's rules: it only ever calls step,
+  // on the same snap and view, and it only steps again after a step that
+  // moved nothing but changed phase. Those transitions are escorting ->
+  // parked, escorting -> paused, parked -> paused and paused -> parked.
+  // Each is followed by a dispatch or a paused first look, which is exactly
+  // what the lobby's next tick does with an unchanged fleet. The only
+  // difference is that the first look samples this poll's snap rather
+  // than the next one's. The caller must apply a non-null result to its
+  // view before it steps again.
   function settle(c, snap, view, nowMs) {
     for (let i = 0; i < SETTLE_MAX; i++) {
       const phase = c.phase;
@@ -293,9 +305,29 @@ const WebConductor = (() => {
   }
 
   // shouldTick reports whether the conductor may run: conducting (not
-  // standby), and no draft in the composer. A draft freezes the view.
-  function shouldTick({ conduct, draft }) {
-    return !!conduct && String(draft || '').trim() === '';
+  // standby), and no draft in the composer for the session on screen. A
+  // draft freezes the view it is typed for. On LOBBY the composer is
+  // hidden, so a kept draft (its session vanished) holds nothing there:
+  // the conductor dispatches, and the draft shows in the next session's
+  // composer, addressed to it, to be sent or cleared by hand.
+  function shouldTick({ conduct, draft, view }) {
+    if (!conduct) return false;
+    if (view === LOBBY) return true;
+    return String(draft || '').trim() === '';
+  }
+
+  // onStandbyToggle is the lobby's toggleStandby (switchboardtui.go) for c.
+  // Entering standby means "stop conducting", not "skip": the conductor is
+  // neutralized (paused, no escortee) without snoozing what it escorted, so
+  // resuming elsewhere snoozes nothing. step never runs during standby, so
+  // the view can move around unseen: a hand-back latched before standby is
+  // cleared and resuming re-observes from scratch. Leaving standby changes
+  // nothing; paused self-heals to parked at the lobby.
+  function onStandbyToggle(c, standby) {
+    if (!standby) return;
+    c.phase = 'paused';
+    c.escortee = '';
+    clearPaused(c);
   }
 
   // afterVanish is the view after session name vanished: the switchboard
@@ -306,7 +338,7 @@ const WebConductor = (() => {
 
   return {
     LOBBY, SNOOZE_TTL_MS, create, step, queue, statusLine, isSnoozed,
-    settle, snapFor, shouldTick, afterVanish,
+    settle, snapFor, shouldTick, afterVanish, onStandbyToggle,
   };
 })();
 if (typeof module !== 'undefined') module.exports = WebConductor;
