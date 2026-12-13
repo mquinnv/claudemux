@@ -107,7 +107,11 @@ func TestRemoteRestartSendsHeadKeys(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"stale"`) {
 		t.Fatalf("stale: got %d %s", rec.Code, rec.Body)
 	}
-	rec = remoteDo(t, h, "POST", "/api/remote/restart", testRemoteToken, remoteRestartReq{Name: "z"})
+	rec = remoteDo(t, h, "POST", "/api/remote/restart", testRemoteToken, remoteRestartReq{Name: "a"})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"episode"`) {
+		t.Fatalf("no episode: got %d %s", rec.Code, rec.Body)
+	}
+	rec = remoteDo(t, h, "POST", "/api/remote/restart", testRemoteToken, remoteRestartReq{Name: "z", Episode: ep})
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"asleep"`) {
 		t.Fatalf("sleeper: got %d %s", rec.Code, rec.Body)
 	}

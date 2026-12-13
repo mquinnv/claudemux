@@ -91,6 +91,10 @@ func (r *webRemote) handleRestart(w http.ResponseWriter, req *http.Request) {
 	if !decodeRemote(w, req, &body) {
 		return
 	}
+	if body.Episode == "" {
+		remoteError(w, http.StatusBadRequest, "episode", "this restart has no episode; reload the page")
+		return
+	}
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
 	if err := req.Context().Err(); err != nil {
@@ -110,7 +114,7 @@ func (r *webRemote) handleRestart(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusConflict, "headless", s.Name+" has no head pane to restart Claude from")
 		return
 	}
-	if body.Episode != "" && body.Episode != webRemoteEpisode(s) {
+	if body.Episode != webRemoteEpisode(s) {
 		remoteError(w, http.StatusConflict, "stale", s.Name+" has moved on since you looked: now "+webStateWord(s.State))
 		return
 	}
