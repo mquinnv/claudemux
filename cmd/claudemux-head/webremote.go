@@ -512,6 +512,47 @@ type remoteSession struct {
 	// Project is the session's project (swSession.Project), for the
 	// sidebar's group-by-project view; "" when unknown.
 	Project string `json:"project,omitempty"`
+	// The row facts below are what the terminal's switchboard row draws.
+	// SinceUnix is Since in unix seconds (0 when unset): the conductor's
+	// episode key. Booting is a head that has not published yet. Badge and
+	// BadgeKind are the row's right-hand tag ("FIRST", "WAIT", "CONFIRM",
+	// "SLEEP", ...) with kind first|defer|close|sleep. Detail is the second
+	// line's parts, from swDetailParts.
+	Priority     bool               `json:"priority"`
+	Account      string             `json:"account,omitempty"`
+	Stay         bool               `json:"stay"`
+	Booting      bool               `json:"booting"`
+	SinceUnix    int64              `json:"since_unix"`
+	Depth        int                `json:"depth"`
+	TreePrefix   string             `json:"tree_prefix"`
+	DetailPrefix string             `json:"detail_prefix"`
+	FamilyGroup  int                `json:"family_group"`
+	FamilyColor  string             `json:"family_color"`
+	Badge        string             `json:"badge"`
+	BadgeKind    string             `json:"badge_kind"`
+	Detail       []remoteDetailPart `json:"detail"`
+}
+
+// remoteDetailPart is one segment of a row's detail line (swDetailPart).
+type remoteDetailPart struct {
+	T string `json:"t"`
+	K string `json:"k"`
+}
+
+// swBadge is the label and kind of the tag a session's row wears on the
+// right: FIRST for a prioritized one, else its group's badge.
+func swBadge(sess swSession) (label, kind string) {
+	if sess.Priority {
+		return "FIRST", "first"
+	}
+	switch swGroupOf(sess) {
+	case swGroupClosing:
+		label, _ = swCloseBadgeLabel(sess.Closing, sess.State)
+		return label, "close"
+	case swGroupDeferred:
+		return swDeferBadgeLabel(sess)
+	}
+	return "", ""
 }
 
 // remoteChildren maps each parent to its linked children, in the arranged
@@ -561,6 +602,26 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 		Parent:      s.ParentLink,
 		From:        s.From,
 		Project:     s.Project,
+
+		Priority:     s.Priority,
+		Account:      s.Account,
+		Stay:         s.Stay,
+		Booting:      s.State == "Starting",
+		Depth:        s.Depth,
+		TreePrefix:   s.TreePrefix,
+		DetailPrefix: s.DetailPrefix,
+		FamilyGroup:  int(s.FamilyGroup),
+	}
+	if !s.Since.IsZero() {
+		rs.SinceUnix = s.Since.Unix()
+	}
+	if isHex6(s.FamilyColor) {
+		rs.FamilyColor = "#" + s.FamilyColor
+	}
+	rs.Badge, rs.BadgeKind = swBadge(s)
+	rs.Detail = []remoteDetailPart{}
+	for _, p := range swDetailParts(s, false) {
+		rs.Detail = append(rs.Detail, remoteDetailPart{p.Text, p.Kind})
 	}
 	if swPRChecks(s) != "" {
 		rs.PRChecks = s.PRStatus.Checks

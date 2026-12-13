@@ -347,13 +347,20 @@ var (
 // a too-small reserve would let clipLine truncate the badge again. The
 // reserve measures DEFER, the widest of the three (SLEEP ties it).
 func swDeferBadgeText(sess swSession) string {
+	label, _ := swDeferBadgeLabel(sess)
+	return " " + swBadgeDeferStyle.Render(" "+label+" ")
+}
+
+// swDeferBadgeLabel is the defer badge's label and its web kind: "sleep" for
+// SLEEP, "defer" for WAIT and DEFER.
+func swDeferBadgeLabel(sess swSession) (label, kind string) {
 	if sess.Sleeping {
-		return " " + swBadgeDeferStyle.Render(" SLEEP ")
+		return "SLEEP", "sleep"
 	}
 	if sess.DeferWait {
-		return " " + swBadgeDeferStyle.Render(" WAIT ")
+		return "WAIT", "defer"
 	}
-	return " " + swBadgeDeferStyle.Render(" DEFER ")
+	return "DEFER", "defer"
 }
 
 // deferChip renders the head's defer chip from the raw option value: visible

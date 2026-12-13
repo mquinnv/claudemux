@@ -1258,7 +1258,7 @@ func TestToRemoteSessionPR(t *testing.T) {
 	s := idleSession()
 	rs := toRemoteSession(s, 0)
 	b, _ := json.Marshal(rs)
-	if strings.Contains(string(b), `"pr`) {
+	if strings.Contains(string(b), `"pr"`) || strings.Contains(string(b), `"pr_`) {
 		t.Errorf("no PR, but JSON carries PR fields: %s", b)
 	}
 
@@ -3281,5 +3281,59 @@ func TestExecRemoteTmuxRunTimeoutWrapsDeadline(t *testing.T) {
 	err := execRemoteTmux{}.run([]string{"set-option", "-t", "%0", "@x", "1"})
 	if err == nil || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "tmux set-option") {
 		t.Errorf("err = %v, want tmux's error wrapping context.DeadlineExceeded", err)
+	}
+}
+
+func TestSwDetailLineMatchesParts(t *testing.T) {
+	cases := []swSession{
+		{Name: "orphan", From: "parent", Summary: "s", Prompt: "p"},
+		{Name: "closing", Closing: "ready", Summary: "wrapping up"},
+		{Name: "def", Deferred: true, DeferReason: "waiting on api", Summary: "s"},
+		{Name: "plain", Topic: "t", Summary: "sum", Prompt: "prompt"},
+		{Name: "bare"},
+	}
+	for _, s := range cases {
+		for _, inline := range []bool{false, true} {
+			var texts []string
+			for _, p := range swDetailParts(s, inline) {
+				texts = append(texts, p.Text)
+			}
+			want := strings.Join(texts, " · ")
+			if got := ansi.Strip(swDetailLine(s, inline)); got != want {
+				t.Errorf("%s inline=%v: line %q, parts %q", s.Name, inline, got, want)
+			}
+		}
+	}
+}
+
+func TestRemoteSessionRowFacts(t *testing.T) {
+	since := time.Unix(1700000000, 0)
+	s := swSession{Name: "a", Priority: true, Account: "work", Stay: true, State: "Starting",
+		Since: since, Depth: 1, TreePrefix: "└ ", FamilyColor: "aabbcc", Summary: "sum"}
+	rs := toRemoteSession(s, 0)
+	if !rs.Priority || rs.Account != "work" || !rs.Stay || !rs.Booting || rs.Depth != 1 ||
+		rs.TreePrefix != "└ " || rs.SinceUnix != since.Unix() || rs.FamilyColor != "#aabbcc" {
+		t.Errorf("row facts wrong: %+v", rs)
+	}
+	if rs.Badge != "FIRST" || rs.BadgeKind != "first" {
+		t.Errorf("badge = %q/%q", rs.Badge, rs.BadgeKind)
+	}
+	if len(rs.Detail) != 1 || rs.Detail[0].T != "sum" || rs.Detail[0].K != "text" {
+		t.Errorf("detail = %+v", rs.Detail)
+	}
+	d := toRemoteSession(swSession{Name: "d", Deferred: true, DeferWait: true}, 0)
+	if d.Badge != "WAIT" || d.BadgeKind != "defer" {
+		t.Errorf("defer badge = %q/%q", d.Badge, d.BadgeKind)
+	}
+	c := toRemoteSession(swSession{Name: "c", Closing: "ready"}, 0)
+	if c.BadgeKind != "close" || c.Badge == "" {
+		t.Errorf("close badge = %q/%q", c.Badge, c.BadgeKind)
+	}
+	z := toRemoteSession(swSession{Name: "z", Deferred: true, Sleeping: true}, 0)
+	if z.Badge != "SLEEP" || z.BadgeKind != "sleep" {
+		t.Errorf("sleep badge = %q/%q", z.Badge, z.BadgeKind)
+	}
+	if n := toRemoteSession(swSession{Name: "n"}, 0); n.Badge != "" || n.SinceUnix != 0 {
+		t.Errorf("plain: %+v", n)
 	}
 }

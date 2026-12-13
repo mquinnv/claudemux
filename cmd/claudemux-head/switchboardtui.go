@@ -1833,29 +1833,66 @@ func swDividerLine(label string, width int) string {
 // is listed where it is. reasonInline drops the blocker here because line 1
 // already carries it after the badge (swInlineReason).
 func swDetailLine(sess swSession, reasonInline bool) string {
-	var parts []string
+	parts := swDetailParts(sess, reasonInline)
+	styled := make([]string, len(parts))
+	for i, p := range parts {
+		styled[i] = swDetailPartStyle(p.Kind).Render(p.Text)
+	}
+	return strings.Join(styled, swStatusStyle.Render(" · "))
+}
+
+// swDetailPart is one segment of a row's detail line: its text and the kind
+// that picks its style (swDetailPartStyle) in the terminal and its class on
+// the web page.
+type swDetailPart struct {
+	Text, Kind string
+}
+
+// Detail part kinds.
+const (
+	swDetailFrom    = "from"    // an orphan's launcher tag
+	swDetailClosing = "closing" // the teardown phase
+	swDetailBlocker = "blocker" // the defer blocker
+	swDetailText    = "text"    // summary and prompt
+)
+
+// swDetailPartStyle is the terminal style of a detail part kind.
+func swDetailPartStyle(kind string) lipgloss.Style {
+	switch kind {
+	case swDetailClosing:
+		return swCloseStyle
+	case swDetailBlocker:
+		return swDeferStyle
+	}
+	return swStatusStyle
+}
+
+// swDetailParts is swDetailLine's content as unstyled parts, in order, so the
+// terminal and the web remote draw the same line.
+func swDetailParts(sess swSession, reasonInline bool) []swDetailPart {
+	var parts []swDetailPart
 	// An orphan's tag leads: its parent's name is why the session is not
 	// drawn under anything, and it has nowhere else on the row to say so.
 	if sess.From != "" {
-		parts = append(parts, swStatusStyle.Render("← "+sess.From))
+		parts = append(parts, swDetailPart{"← " + sess.From, swDetailFrom})
 	}
 	if phase := swClosingText(sess.Closing, sess.State); phase != "" {
-		parts = append(parts, swCloseStyle.Render(phase))
+		parts = append(parts, swDetailPart{phase, swDetailClosing})
 	}
 	// The blocker is in the defer hue, loud like the badge it explains, but
 	// with no ◆: a second ◆ one line down read as another deferred session
 	// nested under this one.
 	if sess.Deferred && !reasonInline {
 		if reason := sanitizeDeferReason(sess.DeferReason); reason != "" {
-			parts = append(parts, swDeferStyle.Render(reason))
+			parts = append(parts, swDetailPart{reason, swDetailBlocker})
 		}
 	}
 	for _, s := range []string{sess.Summary, sess.Prompt} {
 		if s != "" {
-			parts = append(parts, swStatusStyle.Render(s))
+			parts = append(parts, swDetailPart{s, swDetailText})
 		}
 	}
-	return strings.Join(parts, swStatusStyle.Render(" · "))
+	return parts
 }
 
 // swMetersLine renders the account budget gauges as a full-width line — the
