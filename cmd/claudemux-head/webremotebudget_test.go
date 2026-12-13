@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -88,4 +90,91 @@ func TestRemoteQueueCarriesBudget(t *testing.T) {
 			t.Errorf("unread = %+v, want a row with no budget", a)
 		}
 	})
+}
+
+// The queue's budgets carry the lobby's burn gauge, computed by the same
+// functions as the terminal's meter row (burnPctPerHour, burnFillPct,
+// burnColor), for the default account and for each account row. Facts with
+// no samples send no burn.
+func TestRemoteQueueCarriesBurn(t *testing.T) {
+	rl := RateLimits{}
+	rl.FiveHour.UsedPercent = 40
+	sessions := swSnapshot{Sessions: []swSession{{Name: "a", State: "Idle", Since: rt0, Context: -1}}}
+	// 10 points over the last five minutes: 120%/h, past the gauge's max.
+	hot := []pctSample{{at: rt0.Add(-6 * time.Minute), pct: 30}, {at: rt0.Add(-time.Minute), pct: 40}}
+	// 1 point over five minutes: 12%/h, under the warn line.
+	calm := []pctSample{{at: rt0.Add(-6 * time.Minute), pct: 39}, {at: rt0.Add(-time.Minute), pct: 40}}
+
+	fleet := newWebFleet()
+	fleet.setSamples(hot)
+	fleet.publish(sessions, rl, true, nil, rt0,
+		webAccountFacts{Name: "work", Color: "#ff4d4d", RL: rl, RLOK: true, Samples: calm},
+		webAccountFacts{Name: "nosamples", Color: "#00ff00", RL: rl, RLOK: true})
+	_, _, h := newTestRemote(t, fleet, nil)
+	var v struct {
+		Budget   *webBudget `json:"budget"`
+		Accounts []struct {
+			Name string   `json:"name"`
+			Burn *webBurn `json:"burn"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(remoteDo(t, h, "GET", "/api/remote/queue", testRemoteToken, nil).Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	want := func(samples []pctSample) webBurn {
+		p := burnPctPerHour(samples, rt0)
+		return webBurn{PerHour: int(math.RoundToEven(p)), FillPct: burnFillPct(p), Color: burnColor(p)}
+	}
+	if v.Budget == nil || v.Budget.Burn == nil || *v.Budget.Burn != want(hot) {
+		t.Errorf("default burn = %+v, want %+v", v.Budget, want(hot))
+	}
+	if v.Budget != nil && v.Budget.Burn != nil && (v.Budget.Burn.PerHour != 120 || v.Budget.Burn.FillPct != 100 || v.Budget.Burn.Color != thresholdColor(85)) {
+		t.Errorf("hot burn = %+v, want 120%%/h, full, red", *v.Budget.Burn)
+	}
+	if len(v.Accounts) != 2 {
+		t.Fatalf("accounts = %+v", v.Accounts)
+	}
+	if b := v.Accounts[0].Burn; b == nil || *b != want(calm) || b.PerHour != 12 {
+		t.Errorf("work burn = %+v, want %+v", b, want(calm))
+	}
+	if b := v.Accounts[1].Burn; b != nil {
+		t.Errorf("an account with no samples sent burn %+v", b)
+	}
+
+	// The status page never has the samples: no burn there.
+	fv := fleet.view()
+	if fv.Budget != nil && fv.Budget.Burn != nil {
+		t.Errorf("status page budget carries burn %+v", fv.Budget.Burn)
+	}
+}
+
+// The switchboard's preview polls the session with preview=1: the screen,
+// as the terminal's preview captures it, and never the summary model's
+// drafting or the next stop's prefetch.
+func TestRemoteSessionPreviewNeverDrafts(t *testing.T) {
+	s := idleSession()
+	next := swSession{Name: "b", State: "Idle", Since: rt0.Add(time.Minute), ClaudePane: "%2", Context: -1}
+	gen := &fakeSuggester{out: []remoteSuggestion{{Label: "run tests", Text: "run the tests"}}}
+	r, ft, h := newTestRemote(t, testFleet(s, next), gen)
+	ft.screens["%1"] = idleScreen("")
+	ft.screens["%2"] = idleScreen("")
+
+	v := decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=a&preview=1", testRemoteToken, nil))
+	if !strings.Contains(v.Screen, "Tests pass") || v.ScreenError != "" {
+		t.Fatalf("preview detail = %+v", v)
+	}
+	if v.Suggestions.Status != suggestStatusOff {
+		t.Errorf("preview suggestions = %+v, want off", v.Suggestions)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if gen.count() != 0 {
+		t.Errorf("preview started %d suggestion calls, want 0", gen.count())
+	}
+	// Nothing was started for either: both still need their first call.
+	if !r.suggest.needsCall(s) {
+		t.Error("preview started drafting for a")
+	}
+	if !r.suggest.needsCall(next) {
+		t.Error("preview prefetched b")
+	}
 }

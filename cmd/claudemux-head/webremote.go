@@ -988,6 +988,12 @@ func webRemoteTranscript() func(pane string) remoteTranscriptView {
 
 func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	name := req.URL.Query().Get("name")
+	// preview=1 is the switchboard's preview box: the screen only, as the
+	// terminal's preview captures it. It never starts the summary model's
+	// drafting (or the next stop's prefetch), which a preview of every row
+	// the cursor passes would otherwise bill for, and it skips the
+	// transcript read the box does not show.
+	preview := req.URL.Query().Get("preview") == "1"
 	// One snapshot for the session, its queue position and its children.
 	all := r.fleet.rawSessions()
 	i := slices.IndexFunc(all, func(x swSession) bool { return x.Name == name })
@@ -1017,7 +1023,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	question := "" // dialogQuestion of the captured screen
 	if s.ClaudePane != "" {
 		var tv remoteTranscriptView
-		if r.transcript != nil {
+		if r.transcript != nil && !preview {
 			tv = r.transcript(s.ClaudePane)
 			if len(tv.Context.Items) > 0 {
 				v.Context = &tv.Context
@@ -1042,6 +1048,8 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	// prefetch (below) is not this session's drafting, so it keeps isWaiting.
 	waiting := suggestWaiting(s.State)
 	switch {
+	case preview:
+		v.Suggestions = remoteSuggestState{Status: suggestStatusOff}
 	case waiting && s.ClaudePane == "":
 		// Nothing to read, so nothing will ever be drafted: get would say
 		// pending forever.

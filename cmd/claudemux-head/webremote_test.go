@@ -3377,6 +3377,12 @@ func TestWebRemoteWideHasSwitchboard(t *testing.T) {
 		"function renderSwitchboard(",
 		"claudemux switchboard",
 		"? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · s sleep · R reload",
+		// Drawn on LOBBY, not merely when no session is current.
+		"function swShown() { return WIDE.matches && S.view === WebConductor.LOBBY; }",
+		// The preview never starts suggestion drafting.
+		"/api/remote/session?preview=1&name=",
+		// The burn gauge, after 5h as the lobby draws it.
+		"swMeterBar({ used_pct: b.burn.fill_pct, color: b.burn.color })",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)

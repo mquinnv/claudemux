@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,9 @@ type webFleet struct {
 	rlOK     bool
 	windows  []ModelWindow
 	accounts []webAccountFacts
+	// samples are the default account's five-hour samples (setSamples),
+	// for the remote's burn gauge; nil until the lobby sets them.
+	samples  []pctSample
 	taken    time.Time
 	headline webHeadline
 
@@ -54,6 +58,9 @@ type webAccountFacts struct {
 	RLOK      bool
 	Windows   []ModelWindow
 	BadgeOnly bool
+	// Samples are the account's five-hour samples, which the burn gauge is
+	// read from (burnPctPerHour). nil means not known: no burn is sent.
+	Samples []pctSample
 }
 
 // publish replaces the fleet facts. Only the lobby's Update calls it. rl,
@@ -75,12 +82,25 @@ func (w *webFleet) publish(snap swSnapshot, rl RateLimits, rlOK bool, windows []
 	w.accounts = nil
 	for _, a := range accounts {
 		a.Windows = append([]ModelWindow(nil), a.Windows...)
+		if a.Samples != nil {
+			// A copy: the lobby trims its slice in place.
+			a.Samples = append([]pctSample{}, a.Samples...)
+		}
 		w.accounts = append(w.accounts, a)
 	}
 	w.taken = taken
 }
 
 // setHeadline replaces the headline. Only the headline worker calls it.
+// setSamples records the default account's five-hour samples for the burn
+// gauge, copied (the lobby trims its slice in place). The lobby calls it
+// with publish, from the same Update.
+func (w *webFleet) setSamples(samples []pctSample) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.samples = append([]pctSample{}, samples...)
+}
+
 func (w *webFleet) setHeadline(h webHeadline) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -183,6 +203,18 @@ type webBudget struct {
 	FiveHour webWindow        `json:"five_hour"`
 	Weekly   webWindow        `json:"weekly"`
 	Models   []webModelWindow `json:"models,omitempty"`
+	// Burn is the lobby's spike gauge (burn, bar, N%/h), omitted where the
+	// five-hour samples are not known (the status page).
+	Burn *webBurn `json:"burn,omitempty"`
+}
+
+// webBurn is the burn gauge: the last minutes' pace in percent of the
+// five-hour window per hour (burnPctPerHour, rounded as the lobby prints
+// it), the bar's fill (burnFillPct) and its colour (burnColor).
+type webBurn struct {
+	PerHour int     `json:"per_hour"`
+	FillPct float64 `json:"fill_pct"`
+	Color   string  `json:"color"`
 }
 
 type webSession struct {
@@ -295,7 +327,7 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 	for _, a := range accounts {
 		acctColor[a.Name] = a.Color
 	}
-	v.Budget, v.Accounts = webBudgetViews(rl, rlOK, windows, now, accounts)
+	v.Budget, v.Accounts = webBudgetViews(rl, rlOK, windows, nil, now, accounts)
 	for _, s := range snap.Sessions {
 		ws := webSession{
 			Name:        s.Name,
@@ -373,7 +405,9 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 // webBudgetViews is the meters both pages draw: the default account's budget
 // (nil while its rate-limit cache is unreadable) and one row per account
 // that draws one, none in single mode.
-func webBudgetViews(rl RateLimits, rlOK bool, windows []ModelWindow, now time.Time, accounts []webAccountFacts) (*webBudget, []webAccountView) {
+//
+// samples are the default account's five-hour samples (nil: no burn).
+func webBudgetViews(rl RateLimits, rlOK bool, windows []ModelWindow, samples []pctSample, now time.Time, accounts []webAccountFacts) (*webBudget, []webAccountView) {
 	var rows []webAccountView
 	for _, a := range accounts {
 		if a.BadgeOnly {
@@ -381,13 +415,13 @@ func webBudgetViews(rl RateLimits, rlOK bool, windows []ModelWindow, now time.Ti
 		}
 		av := webAccountView{Name: a.Name, Color: a.Color}
 		if a.RLOK {
-			av.webBudget = webBudgetFor(a.RL, a.Windows, now)
+			av.webBudget = webBudgetFor(a.RL, a.Windows, a.Samples, now)
 		}
 		rows = append(rows, av)
 	}
 	var budget *webBudget
 	if rlOK {
-		budget = webBudgetFor(rl, windows, now)
+		budget = webBudgetFor(rl, windows, samples, now)
 	}
 	return budget, rows
 }
@@ -402,11 +436,14 @@ func (w *webFleet) budgetView() (*webBudget, []webAccountView) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	return webBudgetViews(w.rl, w.rlOK, w.windows, now, w.accounts)
+	return webBudgetViews(w.rl, w.rlOK, w.windows, w.samples, now, w.accounts)
 }
 
-// webBudgetFor is one account's budget facts as the page draws them.
-func webBudgetFor(rl RateLimits, windows []ModelWindow, now time.Time) *webBudget {
+// webBudgetFor is one account's budget facts as the page draws them. The
+// burn gauge is filled only when samples is non-nil, from the same
+// functions the lobby's meter row uses (creditGauges), so the two cannot
+// drift.
+func webBudgetFor(rl RateLimits, windows []ModelWindow, samples []pctSample, now time.Time) *webBudget {
 	b := &webBudget{
 		FiveHour: webWindow{UsedPct: rl.FiveHour.UsedPercent, ResetsAt: webTime(rl.FiveHour.ResetsAt),
 			Color: paceColor(rl.FiveHour.UsedPercent, rl.FiveHour.ResetsAt, fiveHourWindow, now)},
@@ -416,6 +453,11 @@ func webBudgetFor(rl RateLimits, windows []ModelWindow, now time.Time) *webBudge
 	for _, mw := range windows {
 		b.Models = append(b.Models, webModelWindow{Name: mw.Name, UsedPct: mw.UsedPercent, ResetsAt: webTime(mw.ResetsAt),
 			Color: paceColor(mw.UsedPercent, mw.ResetsAt, weekWindow, now)})
+	}
+	if samples != nil {
+		perHour := burnPctPerHour(samples, now)
+		// %.0f, as the lobby prints it (round half to even).
+		b.Burn = &webBurn{PerHour: int(math.RoundToEven(perHour)), FillPct: burnFillPct(perHour), Color: burnColor(perHour)}
 	}
 	return b
 }

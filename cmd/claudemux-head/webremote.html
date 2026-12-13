@@ -526,6 +526,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     background-image: radial-gradient(var(--sw-bar-empty) 0.7px, transparent 0.8px); background-size: 3px 3px; }
   .sw-bar > i { position: absolute; inset: 0 auto 0 0; display: block; }
   .sw-meter .sw-pct { display: inline-block; min-width: 10ch; }
+  .sw-meter .sw-pct.sw-burn { min-width: 5ch; }
   .sw-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; margin-top: 1.5em; }
   .sw-row { cursor: default; user-select: none; }
   .sw-row.sel { background: var(--sw-sel-bg); }
@@ -1233,11 +1234,12 @@ function render() {
   cb.replaceChildren(ico, lbl);
   document.body.classList.toggle('no-token', !token);
   $('sidebar').classList.toggle('hidden', !token);
-  document.body.classList.toggle('sw', !!token && WIDE.matches && !S.current);
+  document.body.classList.toggle('sw', !!token && swShown());
   if (!token) { renderSetup(false); return; }
   if (WIDE.matches) renderSidebar();
   if (!$('sheet').classList.contains('hidden')) renderSheet();
-  if (!S.current) { if (WIDE.matches) renderSwitchboard(); else renderEmpty(); return; }
+  if (swShown()) { renderSwitchboard(); return; }
+  if (!S.current) { renderEmpty(); return; }
   renderDetail();
 }
 
@@ -1271,7 +1273,7 @@ function renderSetup(isSetupErr) {
 }
 
 function renderEmpty() {
-  if (WIDE.matches && token && !S.current) { renderSwitchboard(); return; }
+  if (token && swShown()) { renderSwitchboard(); return; }
   $('composer').classList.add('hidden');
   setComposerHeight();
   const m = $('main'); m.textContent = '';
@@ -2215,6 +2217,9 @@ const SW = { root: null, title: null, meters: null, list: null, preview: null, l
 // rendered text so an unchanged screen is not redrawn.
 const PV = { name: '', data: null, err: '', timer: null, seq: 0, text: null };
 
+// swShown: the switchboard view is what a wide screen draws on LOBBY.
+function swShown() { return WIDE.matches && S.view === WebConductor.LOBBY; }
+
 // swDividerAt is the rule drawn above row i ('' for none), as the TUI's
 // swDividerAt: where the closing or deferred family group begins; closing
 // is labelled even at the top of the list.
@@ -2258,6 +2263,7 @@ function swResetText(iso, clock) {
 function swMeterBar(w) {
   const pct = Math.min(100, Math.max(0, w.used_pct || 0));
   const bar = el('span', 'sw-bar'), fill = el('i');
+  // (used_pct is a fill percentage here, fractional for the burn gauge.)
   fill.style.width = pct + '%';
   fill.style.background = w.color || swThreshold(pct);
   bar.append(fill);
@@ -2274,6 +2280,12 @@ function swMeterRow(name, color, nameW, b) {
       el('span', 'sw-pct', (w.used_pct || 0) + '%' + swResetText(w.resets_at, clock)));
   };
   seg('5h', b.five_hour, true, true);
+  // The spike gauge sits after 5h, as creditGauges orders it.
+  if (b.burn) {
+    row.append(el('span', 'sw-dim', ' · '), el('span', null, 'burn'),
+      swMeterBar({ used_pct: b.burn.fill_pct, color: b.burn.color }),
+      el('span', 'sw-pct sw-burn', b.burn.per_hour + '%/h'));
+  }
   seg('wk', b.weekly, false, false);
   (b.models || []).forEach(mw => seg(String(mw.name || '').toLowerCase(), mw, false, false));
   return row;
@@ -2491,7 +2503,7 @@ function swRenderPreview() {
   else if (d && d.screen_error) note = 'preview unavailable';
   else if (d && (d.screen_color || d.screen)) { text = d.screen_color || d.screen; color = !!d.screen_color; }
   else note = '';
-  const key = s.name + '\u0000' + (note ? 'n' + note : 't' + text);
+  const key = s.name + '\u0000' + (note ? 'n' + note : 't' + (text || ''));
   if (PV.text === key) return;
   PV.text = key;
   const tail = el('span', 'sw-tail');
@@ -2505,13 +2517,14 @@ function swRenderPreview() {
 // once the view, the layout or the selection moves on.
 async function pollPreview() {
   clearTimeout(PV.timer);
-  const live = () => token && WIDE.matches && !S.current && S.previewOn;
+  const live = () => token && swShown() && S.previewOn;
   const s = byName(S.sel);
   if (!live() || !s || s.sleeping || !s.pane) { PV.seq++; PV.name = s && live() ? s.name : ''; PV.data = null; PV.err = ''; return; }
   const name = s.name, seq = ++PV.seq;
   if (PV.name !== name) { PV.name = name; PV.data = null; PV.err = ''; }
   try {
-    const d = await api('/api/remote/session?name=' + encodeURIComponent(name));
+    // preview=1: the screen only; never starts the summary model's drafting.
+    const d = await api('/api/remote/session?preview=1&name=' + encodeURIComponent(name));
     if (seq !== PV.seq) return;
     PV.data = d; PV.err = '';
   } catch (e) {

@@ -782,7 +782,7 @@ func (m swModel) webAccounts() []webAccountFacts {
 	for _, n := range rows {
 		a := m.meters(n)
 		out = append(out, webAccountFacts{Name: n, Color: accountColor(m.claude, n),
-			RL: a.rateLimits, RLOK: a.rateOK, Windows: a.modelWindows})
+			RL: a.rateLimits, RLOK: a.rateOK, Windows: a.modelWindows, Samples: append([]pctSample{}, a.pctSamples...)})
 	}
 	for _, n := range m.accountOrder() {
 		if !slices.Contains(rows, n) {
@@ -1289,6 +1289,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.snap = msg.snap
 		if m.web != nil {
+			m.web.setSamples(m.pctSamples)
 			m.web.publish(m.webSnapshot(), m.rateLimits, m.rateOK, m.modelWindows, msg.at, m.webAccounts()...)
 			m.headliner.poke()
 		}
