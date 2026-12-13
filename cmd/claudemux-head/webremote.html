@@ -398,6 +398,23 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 #sidebar { display: none; }
 .sv-footer { display: none; }
 .kbd-only { display: none; }
+/* ---------- the arrival card (a conductor move) ----------
+   banner.go's card in HTML: the locomotive, then the caption lines. Its
+   own colours: the phone has no --sw-* (they are scoped to the wide
+   bodies). */
+.arrival { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.55); padding: 12px; }
+.arrival-card { background: #101216; color: #e4e4e4; border: 1px solid #626262; padding: 14px 18px;
+  font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; max-width: 100%; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; }
+.arrival-card pre { margin: 0; font: inherit; white-space: pre; }
+.arrival-card .ar-smoke { opacity: .55; }
+.arrival-cap { display: flex; flex-direction: column; align-items: flex-start; width: max-content; max-width: 100%;
+  margin: 0 auto; white-space: pre; }
+.arrival-cap > div { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.arrival-cap .ar-dim { opacity: .55; }
+.arrival-cap .ar-topic { font-weight: 700; }
+
 @media (min-width: 1200px) {
   :root {
     /* The card sidebar is gone in wide mode: the switchboard view lists
@@ -622,8 +639,9 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .sv-defer { color: var(--sw-defer); }
   .sv-close { color: var(--sw-close); }
   .sv-warn { color: var(--sw-wait); }
-  /* Task 7b's CONDUCTING → <name> badge goes here; empty until then. */
+  /* CONDUCTING → <name>: shown while conducting, after a conductor move. */
   .sv-conducting:empty { display: none; }
+  .sv-conducting { font-weight: 700; color: var(--sw-ink); background: var(--sw-conduct); padding: 0 1ch; margin-left: 2ch; }
   .sv-link { font: inherit; color: var(--sw-faint); background: none; border: 0; padding: 0; cursor: pointer; }
   .sv-link:hover { color: var(--sw-fg); text-decoration: underline; }
   .sv-head .prchip { font-size: inherit; }
@@ -766,6 +784,17 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   <div id="newList"></div>
 </div>
 
+<div id="arrival" class="arrival hidden" aria-live="polite">
+  <div class="arrival-card">
+<pre class="ar-train"><span class="ar-smoke">      o  O</span>
+<span class="ar-smoke">     o</span>
+<span class="ar-smoke">    o       _____</span>
+   .][__n_n_|DD[  ====____
+  &gt;(________|__|_[_______]|
+  _/oo OOOOO oo`  ooo  ooo</pre>
+    <div class="arrival-cap" id="arrivalCap"></div>
+  </div>
+</div>
 <div id="toastHost"></div>
 <div id="confirmHost"></div>
 
@@ -957,7 +986,52 @@ function conductTick() {
   const to = WebConductor.settle(S.cond, snap, S.view, Date.now());
   if (to === null) return;
   goView(to, { byConductor: true });
+  if (WebConductor.wantsBanner(to)) showArrival(to);
   if (to !== WebConductor.LOBBY && draft.trim() !== '') toast('Your draft is kept; it will now go to ' + to, { err: true, duration: 5000 });
+}
+
+// The arrival card: banner.go's train for a conductor move, so the web
+// makes the same announcement the terminal does. ARRIVAL_HOLD_MS is
+// swBannerHold. The first key while it shows only dismisses it (swallowed
+// in the capture phase, so it never reaches onShortcut or the composer).
+const ARRIVAL_HOLD_MS = 2000;
+const ARRIVAL_DEFAULT_ACCENT = '#00afff'; // 256-colour 39
+let arrivalTimer = null;
+function hideArrival() {
+  clearTimeout(arrivalTimer); arrivalTimer = null;
+  $('arrival').classList.add('hidden');
+}
+function showArrival(name) {
+  const s = byName(name);
+  const accent = s && /^#[0-9a-fA-F]{6}$/.test(s.color || '') ? s.color : ARRIVAL_DEFAULT_ACCENT;
+  const cap = $('arrivalCap');
+  cap.textContent = '';
+  const topic = s && s.topic ? s.topic.trim() : '';
+  if (topic) {
+    const l = el('div');
+    const g = el('span', null, '▌ '); g.style.color = accent;
+    const t = el('span', 'ar-topic', topic); t.style.color = accent;
+    l.append(g, t); cap.append(l);
+  }
+  const nl = el('div');
+  const n = el('span', null, name); n.style.color = accent;
+  nl.append(n, el('span', 'ar-dim', ' · escorted by claudemux'));
+  cap.append(nl);
+  const stats = [];
+  if (s && s.model) stats.push(WebConductor.shortModel(s.model));
+  if (s && s.context_pct != null) stats.push(s.context_pct + '% context');
+  if (stats.length) cap.append(el('div', 'ar-dim', stats.join(' · ')));
+  $('arrival').classList.remove('hidden');
+  clearTimeout(arrivalTimer);
+  arrivalTimer = setTimeout(hideArrival, ARRIVAL_HOLD_MS);
+}
+document.addEventListener('keydown', e => {
+  if ($('arrival').classList.contains('hidden')) return;
+  e.preventDefault(); e.stopPropagation();
+  hideArrival();
+}, true);
+for (const ev of ['pointerdown', 'touchstart']) {
+  document.addEventListener(ev, () => { if (!$('arrival').classList.contains('hidden')) hideArrival(); }, { capture: true, passive: true });
 }
 
 // setConduct turns conducting on or off. Entering standby neutralizes the
@@ -2136,8 +2210,7 @@ function svHead(ds) {
   const elapsed = !ds.sleeping && ds.since_unix ? ' ' + swDuration(now / 1000 - ds.since_unix) : '';
   l1.append(el('span', 'sv-st ' + cls, (emo ? emo + ' ' : '') + st + elapsed));
   if (ds.model) l1.append(sep(), el('span', 'sv-model', ds.model));
-  // Task 7b fills this with CONDUCTING → <name> while conducting.
-  l1.append(el('span', 'sv-conducting'));
+  l1.append(el('span', 'sv-conducting', S.conduct && S.viewByConductor ? 'CONDUCTING → ' + ds.name : ''));
   if (ds.parent) {
     const p = el('button', 'sv-link', '← ' + ds.parent);
     p.title = 'Open ' + ds.parent + ', which launched this session';

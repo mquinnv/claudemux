@@ -495,3 +495,18 @@ test('vanish with draft, conduct on, queue non-empty: not stuck on lobby', () =>
   assert.equal(WC.shouldTick({ conduct: true, draft: 'kept draft', view }), true);
   assert.equal(WC.settle(c, snap(waiting('b', 200)), view, NOW), 'b');
 });
+
+// swWantsBanner: announce arrivals at sessions, not the return to the lobby.
+test('wantsBanner: sessions yes, lobby and empty no', () => {
+  assert.equal(WC.wantsBanner('a'), true);
+  assert.equal(WC.wantsBanner(LOBBY), false);
+  assert.equal(WC.wantsBanner(''), false);
+});
+
+// shortModel mirrors tui.go shortModel for the arrival card's stats line.
+test('shortModel mirrors the Go display form', () => {
+  assert.equal(WC.shortModel('claude-opus-4-5'), 'opus 4.5');
+  assert.equal(WC.shortModel('claude-sonnet-4-5[1m]'), 'sonnet 4.5 1M');
+  assert.equal(WC.shortModel('claude-opus-5-20260101'), 'opus 5');
+  assert.equal(WC.shortModel('gpt'), 'gpt');
+});

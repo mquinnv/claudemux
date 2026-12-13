@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -3414,6 +3415,22 @@ func TestWebRemoteWideHasSessionView(t *testing.T) {
 	for _, gone := range []string{"svExcerpt", "sv-ctx-", "since your last message"} {
 		if strings.Contains(page, gone) {
 			t.Errorf("page still has %q", gone)
+		}
+	}
+}
+
+// The web's arrival card draws the terminal's locomotive; this keeps the art
+// from drifting from banner.go.
+func TestWebRemoteArrivalCardUsesBannerTrain(t *testing.T) {
+	page := string(webRemoteHTML)
+	for _, l := range swBannerTrain {
+		if !strings.Contains(page, html.EscapeString(l)) {
+			t.Errorf("page lacks banner train line %q", l)
+		}
+	}
+	for _, want := range []string{"escorted by claudemux", "ARRIVAL_HOLD_MS = 2000"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
 		}
 	}
 }

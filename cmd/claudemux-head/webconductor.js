@@ -336,7 +336,29 @@ const WebConductor = (() => {
     return name === view ? LOBBY : view;
   }
 
+  // wantsBanner mirrors swWantsBanner: announce arrivals at sessions, not the
+  // return to the lobby, and never an empty target.
+  function wantsBanner(target) {
+    return target !== '' && target != null && target !== LOBBY;
+  }
+
+  // shortModel mirrors shortModel in tui.go: the card's display form of a raw
+  // model id ("claude-sonnet-4-5[1m]" -> "sonnet 4.5 1M").
+  function shortModel(m) {
+    if (!m) return '\u2014';
+    let suffix = '';
+    if (m.endsWith('[1m]')) { suffix = ' 1M'; m = m.slice(0, -4); }
+    if (m.startsWith('claude-')) m = m.slice(7);
+    const parts = m.split('-');
+    const digits = (x) => /^[0-9]+$/.test(x);
+    const isMinor = (x) => digits(x) && x.length < 8;
+    if (parts.length >= 3 && digits(parts[1]) && isMinor(parts[2])) return parts[0] + ' ' + parts[1] + '.' + parts[2] + suffix;
+    if (parts.length >= 2 && digits(parts[1])) return parts[0] + ' ' + parts[1] + suffix;
+    return m + suffix;
+  }
+
   return {
+    wantsBanner, shortModel,
     LOBBY, SNOOZE_TTL_MS, create, step, queue, statusLine, isSnoozed,
     settle, snapFor, shouldTick, afterVanish, onStandbyToggle,
   };
