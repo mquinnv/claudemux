@@ -253,6 +253,60 @@ const WebConductor = (() => {
     return `conducting · ${n} waiting${suffix}`;
   }
 
-  return { LOBBY, SNOOZE_TTL_MS, create, step, queue, statusLine, isSnoozed };
+  // ---- page plumbing (pure helpers the page calls around step) ----
+
+  // SETTLE_MAX bounds settle's loop. A walk-away needs two steps (leave,
+  // then dispatch from the lobby); a third is spare.
+  const SETTLE_MAX = 3;
+
+  // settle runs step until it returns a view or stops changing phase. A
+  // phase change with no move (a walk-away parks or pauses) is what the
+  // next poll would build on with this same snap; running it now saves the
+  // page a poll's worth of empty lobby after a skip. The caller must apply
+  // a non-null result to its view before it steps again.
+  function settle(c, snap, view, nowMs) {
+    for (let i = 0; i < SETTLE_MAX; i++) {
+      const phase = c.phase;
+      const to = step(c, snap, view, nowMs);
+      if (to !== null) return to;
+      if (c.phase === phase) break;
+    }
+    return null;
+  }
+
+  // snapFor builds step's snap from the page's queue poll. A session whose
+  // answer is held (held(sess) true: the page sent it a reply and its state
+  // publish lags) reads as handed back: waiting false, out of the queue.
+  // The page's own session objects are not changed.
+  function snapFor(sessions, queue, held) {
+    const out = [];
+    const gone = new Set();
+    for (const s of sessions || []) {
+      if (s.waiting && held(s)) {
+        out.push(Object.assign({}, s, { waiting: false }));
+        gone.add(s.name);
+      } else {
+        out.push(s);
+      }
+    }
+    return { sessions: out, queue: (queue || []).filter((n) => !gone.has(n)) };
+  }
+
+  // shouldTick reports whether the conductor may run: conducting (not
+  // standby), and no draft in the composer. A draft freezes the view.
+  function shouldTick({ conduct, draft }) {
+    return !!conduct && String(draft || '').trim() === '';
+  }
+
+  // afterVanish is the view after session name vanished: the switchboard
+  // if it was the one shown, else unchanged.
+  function afterVanish(view, name) {
+    return name === view ? LOBBY : view;
+  }
+
+  return {
+    LOBBY, SNOOZE_TTL_MS, create, step, queue, statusLine, isSnoozed,
+    settle, snapFor, shouldTick, afterVanish,
+  };
 })();
 if (typeof module !== 'undefined') module.exports = WebConductor;

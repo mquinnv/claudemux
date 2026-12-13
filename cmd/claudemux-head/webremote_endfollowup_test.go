@@ -129,6 +129,9 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 	}
 	page := string(webRemoteHTML)
 	var src strings.Builder
+	// The real conductor module first: the page's goView and sessionVanished
+	// use WebConductor.LOBBY and afterVanish.
+	src.WriteString(string(webConductorJS) + "\n")
 	src.WriteString(endHarnessPrelude)
 	for _, name := range []string{
 		"END_FOLLOWUP_MS", "END_EXITING_FOLLOWUP_MS", "END_STALE_MS", "END_RECHECK_MS", "END_GIVEUP_MS",
@@ -138,7 +141,7 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 		src.WriteString(jsLine(t, page, name) + "\n")
 	}
 	for _, name := range []string{
-		"endMode", "sessionVanished", "pollQueue", "pollDetail", "endUnavailable", "endAtConfirm", "sendEnd",
+		"endMode", "goView", "sessionVanished", "pollQueue", "pollDetail", "endUnavailable", "endAtConfirm", "sendEnd",
 		"handleWriteFailure", "watchEnd", "noteEndStamp", "endVerdictMatches", "armEndFollowup", "endFailed",
 		"endedToast", "settleEndPending", "renderEndBtn", "onEndTap",
 	} {
@@ -277,9 +280,9 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 		// as ended, still listed as did not end (once).
 		"fresh.gone":  list("fr ended"),
 		"fresh.stays": []any{list(), list("! fs did not end; check its status pane.")},
-		// Pinned but not on screen, gone: ended once, unpinned, the session
-		// on screen kept, nothing pending.
-		"pinnedOff": map[string]any{"toasts": list("p ended"), "pinned": nil, "current": "q", "pending": float64(0)},
+		// Not on screen, gone: ended once, the session on screen kept,
+		// nothing pending.
+		"offScreen": map[string]any{"toasts": list("p ended"), "current": "q", "pending": float64(0)},
 	}
 	for k, w := range want {
 		if g, ok := got[k]; !ok || !reflect.DeepEqual(g, w) {
@@ -326,13 +329,16 @@ async function api(path, body) {
 function handleApiFailure() { S.online = false; }
 function renderMeters() {} function forgetStale() {} function render() {} function renderDetail() {}
 function pageError(e) { throw e; }
-function pickCurrent() { return S.current && byName(S.current) ? S.current : null; }
+// The conductor's own moves are tested in webconductor_test.mjs; here the
+// view only changes through goView, by the page's own vanish handling.
+function awaitNewTick() {} function conductTick() {}
 // confirmSheet records each sheet opened; a scenario confirms one by calling its go.
 let sheets = [];
 function confirmSheet(title, body, label, go) { sheets.push({ title, body, label, go }); }
 let S;
 function reset() {
-  S = { sessions: [], queue: [], replies: [], headless: [], current: null, pinned: null, conduct: true,
+  S = { sessions: [], queue: [], replies: [], headless: [], conduct: true,
+    view: WebConductor.LOBBY, get current() { return this.view === WebConductor.LOBBY ? null : this.view; },
     detail: null, detailError: '', detailAt: 0, screenTall: false, online: true, endPending: new Map(), endStamps: new Map(), queueAt: now };
   toasts = []; inputEl.value = ''; timers.clear(); queuePayload = null; queueError = null; detailError = null;
   queuePolls = 0; endAnswer = null; endThrows = false; endBodies = []; sheets = [];
@@ -388,7 +394,7 @@ const endHarnessScenarios = `
   advance(300000);
   out.c = take();
   reset();
-  S.current = 'c2';
+  S.view = 'c2';
   watchEnd('c2', '1', 0n, '');
   await poll([sess('c2')]);
   await poll([]);
@@ -408,7 +414,7 @@ const endHarnessScenarios = `
   // (e) The detail path: gone while S.headless is from the previous poll.
   reset();
   await poll([sess('e')]);
-  S.current = 'e';
+  S.view = 'e';
   watchEnd('e', '1', 0n, '');
   detailError = { code: 'gone', message: 'gone' };
   queuePayload = { sessions: [], queue: [], headless: ['e'] };
@@ -418,7 +424,7 @@ const endHarnessScenarios = `
 
   reset();
   await poll([sess('e')]);
-  S.current = 'e';
+  S.view = 'e';
   inputEl.value = 'keep me';
   watchEnd('e', '1', 0n, '');
   detailError = { code: 'gone', message: 'gone' };
@@ -431,7 +437,7 @@ const endHarnessScenarios = `
   // Vanished at +24s, the last poll at +20s: the backstop at +25s must not
   // judge from the list that poll left (which still shows it).
   reset();
-  S.current = 'e3';
+  S.view = 'e3';
   watchEnd('e3', '1', 0n, '');
   advance(20000);
   await poll([sess('e3')]);
@@ -466,7 +472,7 @@ const endHarnessScenarios = `
   // then the queue poll no longer lists it.
   reset();
   await poll([sess('x')]);
-  S.current = 'x';
+  S.view = 'x';
   watchEnd('x', '1', 0n, '');
   advance(1);
   sessionVanished('x', true);
@@ -553,7 +559,7 @@ const endHarnessScenarios = `
   // Ended with a draft on screen, not headless.
   reset();
   await poll([sess('c3')]);
-  S.current = 'c3';
+  S.view = 'c3';
   inputEl.value = 'half a reply';
   watchEnd('c3', '1', 0n, '');
   await poll([]);
@@ -648,7 +654,7 @@ const endHarnessScenarios = `
   // The same on screen: sessionVanished adds no "ended" of its own, and no
   // "did not end" follows.
   reset();
-  S.current = 'z';
+  S.view = 'z';
   watchEnd('z', '1', 0n, '');
   await poll([sess('z', { closing: 'exiting' })]);
   await poll([sess('z', { closing: 'exiting' })]);
@@ -670,7 +676,7 @@ const endHarnessScenarios = `
   // (once), nothing pending, and the queue re-read.
   reset();
   S.sessions = [sess('gn', { closing: 'ready' })];
-  S.current = 'gn';
+  S.view = 'gn';
   endAnswer = { code: 'gone', status: 404, message: 'no session named "gn"' }; endThrows = true;
   await sendEnd('gn', 'end'); await flush();
   out['send.gone'] = { pending: S.endPending.has('gn'), toasts: take(), polled: queuePolls > 0 };
@@ -709,15 +715,14 @@ const endHarnessScenarios = `
   await flush();
   out['tap.busy'] = { sheets: sheetOut(), toasts: take(), polled: queuePolls > 0 };
 
-  // A pending end on a session that is pinned but not on screen: the poll
-  // that no longer lists it says ended once and unpins it, leaving the
-  // session on screen alone.
+  // A pending end on a session that is not on screen: the poll that no
+  // longer lists it says ended once, leaving the session on screen alone.
   reset();
-  S.pinned = 'p'; S.current = 'q';
+  S.view = 'q';
   watchEnd('p', '1', 0n, '');
   await poll([sess('q')]);
   advance(300000);
-  out.pinnedOff = { toasts: take(), pinned: S.pinned, current: S.current, pending: S.endPending.size };
+  out.offScreen = { toasts: take(), current: S.current, pending: S.endPending.size };
 
   process.stdout.write(JSON.stringify(out));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });

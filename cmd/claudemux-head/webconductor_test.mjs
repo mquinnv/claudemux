@@ -386,3 +386,59 @@ test('statusLine does not release snoozes', () => {
   assert.equal(WC.statusLine(c, snap(waiting('a', 100)), NOW), 'conducting · 0 waiting · 1 snoozed');
   assert.equal(c.snoozed.size, 1);
 });
+
+// ---- page helpers (Task 5) ----
+
+test('answered hold reads as hand-back', () => {
+  const sessions = [waiting('a', 100), waiting('b', 200), busy('c')];
+  const s = WC.snapFor(sessions, ['a', 'b'], (sess) => sess.name === 'a');
+  assert.equal(s.sessions.find((x) => x.name === 'a').waiting, false);
+  assert.equal(s.sessions.find((x) => x.name === 'b').waiting, true);
+  assert.deepEqual(s.queue, ['b']);
+  // The page's own session objects are left alone.
+  assert.equal(sessions[0].waiting, true);
+  // Escorting a, the held answer moves the view on rather than stalling.
+  const c = escortTo([waiting('a', 100), waiting('b', 200)], 'a');
+  assert.equal(WC.step(c, s, 'a', NOW), 'b');
+});
+
+test('draft freezes the conductor', () => {
+  assert.equal(WC.shouldTick({ conduct: true, draft: 'x' }), false);
+  assert.equal(WC.shouldTick({ conduct: true, draft: '  ' }), true);
+  assert.equal(WC.shouldTick({ conduct: false, draft: '' }), false);
+});
+
+test('vanished current goes to lobby', () => {
+  assert.equal(WC.afterVanish('a', 'a'), LOBBY);
+  assert.equal(WC.afterVanish('b', 'a'), 'b');
+  assert.equal(WC.afterVanish(LOBBY, 'a'), LOBBY);
+});
+
+// settle runs step until it moves the view or stops changing phase: a
+// walk-away (skip) dispatches the next session on the same poll instead of
+// showing the empty lobby until the next one.
+test('skip dispatches the next at once', () => {
+  const s = snap(waiting('a', 100), waiting('b', 200));
+  const c = escortTo([waiting('a', 100), waiting('b', 200)], 'a');
+  assert.equal(WC.settle(c, s, LOBBY, NOW), 'b');
+  assert.equal(c.phase, 'escorting');
+  assert.ok(c.snoozed.has('a'));
+});
+
+test('skip with one waiting comes back to it', () => {
+  const s = snap(waiting('a', 100), busy('b'));
+  const c = escortTo([waiting('a', 100), busy('b')], 'a');
+  assert.equal(WC.settle(c, s, LOBBY, NOW), 'a');
+  assert.equal(c.snoozed.size, 0);
+});
+
+test('settle stops when nothing changes', () => {
+  const c = escortTo([waiting('a', 100)], 'a');
+  assert.equal(WC.settle(c, snap(waiting('a', 100)), 'a', NOW), null);
+  assert.equal(c.phase, 'escorting');
+  // A manual open pauses and takes its first look in one settle.
+  const d = WC.create();
+  assert.equal(WC.settle(d, snap(waiting('a', 100), busy('x')), 'x', NOW), null);
+  assert.equal(d.phase, 'paused');
+  assert.equal(d.pausedCur, 'x');
+});

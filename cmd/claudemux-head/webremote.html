@@ -595,10 +595,14 @@ const WIDE = window.matchMedia('(min-width: 1200px)');
 const S = {
   sessions: [], queue: [], replies: [], suggestOn: true,
   headless: [],       // tmux sessions with no head pane or an unreadable listing row (left out of sessions), from the last queue poll
-  conduct: true,
-  current: null,      // name of the session on screen
-  pinned: null,       // name opened from the list (conduct holds on it)
-  skipped: new Map(), // name -> episode walked away from
+  conduct: true,      // true = CONDUCTING, false = standby
+  cond: WebConductor.create(), // the browser's own conductor (the lobby's rules); never moves a tmux client
+  view: WebConductor.LOBBY,    // what is shown: a session name, or LOBBY (the switchboard / phone's empty state)
+  viewByConductor: false,      // the view was set by conductTick, not by the user
+  lastView: '',       // the last session shown before the view went to LOBBY
+  // current is the session on screen, derived from view (null on LOBBY):
+  // the send path targets it. Change it only through goView.
+  get current() { return this.view === WebConductor.LOBBY ? null : this.view; },
   answered: new Map(),// name -> { ep, at }: the episode we just answered, and when
   detail: null,       // last /session payload for current
   detailError: '',    // why the last /session poll failed, if it did
@@ -684,69 +688,71 @@ function endMode(s) {
 // command writes no turn) hides a still-waiting session for good.
 const ANSWERED_HOLD_MS = 45000;
 const answeredHeld = s => { const a = S.answered.get(s.name); return !!a && a.ep === s.episode && Date.now() - a.at < ANSWERED_HOLD_MS; };
-const isHeld = s => (S.skipped.get(s.name) === s.episode) || answeredHeld(s);
 
-// The phone's conductor, a sibling of the lobby's: stay on the session
-// being answered while it still waits; once it is answered, skipped or
-// stops waiting, move to the next one in the lobby's own queue order.
-// A pinned session (opened from the list) stays on screen even once
-// answered: you chose that one.
-// A draft in the composer holds the current session — it never yanks the
-// screen out from under your thumbs. A deferred session is skipped, like
-// a held one, unless a draft holds it.
-function pickCurrent() {
-  // A session just started from the New sheet is opened as soon as the
-  // fleet lists it (the lobby's poll may take a moment to see it). The
-  // switch waits while a reply is half-typed in the composer; Back to queue
-  // or opening another session (openSession) cancels it, and it gives up
-  // 30s after the launch returns (S.awaitNew.until).
-  if (S.awaitNew) {
-    const drafting = $('input').value.trim() !== '';
-    const listed = byName(S.awaitNew.name);
-    if (listed && !drafting) {
-      S.pinned = S.awaitNew.name; S.awaitNew = null;
-    } else if (Date.now() > S.awaitNew.until) {
-      toast(listed
-        ? S.awaitNew.name + ' is ready under ☰'
-        : S.awaitNew.name + ' started but isn’t listed yet; it will show up under ☰', { duration: 6000 });
-      S.awaitNew = null;
-    }
+// goView is the one way the view changes. Every user action (a click,
+// Skip, Back to queue, the list, j/k, a family link, a new session opening)
+// calls it plainly; conductTick passes {byConductor: true}. It never steps
+// the conductor: the next conductTick reads a user's move as the lobby
+// reads a client moving itself (a walk-away from the escortee snoozes it).
+// Callers render.
+function goView(v, opts) {
+  const byConductor = !!(opts && opts.byConductor);
+  if (v !== S.view) {
+    if (v === WebConductor.LOBBY && S.view !== WebConductor.LOBBY) S.lastView = S.view;
+    S.view = v;
+    S.detail = null; S.detailError = ''; S.screenTall = false;
+    pollDetail();
   }
-  if (S.pinned) {
-    if (byName(S.pinned)) return S.pinned;
-    S.pinned = null;
-  }
-  if (!S.conduct) return S.current && byName(S.current) ? S.current : null;
-  const cur = S.current && byName(S.current);
-  const typing = $('input').value.trim() !== '';
-  if (cur && typing) return cur.name;
-  if (cur && cur.waiting && !cur.deferred && !isHeld(cur)) return cur.name;
-  for (const name of S.queue) {
-    const s = byName(name);
-    if (s && !isHeld(s)) return name;
-  }
-  // Everything waiting was skipped: like the lobby's releaseSnoozes, a
-  // dry queue lets the skips go rather than show nothing forever.
-  if (S.queue.length && [...S.skipped.keys()].length) {
-    for (const name of S.queue) {
-      const s = byName(name);
-      if (s && !answeredHeld(s)) { S.skipped.clear(); return name; }
-    }
-  }
-  return null;
+  S.viewByConductor = byConductor;
 }
 
-// The session on screen (or the pinned one) is really gone: closed,
-// renamed, or the lobby answered "gone". Conduction moving on after an
-// answer never comes here. If it was the session on screen and the
-// composer holds a draft, the draft is kept and nothing is targeted, so a
-// Return can't send it to whichever session would have come next;
-// conduction pauses (and the toast says so) only if it was on. droppedWrite
-// means a reply, key or defer aimed at it was refused as "gone": every
-// message then says nothing was sent, so a tapped reply can't read as
-// delivered. Otherwise (no draft, or only the pinned session vanished
-// while another is on screen) a short note is enough and conduction, if
-// on, carries on.
+// conductTick runs the browser's conductor (the lobby's rules, in
+// webconductor.js) after each queue poll, in both layouts. Standby, or a
+// draft in the composer, freezes it: it never yanks the screen out from
+// under your thumbs. An answered episode reads as handed back (snapFor),
+// so the view moves on before the session's state catches up. The move is
+// applied (goView) before anything steps again, so the conductor never
+// mistakes its own move for a walk-away.
+function conductTick() {
+  if (!WebConductor.shouldTick({ conduct: S.conduct, draft: $('input').value })) return;
+  const snap = WebConductor.snapFor(S.sessions, S.queue, answeredHeld);
+  const to = WebConductor.settle(S.cond, snap, S.view, Date.now());
+  if (to !== null) goView(to, { byConductor: true });
+}
+
+// awaitNewTick opens a session just started from the New sheet as soon as
+// the fleet lists it (the lobby's poll may take a moment to see it). The
+// switch waits while a reply is half-typed in the composer; Back to queue
+// or opening another session (openSession) cancels it, and it gives up
+// 30s after the launch returns (S.awaitNew.until). Opening it is a manual
+// open, as if picked from the list.
+function awaitNewTick() {
+  if (!S.awaitNew) return;
+  const drafting = $('input').value.trim() !== '';
+  const listed = byName(S.awaitNew.name);
+  if (listed && !drafting) {
+    const name = S.awaitNew.name;
+    S.awaitNew = null;
+    goView(name);
+  } else if (Date.now() > S.awaitNew.until) {
+    toast(listed
+      ? S.awaitNew.name + ' is ready under ☰'
+      : S.awaitNew.name + ' started but isn’t listed yet; it will show up under ☰', { duration: 6000 });
+    S.awaitNew = null;
+  }
+}
+
+// The session on screen is really gone: closed, renamed, or the lobby
+// answered "gone". Conduction moving on after an answer never comes here.
+// The view goes to the switchboard (LOBBY; the phone's empty state) and the
+// conductor dispatches from there. If the composer holds a draft, the
+// draft is kept and nothing is targeted, so a Return can't send it to
+// whichever session comes next; conduction pauses (and the toast says so)
+// only if it was on. droppedWrite means a reply, key or defer aimed at it
+// was refused as "gone": every message then says nothing was sent, so a
+// tapped reply can't read as delivered. Otherwise a short note is enough
+// and conduction, if on, carries on. Returns false (and does nothing) for
+// a session that is not the one shown.
 // A pending end is never settled here: this may run on the detail poll's
 // "gone", before a queue poll has refreshed S.headless, so whether the
 // session ended or only lost its head pane is not known yet. The entry is
@@ -754,13 +760,11 @@ function pickCurrent() {
 // pollQueue runs; the draft or nothing-sent note is kept on it, so the
 // verdict's toast (which replaces this one) still says it.
 function sessionVanished(name, droppedWrite) {
-  if (!name || (name !== S.current && name !== S.pinned)) return false;
+  if (!name || name !== S.current) return false;
   const pend = S.endPending.get(name);
-  const wasCurrent = name === S.current;
-  if (S.pinned === name) S.pinned = null;
-  if (wasCurrent) { S.current = null; S.detail = null; S.detailError = ''; S.screenTall = false; }
+  goView(WebConductor.afterVanish(S.view, name));
   let note = '';
-  if (wasCurrent && $('input').value.trim() !== '') {
+  if ($('input').value.trim() !== '') {
     const pausedNow = S.conduct;
     S.conduct = false;
     note = (droppedWrite ? 'nothing was sent; ' : '') + 'your draft is kept' + (pausedNow ? ' and conducting is paused' : '');
@@ -779,7 +783,6 @@ function sessionVanished(name, droppedWrite) {
 }
 
 function forgetStale() {
-  for (const [name, ep] of [...S.skipped]) { const s = byName(name); if (!s || s.episode !== ep) S.skipped.delete(name); }
   for (const [name, a] of [...S.answered]) { const s = byName(name); if (!s || s.episode !== a.ep || Date.now() - a.at >= ANSWERED_HOLD_MS) S.answered.delete(name); }
 }
 
@@ -838,13 +841,12 @@ async function pollQueue() {
     forgetStale();
     // S.sessions lists every session, waiting or not: one missing from it
     // has closed or been renamed.
-    if (S.pinned && !byName(S.pinned)) sessionVanished(S.pinned);
     if (S.current && !byName(S.current)) sessionVanished(S.current);
     // After sessionVanished, so a pending end on screen is judged on this
     // poll's S.headless and announced once, here.
     settleEndPending();
-    const next = pickCurrent();
-    if (next !== S.current) { S.current = next; S.detail = null; S.detailError = ''; S.screenTall = false; pollDetail(); }
+    awaitNewTick();
+    conductTick();
     render();
   } catch (e) { pageError(e); }
 }
@@ -861,7 +863,7 @@ async function pollDetail() {
     S.detail = d; S.detailError = ''; S.detailAt = Date.now();
   } catch (e) {
     if (seq !== detailSeq || name !== S.current) return;
-    if (e.code === 'gone') { rearm = false; sessionVanished(name); S.current = null; pollQueue(); return; }
+    if (e.code === 'gone') { rearm = false; sessionVanished(name); pollQueue(); return; }
     try {
       S.detailError = e.message;
       if (isGlobalFailure(e)) handleApiFailure(e);
@@ -905,8 +907,8 @@ function handleApiFailure(e) {
 // lobby as a whole (not this one action): route it like a poll failure.
 // Returns true when it handled e. "gone" is a 404 too, so it is checked
 // before the global test, which would read 404 as "remote is off".
-// name is the session the write was aimed at: if it is the one on screen
-// (or pinned), sessionVanished says nothing was sent and, if it was on
+// name is the session the write was aimed at: if it is the one on screen,
+// sessionVanished says nothing was sent and, if it was on
 // screen with a draft, that the draft is kept (pausing conduction so the
 // draft can't drift to the next session); otherwise the server's message
 // is shown.
@@ -1229,37 +1231,37 @@ function sessionRow(s, fam) {
   return r;
 }
 
-// nextWaiting is the session conduction would show next if the one on
-// screen let go: the first queued, not held, other than the current one.
+// nextWaiting is the first queued session other than the current one whose
+// answer isn't held: who is waiting on you.
 function nextWaiting() {
   for (const name of S.queue) {
     const q = byName(name);
-    if (q && name !== S.current && !isHeld(q)) return q;
+    if (q && name !== S.current && !answeredHeld(q)) return q;
   }
   return null;
 }
 
-// A session you opened yourself (pinned), one held by a draft, or one left
-// on screen while conduction is paused never yanks away; when it isn't the one waiting on you, a sticky
-// bar names who is and goes there on tap.
+// A session you opened yourself, one held by a draft, or one left on
+// screen in standby is not moved on by the conductor until you hand it
+// back; when it isn't the one waiting on you, a sticky bar names who is
+// and goes there on tap.
 function nextBar(m, cur) {
   if (cur.waiting && !cur.deferred) return;
-  // Conducting with nothing holding the screen moves on by itself; a draft
-  // in the composer holds it, so say who is waiting then too.
-  if (!S.pinned && S.conduct && $('input').value.trim() === '') return;
+  // A conductor-driven view with nothing holding it moves on by itself; a
+  // draft in the composer holds it, so say who is waiting then too.
+  if (S.viewByConductor && S.conduct && $('input').value.trim() === '') return;
   const nx = nextWaiting();
   if (!nx) return;
   const bar = el('div', 'next-bar');
-  // The same sessions conduction would walk: not the one on screen, not held.
-  const more = S.queue.filter(n => { const q = byName(n); return n !== S.current && q && !isHeld(q); }).length - 1;
+  // The sessions waiting on you: not the one on screen, not answered.
+  const more = S.queue.filter(n => { const q = byName(n); return n !== S.current && q && !answeredHeld(q); }).length - 1;
   bar.append(el('span', null, '⏳'), el('span', 'next-name', (nx.emoji ? nx.emoji + ' ' : '') + nx.name + ' is waiting' + (more > 0 ? ' (+' + more + ')' : '')));
   const go = el('button', null, 'Go →');
   go.onclick = () => {
     // A draft stays in the composer and follows you: say so, so it can't
     // reach the next session unnoticed.
     if ($('input').value.trim() !== '') toast('Your draft is kept; it will now go to ' + nx.name, { err: true, duration: 5000 });
-    if (S.conduct) { S.awaitNew = null; S.pinned = null; S.current = null; pollQueue(); }
-    else openSession(nx.name);
+    openSession(nx.name);
   };
   bar.append(go);
   m.append(bar);
@@ -1294,8 +1296,8 @@ function familyLine(ds) {
 
 function openSession(name) {
   S.awaitNew = null;
-  S.pinned = name; S.current = name; S.detail = null; S.detailError = ''; S.screenTall = false;
-  closeSheet(); render(); pollDetail();
+  goView(name);
+  closeSheet(); render();
   window.scrollTo(0, 0);
 }
 
@@ -1436,7 +1438,7 @@ function renderSleeper(s) {
   facts.append(el('span', 'defer-reason', '⏸ blocked on: ' + (s.defer_reason || 'nothing recorded')));
   if (s.context_pct != null) facts.append(el('span', null, 'ctx ' + s.context_pct + '%'));
   if (s.model) facts.append(el('span', null, s.model));
-  if (S.pinned) facts.append(el('span', null, '📌 opened from list'));
+  if (!S.viewByConductor) facts.append(el('span', null, '📌 opened from list'));
   meta.append(facts);
   card.append(meta);
   m.append(card);
@@ -1525,7 +1527,7 @@ function renderDetail() {
   if (ds.context_pct != null) facts.append(el('span', null, 'ctx ' + ds.context_pct + '%'));
   if (ds.model) facts.append(el('span', null, ds.model));
   if (ds.deferred) facts.append(el('span', 'defer-reason', '⏸ deferred' + (ds.defer_reason ? ': ' + ds.defer_reason : '')));
-  if (S.pinned) facts.append(el('span', null, '📌 opened from list'));
+  if (!S.viewByConductor) facts.append(el('span', null, '📌 opened from list'));
   if (facts.childNodes.length) meta.append(facts);
   card.append(meta);
 
@@ -1809,8 +1811,10 @@ function renderComposer(s) {
   if (s.blocked) tgt.append(document.createTextNode(' · blocked: nothing can be typed into this dialog'));
   else if (s.dialog) tgt.append(document.createTextNode(' · question open: sending will offer to dismiss it'));
   else if (!s.waiting) tgt.append(document.createTextNode(' · busy: your message queues behind the turn'));
-  $('skipBtn').classList.toggle('hidden', !!S.pinned || !s.waiting);
-  $('queueBtn').classList.toggle('hidden', !S.pinned);
+  // Skip on a conductor-driven view, Back to queue on one you opened: both
+  // go to the switchboard, where the conductor takes the view on.
+  $('skipBtn').classList.toggle('hidden', !S.viewByConductor || !s.waiting);
+  $('queueBtn').classList.toggle('hidden', S.viewByConductor);
   $('deferBtn').textContent = s.deferred ? 'Undefer' : 'Defer';
   // The wrap-up command (teardown.command; empty means opted out, so no
   // button) only at an idle prompt: never into a dialog (it would become an
@@ -2415,13 +2419,28 @@ async function sendTyped() {
   }
 }
 
-$('skipBtn').onclick = () => {
-  const s = byName(S.current); if (!s) return;
-  S.skipped.set(s.name, s.episode);
-  input.value = ''; autosize();
+// Skip and Back to queue both leave for the switchboard: the conductor
+// reads it as a walk-away (snoozing a waiting escortee) and takes the
+// view on to the next waiting session, or back to the only one. Skip
+// drops the draft first; Back to queue refuses while one is typed, since
+// a draft freezes the conductor and the switchboard has no composer to
+// show it in.
+function backToQueue() {
+  if ($('input').value.trim() !== '') {
+    toast('Send or clear your draft first; it holds this session', { err: true, duration: 4000 });
+    return;
+  }
+  S.awaitNew = null;
+  goView(WebConductor.LOBBY);
+  render();
   pollQueue();
+}
+$('skipBtn').onclick = () => {
+  if (!byName(S.current)) return;
+  input.value = ''; autosize();
+  backToQueue();
 };
-$('queueBtn').onclick = () => { S.awaitNew = null; S.pinned = null; S.current = null; pollQueue(); };
+$('queueBtn').onclick = backToQueue;
 $('escBtn').onclick = () => {
   const s = byName(S.current); if (!s) return;
   doKey(s.name, '', 'Escape', false, s.waiting ? 'Dismissed' : 'Interrupted ' + s.name);
@@ -2853,7 +2872,7 @@ function editSleeperBlocker(name) {
   });
 }
 
-$('conductBtn').onclick = () => { S.conduct = !S.conduct; if (S.conduct) S.pinned = null; pollQueue(); render(); };
+$('conductBtn').onclick = () => { S.conduct = !S.conduct; pollQueue(); render(); };
 
 // ---------- keyboard / viewport (iOS) ----------
 // iOS Safari doesn't resize the layout viewport for the keyboard, so the
@@ -2988,8 +3007,8 @@ function onShortcut(e) {
     // Sleep. (s stays Skip here: the phone's queue walk needs it.)
     $('sleepBtn').click();
   } else if (k === 's') {
-    // A pinned session has no Skip; the same key goes back to the queue.
-    const b = $(S.pinned ? 'queueBtn' : 'skipBtn');
+    // A session you opened has no Skip; the same key goes back to the queue.
+    const b = $(S.viewByConductor ? 'skipBtn' : 'queueBtn');
     if (!b.classList.contains('hidden')) b.click(); else done = false;
   } else if (k === 'd') {
     $('deferBtn').click();
