@@ -396,7 +396,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 }
 /* ---------- wide (desktop): sidebar | center ---------- */
 #sidebar { display: none; }
-.kbd-hint { display: none; }
+.sv-footer { display: none; }
 .kbd-only { display: none; }
 @media (min-width: 1200px) {
   :root {
@@ -460,6 +460,9 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
      Conduct and + (space, n). The session view keeps them until its own
      footer and keys land. */
   #listBtn { display: none; }
+  /* The footers' space and n keys (clickable) replace Conduct and +; the
+     elements stay for the phone and the code that reads them. */
+  #conductBtn, #newBtn { display: none; }
   #newSheet {
     inset: 8vh auto auto 50%; transform: translateX(-50%);
     width: min(640px, 92vw); max-height: 80vh;
@@ -476,15 +479,15 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .opt { min-width: 0; }
   .opt > span:last-child { min-width: 0; overflow-wrap: anywhere; }
   .kbd-only:not(.hidden) { display: inline-flex; }
-  .kbd-hint { display: block; color: var(--faint); font-size: 12px; margin: 4px 2px 12px; }
   /* Alone in the grid, the empty state spans both columns so it centers. */
   .empty { grid-column: 1 / -1; }
 
   /* ---------- the switchboard view (nothing open) ----------
      The terminal lobby drawn in HTML: switchboardtui.go's View, its
      lipgloss colours copied as --sw-* (ANSI 256 index noted). Dark in
-     both themes: it is a terminal. */
-  body.sw {
+     both themes: it is a terminal. The session view (body.sv) shares
+     the palette. */
+  body.sw, body.sv {
     --sw-bg: #101216; --sw-fg: #e4e4e4; --sw-ink: #080808;      /* 232 */
     --sw-wait: #ffaf00;      /* 214 swWaitStyle */
     --sw-busy: #00afff;      /* 39 swBusyStyle */
@@ -592,6 +595,125 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .sw-footer { color: var(--sw-faint); overflow: hidden; text-overflow: ellipsis; }
   .sw-footer .sw-key[data-act] { cursor: pointer; }
   .sw-footer .sw-key[data-act]:hover { color: var(--sw-fg); text-decoration: underline; }
+
+  /* ---------- the session view (a session open) ----------
+     The terminal's session head (tui.go View) over the live screen, then
+     the answers, the composer and the key footer: the same monospace dark
+     look as the switchboard. */
+  body.sv { background: var(--sw-bg); color: var(--sw-fg); }
+  body.sv header { display: none; }
+  body.sv main, body.sv .composer {
+    font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  body.sv main { padding-top: 14px; }
+  body.sv .banner { border-radius: 0; background: none; color: var(--sw-wait); padding: 0 1ch; margin: 0 0 .5em; font-size: inherit; }
+  body.sv .next-bar {
+    border-radius: 0; background: var(--sw-sel-bg); border: 0; border-left: 2px solid var(--sw-wait);
+    padding: 2px 1ch; margin: 0 0 .75em; font-size: inherit;
+  }
+  body.sv .next-bar button { border-radius: 0; background: var(--sw-wait); color: var(--sw-ink); padding: 0 1ch; font: inherit; font-weight: 700; }
+  .sv-head { white-space: pre; padding: 0 1ch .5em; border-bottom: 1px solid var(--sw-border); margin-bottom: .75em; }
+  .sv-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .sv-line .sw-dim { color: var(--sw-faint); }
+  .sv-name { font-weight: 700; }
+  .sv-st.wait { color: var(--sw-wait); }
+  .sv-st.busy { color: var(--sw-busy); }
+  .sv-st.unknown, .sv-model { color: var(--sw-unknown); }
+  .sv-defer { color: var(--sw-defer); }
+  .sv-close { color: var(--sw-close); }
+  .sv-warn { color: var(--sw-wait); }
+  /* Task 7b's CONDUCTING → <name> badge goes here; empty until then. */
+  .sv-conducting:empty { display: none; }
+  .sv-link { font: inherit; color: var(--sw-faint); background: none; border: 0; padding: 0; cursor: pointer; }
+  .sv-link:hover { color: var(--sw-fg); text-decoration: underline; }
+  .sv-head .prchip { font-size: inherit; }
+  .sv-head .sw-meter { padding-left: 0; }
+  .sv-head .sw-meter .sv-ctxbar { flex: 0 1 20ch; }
+  .sv-row { display: flex; white-space: pre; overflow: hidden; }
+  .sv-row .sv-lab { color: var(--sw-faint); flex: none; }
+  .sv-row .sv-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sw-faint); }
+  .sv-row.subject .sv-txt { color: var(--sw-fg); font-weight: 700; }
+  /* The context excerpt: a collapsed rule that opens on click. */
+  .sv-ctx { margin: 0 0 .75em; }
+  .sv-ctx-tog { font: inherit; color: var(--sw-faint); background: none; border: 0; padding: 0 1ch; cursor: pointer; width: 100%; text-align: left; }
+  .sv-ctx-tog:hover { color: var(--sw-fg); }
+  .sv-ctx-body { display: none; max-height: 40vh; overflow-y: auto; padding: .25em 1ch .5em 3ch; border-left: 1px solid var(--sw-border); margin-left: 1ch; }
+  .sv-ctx.open .sv-ctx-body { display: block; }
+  .sv-ctx-trunc { color: var(--sw-unknown); font-style: italic; }
+  .sv-ctx-item { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 .5em; }
+  .sv-ctx-item.you { color: var(--sw-faint); }
+  .sv-ctx-item.you::before { content: '❯ '; }
+  .sv-ctx-item.queued { color: var(--sw-wait); }
+  .sv-ctx-item.queued::before { content: '❯ queued: '; }
+  .sv-ctx-item.tool { color: var(--sw-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sv-ctx-item.tool b { color: var(--sw-fg); }
+  /* The live screen: the preview box's frame, as the main body. */
+  body.sv .screen-card { margin: 0; border: 1px solid var(--sw-border); border-radius: 0; background: var(--sw-bg); }
+  body.sv .screen-bar { border: 0; padding: 0 1ch; font-size: inherit; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--sw-unknown); }
+  /* Room under it for the head and the answers, so a dialog's options show
+     without a scroll; the screen scrolls inside itself. */
+  body.sv .screen, body.sv .screen.tall {
+    background: var(--sw-bg); color: var(--sw-fg); font-size: 12.5px; padding: .25em 1ch .5em;
+    max-height: max(220px, calc(100vh - var(--composer-h, 140px) - 340px));
+  }
+  /* Answers: terminal rows with their digit, not cards. */
+  body.sv .section-label { font-size: inherit; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--sw-faint); margin: 1em 1ch .25em; }
+  body.sv .section-label::after { content: ''; flex: 1; border-top: 1px solid var(--sw-border); margin-left: 1ch; }
+  body.sv .spark { color: var(--sw-wait); }
+  body.sv .opts { grid-template-columns: repeat(auto-fill, minmax(36ch, 1fr)); gap: 2px 2ch; }
+  body.sv .opt, body.sv .sugg, body.sv .fixed, body.sv .key {
+    border-radius: 0; background: none; border: 0; font: inherit; color: var(--sw-fg); min-height: 0;
+  }
+  body.sv .opt, body.sv .sugg-send { padding: 1px 1ch; gap: 1ch; align-items: baseline; }
+  body.sv .opt:hover, body.sv .sugg:hover, body.sv .fixed:hover, body.sv .key:hover { background: var(--sw-sel-bg); }
+  body.sv .opt { font-weight: 700; }
+  body.sv .opt-desc { font-size: inherit; color: var(--sw-faint); font-weight: 400; margin: 0; }
+  body.sv .keynum {
+    width: auto; height: auto; border-radius: 0; padding: 0 1ch; background: var(--sw-wait); color: var(--sw-ink); font-weight: 700;
+  }
+  body.sv .suggestions { gap: 2px; }
+  body.sv .sugg-send { min-height: 0; display: grid; grid-template-columns: auto 1fr; column-gap: 1ch; }
+  body.sv .sugg-send > .keynum { grid-row: span 2; align-self: start; }
+  body.sv .sugg-send > :not(.keynum) { grid-column: 2; }
+  body.sv .sugg-label { font-weight: 700; }
+  body.sv .sugg-text { font-size: inherit; color: var(--sw-faint); margin: 0; white-space: pre-wrap; }
+  body.sv .sugg-edit { width: 4ch; border-left: 0; color: var(--sw-faint); font-size: inherit; }
+  body.sv .shimmer { height: 1.5em; border-radius: 0; background: linear-gradient(90deg, var(--sw-bg) 0%, var(--sw-sel-bg) 50%, var(--sw-bg) 100%); background-size: 200% 100%; }
+  body.sv .note { font-size: inherit; color: var(--sw-faint); padding: 0 1ch; }
+  body.sv .note.bad { color: var(--sw-red); }
+  body.sv .fixed-row { gap: 0 2ch; padding: 0 1ch; }
+  body.sv .fixed { padding: 0 1ch; font-weight: 400; color: var(--sw-faint); }
+  body.sv .fixed::before { content: '❯ '; }
+  body.sv .keys { display: flex; gap: 1ch; padding: 0 1ch; }
+  body.sv .key { height: auto; padding: 0 1ch; border: 1px solid var(--sw-border); font-weight: 400; }
+  body.sv .sleep-acts { padding: 0 1ch; }
+  /* The composer: the terminal's ❯ prompt between rules, the action key
+     chips over it and the key footer under it. */
+  body.sv .composer { background: var(--sw-bg); backdrop-filter: none; -webkit-backdrop-filter: none; border-top: 0; padding: 6px 22px 8px; }
+  body.sv .composer-inner { max-width: var(--center-w); }
+  body.sv .actions { gap: 2ch; margin: 0 0 4px; padding: 0 1ch; }
+  body.sv .act, body.sv .sleep-acts .act {
+    height: auto; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; color: var(--sw-faint); cursor: pointer;
+    white-space: pre;
+  }
+  body.sv .act:hover { color: var(--sw-fg); text-decoration: underline; }
+  body.sv .act .sv-k { color: var(--sw-fg); font-weight: 700; }
+  body.sv .act.danger, body.sv .act.danger .sv-k { color: var(--sw-close); }
+  body.sv .target { font-size: inherit; color: var(--sw-unknown); margin: 0 1ch 2px; }
+  body.sv .target b { color: var(--sw-faint); }
+  body.sv .inputrow { border-top: 1px solid var(--sw-border); border-bottom: 1px solid var(--sw-border); align-items: center; gap: 0; }
+  body.sv .inputrow::before { content: '❯'; padding: 0 1ch; color: var(--sw-fg); }
+  body.sv textarea {
+    font: inherit; background: none; border: 0; border-radius: 0; color: var(--sw-fg); min-height: 0; padding: 6px 0;
+  }
+  body.sv .send { height: auto; min-width: 0; border-radius: 0; background: none; color: var(--sw-faint); font: inherit; padding: 0 1ch; }
+  body.sv .send:hover { color: var(--sw-fg); }
+  /* It wraps rather than cut a key off on a narrower window. */
+  body.sv .sv-footer { display: block; color: var(--sw-faint); padding: 4px 1ch 0; font-size: 12px; }
+  .sv-footer .sw-key { white-space: nowrap; }
+  body.sv main > .sv-footer { padding-top: 1em; }
+  .sv-footer .sw-key[data-act] { cursor: pointer; }
+  .sv-footer .sw-key[data-act]:hover { color: var(--sw-fg); text-decoration: underline; }
 }
 </style>
 </head>
@@ -634,6 +756,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
       <textarea id="input" rows="1" placeholder="Message…" enterkeyhint="send" autocapitalize="sentences" autocomplete="off"></textarea>
       <button class="send" id="sendBtn" aria-label="Send">↑</button>
     </div>
+    <div class="sv-footer" id="svFooter"></div>
   </div>
 </div>
 
@@ -1235,10 +1358,12 @@ function render() {
   document.body.classList.toggle('no-token', !token);
   $('sidebar').classList.toggle('hidden', !token);
   document.body.classList.toggle('sw', !!token && swShown());
+  document.body.classList.toggle('sv', !!token && WIDE.matches && !swShown());
   if (!token) { renderSetup(false); return; }
   if (WIDE.matches) renderSidebar();
   if (!$('sheet').classList.contains('hidden')) renderSheet();
   if (swShown()) { renderSwitchboard(); return; }
+  if (WIDE.matches) { renderSessionView(); return; }
   if (!S.current) { renderEmpty(); return; }
   renderDetail();
 }
@@ -1559,6 +1684,8 @@ function renderSleeper(s) {
   const m = document.createDocumentFragment();
   apiBanner(m);
   nextBar(m, s);
+  const wide = WIDE.matches;
+  if (wide) m.append(svHead(s));
   const card = el('div', 'card');
   const head = el('div', 'sess-head');
   head.append(swatch(s.color));
@@ -1584,7 +1711,7 @@ function renderSleeper(s) {
   if (!S.viewByConductor) facts.append(el('span', null, '📌 opened from list'));
   meta.append(facts);
   card.append(meta);
-  m.append(card);
+  if (!wide) m.append(card);
   m.append(el('div', 'section-label', 'Asleep'));
   m.append(el('div', 'note', s.name + ' is asleep: its tmux session is shut down and only its record is kept. Wake brings it back, still deferred; Undefer wakes it and clears the defer.'));
   const acts = el('div', 'sleep-acts');
@@ -1596,7 +1723,8 @@ function renderSleeper(s) {
     acts.append(b);
   });
   m.append(acts);
-  if (WIDE.matches) m.append(el('div', 'kbd-hint', 's undefer · S edit blocker · j/k next/prev · ⌘F search · ? help'));
+  // No composer here, so the key footer sits under the buttons.
+  if (wide) m.append(svFooter(el('div', 'sv-footer')));
   $('main').replaceChildren(m);
   $('composer').classList.add('hidden');
   setComposerHeight();
@@ -1631,6 +1759,14 @@ function renderDetail() {
   }
   const detailErr = !d && !!S.detailError;
   nextBar(m, s);
+  const wide = WIDE.matches;
+  // Wide: the session head's lines and the context excerpt over the screen,
+  // in place of the card.
+  if (wide) {
+    m.append(svHead(ds, d));
+    const cx = svExcerpt(ds, d);
+    if (cx) m.append(cx);
+  }
 
   const card = el('div', 'card');
   const head = el('div', 'sess-head');
@@ -1674,17 +1810,10 @@ function renderDetail() {
   if (facts.childNodes.length) meta.append(facts);
   card.append(meta);
 
-  m.append(card);
-
-  // Wide only: what the keyboard does here (the handler is onShortcut).
-  // It sits right under the screen, or under the options when there are
-  // some.
-  const appendKbdHint = () => {
-    if (WIDE.matches && (ds.waiting || ds.dialog)) {
-      after.append(el('div', 'kbd-hint', '1–9 choose · j/k next/prev · s skip · d defer · S sleep · / reply · ⌘F search · ? help'));
-    }
-  };
-  if (!(ds.dialog && (fc && fc.options || []).some(o => !o.free && o.n >= 1 && o.n <= 9))) appendKbdHint();
+  if (!wide) m.append(card);
+  // The digits the dialog's own buttons take: suggestions number on from
+  // there (wide only, where 1-9 are keys).
+  let digitsUsed = 0;
 
   // Dialog: its choices as labelled buttons, then the raw keys, right under
   // the screen whose bottom shows the dialog, like the terminal's own input.
@@ -1706,12 +1835,13 @@ function renderDetail() {
         b.append(el('span', 'keynum', k), lab);
         b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }));
         opts.append(b);
+        digitsUsed = Math.max(digitsUsed, o.n);
       });
       after.append(opts);
-      appendKbdHint();
     }
     if (!d && !rows.length) after.append(el('div', 'note', 'Reading the screen…'));
     const keys = el('div', 'keys');
+    if (d && !rows.length) digitsUsed = 4;
     if (d && !rows.length) ['1', '2', '3', '4'].forEach(k => {
       const b = el('button', 'key', k);
       b.dataset.key = k;
@@ -1807,6 +1937,7 @@ function renderDetail() {
       const draftedForDialog = asked === '' && sg.items.some(it => it.key);
       const stale = (asked !== now && !unread) || (draftedForDialog && noDialog);
       const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
+      if (wide) svNumberChips(chips, digitsUsed);
       if (chips.length) box.append(...chips);
       if (unread && sg.items.some(it => it.key)) box.append(el('div', 'note', 'Can’t read the question right now; key picks hidden.'));
       // Once the question has closed there is no later one to redraft for
@@ -1975,7 +2106,188 @@ function renderComposer(s) {
   // here too: on the account dialog Esc exits Claude Code.)
   $('escBtn').classList.toggle('hidden', s.waiting && !s.dialog);
   $('escBtn').textContent = s.waiting ? 'Esc' : 'Interrupt';
+  svChips(s);
   setComposerHeight();
+}
+
+// ---------- the wide session view ----------
+// renderSessionView draws an open session on a wide screen as the
+// terminal's session head: svHead's lines, the context excerpt, the live
+// screen, the answers (options, numbered suggestions, quick replies), the
+// composer with its action key chips, and the key footer. renderDetail
+// (and renderSleeper) build it: they are what the screen card's scroll
+// hold replays, and they branch on WIDE for the head and the chips.
+const SV_FOOTER = '? keys · space conduct/standby · esc skip · tab reply · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart';
+function renderSessionView() {
+  if (!S.current) { renderEmpty(); return; }
+  renderDetail();
+  // The footer under the composer; a sleeper (no composer) draws its own.
+  const f = $('svFooter');
+  if (!f.childNodes.length) svFooter(f);
+}
+// svFooter fills node with SV_FOOTER, its clickable keys (those the header's
+// buttons used to give the mouse) wired as the switchboard's are.
+function svFooter(node) {
+  SV_FOOTER.split(' · ').forEach((k, i) => {
+    if (i) node.append(document.createTextNode(' · '));
+    const span = el('span', 'sw-key', k);
+    const key = k.split(' ')[0];
+    if (key === '?' || key === 'space') { span.dataset.act = key; span.title = 'Click or press ' + key; }
+    node.append(span);
+  });
+  node.addEventListener('click', e => {
+    const k = e.target instanceof Element && e.target.closest('[data-act]');
+    if (k) SW_FOOTER_ACTS[k.dataset.act]();
+  });
+  return node;
+}
+// svHead is the session head (tui.go View) for ds: the state line (name,
+// state + elapsed, model, the conducting slot, parent, PR, children), the
+// meters line (account, context bar, its 5h/burn/wk gauges), then the
+// topic/now/last rows. The API has no branch, so none is drawn.
+function svHead(ds) {
+  const now = Date.now();
+  const head = el('div', 'sv-head');
+  const sep = () => el('span', 'sw-dim', ' · ');
+  const l1 = el('div', 'sv-line');
+  const name = el('span', 'sv-name', (ds.emoji ? ds.emoji + ' ' : '') + ds.name);
+  l1.append(name, el('span', 'sw-dim', '  '));
+  const snoozed = WebConductor.isSnoozed(S.cond, ds, now);
+  const [emo, st, cls] = swRowState(ds, snoozed, now);
+  const elapsed = !ds.sleeping && ds.since_unix ? ' ' + swDuration(now / 1000 - ds.since_unix) : '';
+  l1.append(el('span', 'sv-st ' + cls, (emo ? emo + ' ' : '') + st + elapsed));
+  if (ds.model) l1.append(sep(), el('span', 'sv-model', ds.model));
+  // Task 7b fills this with CONDUCTING → <name> while conducting.
+  l1.append(el('span', 'sv-conducting'));
+  if (ds.parent) {
+    const p = el('button', 'sv-link', '← ' + ds.parent);
+    p.title = 'Open ' + ds.parent + ', which launched this session';
+    p.onclick = () => openSession(ds.parent);
+    l1.append(sep(), p);
+  } else if (ds.from) {
+    const g = el('span', 'sw-dim', '← ' + ds.from);
+    g.title = 'launched from ' + ds.from + '; that link could not be confirmed';
+    l1.append(sep(), g);
+  }
+  const pc = prChip(ds, true);
+  if (pc) l1.append(sep(), pc);
+  (ds.children || []).filter(byName).forEach(k => {
+    const b = el('button', 'sv-link', '└ ' + k);
+    b.title = 'Open ' + k + ', launched from this session';
+    b.onclick = () => openSession(k);
+    l1.append(sep(), b);
+  });
+  if (ds.queue) l1.append(sep(), el('span', 'sw-dim', ds.queue + '/' + S.queue.length + ' in queue'));
+  if (!S.viewByConductor) l1.append(sep(), el('span', 'sw-dim', 'opened by hand'));
+  if (!S.online) l1.append(sep(), el('span', 'sv-warn', 'offline: lobby not reachable, retrying…'));
+  head.append(l1);
+
+  // Meters: the account, its context, then that account's gauges.
+  const l2 = el('div', 'sw-meter sv-line');
+  const acct = ds.account || '';
+  if (acct) { const a = el('span', null, acct + ' '); const c = swAccountColor(acct); if (c) a.style.color = c; l2.append(a); }
+  l2.append(el('span', null, 'ctx'));
+  const pct = ds.context_pct;
+  const cb = swMeterBar({ used_pct: pct == null ? 0 : pct, color: pct == null ? '' : swThreshold(pct) });
+  cb.classList.add('sv-ctxbar');
+  l2.append(cb, el('span', null, pct == null ? '—' : pct + '%'));
+  const b = acct ? (S.accounts || []).find(a => a.name === acct && a.five_hour) : null;
+  const budget = b || (S.budget && S.budget.five_hour ? S.budget : null);
+  if (budget) {
+    const r = swMeterRow('', '', 0, budget);
+    l2.append(el('span', 'sw-dim', ' · '), ...Array.from(r.childNodes).slice(1));
+  }
+  head.append(l2);
+
+  // The context rows: the subject (topic) first and bold, as promptRows.
+  const row = (label, text, subject, cls) => {
+    const r = el('div', 'sv-row' + (subject ? ' subject' : ''));
+    r.append(el('span', 'sv-lab', label + ' ❯ '), el('span', 'sv-txt' + (cls ? ' ' + cls : ''), text || '—'));
+    return r;
+  };
+  if (ds.topic || ds.summary) {
+    head.append(row('topic', ds.topic, true));
+    head.append(row('now  ', ds.summary, false));
+    if (ds.prompt) head.append(row('last ', ds.prompt, false));
+  } else head.append(row('last ', ds.prompt, true));
+  if (ds.closing) head.append(row('close', ds.closing, false, 'sv-close'));
+  if (ds.deferred || ds.sleeping) head.append(row('defer', ds.defer_reason || 'nothing recorded', false, 'sv-defer'));
+  return head;
+}
+// SVX keeps the excerpt's open state per session and its node while the
+// payload is unchanged, so a poll does not reset its scroll.
+const SVX = { name: null, open: false, sig: null, node: null };
+// svExcerpt is the context excerpt (what happened since your last message,
+// 2026-12-04 design) as a collapsed line that opens on click; null when
+// the session payload has none.
+function svExcerpt(ds, d) {
+  if (SVX.name !== ds.name) { SVX.name = ds.name; SVX.open = false; SVX.sig = null; SVX.node = null; }
+  const cx = d && d.context;
+  const items = cx && cx.items || [];
+  if (!items.length) return null;
+  const sig = JSON.stringify(cx);
+  if (SVX.node && SVX.sig === sig) return SVX.node;
+  const node = el('div', 'sv-ctx' + (SVX.open ? ' open' : ''));
+  const tog = el('button', 'sv-ctx-tog');
+  const steps = items.filter(it => it.kind !== 'queued').length;
+  const setTog = () => { tog.textContent = (SVX.open ? '▾' : '▸') + ' since your last message · ' + steps + ' step' + (steps === 1 ? '' : 's'); };
+  setTog();
+  const body = el('div', 'sv-ctx-body');
+  if (cx.truncated) body.append(el('div', 'sv-ctx-trunc', 'earlier activity not shown'));
+  items.forEach(it => {
+    const text = it.text || '';
+    if (it.kind === 'prompt') body.append(el('div', 'sv-ctx-item you', text));
+    else if (it.kind === 'queued') body.append(el('div', 'sv-ctx-item queued', text));
+    else if (it.kind === 'tool') {
+      const t = el('div', 'sv-ctx-item tool');
+      t.append(el('b', null, it.tool || 'Tool'), document.createTextNode(text ? ' ' + text : ''));
+      t.title = text;
+      body.append(t);
+    } else body.append(el('div', 'sv-ctx-item', text));
+  });
+  tog.onclick = () => {
+    SVX.open = !SVX.open;
+    node.classList.toggle('open', SVX.open);
+    setTog();
+    if (SVX.open) body.scrollTop = body.scrollHeight;
+  };
+  node.append(tog, body);
+  SVX.node = node; SVX.sig = sig;
+  return node;
+}
+// svNumberChips numbers the text suggestions for 1-9 after the digits the
+// dialog's buttons take (from), so a digit picks them. A key suggestion
+// keeps its dialog digit; the numbering also skips past those.
+function svNumberChips(chips, from) {
+  let n = from;
+  chips.forEach(c => { const k = c.querySelector('[data-key]'); if (k) n = Math.max(n, Number(k.dataset.key) || 0); });
+  chips.forEach(c => {
+    if (c.classList.contains('key-sugg') || n >= 9) return;
+    n++;
+    const b = c.querySelector('.sugg-send');
+    b.dataset.key = String(n);
+    b.prepend(el('span', 'keynum', String(n)));
+  });
+}
+// svChips labels the action row as the terminal's key chips on a wide
+// screen (d defer, s sleep, x wrap up, X close ...), and puts the phone's
+// words back otherwise. The buttons, their IDs and handlers are unchanged.
+function svChips(s) {
+  const wide = WIDE.matches;
+  const chip = (id, key, label, phone) => {
+    const b = $(id);
+    if (!wide) { if (phone != null) b.textContent = phone; return; }
+    b.replaceChildren(el('span', 'sv-k', key), document.createTextNode(' ' + label));
+  };
+  chip('skipBtn', 'esc', 'skip', 'Skip ⏭');
+  chip('queueBtn', 'esc', 'back', 'Back to queue');
+  chip('deferBtn', 'd', s.deferred ? 'undefer' : 'defer');
+  chip('sleepBtn', 's', 'sleep', 'Sleep');
+  chip('doneBtn', 'x', 'wrap up');
+  const mode = endMode(s);
+  chip('endBtn', mode === 'end' ? 'x' : 'X', 'close');
+  chip('escBtn', '⎋', s.waiting ? 'send Esc' : 'interrupt');
+  chip('helpBtn', '?', 'keys', '?');
 }
 
 // renderEndBtn shows End session only once the wrap-up says ready, and

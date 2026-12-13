@@ -3389,3 +3389,18 @@ func TestWebRemoteWideHasSwitchboard(t *testing.T) {
 		}
 	}
 }
+
+// TestWebRemoteWideHasSessionView: the wide page draws an open session as
+// the terminal's session head (head line, screen, answers, composer) with
+// the session view's exact key footer.
+func TestWebRemoteWideHasSessionView(t *testing.T) {
+	page := string(webRemoteHTML)
+	for _, want := range []string{
+		"function renderSessionView(",
+		"? keys · space conduct/standby · esc skip · tab reply · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+}
