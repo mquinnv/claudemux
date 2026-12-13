@@ -101,13 +101,17 @@ const shots = {
     await pg.close();
     console.log('shoot: web-status.png');
   },
-  // The remote on a desktop browser, opened on the idle docs-site session.
+  // The remote on a desktop browser: the switchboard's session view, where
+  // the browser's conductor escorts it on load (acme-api, the queue head),
+  // once the arrival card has gone and the suggestions are in.
   async remote(browser) {
     const pg = await browser.newPage({ deviceScaleFactor: 2, viewport: { width: 1680, height: 1360 } });
     await pg.goto(`${webURL}/remote#token=${remoteToken}`);
-    await pg.waitForSelector('#sideList .row');
-    await pg.locator('#sideList .row', { hasText: 'docs-site' }).first().click();
-    await pg.waitForFunction(() => document.querySelector('main')?.innerText.includes('Merge it'), null, { timeout: 15000 });
+    await pg.waitForFunction(() => {
+      const t = document.querySelector('main')?.innerText ?? '';
+      return t.includes('CONDUCTING → acme-api') && t.includes('suggested: Yes')
+        && document.getElementById('arrival')?.classList.contains('hidden');
+    }, null, { timeout: 15000 });
     await sleep(800);
     await pg.screenshot({ path: path.join(OUT, 'remote-desktop.png') });
     await pg.close();
