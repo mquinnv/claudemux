@@ -1322,6 +1322,7 @@ async function doSend(name, episode, text, opts = {}) {
     afterAnswer(name, episode);
     if (opts.clearInput) { $('input').value = ''; autosize(); }
     toast('Sent to ' + name, { duration: 1400 });
+    return true;
   } catch (e) {
     if (e.code === 'dismissed_draft') {
       // The Esc has already landed and the dialog is gone, so the session
@@ -1362,6 +1363,7 @@ async function doSend(name, episode, text, opts = {}) {
       toast(e.message, { err: true });
     }
   }
+  return false;
 }
 
 // After "Dismiss and send" found a draft behind the dialog: fetch the
@@ -2772,6 +2774,9 @@ function swBuild() {
   SW.find.append(el('span', null, 'find: '), SW.findInput);
   SW.findInput.addEventListener('input', () => { FIND.q = SW.findInput.value; swFindSelect(0); });
   SW.findInput.addEventListener('keydown', swFindKey);
+  // Clicking away from an empty find closes it; one with a query stays
+  // (dimmed rows and all) until Esc.
+  SW.findInput.addEventListener('blur', () => { if (FIND.on && !SW.findInput.value) closeFind(false); });
   SW.footer = el('div', 'sw-footer');
   SW_FOOTER.split(' · ').forEach((k, i) => {
     if (i) SW.footer.append(document.createTextNode(' · '));
@@ -3749,9 +3754,12 @@ function settleEndPending() {
 // deferSession is the Defer button and the d key: defer name with a reason,
 // or undefer it. Text typed in the composer seeds the reason only when name
 // is the session on screen (the composer is addressed to it).
-async function deferSession(name) {
+// opts.ask (the d key) asks what unblocked a deferred session first, as
+// the terminal's d does (undeferWithNote); the button undefers at once.
+async function deferSession(name, opts) {
   // A sleeper's defer is cleared by Undefer (it has to wake first).
   const s = byName(name); if (!s || s.sleeping) return;
+  if (s.deferred && opts && opts.ask) { undeferWithNote(s.name); return; }
   if (s.deferred) {
     try {
       await api('/api/remote/defer', { name: s.name, on: false, reason: '' });
@@ -3786,6 +3794,39 @@ async function deferSession(name) {
   });
 }
 $('deferBtn').onclick = () => deferSession(S.current);
+// undeferMessage is deferpub.go's: what the session is told when its
+// blocker clears. A slash command goes as typed.
+function undeferMessage(blocker, text) {
+  if (text.startsWith('/')) return text;
+  return blocker ? 'Blocker cleared (was: ' + blocker + '): ' + text : 'Blocker cleared: ' + text;
+}
+// undeferWithNote is the terminal's d on a deferred session: it asks what
+// unblocked it. An empty answer just clears the defer; otherwise the note
+// is sent to the session (the reply path: episode, draft and dialog
+// checks) and the defer is cleared once it has landed, as the lobby's
+// undeferCmd types the note and then clears the mark. A session showing a
+// question can't take it (undeferBlocked), and the sheet says so.
+function undeferWithNote(name) {
+  const s0 = byName(name); if (!s0 || s0.sleeping || !s0.deferred) return;
+  const was = s0.defer_reason || '';
+  reasonSheet({ title: 'What unblocked ' + name + '?', body: 'Tells it this, then clears the defer. Leave it empty to just clear the defer.', goLabel: 'Undefer' }, '', async (note, showErr) => {
+    const s = byName(name);
+    if (!s) { toast(name + ' is gone; nothing sent', { err: true }); return true; }
+    if (note) {
+      if (s.dialog || s.blocked) { showErr('Not sent: ' + name + ' is showing a question. Answer it first, or leave this empty to just clear the defer.'); return false; }
+      if (!(await doSend(s.name, s.episode, undeferMessage(was, note), { noEscape: true }))) return true;
+    }
+    try {
+      await api('/api/remote/defer', { name: s.name, on: false, reason: '' });
+      toast('Undeferred ' + s.name, { duration: 1400 });
+    } catch (e) {
+      if (e.code === 'unconfirmed') toast(e.message, { err: true, duration: 8000 });
+      else if (!handleWriteFailure(e, s.name)) toast(e.message, { err: true });
+    }
+    pollQueue();
+    return true;
+  });
+}
 // editBlocker is the terminal's D: the defer prompt pre-filled with the
 // recorded blocker, so it can be corrected in place; on a row that is not
 // deferred it defers with what is typed. A sleeper's is edited asleep.
@@ -4038,8 +4079,13 @@ function closeKey() {
 function restartKey() {
   const s = byName(S.current); if (!s) return false;
   if (s.sleeping) { toast(s.name + ' is asleep; wake it first', { err: true, duration: 3000 }); return; }
+  // The prompt takes the next key, so it is armed only where it shows: not
+  // before the session's detail has loaded, nor while a scroll holds the
+  // re-render.
+  if (!S.detail || S.detail.session.name !== s.name) { toast('loading…', { duration: 1400 }); return; }
   KEYS.restart = { name: s.name, episode: s.episode };
   render();
+  if (!$('main').querySelector('.sv-prompt')) { KEYS.restart = null; toast('loading…', { duration: 1400 }); }
 }
 async function restartGo(fresh) {
   const r = KEYS.restart;
@@ -4067,12 +4113,13 @@ const SWITCHBOARD_KEYS = [
   [['/'], 'Find session by name or PR # (Enter opens, ↓↑ walk the matches, Esc cancels)', () => openFind()],
   [['n'], 'New session (project picker)', () => openNewSheet()],
   [['N'], 'New session, choose account first', () => openNewSheet({ accounts: true })],
-  [['d'], 'Defer and say why / undefer', () => {
+  [['d'], 'Defer and say why / undefer and say what unblocked it', () => {
     const s = byName(S.sel); if (!s) return false;
     if (s.sleeping) { toast(s.name + ' is asleep: s wakes and undefers it, S edits its blocker', { duration: 3000 }); return; }
-    deferSession(s.name);
+    deferSession(s.name, { ask: true });
   }],
-  [['D'], 'Edit blocker', () => { if (!byName(S.sel)) return false; editBlocker(S.sel); }],
+  // As the lobby's D: nothing on a sleeper (S edits its blocker).
+  [['D'], 'Edit blocker', () => { const s = byName(S.sel); if (!s || s.sleeping) return false; editBlocker(s.name); }],
   [['s'], 'Sleep (defer + shut down) / on a sleeper, wake + undefer', () => {
     const s = byName(S.sel); if (!s) return false;
     if (s.sleeping) undeferSleeper(s.name); else sleepSession(s.name, false);
@@ -4104,9 +4151,9 @@ const SESSION_KEYS = [
   }],
   [['j'], 'Open the next session (switchboard order)', () => svStep(1)],
   [['k'], 'Open the previous session', () => svStep(-1)],
-  [['d'], 'Defer and say why / undefer', () => {
+  [['d'], 'Defer and say why / undefer and say what unblocked it', () => {
     const s = byName(S.current); if (!s || s.sleeping) return false;
-    deferSession(s.name);
+    deferSession(s.name, { ask: true });
   }],
   [['D'], 'Edit blocker', () => { if (!byName(S.current)) return false; editBlocker(S.current); }],
   [['s'], 'Sleep (defer + shut down) / on a sleeper, wake + undefer', () => {
@@ -4166,6 +4213,7 @@ function showHelp() {
 $('helpBtn').onclick = () => showHelp();
 
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']);
+const REPEAT_KEYS = new Set(['j', 'k', 'ArrowDown', 'ArrowUp']);
 function onShortcut(e) {
   if (!WIDE.matches || !token) return;
   // ⌘/Ctrl chords work even from a text box. The browser may keep ⌘N for
@@ -4185,6 +4233,9 @@ function onShortcut(e) {
     return;
   }
   if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || MODIFIER_KEYS.has(e.key)) return;
+  // A held key autorepeats: only the movement keys may, so a held X, c, s
+  // or d can never arm and then fire (forget, restart) on its own.
+  const repeats = e.repeat && !REPEAT_KEYS.has(e.key);
   // No view key while typing. Esc leaves the box: the box's own handler
   // runs first (the composer blurs, find and the sheets close); any other
   // box is just left.
@@ -4192,8 +4243,11 @@ function onShortcut(e) {
     if (e.key === 'Escape' && !e.defaultPrevented && e.target instanceof HTMLElement) { e.preventDefault(); e.target.blur(); }
     return;
   }
+  if (repeats) return;
   if (e.key === 'Escape') {
     if ($('confirmHost').childNodes.length) { $('confirmHost').textContent = ''; e.preventDefault(); return; }
+    // A find left open (it lost focus with a query) is closed first.
+    if (FIND.on && swShown()) { closeFind(false); e.preventDefault(); return; }
     if (!$('newSheet').classList.contains('hidden')) { closeNewSheet(); e.preventDefault(); return; }
   }
   if (!$('sheet').classList.contains('hidden') || !$('newSheet').classList.contains('hidden')) return;
