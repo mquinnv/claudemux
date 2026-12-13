@@ -35,6 +35,8 @@ from iTerm does the same thing in the browser.
     then the suggestion buttons and quick replies, then the reply box. In
     other words, the current web session panel re-skinned in the same
     terminal style.
+    The context excerpt (2026-12-04-remote-context-excerpt-design.md,
+    "since your last message") stays in the session view, restyled.
 - **Keys mirror the terminal exactly.** The browser adds keys only where
   the terminal has nothing to copy.
   - Switchboard view (from `switchboardShortcuts` and the TUI's key
