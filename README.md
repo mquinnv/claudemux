@@ -40,14 +40,15 @@ the session it is waiting on finishes.
 
 ### Answer from your phone, or your glasses
 
-![The remote on a desktop browser: the queue, the live screen and suggested replies](docs/screenshots/remote-desktop.png)
+![The remote on a desktop browser: the switchboard's session view, with the live screen, suggested replies and the same keys](docs/screenshots/remote-desktop.png)
 
 <img src="docs/screenshots/remote-phone.png" alt="The phone remote answering a permission prompt" width="300" align="right">
 
 The lobby can serve a remote over your tailnet: the same waiting queue, a live view of
 each session's screen, answer buttons for questions and permission prompts, and
-suggested replies drafted by Haiku. It is laid out for a phone held in one hand, and
-on a desktop browser it adds the full session list beside a wide terminal view. A companion app for Even G2 glasses walks the same
+suggested replies drafted by Haiku. It is laid out for a phone held in one hand. On a desktop browser it shows
+the switchboard itself, with the same keys as the terminal, and announces each conductor
+move with the train. A companion app for Even G2 glasses walks the same
 queue with a ring tap. Teammates can get a read-only status page instead, which cannot
 type into anything.
 
