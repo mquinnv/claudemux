@@ -274,7 +274,6 @@ a.prchip:hover { text-decoration: underline; }
 .groupby button { background: none; border: 0; color: var(--dim); font: inherit; font-size: 12px; font-weight: 600; padding: 4px 10px; cursor: pointer; }
 .groupby button[aria-pressed="true"] { background: var(--chip); color: var(--text); }
 .side-filter .groupby { margin-top: 8px; }
-.row.hit { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
 .help { padding: 18px 20px; }
 .help h2 { margin: 0 0 10px; font-size: 18px; }
 .help table { border-collapse: collapse; width: 100%; }
@@ -289,6 +288,7 @@ kbd {
   position: fixed; inset: 0; z-index: 40; background: var(--bg);
   padding: calc(var(--safe-t) + 8px) 16px calc(var(--safe-b) + 16px);
   overflow-y: auto; -webkit-overflow-scrolling: touch;
+  color: var(--text);
 }
 .sheet-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; position: sticky; top: 0; background: var(--bg); padding: 6px 0; z-index: 1; }
 .sheet-title { font-weight: 700; font-size: 20px; flex: 1; }
@@ -368,6 +368,9 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 .confirm {
   width: 100%; background: var(--panel); border-radius: 20px 20px 0 0; padding: 20px 16px calc(16px + var(--safe-b));
   border-top: 1px solid var(--line);
+  /* Its own theme's ink: the wide views set the body's colour to the
+     terminal palette, which is unreadable on a light panel. */
+  color: var(--text);
 }
 .confirm-title { font-weight: 700; font-size: 17px; }
 .confirm-body { color: var(--dim); margin: 6px 0 16px; }
@@ -438,11 +441,6 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .side-filter {
     display: block; position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 10px 0 2px;
   }
-  .side-filter input {
-    width: 100%; font: 14px -apple-system, system-ui, sans-serif; padding: 8px 10px; border-radius: 10px;
-    border: 1px solid var(--line); background: var(--panel); color: var(--text); outline: none;
-  }
-  .side-filter input:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)); }
   #sidebar .group-label:first-child { margin-top: 10px; }
   /* Two lines of "what it's for", so the topic is not cut mid-phrase. */
   #sidebar .row-sub {
@@ -529,12 +527,14 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   }
   body.sw header { display: none; }
   body.sw main { display: block; max-width: none; margin: 0; padding: 0; }
-  .sw {
+  /* div.sw, not .sw: body.sw carries the class too, and the root's
+     monospace pre and fixed box must not reach the sheets and toasts. */
+  div.sw {
     position: fixed; inset: 0; display: flex; flex-direction: column; padding: 14px 22px 10px;
     font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     background: var(--sw-bg); color: var(--sw-fg); white-space: pre;
   }
-  .sw .banner { white-space: normal; font-family: inherit; }
+  div.sw .banner { white-space: normal; font-family: inherit; }
   .sw-title b { font-weight: 700; }
   .sw-mode { font-weight: 700; color: var(--sw-ink); padding: 0 1ch; margin-left: 2ch; }
   .sw-mode.conducting { background: var(--sw-conduct); }
@@ -610,6 +610,12 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .sw-status.standby { color: var(--sw-standby); }
   .sw-status.paused { color: var(--sw-faint); }
   .sw-footer { color: var(--sw-faint); overflow: hidden; text-overflow: ellipsis; }
+  /* The find bar takes the status line's place while it collects a query;
+     rows that do not match dim (swfind.go). */
+  .sw-find { display: flex; margin-top: 1.5em; color: var(--sw-wait); }
+  .sw-find[hidden] { display: none; }
+  .sw-find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--sw-fg); font: inherit; }
+  .sw-row.miss { opacity: .4; }
   .sw-footer .sw-key[data-act] { cursor: pointer; }
   .sw-footer .sw-key[data-act]:hover { color: var(--sw-fg); text-decoration: underline; }
 
@@ -692,6 +698,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   body.sv .keys { display: flex; gap: 1ch; padding: 0 1ch; }
   body.sv .key { height: auto; padding: 0 1ch; border: 1px solid var(--sw-border); font-weight: 400; }
   body.sv .sleep-acts { padding: 0 1ch; }
+  body.sv .sv-prompt { color: var(--sw-wait); font-weight: 700; }
   /* The composer: the terminal's ❯ prompt between rules, the action key
      chips over it and the key footer under it. */
   body.sv .composer { background: var(--sw-bg); backdrop-filter: none; -webkit-backdrop-filter: none; border-top: 0; padding: 6px 22px 8px; }
@@ -737,7 +744,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 </header>
 
 <aside id="sidebar" class="hidden">
-  <div class="side-filter"><input id="sideFilter" type="search" placeholder="Search sessions  ⌘F" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <div class="side-filter">
     <div class="groupby" role="group" aria-label="Group sessions by"><button type="button" data-group="status">Status</button><button type="button" data-group="project">Project</button></div></div>
   <div id="sideList"></div>
 </aside>
@@ -879,6 +886,16 @@ const S = {
   budget: null,          // q.budget and q.accounts from the last queue poll,
   accounts: [],          // for the switchboard's meter rows and account badges
 };
+// Keys armed by a first press (wide only): restart is the session view's c
+// prompt ({name, episode}); X twice within KEY_TWICE_MS forces an end (the
+// session view) or forgets a sleeper (the switchboard).
+// prio holds p's flips (name -> {on, until}) against queue polls that do
+// not have the write yet (see applyPriorityHolds).
+const KEYS = { restart: null, forceAt: 0, forceName: '', forgetAt: 0, forgetName: '', prio: new Map() };
+const KEY_TWICE_MS = 3000;
+// The switchboard's find bar (/, swfind.go): on while it collects a query,
+// the query, and the selection to put back on Esc.
+const FIND = { on: false, q: '', prev: '' };
 
 // ---------- API ----------
 class ApiError extends Error {
@@ -962,6 +979,8 @@ function goView(v, opts) {
   const byConductor = !!(opts && opts.byConductor);
   if (v !== S.view) {
     if (v === WebConductor.LOBBY && S.view !== WebConductor.LOBBY) S.lastView = S.view;
+    // A find, or an armed key, belongs to the view it was started in.
+    FIND.on = false; FIND.q = ''; KEYS.restart = null; KEYS.forceAt = 0;
     S.view = v;
     S.detail = null; S.detailError = ''; S.screenTall = false;
     pollDetail();
@@ -1043,8 +1062,9 @@ function setConduct(on) {
   WebConductor.onStandbyToggle(S.cond, !on);
 }
 
-// awaitNewTick opens a session just started from the New sheet as soon as
-// the fleet lists it (the lobby's poll may take a moment to see it). The
+// awaitNewTick opens a session just started from the New sheet, or a
+// sleeper woken by the switchboard's enter, as soon as the fleet lists it
+// awake (the lobby's poll may take a moment to see it). The
 // switch waits while a reply is half-typed in the composer; Back to queue
 // or opening another session (openSession) cancels it, and it gives up
 // 30s after the launch returns (S.awaitNew.until). Opening it is a manual
@@ -1053,7 +1073,8 @@ function awaitNewTick() {
   if (!S.awaitNew) return;
   const drafting = $('input').value.trim() !== '';
   const listed = byName(S.awaitNew.name);
-  if (listed && !drafting) {
+  // A woken sleeper (enter on its row) is listed asleep until it is up.
+  if (listed && !listed.sleeping && !drafting) {
     const name = S.awaitNew.name;
     S.awaitNew = null;
     goView(name);
@@ -1156,6 +1177,7 @@ async function pollQueue() {
   // page error, not a failed refresh.
   try {
     S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest;
+    applyPriorityHolds();
     S.headless = q.headless || [];
     S.doneCommand = q.done_command || '';
     S.queueAt = Date.now();
@@ -1173,6 +1195,20 @@ async function pollQueue() {
     conductTick();
     render();
   } catch (e) { pageError(e); }
+}
+
+// applyPriorityHolds keeps a p flip on its row (FIRST and its badge) until
+// the queue reports it (the lobby's fleet snapshot trails the tmux write by
+// a poll or so), or PRIO_HOLD_MS passes and the server's word wins.
+const PRIO_HOLD_MS = 6000;
+function applyPriorityHolds() {
+  KEYS.prio.forEach((h, name) => {
+    const s = byName(name);
+    if (!s || s.priority === h.on || Date.now() > h.until) { KEYS.prio.delete(name); return; }
+    s.priority = h.on;
+    s.badges = (s.badges || []).filter(b => b.k !== 'first');
+    if (h.on) s.badges.unshift({ t: 'FIRST', k: 'first' });
+  });
 }
 
 async function pollDetail() {
@@ -2231,6 +2267,8 @@ function svHead(ds) {
   });
   if (ds.queue) l1.append(sep(), el('span', 'sw-dim', ds.queue + '/' + S.queue.length + ' in queue'));
   if (!S.viewByConductor) l1.append(sep(), el('span', 'sw-dim', 'opened by hand'));
+  // The head's c prompt (tui.go), until c, n or Esc.
+  if (KEYS.restart && KEYS.restart.name === ds.name) l1.append(sep(), el('span', 'sv-prompt', 'restart Claude: c resume · n fresh · esc cancel'));
   if (!S.online) l1.append(sep(), el('span', 'sv-warn', 'offline: lobby not reachable, retrying…'));
   head.append(l1);
 
@@ -2503,25 +2541,15 @@ function familyOrder(rows) {
   rows.forEach(s => { if (!seen.has(s.name)) out.push([s, null]); });
   return out;
 }
-// sideQuery filters the wide sidebar (⌘F); the phone sheet ignores it.
-let sideQuery = '';
-function matchesQuery(s, q) {
-  if (!q) return true;
-  return [s.name, s.topic, s.summary, s.description, s.pr, s.defer_reason, s.prompt, s.project]
-    .some(v => v && v.toLowerCase().includes(q));
-}
-function fillSessionList(list, q) {
+// (Finding a session on a wide screen is the switchboard's find bar, /.)
+function fillSessionList(list) {
   list.textContent = '';
-  let shown = 0;
-  sessionGroups().forEach(([label, all, note]) => {
-    const rows = all.filter(s => matchesQuery(s, q));
-    shown += rows.length;
+  sessionGroups().forEach(([label, rows, note]) => {
     if (!rows.length) return;
     list.append(el('div', 'group-label', label + ' · ' + rows.length + (note ? ' · ' + note : '')));
     familyOrder(rows).forEach(([s, fam]) => list.append(sessionRow(s, fam)));
   });
   if (!S.sessions.length) list.append(el('div', 'note', 'No sessions.'));
-  else if (q && !shown) list.append(el('div', 'note', 'No sessions match “' + q + '”.'));
 }
 function renderSheet() { fillSessionList($('sheetList')); }
 // The always-visible list in wide mode; the same rows as the sheet.
@@ -2530,15 +2558,14 @@ function renderSheet() { fillSessionList($('sheetList')); }
 let sidebarSig = null;
 function renderSidebar() {
   const side = $('sidebar'), list = $('sideList');
-  const sig = JSON.stringify([S.current, sideQuery, S.sessions.length, sessionGroups().map(([label, rows, note]) => [label, note, rows.map(s =>
+  const sig = JSON.stringify([S.current, S.sessions.length, sessionGroups().map(([label, rows, note]) => [label, note, rows.map(s =>
     [s.name, s.emoji, s.color, stateText(s), stateClass(s), s.queue, !!s.deferred, s.defer_reason, s.summary, s.topic, s.prompt,
      s.pr, s.pr_state, s.pr_checks, s.parent, s.from, s.children])])]);
   if (sig === sidebarSig && list.childNodes.length) return;
   sidebarSig = sig;
   const y = side.scrollTop;
-  fillSessionList(list, sideQuery);
+  fillSessionList(list);
   side.scrollTop = y;
-  markSideHit();
 }
 // ---------- the switchboard view (wide, nothing open) ----------
 // The terminal lobby (switchboardtui.go's View) drawn in HTML: title and
@@ -2552,7 +2579,7 @@ const SW_FOOTER = '? keys · space conduct/standby · j/k select · enter jump �
 // Footer keys a click can press, for the header buttons they replace.
 const SW_FOOTER_ACTS = {
   '?': () => showHelp(),
-  'space': () => { setConduct(!S.conduct); pollQueue(); render(); },
+  'space': () => toggleConduct(),
   'n': () => openNewSheet(),
   'R': () => location.reload(),
 };
@@ -2563,7 +2590,7 @@ const SW_NAME_COL_W = 24, SW_TOPIC_COL_W = 40, SW_STATE_COL_W = 17, SW_AGE_COL_W
 // The persistent skeleton: rebuilt sections, never a rebuilt root, so a
 // click landing during a poll's re-render is not lost.
 const SW = { root: null, title: null, meters: null, list: null, preview: null, legend: null, pre: null, status: null, footer: null,
-  lastClick: { name: '', at: 0 } };
+  find: null, findInput: null, lastClick: { name: '', at: 0 } };
 // The preview box's own poll of the selected session (the session panel's
 // endpoint and cadence): name polled, its last payload or error, and the
 // rendered text so an unchanged screen is not redrawn.
@@ -2666,6 +2693,7 @@ function swRow(s, cols, prW, acctW, now) {
   const row = el('div', 'sw-row');
   row.dataset.name = s.name;
   if (s.name === S.sel) row.classList.add('sel');
+  if (FIND.on && FIND.q && swFindRank(s, FIND.q) < 0) row.classList.add('miss');
   const gutter = () => { const g = swCell('sw-gut', s.family_color ? '▌' : ' '); if (s.family_color) g.style.color = s.family_color; return g; };
   const l1 = el('div', 'sw-line');
   l1.style.setProperty('--sw-cols', cols);
@@ -2734,6 +2762,16 @@ function swBuild() {
   SW.pre = el('pre');
   SW.preview.append(SW.legend, SW.pre);
   SW.status = el('div', 'sw-status');
+  SW.find = el('label', 'sw-find');
+  SW.find.hidden = true;
+  SW.findInput = el('input');
+  SW.findInput.type = 'text';
+  SW.findInput.autocomplete = 'off'; SW.findInput.spellcheck = false;
+  SW.findInput.setAttribute('autocapitalize', 'off');
+  SW.findInput.setAttribute('aria-label', 'Find a session by name or PR #');
+  SW.find.append(el('span', null, 'find: '), SW.findInput);
+  SW.findInput.addEventListener('input', () => { FIND.q = SW.findInput.value; swFindSelect(0); });
+  SW.findInput.addEventListener('keydown', swFindKey);
   SW.footer = el('div', 'sw-footer');
   SW_FOOTER.split(' · ').forEach((k, i) => {
     if (i) SW.footer.append(document.createTextNode(' · '));
@@ -2759,7 +2797,7 @@ function swBuild() {
     if (twice) { goView(name); render(); return; }
     if (S.sel !== name) { S.sel = name; swMarkSel(); swRenderPreview(); pollPreview(); }
   });
-  r.append(SW.title, SW.meters, SW.list, SW.preview, SW.status, SW.footer);
+  r.append(SW.title, SW.meters, SW.list, SW.preview, SW.status, SW.find, SW.footer);
   SW.root = r;
 }
 // swMarkSel moves the highlight without rebuilding the rows.
@@ -2836,6 +2874,103 @@ function renderSwitchboard() {
   } else status = WebConductor.statusLine(S.cond, snap, now);
   SW.status.className = 'sw-status ' + mode;
   SW.status.textContent = status;
+  SW.status.hidden = FIND.on;
+  SW.find.hidden = !FIND.on;
+}
+
+// ---------- find (/) ----------
+// swfind.go's find mode: the status line collects a query, and each
+// keystroke moves the selection to the session whose name (or PR number)
+// best matches it. Rows keep their places; the ones that do not match dim.
+// Enter opens the selection, Esc puts the old selection back, ↓/↑ (Tab,
+// Shift+Tab) walk the matches, Backspace on an empty query closes it.
+// swNameRank is swFindRank: 0 a prefix, 1 a prefix of a later word, 2 a
+// substring, 3 a subsequence, -1 no match; an empty query matches nothing.
+function swNameRank(name, query) {
+  if (!query) return -1;
+  const n = name.toLowerCase(), q = query.toLowerCase();
+  if (n.startsWith(q)) return 0;
+  for (let i = 1; i < n.length; i++) if ('-_./ '.includes(n[i - 1]) && n.startsWith(q, i)) return 1;
+  if (n.includes(q)) return 2;
+  let j = 0;
+  for (const c of n) if (j < q.length && c === q[j]) j++;
+  return j === q.length ? 3 : -1;
+}
+// swPRRank is swFindPRRank: 0 the exact number, 1 a prefix of it; the #
+// is optional, and a bare # matches every session with a PR, weakest.
+function swPRRank(pr, query) {
+  const n = /^#(\d+)$/.exec(pr || '');
+  if (!n || !query) return -1;
+  const q = query.replace(/^#/, '');
+  if (!q) return query === '#' ? 3 : -1;
+  if (!/^\d+$/.test(q)) return -1;
+  return n[1] === q ? 0 : n[1].startsWith(q) ? 1 : -1;
+}
+function swFindRank(s, query) {
+  const r = swNameRank(s.name, query), p = swPRRank(s.pr, query);
+  return p >= 0 && (r < 0 || p < r) ? p : r;
+}
+// swFindMatches: the matching names, best rank first, list order within one.
+function swFindMatches(query) {
+  return S.sessions.map((s, i) => [s.name, swFindRank(s, query), i]).filter(h => h[1] >= 0)
+    .sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(h => h[0]);
+}
+function swSelect(name) {
+  if (!name || name === S.sel) return;
+  S.sel = name;
+  swMarkSel();
+  const row = SW.list && SW.list.querySelector('.sw-row.sel');
+  if (row) row.scrollIntoView({ block: 'nearest' });
+  swRenderPreview();
+  pollPreview();
+}
+// swFindSelect moves the selection step matches along (wrapping), or to the
+// best match when step is 0 or the selection is not a match.
+function swFindSelect(step) {
+  SW.list.querySelectorAll('.sw-row[data-name]').forEach(r => {
+    const s = byName(r.dataset.name);
+    r.classList.toggle('miss', !!FIND.q && (!s || swFindRank(s, FIND.q) < 0));
+  });
+  const m = swFindMatches(FIND.q);
+  if (!m.length) return;
+  const i = step ? m.indexOf(S.sel) : -1;
+  swSelect(i < 0 ? m[0] : m[((i + step) % m.length + m.length) % m.length]);
+}
+function openFind() {
+  if (!swShown()) return;
+  FIND.on = true; FIND.q = ''; FIND.prev = S.sel;
+  renderSwitchboard();
+  SW.findInput.value = '';
+  SW.findInput.focus();
+}
+function closeFind(restore) {
+  const prev = FIND.prev;
+  FIND.on = false; FIND.q = ''; FIND.prev = '';
+  if (SW.findInput) { SW.findInput.value = ''; SW.findInput.blur(); }
+  if (restore && byName(prev)) swSelect(prev);
+  if (swShown()) renderSwitchboard();
+}
+function swFindKey(e) {
+  if (e.isComposing) return;
+  const k = e.key;
+  if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(true); }
+  else if (k === 'Enter') {
+    e.preventDefault();
+    // Only a query that names a session opens one.
+    if (!swFindMatches(FIND.q).length) return;
+    closeFind(false);
+    swOpenSel();
+  } else if (k === 'ArrowDown' || (k === 'Tab' && !e.shiftKey)) { e.preventDefault(); swFindSelect(1); }
+  else if (k === 'ArrowUp' || (k === 'Tab' && e.shiftKey)) { e.preventDefault(); swFindSelect(-1); }
+  else if (k === 'Backspace' && SW.findInput.value === '') { e.preventDefault(); closeFind(false); }
+}
+// swOpenSel is enter: open the selected session. A sleeper is woken first
+// (still deferred), and opened once the fleet lists it awake.
+async function swOpenSel() {
+  const s = byName(S.sel); if (!s) return;
+  if (!s.sleeping) { openSession(s.name); return; }
+  const name = s.name;
+  if (await wakeSleeper(name)) S.awaitNew = { name, until: Date.now() + 30000 };
 }
 // swRenderPreview draws the preview box for S.sel from PV: the screen's
 // tail in its colours, a sleeper's summary and blocker, or why there is
@@ -2962,14 +3097,24 @@ function openPendingNewSheet() {
   wantNewSheet = false;
   openNewSheet();
 }
-function openNewSheet() {
+// opts.accounts (the terminal's N) starts on the account choice: once the
+// list loads, focus moves to the chosen account's button. With one account
+// the choice is hidden and it is just n.
+function openNewSheet(opts) {
   if (!newKeepFilter) $('newFilter').value = '';
   newKeepFilter = false;
   newAccountPicked = false;
   $('newSheet').classList.remove('hidden');
   // Focus only once the sheet is shown: a display:none input can't take it.
   $('newFilter').focus();
-  return loadProjects();
+  const loaded = loadProjects();
+  if (opts && opts.accounts) loaded.then(() => {
+    const host = $('newAcct');
+    if ($('newSheet').classList.contains('hidden') || host.classList.contains('hidden')) return;
+    const b = host.querySelector('button[aria-pressed="true"]') || host.querySelector('button');
+    if (b) b.focus();
+  });
+  return loaded;
 }
 function pickRow(title, sub, go, onPick) {
   const r = el('button', 'row');
@@ -3106,7 +3251,7 @@ async function startNew(body, label, row) {
     if (go) go.textContent = 'Start';
   }
 }
-$('newBtn').onclick = openNewSheet;
+$('newBtn').onclick = () => openNewSheet();
 $('newClose').onclick = closeNewSheet;
 $('newFilter').addEventListener('input', renderNewSheet);
 $('newFilter').addEventListener('keydown', e => {
@@ -3601,9 +3746,12 @@ function settleEndPending() {
   }
 }
 
-$('deferBtn').onclick = async () => {
+// deferSession is the Defer button and the d key: defer name with a reason,
+// or undefer it. Text typed in the composer seeds the reason only when name
+// is the session on screen (the composer is addressed to it).
+async function deferSession(name) {
   // A sleeper's defer is cleared by Undefer (it has to wake first).
-  const s = byName(S.current); if (!s || s.sleeping) return;
+  const s = byName(name); if (!s || s.sleeping) return;
   if (s.deferred) {
     try {
       await api('/api/remote/defer', { name: s.name, on: false, reason: '' });
@@ -3617,7 +3765,7 @@ $('deferBtn').onclick = async () => {
   }
   // Text typed in the composer seeds the reason; it is cleared from the
   // composer only once the defer lands.
-  const fromComposer = input.value.trim();
+  const fromComposer = s.name === S.current ? input.value.trim() : '';
   reasonSheet({ title: 'Defer ' + s.name, body: 'Why are you parking it? Shown beside the DEFER badge.', goLabel: 'Defer' }, fromComposer, async (reason, showErr) => {
     try {
       await api('/api/remote/defer', { name: s.name, on: true, reason });
@@ -3636,7 +3784,28 @@ $('deferBtn').onclick = async () => {
       return true;
     }
   });
-};
+}
+$('deferBtn').onclick = () => deferSession(S.current);
+// editBlocker is the terminal's D: the defer prompt pre-filled with the
+// recorded blocker, so it can be corrected in place; on a row that is not
+// deferred it defers with what is typed. A sleeper's is edited asleep.
+function editBlocker(name) {
+  const s = byName(name); if (!s) return;
+  if (s.sleeping) { editSleeperBlocker(name); return; }
+  reasonSheet({ title: 'Edit blocker for ' + s.name, body: s.deferred ? 'What is it waiting on now? It stays deferred.' : 'What is it waiting on? This defers it.', goLabel: 'Save' }, s.deferred ? s.defer_reason || '' : '', async (reason, showErr) => {
+    try {
+      await api('/api/remote/defer', { name: s.name, on: true, reason });
+      toast('Saved ' + s.name + '’s blocker', { duration: 1400 });
+      pollQueue();
+      return true;
+    } catch (e) {
+      if (e.code === 'long') { showErr('Not saved: ' + e.message + '. Shorten it and try again.'); return false; }
+      if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
+      else if (!handleWriteFailure(e, s.name)) toast(e.message, { err: true });
+      return true;
+    }
+  });
+}
 // ---------- sleep ----------
 // Sleep, Wake, Undefer and Edit blocker all go through the lobby, which
 // runs its own keys' code for them (sleepremote.go).
@@ -3647,13 +3816,14 @@ function sleepFailure(e, name) {
   else if (!handleWriteFailure(e, name)) { toast(e.message, { err: true, duration: 6000 }); pollQueue(); }
 }
 
-// Sleep: the lobby's s. A busy session is refused (409 busy) with the
-// lobby's reason in the sheet's error line, and the sheet stays open.
-$('sleepBtn').onclick = () => {
-  const s = byName(S.current); if (!s || s.sleeping) return;
-  const name = s.name;
-  const fromComposer = input.value.trim();
-  const prefill = fromComposer || (s.deferred && s.defer_reason) || '';
+// Sleep: the lobby's s (withBlocker: S, pre-filled with the recorded
+// blocker). A busy session is refused (409 busy) with the lobby's reason in
+// the sheet's error line, and the sheet stays open. The composer's text
+// seeds the reason only for the session on screen.
+function sleepSession(name, withBlocker) {
+  const s = byName(name); if (!s || s.sleeping) return;
+  const fromComposer = name === S.current ? input.value.trim() : '';
+  const prefill = fromComposer || (withBlocker && s.deferred && s.defer_reason) || '';
   reasonSheet({ title: 'Sleep ' + name, body: 'What is it waiting on? It is deferred and its tmux session shut down; wake it from the list.', goLabel: 'Sleep' }, prefill, async (reason, showErr) => {
     try {
       await api('/api/remote/sleep', { name, reason });
@@ -3670,20 +3840,25 @@ $('sleepBtn').onclick = () => {
       return true;
     }
   });
-};
+}
+// The button keeps its pre-filled blocker, as before the keys.
+$('sleepBtn').onclick = () => sleepSession(S.current, true);
 
 // One wake at a time from this page; the lobby joins duplicates anyway.
 let wakingNow = false;
+// Resolves true once the lobby says it is up.
 async function wakeSleeper(name) {
-  if (wakingNow) return;
+  if (wakingNow) return false;
   wakingNow = true;
   toast('Waking ' + name + '…', { duration: 1400 });
   try {
     await api('/api/remote/wake', { name, note: '', undefer: false });
     toast('Woke ' + name + '; still deferred', { duration: 1600 });
     pollQueue();
+    return true;
   } catch (e) {
     sleepFailure(e, name);
+    return false;
   } finally { wakingNow = false; }
 }
 
@@ -3742,62 +3917,237 @@ if (window.visualViewport) {
 }
 
 // ---------- keyboard shortcuts (wide only) ----------
-// Each shortcut clicks the button it stands for, so it shares that
-// button's path (undo window, confirms, toasts).
-// The rows the sidebar filter currently shows, in order.
-function sideRows() { return Array.from($('sideList').querySelectorAll('.row[data-name]')); }
-// While filtering, the first match is marked: Enter opens it.
-function markSideHit() {
-  sideRows().forEach((r, i) => r.classList.toggle('hit', !!sideQuery && i === 0));
-}
-function focusSideFilter() { const f = $('sideFilter'); f.focus(); f.select(); }
-function clearSideFilter() { $('sideFilter').value = ''; sideQuery = ''; renderSidebar(); }
-$('sideFilter').addEventListener('input', () => {
-  sideQuery = $('sideFilter').value.trim().toLowerCase();
-  renderSidebar();
-});
-$('sideFilter').addEventListener('keydown', e => {
-  if (e.isComposing) return;
-  if (e.key === 'Enter') {
-    const r = sideRows()[0];
-    if (r) { e.preventDefault(); const n = r.dataset.name; clearSideFilter(); $('sideFilter').blur(); openSession(n); }
-  } else if (e.key === 'Escape') {
-    e.preventDefault(); clearSideFilter(); $('sideFilter').blur();
-  } else if (e.key === 'ArrowDown') {
-    const r = sideRows()[0]; if (r) { e.preventDefault(); r.focus(); }
-  }
-});
-// Arrow keys walk the sidebar rows once one has focus (after ↓ from search).
-$('sidebar').addEventListener('keydown', e => {
-  if (!(e.target instanceof Element) || !e.target.matches('.row')) return;
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-  const rows = sideRows(), i = rows.indexOf(e.target);
-  const to = e.key === 'ArrowDown' ? rows[i + 1] : (i > 0 ? rows[i - 1] : $('sideFilter'));
-  if (to) { e.preventDefault(); to.focus(); }
-});
+// Two key maps, one per view, mirroring the terminal: SWITCHBOARD_KEYS is
+// the lobby's (switchboardtui.go, headhelp.go switchboardShortcuts) and
+// SESSION_KEYS the session head's (headShortcuts), plus the browser's own
+// where the terminal has nothing to copy (1–9, tab, j/k, o). Each entry is
+// [keys, what, fn]: keys are KeyboardEvent.key values ('1-9' stands for
+// any digit), and fn(key) acts, returning false when the key does nothing
+// here (the browser then keeps it). A key that stands for a button clicks
+// it, or calls what it calls, sharing its path (undo window, confirms,
+// toasts). showHelp lists the map of the view on screen.
 
-// [keys, what]; keys alternatives are separate entries.
-const HELP = [
-  [['⌘F', '⌘K'], 'Search sessions: Enter opens the first match, ↓ walks the results, Esc clears'],
-  [['⌘N', 'n'], 'New session (a browser may keep ⌘N for a new window; n always works)'],
-  [['1–9'], 'Choose an option in the open question'],
-  [['j', 'k'], 'Next / previous session in the list'],
-  [['s'], 'Skip to the next waiting session (when pinned: back to the queue); on a sleeping session, Undefer'],
-  [['d'], 'Defer this session'],
-  [['S'], 'Sleep this session; on a sleeping session, Edit blocker'],
-  [['/', 'r'], 'Reply: focus the message box (Esc leaves it)'],
-  [['o'], 'Open this session’s pull request'],
-  [['Esc'], 'Dismiss the open question / close a dialog'],
-  [['?'], 'This help'],
+// toggleConduct is space: CONDUCTING / standby. Turning it on dispatches
+// at once rather than at the next poll.
+function toggleConduct() {
+  setConduct(!S.conduct);
+  if (S.conduct) conductTick();
+  pollQueue(); render();
+}
+
+// swStep is j/k on the switchboard: move the selection, no wrap.
+function swStep(d) {
+  const i = S.sessions.findIndex(s => s.name === S.sel);
+  const to = S.sessions[i < 0 ? 0 : i + d];
+  if (!to) return false;
+  swSelect(to.name);
+}
+
+// togglePriority is the lobby's p: put the session first in the queue, or
+// take it back out. The row flips at once, as the lobby's does; the next
+// poll has the server's word. A sleeper has no tmux session to hold it.
+async function togglePriority(name) {
+  const s = byName(name); if (!s) return false;
+  if (s.sleeping) { toast(name + ' is asleep; it has no queue position', { err: true, duration: 3000 }); return; }
+  const on = !s.priority;
+  const hold = { on, until: Date.now() + PRIO_HOLD_MS };
+  KEYS.prio.set(name, hold);
+  applyPriorityHolds();
+  render();
+  try {
+    await api('/api/remote/priority', { name, on });
+  } catch (e) {
+    if (KEYS.prio.get(name) === hold) KEYS.prio.delete(name);
+    if (e.code === 'unconfirmed') toast(e.message, { err: true, duration: 8000 });
+    else if (!handleWriteFailure(e, name)) toast(e.message, { err: true });
+  }
+  pollQueue();
+}
+
+// forgetKey is the lobby's X on a sleeper: the first press arms it, a
+// second within KEY_TWICE_MS drops its record (for one that can no longer
+// wake). Nothing on an awake row.
+async function forgetKey(name) {
+  const s = byName(name); if (!s || !s.sleeping) return false;
+  if (wakingNow) { toast(name + ' is waking', { duration: 2000 }); return; }
+  const now = Date.now();
+  if (KEYS.forgetName !== name || now - KEYS.forgetAt > KEY_TWICE_MS) {
+    KEYS.forgetName = name; KEYS.forgetAt = now;
+    toast('X again to forget ' + name, { duration: KEY_TWICE_MS });
+    return;
+  }
+  KEYS.forgetName = ''; KEYS.forgetAt = 0;
+  try {
+    await api('/api/remote/forget', { name });
+    toast('Forgot ' + name, { duration: 1600 });
+  } catch (e) {
+    if (e.code === 'unconfirmed') toast(e.message, { err: true, duration: 8000 });
+    else if (!handleWriteFailure(e, name)) toast(e.message, { err: true });
+  }
+  pollQueue();
+}
+
+// svStep is j/k in the session view: open the next or previous session in
+// the switchboard's order.
+function svStep(d) {
+  const i = S.sessions.findIndex(s => s.name === S.current);
+  const to = i < 0 ? (d > 0 ? S.sessions[0] : null) : S.sessions[i + d];
+  if (!to) return false;
+  openSession(to.name);
+}
+
+// svEsc is esc in the session view: a dialog on screen is dismissed (the
+// Esc button, only on a dialog: on a busy session it is Interrupt, which
+// has no undo); otherwise skip, back to the switchboard, which the
+// conductor reads as a walk-away. A draft holds the session (backToQueue
+// says so).
+function svEsc() {
+  const cur = byName(S.current);
+  if (cur && cur.waiting && cur.dialog && !$('escBtn').classList.contains('hidden')) { $('escBtn').click(); return; }
+  backToQueue();
+}
+
+// x is the head's: wrap up (the wrap-up command), and once the wrap-up says
+// ready, x again closes the session (End, with its confirm).
+function wrapKey() {
+  const s = byName(S.current); if (!s || s.sleeping) return false;
+  if (endMode(s) === 'end') { onEndTap(s); return; }
+  if (!S.doneCommand) { toast('No wrap-up command is configured (teardown.command)', { err: true, duration: 4000 }); return; }
+  $('doneBtn').click();
+}
+
+// X is the head's direct close: a second press within KEY_TWICE_MS takes
+// the end path (Force end keeps its confirm). A session nothing can end
+// says why at once.
+function closeKey() {
+  const s = byName(S.current); if (!s) return false;
+  if (!endMode(s)) { onEndTap(s); return; }
+  const now = Date.now();
+  if (KEYS.forceName !== s.name || now - KEYS.forceAt > KEY_TWICE_MS) {
+    KEYS.forceName = s.name; KEYS.forceAt = now;
+    toast('X again to close ' + s.name, { duration: KEY_TWICE_MS });
+    return;
+  }
+  KEYS.forceName = ''; KEYS.forceAt = 0;
+  onEndTap(s);
+}
+
+// c is the head's restart prompt: it shows in the head line and takes the
+// next key, c (resume) or n (fresh); anything else cancels. The episode is
+// the one on screen when c was pressed, so a session that moved on refuses.
+function restartKey() {
+  const s = byName(S.current); if (!s) return false;
+  if (s.sleeping) { toast(s.name + ' is asleep; wake it first', { err: true, duration: 3000 }); return; }
+  KEYS.restart = { name: s.name, episode: s.episode };
+  render();
+}
+async function restartGo(fresh) {
+  const r = KEYS.restart;
+  KEYS.restart = null;
+  render();
+  if (!r || !byName(r.name)) return;
+  try {
+    await api('/api/remote/restart', { name: r.name, episode: r.episode, fresh });
+    toast('Restarting Claude in ' + r.name + (fresh ? ', fresh' : ', resuming'), { duration: 2000 });
+  } catch (e) {
+    if (e.code === 'unconfirmed') toast(e.message, { err: true, duration: 8000 });
+    else if (!handleWriteFailure(e, r.name)) toast(e.message, { err: true, duration: 6000 });
+  }
+  pollQueue();
+}
+
+const SWITCHBOARD_KEYS = [
+  [[' '], 'Conduct / standby', () => toggleConduct()],
+  [['j', 'ArrowDown'], 'Select the next session', () => swStep(1)],
+  [['k', 'ArrowUp'], 'Select the previous session', () => swStep(-1)],
+  [['Enter'], 'Jump to the selected session (a sleeper is woken first)', () => { if (!byName(S.sel)) return false; swOpenSel(); }],
+  [['Escape'], 'Back to the last session', () => { if (!byName(S.lastView)) return false; openSession(S.lastView); }],
+  [['v'], 'Toggle preview', () => { S.previewOn = !S.previewOn; renderSwitchboard(); pollPreview(); }],
+  [['p'], 'First (front of the queue), or back in line', () => togglePriority(S.sel)],
+  [['/'], 'Find session by name or PR # (Enter opens, ↓↑ walk the matches, Esc cancels)', () => openFind()],
+  [['n'], 'New session (project picker)', () => openNewSheet()],
+  [['N'], 'New session, choose account first', () => openNewSheet({ accounts: true })],
+  [['d'], 'Defer and say why / undefer', () => {
+    const s = byName(S.sel); if (!s) return false;
+    if (s.sleeping) { toast(s.name + ' is asleep: s wakes and undefers it, S edits its blocker', { duration: 3000 }); return; }
+    deferSession(s.name);
+  }],
+  [['D'], 'Edit blocker', () => { if (!byName(S.sel)) return false; editBlocker(S.sel); }],
+  [['s'], 'Sleep (defer + shut down) / on a sleeper, wake + undefer', () => {
+    const s = byName(S.sel); if (!s) return false;
+    if (s.sleeping) undeferSleeper(s.name); else sleepSession(s.name, false);
+  }],
+  [['S'], 'Sleep, edit blocker / on a sleeper, edit its blocker', () => {
+    const s = byName(S.sel); if (!s) return false;
+    if (s.sleeping) editSleeperBlocker(s.name); else sleepSession(s.name, true);
+  }],
+  [['X'], 'Forget a sleeper (twice)', () => forgetKey(S.sel)],
+  [['R'], 'Reload the page', () => location.reload()],
+  [['?'], 'Help', () => showHelp()],
 ];
+
+const SESSION_KEYS = [
+  [[' '], 'Conduct / standby', () => toggleConduct()],
+  [['Escape'], 'Dismiss the dialog on screen; otherwise skip, back to the switchboard (conducting moves on)', () => svEsc()],
+  [['Tab'], 'Reply: focus the message box (Esc leaves it)', () => {
+    // No box on a blocked session or a sleeper (their input row is hidden).
+    const cur = byName(S.current);
+    if (!cur || cur.blocked || cur.sleeping) return false;
+    $('input').focus();
+  }],
+  [['1-9'], 'Choose an option or a suggestion', k => {
+    // The dialog's own option button first (it names its row), then a
+    // suggestion chip or a bare key.
+    const b = $('main').querySelector('.opt[data-key="' + k + '"]') || $('main').querySelector('[data-key="' + k + '"]');
+    if (!b) return false;
+    b.click();
+  }],
+  [['j'], 'Open the next session (switchboard order)', () => svStep(1)],
+  [['k'], 'Open the previous session', () => svStep(-1)],
+  [['d'], 'Defer and say why / undefer', () => {
+    const s = byName(S.current); if (!s || s.sleeping) return false;
+    deferSession(s.name);
+  }],
+  [['D'], 'Edit blocker', () => { if (!byName(S.current)) return false; editBlocker(S.current); }],
+  [['s'], 'Sleep (defer + shut down) / on a sleeper, wake + undefer', () => {
+    const s = byName(S.current); if (!s) return false;
+    if (s.sleeping) undeferSleeper(s.name); else sleepSession(s.name, false);
+  }],
+  [['S'], 'Sleep, edit blocker / on a sleeper, edit its blocker', () => {
+    const s = byName(S.current); if (!s) return false;
+    if (s.sleeping) editSleeperBlocker(s.name); else sleepSession(s.name, true);
+  }],
+  [['p'], 'Parent session', () => {
+    const s = byName(S.current);
+    if (!s || !s.parent || !byName(s.parent)) return false;
+    openSession(s.parent);
+  }],
+  [['x'], 'Wrap up; x again when ready closes the session', () => wrapKey()],
+  [['X'], 'Direct close (press twice; Force end confirms)', () => closeKey()],
+  [['c'], 'Restart Claude: c resume / n fresh / Esc cancel', () => restartKey()],
+  [['o'], 'Open the pull request', () => {
+    const s = byName(S.current);
+    if (!s || !s.pr_url) return false;
+    window.open(s.pr_url, '_blank', 'noopener');
+  }],
+  [['?'], 'Help', () => showHelp()],
+];
+// The chords, listed under both maps (onShortcut handles them first).
+const CHORD_HELP = [
+  [['⌘F', '⌘K'], 'Find a session (from a session view: back to the switchboard first)'],
+  [['⌘N'], 'New session (a browser may keep ⌘N for a new window; n always works)'],
+];
+function viewKeys() { return swShown() ? SWITCHBOARD_KEYS : SESSION_KEYS; }
+const KEY_LABELS = { ' ': 'space', 'Escape': 'esc', 'Enter': 'enter', 'Tab': 'tab', 'ArrowDown': '↓', 'ArrowUp': '↑', '1-9': '1–9' };
+
 function showHelp() {
   const host = $('confirmHost');
   host.textContent = '';
   const back = el('div', 'confirm-back');
   const box = el('div', 'confirm help');
-  box.append(el('h2', null, 'Keyboard shortcuts'));
+  box.append(el('h2', null, 'Keyboard shortcuts · ' + (swShown() ? 'switchboard' : 'session')));
   const tb = el('table');
-  HELP.forEach(([keys, what]) => {
+  viewKeys().map(([keys, what]) => [keys.map(k => KEY_LABELS[k] || k), what]).concat(CHORD_HELP).forEach(([keys, what]) => {
     const tr = el('tr');
     const kt = el('td');
     keys.forEach((k, i) => { if (i) kt.append(document.createTextNode(' ')); kt.append(el('kbd', null, k)); });
@@ -3813,8 +4163,9 @@ function showHelp() {
   back.append(box);
   host.append(back);
 }
-$('helpBtn').onclick = showHelp;
+$('helpBtn').onclick = () => showHelp();
 
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']);
 function onShortcut(e) {
   if (!WIDE.matches || !token) return;
   // ⌘/Ctrl chords work even from a text box. The browser may keep ⌘N for
@@ -3823,64 +4174,45 @@ function onShortcut(e) {
     const k = e.key.toLowerCase();
     if (k === 'f' || k === 'k') {
       if (!$('newSheet').classList.contains('hidden') || $('confirmHost').childNodes.length) return;
-      e.preventDefault(); focusSideFilter(); return;
+      e.preventDefault();
+      // From a session, back to the switchboard first (a draft holds it,
+      // and backToQueue says so).
+      if (!swShown()) backToQueue();
+      if (swShown()) openFind();
+      return;
     }
     if (k === 'n') { e.preventDefault(); $('confirmHost').textContent = ''; openNewSheet(); return; }
     return;
   }
-  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
-  if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]')) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || MODIFIER_KEYS.has(e.key)) return;
+  // No view key while typing. Esc leaves the box: the box's own handler
+  // runs first (the composer blurs, find and the sheets close); any other
+  // box is just left.
+  if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]')) {
+    if (e.key === 'Escape' && !e.defaultPrevented && e.target instanceof HTMLElement) { e.preventDefault(); e.target.blur(); }
+    return;
+  }
   if (e.key === 'Escape') {
     if ($('confirmHost').childNodes.length) { $('confirmHost').textContent = ''; e.preventDefault(); return; }
     if (!$('newSheet').classList.contains('hidden')) { closeNewSheet(); e.preventDefault(); return; }
   }
   if (!$('sheet').classList.contains('hidden') || !$('newSheet').classList.contains('hidden')) return;
-  if ($('confirmHost').childNodes.length) return;
+  if ($('confirmHost').childNodes.length) {
+    // ? closes the help, as in the terminal.
+    if (e.key === '?' && $('confirmHost').querySelector('.help')) { $('confirmHost').textContent = ''; e.preventDefault(); }
+    return;
+  }
   const k = e.key;
-  let done = true;
-  if (/^[1-9]$/.test(k)) {
-    // The dialog's own option button first (it names its row), then a
-    // suggestion chip or a bare key.
-    const b = $('main').querySelector('.opt[data-key="' + k + '"]') || $('main').querySelector('[data-key="' + k + '"]');
-    if (b) b.click(); else done = false;
-  } else if (k === 'j' || k === 'k') {
-    const rows = Array.from($('sidebar').querySelectorAll('.row[data-name]'));
-    const i = rows.findIndex(r => r.dataset.name === S.current);
-    const next = k === 'j';
-    const to = i < 0 ? (next ? rows[0] : null) : rows[next ? i + 1 : i - 1];
-    if (to) openSession(to.dataset.name); else done = false;
-  } else if ((k === 's' || k === 'S') && byName(S.current) && byName(S.current).sleeping) {
-    // On a sleeper, as in the lobby: s asks what unblocked it, S edits
-    // its blocker.
-    if (k === 's') undeferSleeper(S.current); else editSleeperBlocker(S.current);
-  } else if (k === 'S') {
-    // Sleep. (s stays Skip here: the phone's queue walk needs it.)
-    $('sleepBtn').click();
-  } else if (k === 's') {
-    // A session you opened has no Skip; the same key goes back to the queue.
-    const b = $(S.viewByConductor ? 'skipBtn' : 'queueBtn');
-    if (!b.classList.contains('hidden')) b.click(); else done = false;
-  } else if (k === 'd') {
-    $('deferBtn').click();
-  } else if (k === 'Escape') {
-    // Only a dialog's Esc: on a busy session the button is Interrupt, which
-    // has no undo, and a stray second Esc after leaving the composer must
-    // not stop a turn.
-    const cur = byName(S.current);
-    if (cur && cur.waiting && cur.dialog && !$('escBtn').classList.contains('hidden')) $('escBtn').click(); else done = false;
-  } else if (k === '/' || k === 'r') {
-    // No box to focus on a blocked session (its input row is hidden).
-    const cur = byName(S.current);
-    if (cur && cur.blocked) done = false; else $('input').focus();
-  } else if (k === 'n') {
-    openNewSheet();
-  } else if (k === '?') {
-    showHelp();
-  } else if (k === 'o') {
-    const cur = byName(S.current);
-    if (cur && cur.pr_url) window.open(cur.pr_url, '_blank', 'noopener'); else done = false;
-  } else done = false;
-  if (done) e.preventDefault();
+  // The c prompt takes the next key: c resumes, n starts fresh, anything
+  // else (Esc included) cancels.
+  if (KEYS.restart && !swShown()) {
+    e.preventDefault();
+    if (k === 'c' || k === 'n') restartGo(k === 'n');
+    else { KEYS.restart = null; render(); }
+    return;
+  }
+  const entry = viewKeys().find(([keys]) => keys.some(x => x === k || (x === '1-9' && /^[1-9]$/.test(k))));
+  if (entry && entry[2](k) !== false) e.preventDefault();
 }
 document.addEventListener('keydown', onShortcut);
 

@@ -136,14 +136,15 @@ func TestRemotePageEndFollowupJS(t *testing.T) {
 	for _, name := range []string{
 		"END_FOLLOWUP_MS", "END_EXITING_FOLLOWUP_MS", "END_STALE_MS", "END_RECHECK_MS", "END_GIVEUP_MS",
 		"END_CLOCK_SKEW_MS", "END_FRESH_MS", "END_STAMPS_MAX", "FORCE_RESTING", "forceRests", "byName", "endNote", "isGlobalFailure",
-		"queueTimer", // also declares detailTimer, detailSeq and queueSeq
+		"queueTimer",                   // also declares detailTimer, detailSeq and queueSeq
+		"KEYS", "FIND", "PRIO_HOLD_MS", // goView disarms the view's keys; pollQueue applies p's holds
 	} {
 		src.WriteString(jsLine(t, page, name) + "\n")
 	}
 	for _, name := range []string{
 		"endMode", "goView", "setConduct", "sessionVanished", "pollQueue", "pollDetail", "endUnavailable", "endAtConfirm", "sendEnd",
 		"handleWriteFailure", "watchEnd", "noteEndStamp", "endVerdictMatches", "armEndFollowup", "endFailed",
-		"endedToast", "settleEndPending", "renderEndBtn", "onEndTap",
+		"endedToast", "settleEndPending", "renderEndBtn", "onEndTap", "applyPriorityHolds",
 	} {
 		src.WriteString(jsFunction(t, page, name) + "\n")
 	}
