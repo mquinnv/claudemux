@@ -1013,6 +1013,11 @@ function conductTick() {
 // makes the same announcement the terminal does. ARRIVAL_HOLD_MS is
 // swBannerHold. The first key while it shows only dismisses it (swallowed
 // in the capture phase, so it never reaches onShortcut or the composer).
+// A bare modifier is not that key: it neither dismisses nor acts, so the
+// letter of a shifted shortcut (X, S, D) is what the card swallows. A
+// pointer dismisses it on a capture-phase click that goes no further: a
+// touch browser hit-tests the click after touchend, so a card hidden on
+// pointerdown would let the tap land on the Skip or Esc beneath it.
 const ARRIVAL_HOLD_MS = 2000;
 const ARRIVAL_DEFAULT_ACCENT = '#00afff'; // 256-colour 39
 let arrivalTimer = null;
@@ -1044,14 +1049,18 @@ function showArrival(name) {
   clearTimeout(arrivalTimer);
   arrivalTimer = setTimeout(hideArrival, ARRIVAL_HOLD_MS);
 }
-document.addEventListener('keydown', e => {
+function arrivalKey(e) {
+  if ($('arrival').classList.contains('hidden') || MODIFIER_KEYS.has(e.key)) return;
+  e.preventDefault(); e.stopPropagation();
+  hideArrival();
+}
+function arrivalClick(e) {
   if ($('arrival').classList.contains('hidden')) return;
   e.preventDefault(); e.stopPropagation();
   hideArrival();
-}, true);
-for (const ev of ['pointerdown', 'touchstart']) {
-  document.addEventListener(ev, () => { if (!$('arrival').classList.contains('hidden')) hideArrival(); }, { capture: true, passive: true });
 }
+document.addEventListener('keydown', arrivalKey, true);
+document.addEventListener('click', arrivalClick, true);
 
 // setConduct turns conducting on or off. Entering standby neutralizes the
 // conductor as the lobby's toggleStandby does (onStandbyToggle): resuming
@@ -1322,6 +1331,9 @@ async function doSend(name, episode, text, opts = {}) {
     afterAnswer(name, episode);
     if (opts.clearInput) { $('input').value = ''; autosize(); }
     toast('Sent to ' + name, { duration: 1400 });
+    // onSent runs once the text has landed, on whichever path sent it (the
+    // Replace and Dismiss confirms carry opts on).
+    if (opts.onSent) await opts.onSent();
     return true;
   } catch (e) {
     if (e.code === 'dismissed_draft') {
@@ -2970,12 +2982,15 @@ function swFindKey(e) {
   else if (k === 'Backspace' && SW.findInput.value === '') { e.preventDefault(); closeFind(false); }
 }
 // swOpenSel is enter: open the selected session. A sleeper is woken first
-// (still deferred), and opened once the fleet lists it awake.
+// (still deferred), and opened once the fleet lists it awake, unless the
+// view moved during the wake: a session opened by hand meanwhile wins, and
+// is never yanked away later.
 async function swOpenSel() {
   const s = byName(S.sel); if (!s) return;
   if (!s.sleeping) { openSession(s.name); return; }
   const name = s.name;
-  if (await wakeSleeper(name)) S.awaitNew = { name, until: Date.now() + 30000 };
+  const view = S.view;
+  if (await wakeSleeper(name) && S.view === view) S.awaitNew = { name, until: Date.now() + 30000 };
 }
 // swRenderPreview draws the preview box for S.sel from PV: the screen's
 // tail in its colours, a sleeper's summary and blocker, or why there is
@@ -3804,26 +3819,29 @@ function undeferMessage(blocker, text) {
 // unblocked it. An empty answer just clears the defer; otherwise the note
 // is sent to the session (the reply path: episode, draft and dialog
 // checks) and the defer is cleared once it has landed, as the lobby's
-// undeferCmd types the note and then clears the mark. A session showing a
-// question can't take it (undeferBlocked), and the sheet says so.
+// undeferCmd types the note and then clears the mark: doSend's onSent, so
+// a send that lands through the "Replace and send" confirm clears it too.
+// A session showing a question can't take it (undeferBlocked), and the
+// sheet says so.
 function undeferWithNote(name) {
   const s0 = byName(name); if (!s0 || s0.sleeping || !s0.deferred) return;
   const was = s0.defer_reason || '';
   reasonSheet({ title: 'What unblocked ' + name + '?', body: 'Tells it this, then clears the defer. Leave it empty to just clear the defer.', goLabel: 'Undefer' }, '', async (note, showErr) => {
     const s = byName(name);
     if (!s) { toast(name + ' is gone; nothing sent', { err: true }); return true; }
-    if (note) {
-      if (s.dialog || s.blocked) { showErr('Not sent: ' + name + ' is showing a question. Answer it first, or leave this empty to just clear the defer.'); return false; }
-      if (!(await doSend(s.name, s.episode, undeferMessage(was, note), { noEscape: true }))) return true;
-    }
-    try {
-      await api('/api/remote/defer', { name: s.name, on: false, reason: '' });
-      toast('Undeferred ' + s.name, { duration: 1400 });
-    } catch (e) {
-      if (e.code === 'unconfirmed') toast(e.message, { err: true, duration: 8000 });
-      else if (!handleWriteFailure(e, s.name)) toast(e.message, { err: true });
-    }
-    pollQueue();
+    const clearDefer = async () => {
+      try {
+        await api('/api/remote/defer', { name: s.name, on: false, reason: '' });
+        toast('Undeferred ' + s.name, { duration: 1400 });
+      } catch (e) {
+        if (e.code === 'unconfirmed') toast(e.message, { err: true, duration: 8000 });
+        else if (!handleWriteFailure(e, s.name)) toast(e.message, { err: true });
+      }
+      pollQueue();
+    };
+    if (!note) { await clearDefer(); return true; }
+    if (s.dialog || s.blocked) { showErr('Not sent: ' + name + ' is showing a question. Answer it first, or leave this empty to just clear the defer.'); return false; }
+    await doSend(s.name, s.episode, undeferMessage(was, note), { noEscape: true, onSent: clearDefer });
     return true;
   });
 }
@@ -4041,10 +4059,16 @@ function svStep(d) {
 // Esc button, only on a dialog: on a busy session it is Interrupt, which
 // has no undo); otherwise skip, back to the switchboard, which the
 // conductor reads as a walk-away. A draft holds the session (backToQueue
-// says so).
+// says so). Esc is skip (spec 2a): when conducting, the waiting episode in
+// view is snoozed before leaving, so the conductor goes on to the next
+// waiter. Escorted there, the walk-away would snooze it anyway; opened by
+// hand (j/k, p, a child link, enter), the conductor is paused and the
+// lobby return alone snoozes nothing, so it would bring the view straight
+// back. An answered episode is already handed back: nothing to skip.
 function svEsc() {
   const cur = byName(S.current);
   if (cur && cur.waiting && cur.dialog && !$('escBtn').classList.contains('hidden')) { $('escBtn').click(); return; }
+  if (S.conduct && cur && $('input').value.trim() === '' && !answeredHeld(cur)) WebConductor.snooze(S.cond, cur, Date.now());
   backToQueue();
 }
 

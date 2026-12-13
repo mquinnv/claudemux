@@ -530,10 +530,11 @@ type remoteSession struct {
 	Project string `json:"project,omitempty"`
 	// The row facts below are what the terminal's switchboard row draws.
 	// SinceUnix is Since in unix seconds (0 when unset): the conductor's
-	// episode key. Booting is a head that has not published yet. Badge and
-	// BadgeKind are the row's right-hand tag ("FIRST", "WAIT", "CONFIRM",
-	// "SLEEP", ...) with kind first|defer|close|sleep. Detail is the second
-	// line's parts, from swDetailParts.
+	// episode key. Booting is a head that has not published yet. Badges
+	// are the row's right-hand tags, in the terminal's order (swBadges):
+	// each a text ("FIRST", "WAIT", "CONFIRM", "SLEEP", ...) and a kind
+	// first|defer|close|sleep. Detail is the second line's parts, from
+	// swDetailParts.
 	Priority     bool               `json:"priority"`
 	Account      string             `json:"account,omitempty"`
 	Stay         bool               `json:"stay"`

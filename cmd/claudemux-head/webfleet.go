@@ -91,7 +91,6 @@ func (w *webFleet) publish(snap swSnapshot, rl RateLimits, rlOK bool, windows []
 	w.taken = taken
 }
 
-// setHeadline replaces the headline. Only the headline worker calls it.
 // setSamples records the default account's five-hour samples for the burn
 // gauge, copied (the lobby trims its slice in place). The lobby calls it
 // with publish, from the same Update.
@@ -101,6 +100,7 @@ func (w *webFleet) setSamples(samples []pctSample) {
 	w.samples = append([]pctSample{}, samples...)
 }
 
+// setHeadline replaces the headline. Only the headline worker calls it.
 func (w *webFleet) setHeadline(h webHeadline) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

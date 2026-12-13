@@ -53,6 +53,17 @@ const WebConductor = (() => {
     return snoozeHolds(c.snoozed.get(sess.name), sess, nowMs);
   }
 
+  // snooze records a skip of sess's current episode, so the conductor does
+  // not bring the view straight back to it: the walk-away snooze, also
+  // used by the page's Esc (skip) from a session the user opened by hand,
+  // where the conductor is paused and the lobby return snoozes nothing.
+  // Only a waiting episode can be skipped; it reports whether one was.
+  function snooze(c, sess, nowMs) {
+    if (!sess || !sess.waiting) return false;
+    c.snoozed.set(sess.name, { since: sess.since_unix, at: nowMs });
+    return true;
+  }
+
   // filtered is waitingQueue(c.snoozed): snap.queue minus snoozed episodes.
   // It never mutates c.
   function filtered(c, snap, nowMs) {
@@ -143,10 +154,7 @@ const WebConductor = (() => {
         if (view !== c.escortee) {
           // The user moved themselves: snooze the abandoned episode so the
           // lobby doesn't bounce them straight back.
-          const left = session(snap, c.escortee);
-          if (left && left.waiting) {
-            c.snoozed.set(c.escortee, { since: left.since_unix, at: nowMs });
-          }
+          snooze(c, session(snap, c.escortee), nowMs);
           c.escortee = '';
           c.phase = view === LOBBY ? 'parked' : 'paused';
           return null;
@@ -359,7 +367,7 @@ const WebConductor = (() => {
 
   return {
     wantsBanner, shortModel,
-    LOBBY, SNOOZE_TTL_MS, create, step, queue, statusLine, isSnoozed,
+    LOBBY, SNOOZE_TTL_MS, create, step, queue, statusLine, isSnoozed, snooze,
     settle, snapFor, shouldTick, afterVanish, onStandbyToggle,
   };
 })();

@@ -510,3 +510,28 @@ test('shortModel mirrors the Go display form', () => {
   assert.equal(WC.shortModel('claude-opus-5-20260101'), 'opus 5');
   assert.equal(WC.shortModel('gpt'), 'gpt');
 });
+
+// ---- final review fixes ----
+
+// Esc in the wide session view is skip (spec 2a): after a manual open the
+// conductor is paused, so the lobby return alone snoozes nothing. The page
+// snoozes the episode in view first (WC.snooze), so the conductor moves on
+// to the next waiter instead of bouncing straight back.
+test('skip from a manually opened session dispatches the next waiter, not it', () => {
+  const ss = [waiting('b', 100), waiting('c', 200)];
+  const s = snap(...ss);
+  // Without the snooze, the lobby return dispatches b again: the bounce.
+  const bounce = pauseAt('b', ...ss);
+  assert.equal(WC.settle(bounce, s, LOBBY, NOW), 'b');
+  const c = pauseAt('b', ...ss);
+  assert.equal(WC.snooze(c, ss[0], NOW), true);
+  assert.equal(WC.settle(c, s, LOBBY, NOW), 'c');
+  assert.ok(WC.isSnoozed(c, ss[0], NOW));
+});
+
+test('snooze leaves a session that is not waiting alone', () => {
+  const c = WC.create();
+  assert.equal(WC.snooze(c, busy('x'), NOW), false);
+  assert.equal(WC.snooze(c, null, NOW), false);
+  assert.equal(c.snoozed.size, 0);
+});
