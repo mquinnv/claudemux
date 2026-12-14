@@ -629,6 +629,13 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   body.sv main { padding-top: 14px; }
+  /* The session view is the terminal: its column takes the whole window,
+     as the switchboard does, so a pane as wide as the terminal it lives in
+     fits without wrapping (a 1200px column wrapped tables into a mess). */
+  body.sv {
+    --center-w: calc(100vw - 32px);
+    --center-free: 0px; --center-l: 0px; --center-r: 0px;
+  }
   body.sv .banner { border-radius: 0; background: none; color: var(--sw-wait); padding: 0 1ch; margin: 0 0 .5em; font-size: inherit; }
   body.sv .next-bar {
     border-radius: 0; background: var(--sw-sel-bg); border: 0; border-left: 2px solid var(--sw-wait);
@@ -662,8 +669,14 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   body.sv .screen-bar { border: 0; padding: 0 1ch; font-size: inherit; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--sw-unknown); }
   /* Room under it for the head and the answers, so a dialog's options show
      without a scroll; the screen scrolls inside itself. */
+  /* The screen never wraps: its font shrinks until the pane's widest line
+     (--cols, set from the capture) fits the card, and below 9px it scrolls
+     sideways instead. 0.61em is a monospace advance with a little slack. */
+  body.sv .screen-card { container-type: inline-size; }
   body.sv .screen, body.sv .screen.tall {
-    background: var(--sw-bg); color: var(--sw-fg); font-size: 12.5px; padding: .25em 1ch .5em;
+    background: var(--sw-bg); color: var(--sw-fg); padding: .25em 12px .5em;
+    font-size: clamp(9px, calc((100cqw - 26px) / (var(--cols, 80) * 0.61)), 12.5px);
+    white-space: pre; word-break: normal; overflow-x: auto;
     max-height: max(220px, calc(100vh - var(--composer-h, 140px) - 340px));
   }
   /* Answers: terminal rows with their digit, not cards. */
@@ -1713,6 +1726,14 @@ function makeScreenCard() {
 }
 
 
+// screenCols is the width of a capture's widest line, trailing blanks
+// left out, in characters (at least 80): the wide screen sizes its font to it.
+function screenCols(plain) {
+  let w = 80;
+  for (const line of plain.split('\n')) w = Math.max(w, [...line.trimEnd()].length);
+  return w;
+}
+
 // xtermColor is color n of the 256: the 16 named ones are the screen card's
 // palette (--t0..--t15), then the 6x6x6 cube and the gray ramp.
 function xtermColor(n) {
@@ -2085,6 +2106,7 @@ function renderDetail() {
       const top = pre.scrollTop;
       if (SCR.text !== text) {
         if (d.screen_color) renderAnsi(pre, text); else pre.textContent = text;
+        pre.style.setProperty('--cols', screenCols(d.screen || ''));
       }
       SCR.text = text; SCR.name = s.name;
       if (reuse) pre.scrollTop = atBottom ? pre.scrollHeight : top;
