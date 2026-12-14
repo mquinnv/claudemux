@@ -643,6 +643,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   }
   body.sv .next-bar button { border-radius: 0; background: var(--sw-wait); color: var(--sw-ink); padding: 0 1ch; font: inherit; font-weight: 700; }
   .sv-head { white-space: pre; padding: 0 1ch .5em; border-bottom: 1px solid var(--sw-border); margin-bottom: .75em; }
+  .sv-head[style*="--proj"] { background: color-mix(in srgb, var(--proj) 38%, var(--sw-bg)); border-bottom: 2px solid var(--proj); padding-top: .4em; }
   .sv-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
   .sv-line .sw-dim { color: var(--sw-faint); }
   .sv-name { font-weight: 700; }
@@ -2273,6 +2274,8 @@ function svFooter(node) {
 function svHead(ds) {
   const now = Date.now();
   const head = el('div', 'sv-head');
+  // The project color, as on the session's terminal tab.
+  if (/^#[0-9a-fA-F]{6}$/.test(ds.color || '')) head.style.setProperty('--proj', ds.color);
   const sep = () => el('span', 'sw-dim', ' · ');
   const l1 = el('div', 'sv-line');
   const name = el('span', 'sv-name', (ds.emoji ? ds.emoji + ' ' : '') + ds.name);
@@ -3487,7 +3490,10 @@ $('escBtn').onclick = () => {
 // inside the Undo window. The episode is captured now, so a session that
 // moved on refuses it; noEscape means a dialog that opened meanwhile is
 // refused outright rather than offered "Dismiss and send".
-$('doneBtn').onclick = () => {
+// sendDone sends the wrap-up command to the session on screen, after the
+// same checks either way. The button confirms first (a tap has no other
+// guard); the x key doesn't, as in the terminal, whose x types it at once.
+function sendDone(confirm) {
   const cmd = S.doneCommand;
   const s = byName(S.current); if (!s || !cmd) return;
   if (s.closing) {
@@ -3501,10 +3507,13 @@ $('doneBtn').onclick = () => {
     return;
   }
   const name = s.name, episode = s.episode;
+  const go = () => sendWithUndo('Sending ' + cmd + ' to ' + name, () => doSend(name, episode, cmd, { noEscape: true }));
+  if (!confirm) { go(); return; }
   confirmSheet('Run ' + cmd + ' in ' + name + '?',
     'Types ' + cmd + ' into ' + name + ' to wrap the session up. It runs whatever that command does in this project.',
-    'Send ' + cmd, () => sendWithUndo('Sending ' + cmd + ' to ' + name, () => doSend(name, episode, cmd, { noEscape: true })));
-};
+    'Send ' + cmd, go);
+}
+$('doneBtn').onclick = () => sendDone(true);
 // endBtn asks the session's head to end it (POST /api/remote/end): the head
 // exits claude and closes the tmux session; the page never kills anything.
 // The mode is read at the tap, so the sheet names what will be sent, and
@@ -4094,18 +4103,20 @@ function svEsc() {
   backToQueue();
 }
 
-// x is the head's: wrap up (the wrap-up command), and once the wrap-up says
-// ready, x again closes the session (End, with its confirm).
+// x is the head's: wrap up (the wrap-up command, sent at once), and once
+// the wrap-up says ready, x again closes the session. No sheet on either:
+// as in the terminal, the second x is the confirm.
 function wrapKey() {
   const s = byName(S.current); if (!s || s.sleeping) return false;
-  if (endMode(s) === 'end') { onEndTap(s); return; }
+  if (endMode(s) === 'end') { sendEnd(s.name, 'end'); return; }
   if (!S.doneCommand) { toast('No wrap-up command is configured (teardown.command)', { err: true, duration: 4000 }); return; }
-  $('doneBtn').click();
+  sendDone(false);
 }
 
-// X is the head's direct close: a second press within KEY_TWICE_MS takes
-// the end path (Force end keeps its confirm). A session nothing can end
-// says why at once.
+// X is the head's direct close: a second press within KEY_TWICE_MS ends
+// the session (force when the wrap-up isn't ready) with no sheet, as in
+// the terminal, where the second X is the confirm. A session nothing can
+// end says why at once.
 function closeKey() {
   const s = byName(S.current); if (!s) return false;
   if (!endMode(s)) { onEndTap(s); return; }
@@ -4116,7 +4127,7 @@ function closeKey() {
     return;
   }
   KEYS.forceName = ''; KEYS.forceAt = 0;
-  onEndTap(s);
+  sendEnd(s.name, endMode(s));
 }
 
 // c is the head's restart prompt: it shows in the head line and takes the
@@ -4216,7 +4227,7 @@ const SESSION_KEYS = [
     openSession(s.parent);
   }],
   [['x'], 'Wrap up; x again when ready closes the session', () => wrapKey()],
-  [['X'], 'Direct close (press twice; Force end confirms)', () => closeKey()],
+  [['X'], 'Direct close (press twice)', () => closeKey()],
   [['c'], 'Restart Claude: c resume / n fresh / Esc cancel', () => restartKey()],
   [['o'], 'Open the pull request', () => {
     const s = byName(S.current);
