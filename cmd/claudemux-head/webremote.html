@@ -225,6 +225,9 @@ main {
 }
 .next-bar .next-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .next-bar button { flex: none; font-weight: 700; padding: 6px 12px; border-radius: 8px; background: var(--accent); color: #000; border: 0; }
+.signedout { display: flex; align-items: center; gap: 10px; background: var(--bad); color: #fff; padding: 8px 12px; font-size: 14px; }
+.signedout[hidden] { display: none; }
+.signedout button { margin-left: auto; font-weight: 700; padding: 4px 12px; border-radius: 8px; border: 0; background: #fff; color: #000; }
 .banner { background: var(--bad); color: #fff; border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; font-size: 14px; }
 .fixed-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .fixed {
@@ -815,6 +818,10 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   </div>
   <div class="meters hidden" id="meters" aria-label="Usage"></div>
 </header>
+<div class="signedout" id="signedout" role="alert" hidden>
+  <span>Signed out. Reload to sign in again.</span>
+  <button type="button" id="signedoutReload">Reload</button>
+</div>
 
 <aside id="sidebar" class="hidden">
   <div class="side-filter">
@@ -975,11 +982,14 @@ class ApiError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
 const API_TIMEOUT_MS = 10000;
+const SIGNED_OUT_MSG = 'Signed out. Reload to sign in again.';
 async function api(path, body, timeoutMs) {
   const isPost = body !== undefined;
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs || API_TIMEOUT_MS);
-  const opts = { headers: { 'Authorization': 'Bearer ' + token }, signal: ctl.signal };
+  // redirect: 'manual' keeps a Cloudflare Access login redirect from being
+  // followed across origins; it comes back as an opaque redirect instead.
+  const opts = { headers: { 'Authorization': 'Bearer ' + token }, signal: ctl.signal, redirect: 'manual' };
   if (isPost) {
     opts.method = 'POST';
     opts.headers['Content-Type'] = 'application/json';
@@ -996,6 +1006,9 @@ async function api(path, body, timeoutMs) {
     let res;
     try { res = await fetch(path, opts); }
     catch (e) { console.error('fetch ' + path + ' failed:', e); throw lost(); }
+    // The Access session ended. The request never reached the lobby, so
+    // even a POST is safe to say plainly: nothing was sent.
+    if (res.type === 'opaqueredirect') throw new ApiError(0, 'signedout', SIGNED_OUT_MSG);
     let data = null;
     try { data = await res.json(); }
     catch (e) {
@@ -1265,7 +1278,7 @@ async function pollQueue() {
     S.queueAt = Date.now();
     S.budget = q.budget || null; S.accounts = q.accounts || [];
     renderMeters(q);
-    S.online = true; S.setupError = ''; S.apiError = '';
+    S.online = true; S.setupError = ''; S.apiError = ''; setSignedOut(false);
     forgetStale();
     // S.sessions lists every session, waiting or not: one missing from it
     // has closed or been renamed.
@@ -1330,7 +1343,12 @@ async function pollDetail() {
 const OFF_MSG = 'Remote control is off or this device isn’t allowed';
 // Failures that are about the connection or the lobby as a whole, not
 // one session's detail.
-const isGlobalFailure = e => e.code === 'token' || e.code === 'setup' || e.code === 'offline' || e.status === 403 || e.status === 404;
+const isGlobalFailure = e => e.code === 'token' || e.code === 'setup' || e.code === 'offline' || e.code === 'signedout' || e.status === 403 || e.status === 404;
+
+// The notice for an expired sign-in. It is its own element, outside the
+// views, so a draft in the composer is never touched, and nothing reloads
+// until the Reload button is pressed.
+function setSignedOut(on) { $('signedout').hidden = !on; }
 
 // Only a network failure means "offline": anything else the lobby
 // answered keeps the connection state and says what went wrong.
@@ -1340,6 +1358,7 @@ function handleApiFailure(e) {
   if (e.code === 'token') { token = ''; store.del(TOKEN_KEY); S.setupError = 'That token was refused.'; render(); return; }
   if (e.code === 'setup') { S.setupError = e.message; renderSetup(true); return; }
   if (e.code === 'offline') { S.online = false; render(); return; }
+  if (e.code === 'signedout') { setSignedOut(true); return; }
   console.error('remote API error:', e);
   S.apiError = (e.status === 403 || e.status === 404) ? OFF_MSG + ' (HTTP ' + e.status + ').' : e.message;
   render();
@@ -1375,6 +1394,7 @@ async function probeSetup() {
   }
 }
 
+$('signedoutReload').onclick = () => location.reload();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollQueue(); pollDetail(); } });
 
 // ---------- sending ----------
@@ -3206,7 +3226,7 @@ async function loadProjects() {
     newLoadError = e.message || 'request failed';
     // Offline keeps the sheet open with its note (a typed name can still
     // be tried once the lobby is back); other global failures close it.
-    if (e.code !== 'offline' && isGlobalFailure(e)) closeNewSheetFor(e);
+    if (e.code !== 'offline' && e.code !== 'signedout' && isGlobalFailure(e)) closeNewSheetFor(e);
     if (!handleWriteFailure(e)) toast('Couldn’t list projects: ' + newLoadError, { err: true });
   }
   renderNewSheet();
@@ -3350,7 +3370,7 @@ async function startNew(body, label, row) {
     } else {
       // handleWriteFailure reads "gone" as a toast, but every other global
       // failure renders setup or an error page under the sheet.
-      if (e.code !== 'gone' && isGlobalFailure(e)) closeNewSheetFor(e);
+      if (e.code !== 'gone' && e.code !== 'signedout' && isGlobalFailure(e)) closeNewSheetFor(e);
       if (!handleWriteFailure(e)) {
         toast(e.message, { err: true, duration: 6000 });
         // The directory vanished or left the roots since the list loaded:

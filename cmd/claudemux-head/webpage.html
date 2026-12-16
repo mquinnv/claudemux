@@ -42,6 +42,9 @@
   #headline { font-size: 18px; margin: 8px 0 2px; overflow-wrap: anywhere; }
   #headline-meta, .meta, footer { color: var(--dim); font-size: 13px; }
   #headline-meta.stale { color: var(--wait); }
+  #signedout { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--close-bg); border: 1px solid var(--close-line); color: var(--close); font-size: 14px; }
+  #signedout[hidden] { display: none; }
+  #signedout button { margin-left: auto; font: inherit; font-weight: 600; padding: 3px 12px; border-radius: 8px; border: 1px solid currentColor; background: none; color: inherit; cursor: pointer; }
   .gauges { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 10px; }
   .gauge { flex: 1 1 200px; }
   /* Multi-account: one row of gauges per account, led by its badge. */
@@ -143,6 +146,10 @@
 </style>
 </head>
 <body>
+<div id="signedout" role="alert" hidden>
+  <span>Signed out. Reload to sign in again.</span>
+  <button type="button" id="signedoutReload">Reload</button>
+</div>
 <header>
   <h1>claudemux fleet</h1>
   <a id="newlink" href="/remote#new" hidden>＋ New session</a>
@@ -525,13 +532,31 @@
     document.getElementById('empty').hidden = v.sessions.length > 0;
   }
 
+  // When Cloudflare Access ends the sign-in, the poll is answered with a
+  // redirect to a login page on another origin. redirect: 'manual' turns
+  // that into an opaque redirect instead of a cross-origin failure, and
+  // the page says so. It never reloads by itself.
+  var SIGNED_OUT = 'Signed out. Reload to sign in again.';
+  var signedOut = document.getElementById('signedout');
+  document.getElementById('signedoutReload').addEventListener('click', function () { location.reload(); });
+
   function poll() {
-    fetch('/api/fleet', { cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(function (v) { document.body.classList.remove('offline'); render(v); })
-      .catch(function () {
+    fetch('/api/fleet', { cache: 'no-store', redirect: 'manual' })
+      .then(function (r) {
+        if (r.type === 'opaqueredirect') { var e = new Error(SIGNED_OUT); e.signedOut = true; throw e; }
+        if (!r.ok) throw new Error(r.status);
+        return r.json();
+      })
+      .then(function (v) { document.body.classList.remove('offline'); signedOut.hidden = true; render(v); })
+      .catch(function (e) {
         document.body.classList.add('offline');
-        document.getElementById('headline-meta').textContent = 'lobby not reachable';
+        if (e && e.signedOut) {
+          signedOut.hidden = false;
+          document.getElementById('headline-meta').textContent = SIGNED_OUT;
+        } else {
+          signedOut.hidden = true;
+          document.getElementById('headline-meta').textContent = 'lobby not reachable';
+        }
       })
       .then(function () { setTimeout(poll, POLL_MS); });
   }
