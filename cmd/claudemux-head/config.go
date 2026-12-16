@@ -276,6 +276,9 @@ type WebConfig struct {
 	// default), in order. Empty keeps defaultWebReplies.
 	// Each is one line: no newlines or tabs.
 	Replies []string `yaml:"replies"`
+	// CloudflareAccess lets a Cloudflare Tunnel in, for requests signed in
+	// through Access (webaccess.go). Empty refuses every tunnel request.
+	CloudflareAccess CloudflareAccessConfig `yaml:"cloudflare_access"`
 }
 
 // remoteTokenKey is the env-file key holding the shared secret for the /remote/
@@ -492,6 +495,9 @@ func (c Config) validate() error {
 			c.Web.HeadlineInterval.Duration)
 	}
 	if _, _, err := parseWebListen(c.Web.Listen); err != nil {
+		return err
+	}
+	if err := c.Web.CloudflareAccess.validate(); err != nil {
 		return err
 	}
 	if len(c.Web.Replies) > webMaxReplies {

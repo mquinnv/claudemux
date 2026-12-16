@@ -2068,6 +2068,27 @@ func TestSwViewShowsWebAddressOrError(t *testing.T) {
 	}
 }
 
+// The Cloudflare URL sits beside the local one, and is the first thing
+// dropped when the title row is too narrow for both.
+func TestSwViewShowsCloudflareAddress(t *testing.T) {
+	m := swTestModel()
+	m.webAddr = "127.0.0.1:7474"
+	m.webPublic = "fleet.example.com"
+	m.width = 200
+	first := strings.SplitN(m.View(), "\n", 2)[0]
+	if !strings.Contains(first, "http://127.0.0.1:7474/") || !strings.Contains(first, "https://fleet.example.com/") {
+		t.Errorf("wide title must show both URLs; got %q", first)
+	}
+	m.width = lipgloss.Width(first) - 1
+	first = strings.SplitN(m.View(), "\n", 2)[0]
+	if strings.Contains(first, "fleet.example.com") {
+		t.Errorf("narrow title must drop the Cloudflare URL; got %q", first)
+	}
+	if !strings.Contains(first, "http://127.0.0.1:7474/") {
+		t.Errorf("narrow title must keep the local URL; got %q", first)
+	}
+}
+
 // The divider follows where a row is drawn (FamilyGroup), not what the
 // session is on its own: a deferred parent with a live child stays in the
 // active block, and a deferred child under it must not draw a deferred rule.

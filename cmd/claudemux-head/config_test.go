@@ -840,3 +840,57 @@ func TestLoadConfigWebRemote(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfigCloudflareAccess(t *testing.T) {
+	full := map[string]string{"hostname": "fleet.example.com", "team": "my-team", "aud": "abc123"}
+	block := func(kv map[string]string) string {
+		s := "web:\n  cloudflare_access:\n"
+		for _, k := range []string{"hostname", "team", "aud"} {
+			if v, ok := kv[k]; ok {
+				s += "    " + k + ": " + v + "\n"
+			}
+		}
+		return s
+	}
+	writeConfig(t, block(full))
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("a full block: %v", err)
+	}
+	if cfg.Web.CloudflareAccess != (CloudflareAccessConfig{Hostname: "fleet.example.com", Team: "my-team", Aud: "abc123"}) {
+		t.Errorf("CloudflareAccess = %+v", cfg.Web.CloudflareAccess)
+	}
+	for _, missing := range []string{"hostname", "team", "aud"} {
+		kv := map[string]string{}
+		for k, v := range full {
+			if k != missing {
+				kv[k] = v
+			}
+		}
+		writeConfig(t, block(kv))
+		if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "web.cloudflare_access."+missing) {
+			t.Errorf("without %s: err = %v, want one naming web.cloudflare_access.%s", missing, err, missing)
+		}
+	}
+	for _, c := range []struct{ key, val string }{
+		{"team", "my-team.cloudflareaccess.com"},
+		{"team", "my/team"},
+		{"hostname", "https://fleet.example.com"},
+		{"hostname", "fleet.example.com/x"},
+		{"hostname", "fleet.example.com:443"},
+	} {
+		kv := map[string]string{}
+		for k, v := range full {
+			kv[k] = v
+		}
+		kv[c.key] = `"` + c.val + `"`
+		writeConfig(t, block(kv))
+		if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "web.cloudflare_access."+c.key) {
+			t.Errorf("%s %q: err = %v, want one naming web.cloudflare_access.%s", c.key, c.val, err, c.key)
+		}
+	}
+	writeConfig(t, "web:\n  listen: 127.0.0.1:7474\n")
+	if _, err := loadConfig(); err != nil {
+		t.Errorf("no block: %v", err)
+	}
+}

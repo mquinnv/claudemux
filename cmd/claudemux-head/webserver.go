@@ -133,9 +133,12 @@ const webFunnelHeader = "Tailscale-Funnel-Request"
 // webGuard is the tailnet-only gate the design promises ("reachable on the
 // tailnet only"): it is the only thing standing between a hostile page's
 // DNS-rebinding request (or a stray port-forward) and /api/fleet, which
-// carries raw prompts. Independent checks, all of which must pass, regardless
-// of what address the server is bound to — LAN exposure is a spec
-// non-goal, not something the guard assumes away.
+// carries raw prompts. It runs whatever address the server is bound to —
+// LAN exposure is a spec non-goal, not something the guard assumes away.
+// The checks run in order: source address, Funnel, Cloudflare, Host. A
+// request that came through Cloudflare needs a valid Access token and then
+// skips the Host check, since its Host is the tunnel's. Any other request
+// needs a recognised Host.
 func webGuard(next http.Handler, allow webAllow) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !webAllowedRemote(r.RemoteAddr) {
@@ -146,6 +149,15 @@ func webGuard(next http.Handler, allow webAllow) http.Handler {
 		if len(r.Header.Values(webFunnelHeader)) > 0 {
 			teardownLogf("web: refused %s %s: it came through Tailscale Funnel, which is public", r.Method, r.URL.Path)
 			http.Error(w, "forbidden: Tailscale Funnel is public; use tailscale serve", http.StatusForbidden)
+			return
+		}
+		if cameThroughCloudflare(r, allow.Access) {
+			if err := allow.Access.verify(r.Context(), r.Header.Get(accessJWTHeader)); err != nil {
+				teardownLogf("web: refused %s %s: it came through Cloudflare without a valid Access token: %v", r.Method, r.URL.Path, err)
+				http.Error(w, "forbidden: sign in through Cloudflare Access (web.cloudflare_access in config.yml)", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
 			return
 		}
 		if !webAllowedHost(r.Host, allow) {
@@ -320,11 +332,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 	if err != nil {
 		return nil, err
 	}
-	allow, err := statusAllow()
-	if err != nil {
-		teardownLogf("web: tailscale MagicDNS status unavailable, host check falls back to IP/localhost only: %v", err)
-		allow = webAllow{}
-	}
+	allow := switchboardWebAllow(cfg, statusAllow)
 	fleet := newWebFleet()
 	if t := strings.TrimSpace(cfg.Web.Title); t != "" {
 		fleet.title = t

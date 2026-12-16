@@ -744,7 +744,33 @@ tailscale serve --bg 7474      # https://<node>.<tailnet>.ts.net/
 **SSH.** With `web.listen: 127.0.0.1:7474`, `ssh -L 7474:127.0.0.1:7474 <host>` puts the
 page on `http://localhost:7474/` of the machine you connect from. No Tailscale needed.
 
-**ngrok, Cloudflare Tunnel and other public tunnels** are refused out of the box: their
+**Cloudflare Tunnel with Access.** claudemux checks the Access sign-in itself, so a
+mistake in the Cloudflare setup gives a 403, not the page:
+
+1. Bind loopback (`web.listen: 127.0.0.1:7474`) and create a Cloudflare Tunnel with a
+   public hostname that points to `http://localhost:7474`.
+2. In Cloudflare Zero Trust, add a self-hosted Access application for that hostname, with
+   a policy that lets in only you (or your team).
+3. Copy the application's AUD tag from its overview page.
+4. Add the block and restart the lobby (`R`). The title row shows the public URL too.
+
+```yaml
+web:
+  listen: 127.0.0.1:7474
+  cloudflare_access:
+    hostname: fleet.example.com   # the tunnel's public hostname
+    team: my-team                 # from https://my-team.cloudflareaccess.com
+    aud: <application AUD tag>
+```
+
+Every request that comes through Cloudflare must carry a valid Access token for that
+application, or it gets a 403. That includes other Cloudflare setups, such as a tunnel
+that rewrites the Host header: they now get a 403 until you add the block. The phone
+remote still needs its own token on top of the sign-in. The glasses app can't sign in, so
+it can't use the tunnel. Cloudflare decrypts the traffic, your prompts and screens
+included.
+
+**ngrok and other public tunnels** are refused out of the box: their
 hostname isn't one claudemux recognizes, so every request gets a 403. Rewriting the Host
 header (`--host-header=rewrite` in ngrok) gets past that check, and then the status page is
 public to anyone who finds the URL. Only do it with a login in front of the tunnel. With
@@ -768,8 +794,7 @@ on_http_request:
 ngrok http 7474 --host-header=rewrite --traffic-policy-file policy.yml
 ```
 
-Cloudflare Access does the same job for a Cloudflare Tunnel. Either way the tunnel
-provider decrypts the traffic, your prompts and screens included, and the glasses app
+ngrok decrypts the traffic, your prompts and screens included, and the glasses app
 can't get through a sign-in page. Don't use basic auth for
 that login: the remotes need the `Authorization` header for their own token.
 
@@ -1548,6 +1573,9 @@ web:
 - `web.control` — serve the phone remote at `/remote` (see **Answering from your
   phone** above). Default `false`. Also needs `CLAUDEMUX_REMOTE_TOKEN` (16+
   bytes; hex from `openssl rand -hex 16` is easiest) in the lobby's environment or `summary.api_key_file`.
+- `web.cloudflare_access` — `hostname`, `team` and `aud` for a Cloudflare Tunnel with
+  Access (see **Reaching it** above). All three or none. Default empty: every request
+  that comes through Cloudflare gets a 403.
 - `web.replies` — the remote's quick replies, in order. Empty keeps the defaults
   (`yes, go ahead`, `continue`, `commit and push`). Up to 6, each 1–200 characters.
 - `remote.enabled` — serve the token-protected `/remote/` routes for the glasses

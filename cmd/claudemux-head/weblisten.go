@@ -92,10 +92,14 @@ func parseTailscaleIP(out string) (string, error) {
 // and localhost: names under Suffix, and the bare ShortName — the first
 // label of this node's own MagicDNS name, which a tailnet peer types
 // because the suffix is a search domain. Either may be "" (MagicDNS off,
-// or tailscale not running), which allows nothing extra.
+// or tailscale not running), which allows nothing extra. Access checks
+// requests that came through a Cloudflare Tunnel (webaccess.go); nil refuses
+// them all. It is set apart from the Tailscale lookup, so it survives that
+// lookup failing.
 type webAllow struct {
 	Suffix    string
 	ShortName string
+	Access    *accessVerifier
 }
 
 // tailscaleStatusAllow asks the tailscale CLI for this node's MagicDNS

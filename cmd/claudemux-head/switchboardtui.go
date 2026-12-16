@@ -504,6 +504,8 @@ type swModel struct {
 	web       *webFleet
 	headliner *webHeadlineWorker
 	webAddr   string
+	// webPublic is web.cloudflare_access.hostname, shown as a second URL.
+	webPublic string
 	webErr    string
 	// remoteErr is why the glasses' remote is off although remote.enabled
 	// asked for it (no token); shown beside the page's address.
@@ -2202,15 +2204,26 @@ func (m swModel) View() string {
 	now := time.Now()
 	var b strings.Builder
 	title := swTitleStyle.Render("claudemux switchboard") + "  " + swModeBadge(m.standby, m.cond.phase)
+	// public is the Cloudflare URL beside the local one, dropped first
+	// when the row is too narrow for everything.
+	public := ""
 	switch {
 	case m.webAddr != "":
 		title += "  " + swStatusStyle.Render("http://"+m.webAddr+"/")
+		if m.webPublic != "" {
+			public = "  " + swStatusStyle.Render("https://"+m.webPublic+"/")
+		}
 	case m.webErr != "":
 		title += "  " + swWaitStyle.Render("web: "+m.webErr)
 	}
+	rest := ""
 	if m.remoteErr != "" {
-		title += "  " + swWaitStyle.Render(m.remoteErr)
+		rest = "  " + swWaitStyle.Render(m.remoteErr)
 	}
+	if m.width > 0 && lipgloss.Width(title+public+rest) > m.width {
+		public = ""
+	}
+	title += public + rest
 	if m.width > 0 {
 		title = clipLine(title, m.width)
 	}
@@ -2743,6 +2756,7 @@ func runSwitchboard(stderr io.Writer) int {
 		m.webErr = werr.Error()
 	} else if web != nil {
 		m.web, m.headliner, m.webAddr = web.fleet, web.worker, web.addr()
+		m.webPublic = cfg.Web.CloudflareAccess.Hostname
 		m.remoteErr = web.remoteErr
 	}
 	// The quit path stops the page here; the restart path below stops it
