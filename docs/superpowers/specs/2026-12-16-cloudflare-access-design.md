@@ -1,6 +1,6 @@
 # Cloudflare Access sign-in for the web server
 
-Status: draft, awaiting approval.
+Status: approved 2026-12-16.
 
 ## Why
 
