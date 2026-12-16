@@ -119,7 +119,7 @@ func (m switcherModel) move(d int) switcherModel {
 // open with the error shown. An out-of-range i is a no-op.
 func (m switcherModel) choose(i int) (switcherModel, tea.Cmd) {
 	vis := m.rows()
-	if i < 0 || i >= len(vis) {
+	if i < 0 || i >= len(vis) || vis[i].Name == m.cur {
 		return m, nil
 	}
 	if err := m.switchFn(m.client, vis[i].Name); err != nil {
@@ -190,7 +190,13 @@ func (m switcherModel) View() string {
 		b.WriteString(ansi.Truncate("/"+m.filter, w, "…") + "\n")
 	}
 	vis := m.rows()
-	if len(vis) == 0 {
+	others := 0
+	for _, r := range vis {
+		if r.Name != m.cur {
+			others++
+		}
+	}
+	if others == 0 {
 		b.WriteString("no other sessions\n")
 	}
 	now := m.now()

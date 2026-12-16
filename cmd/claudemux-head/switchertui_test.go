@@ -149,3 +149,15 @@ func TestSwitcherViewRow(t *testing.T) {
 		t.Errorf("empty view:\n%s", e)
 	}
 }
+
+func TestSwitcherOnlyCurrentSessionIsNoOp(t *testing.T) {
+	called := false
+	m := newTestSwitcher(swRows("c"), "c", func(c, t string) error { called = true; return nil })
+	m, cmd := swKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if called || isQuit(cmd) {
+		t.Fatal("enter on the current session switched or quit")
+	}
+	if !strings.Contains(m.View(), "no other sessions") {
+		t.Fatalf("view lacks 'no other sessions':\n%s", m.View())
+	}
+}
