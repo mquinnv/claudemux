@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -50,7 +49,7 @@ func claudeHeadEnvPaths(keyFile string) []string {
 	if err != nil {
 		return nil
 	}
-	return []string{filepath.Join(dir, "env")}
+	return []string{defaultEnvFile(dir)}
 }
 
 // envFileRetryDelays are the backoffs between attempts to read one env file.

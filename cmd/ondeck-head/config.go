@@ -133,7 +133,8 @@ type SummaryConfig struct {
 	// way, which is why the secret lives outside this file and is only pointed
 	// at from it. Format is dotenv (KEY=value per line).
 	//
-	// Empty means the default: <config dir>/env. loadConfig resolves it to an
+	// Empty means the default: ondeck/env, else claudemux/env, else env in the
+	// config folder (see defaultEnvFile). loadConfig resolves it to an
 	// absolute path, so a caller never has to re-derive the default.
 	APIKeyFile string `yaml:"api_key_file"`
 	// TabTitle renames the session's tmux window to the Haiku `tab` label, which
@@ -346,40 +347,82 @@ func defaultConfig() Config {
 	}
 }
 
-// configDir resolves the package's config directory per the XDG basedir spec:
-// $XDG_CONFIG_HOME replaces the default when set, rather than being searched
-// before it.
+// configRoot is $XDG_CONFIG_HOME, or ~/.config when that is unset. Per the XDG
+// basedir spec it replaces the default rather than being searched before it.
+//
+// Hand-rolled on purpose. os.UserConfigDir() returns ~/Library/Application
+// Support on macOS, which is not where a terminal tool's dotfile-style config
+// belongs and not where this project's users keep it.
+func configRoot() (string, error) {
+	if root := os.Getenv("XDG_CONFIG_HOME"); root != "" {
+		return root, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config"), nil
+}
+
+// configDir is the folder that holds config.yml.
 //
 // Named for the package (ondeck), not for this binary (ondeck-head). The two
 // ship together and share one configuration: ondeck reads the same file via
 // `ondeck-head config get`, so a second directory would only be a second place
 // to look.
 //
-// ondeck was called claudemux, and nothing is moved: ondeck/ is used when it
-// exists, else claudemux/ when that exists, else ondeck/. Only the directory is
-// checked. Its env file can be a 1Password-mounted pipe, which must not be
-// opened just to decide.
+// ondeck was called claudemux, and nothing is moved. The folder with a
+// config.yml wins, so an empty ondeck/ folder does not hide the settings in
+// claudemux/. In order:
 //
-// Hand-rolled on purpose. os.UserConfigDir() returns ~/Library/Application
-// Support on macOS, which is not where a terminal tool's dotfile-style config
-// belongs and not where this project's users keep it.
+//   - ondeck/, if it has a config.yml
+//   - claudemux/, if it has a config.yml
+//   - ondeck/, if the folder exists
+//   - claudemux/, if the folder exists
+//   - ondeck/
+//
+// Reads and writes both use this, so `config set` changes the file in use.
 func configDir() (string, error) {
-	root := os.Getenv("XDG_CONFIG_HOME")
-	if root == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		root = filepath.Join(home, ".config")
+	root, err := configRoot()
+	if err != nil {
+		return "", err
 	}
 	dir := filepath.Join(root, "ondeck")
-	if dirExists(dir) {
+	old := filepath.Join(root, "claudemux")
+	switch {
+	case pathExists(filepath.Join(dir, "config.yml")):
 		return dir, nil
-	}
-	if old := filepath.Join(root, "claudemux"); dirExists(old) {
+	case pathExists(filepath.Join(old, "config.yml")):
+		return old, nil
+	case dirExists(dir):
+		return dir, nil
+	case dirExists(old):
 		return old, nil
 	}
 	return dir, nil
+}
+
+// defaultEnvFile is the env file used when nothing names one: ondeck/env if
+// something is there, else claudemux/env if something is there, else env in
+// dir, the config folder. So the env file and config.yml are found apart: either
+// can move to ondeck/ first.
+func defaultEnvFile(dir string) string {
+	if root, err := configRoot(); err == nil {
+		for _, base := range []string{"ondeck", "claudemux"} {
+			if p := filepath.Join(root, base, "env"); pathExists(p) {
+				return p
+			}
+		}
+	}
+	return filepath.Join(dir, "env")
+}
+
+// pathExists reports whether something is at p. It only stats p: the env file
+// can be a 1Password pipe, and opening one with no writer blocks. A link to
+// nothing counts as absent.
+func pathExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // loadConfig reads config.yml, returning defaults for the keys it does not name.
@@ -417,7 +460,11 @@ func loadConfig() (Config, error) {
 
 	if err := dec.Decode(&cfg); err != nil {
 		if errors.Is(err, io.EOF) {
-			return defaultConfig(), nil // empty file: defaults
+			// Empty file: defaults, still resolved like a missing file.
+			cfg = defaultConfig()
+			resolveAPIKeyFile(&cfg, dir)
+			resolveProjectDirs(&cfg)
+			return cfg, nil
 		}
 		return defaultConfig(), fmt.Errorf("parsing %s: %w", path, err)
 	}
@@ -434,7 +481,7 @@ func loadConfig() (Config, error) {
 }
 
 // resolveAPIKeyFile turns summary.api_key_file into an absolute path: the
-// default (<config dir>/env) when unset, and a `~`-expanded path otherwise.
+// default (see defaultEnvFile) when unset, and a `~`-expanded path otherwise.
 //
 // Resolved here, once, rather than at each read: `ondeck-head config get
 // summary.api_key_file` should print the file actually consulted, not a blank
@@ -442,7 +489,7 @@ func loadConfig() (Config, error) {
 func resolveAPIKeyFile(cfg *Config, dir string) {
 	p := strings.TrimSpace(cfg.Summary.APIKeyFile)
 	if p == "" {
-		cfg.Summary.APIKeyFile = filepath.Join(dir, "env")
+		cfg.Summary.APIKeyFile = defaultEnvFile(dir)
 		return
 	}
 	cfg.Summary.APIKeyFile = expandTilde(p)

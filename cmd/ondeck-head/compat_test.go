@@ -35,17 +35,34 @@ func mkdirs(t *testing.T, dirs ...string) {
 	}
 }
 
+// touchAt makes an empty file, and its folder.
+func touchAt(t *testing.T, p string) {
+	t.Helper()
+	mkdirs(t, filepath.Dir(p))
+	if err := os.WriteFile(p, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The folder holding a config.yml wins over a folder that merely exists.
+// An empty or env-only ondeck/ must not hide claudemux/config.yml.
 func TestConfigDirPrefersNewThenOld(t *testing.T) {
 	for _, xdg := range []bool{false, true} {
 		for _, tc := range []struct {
 			name     string
-			have     []string
+			dirs     []string // folders to make
+			files    []string // files to make, relative to the root
 			wantBase string
 		}{
-			{"neither", nil, "ondeck"},
-			{"old only", []string{"claudemux"}, "claudemux"},
-			{"new only", []string{"ondeck"}, "ondeck"},
-			{"both", []string{"ondeck", "claudemux"}, "ondeck"},
+			{"neither", nil, nil, "ondeck"},
+			{"old only", []string{"claudemux"}, nil, "claudemux"},
+			{"new only", []string{"ondeck"}, nil, "ondeck"},
+			{"both folders", []string{"ondeck", "claudemux"}, nil, "ondeck"},
+			{"empty new, old config", []string{"ondeck"}, []string{"claudemux/config.yml"}, "claudemux"},
+			{"new env only, old config", nil, []string{"ondeck/env", "claudemux/config.yml"}, "claudemux"},
+			{"both configs", nil, []string{"ondeck/config.yml", "claudemux/config.yml"}, "ondeck"},
+			{"new config only", []string{"claudemux"}, []string{"ondeck/config.yml"}, "ondeck"},
+			{"old env only", []string{"ondeck"}, []string{"claudemux/env"}, "ondeck"},
 		} {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
@@ -53,13 +70,16 @@ func TestConfigDirPrefersNewThenOld(t *testing.T) {
 			if xdg {
 				root = filepath.Join(t.TempDir(), "xdg")
 				t.Setenv("XDG_CONFIG_HOME", root)
-				// A directory under ~/.config must not count when XDG is set.
-				mkdirs(t, filepath.Join(home, ".config", "claudemux"))
+				// Files under ~/.config must not count when XDG is set.
+				touchAt(t, filepath.Join(home, ".config", "claudemux", "config.yml"))
 			} else {
 				t.Setenv("XDG_CONFIG_HOME", "")
 			}
-			for _, d := range tc.have {
+			for _, d := range tc.dirs {
 				mkdirs(t, filepath.Join(root, d))
+			}
+			for _, f := range tc.files {
+				touchAt(t, filepath.Join(root, f))
 			}
 			got, err := configDir()
 			if err != nil {
@@ -69,6 +89,113 @@ func TestConfigDirPrefersNewThenOld(t *testing.T) {
 				t.Errorf("xdg=%v %s: configDir() = %s, want %s", xdg, tc.name, got, want)
 			}
 		}
+	}
+}
+
+// A dangling config.yml link counts as no config.yml.
+func TestConfigDirIgnoresDanglingConfigLink(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	mkdirs(t, filepath.Join(root, "ondeck"))
+	if err := os.Symlink(filepath.Join(root, "gone.yml"), filepath.Join(root, "ondeck", "config.yml")); err != nil {
+		t.Fatal(err)
+	}
+	touchAt(t, filepath.Join(root, "claudemux", "config.yml"))
+	got, err := configDir()
+	if want := filepath.Join(root, "claudemux"); err != nil || got != want {
+		t.Fatalf("configDir() = %q, %v; want %s", got, err, want)
+	}
+}
+
+// With no api_key_file and no ONDECK_ENV, the env file is found on its own:
+// ondeck/env, else claudemux/env, else env in the config folder.
+func TestDefaultEnvFileFoundOnItsOwn(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		dirs  []string
+		files []string
+		want  string // relative to the root
+	}{
+		{"nothing", nil, nil, "ondeck/env"},
+		{"old folder only", []string{"claudemux"}, nil, "claudemux/env"},
+		{"new env, old config", nil, []string{"ondeck/env", "claudemux/config.yml"}, "ondeck/env"},
+		{"old env, new config", nil, []string{"claudemux/env", "ondeck/config.yml"}, "claudemux/env"},
+		{"both envs", nil, []string{"ondeck/env", "claudemux/env"}, "ondeck/env"},
+		{"no env, old config", []string{"ondeck"}, []string{"claudemux/config.yml"}, "claudemux/env"},
+		{"no env, new config", []string{"claudemux"}, []string{"ondeck/config.yml"}, "ondeck/env"},
+	} {
+		root := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", root)
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("ONDECK_ENV", "")
+		t.Setenv("CLAUDEMUX_ENV", "")
+		for _, d := range tc.dirs {
+			mkdirs(t, filepath.Join(root, d))
+		}
+		for _, f := range tc.files {
+			touchAt(t, filepath.Join(root, f))
+		}
+		cfg, err := loadConfig()
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		want := filepath.Join(root, tc.want)
+		if cfg.Summary.APIKeyFile != want {
+			t.Errorf("%s: api_key_file = %s, want %s", tc.name, cfg.Summary.APIKeyFile, want)
+		}
+		if got := claudeHeadEnvPaths(""); len(got) != 1 || got[0] != want {
+			t.Errorf("%s: claudeHeadEnvPaths(\"\") = %v, want [%s]", tc.name, got, want)
+		}
+	}
+}
+
+// The env file can be a 1Password pipe. Choosing it must not open it, and a
+// dangling link there counts as absent.
+func TestDefaultEnvFileByNameOnly(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv("ONDECK_ENV", "")
+	t.Setenv("CLAUDEMUX_ENV", "")
+	mkdirs(t, filepath.Join(root, "ondeck"), filepath.Join(root, "claudemux"))
+	if err := os.Symlink(filepath.Join(root, "gone"), filepath.Join(root, "ondeck", "env")); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(root, "claudemux", "env")
+	if err := exec.Command("mkfifo", fifo).Run(); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	// A pipe with no writer blocks on open, so a test that opened it would hang.
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Summary.APIKeyFile != fifo {
+		t.Errorf("api_key_file = %s, want %s", cfg.Summary.APIKeyFile, fifo)
+	}
+}
+
+// config set must write the file that is read, not an empty ondeck/ folder.
+func TestConfigSetWritesTheFileThatIsRead(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	mkdirs(t, filepath.Join(root, "ondeck"))
+	old := filepath.Join(root, "claudemux", "config.yml")
+	mkdirs(t, filepath.Dir(old))
+	if err := os.WriteFile(old, []byte("summary:\n  tab_title: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := configSet("summary.enabled", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "ondeck", "config.yml")); err == nil {
+		t.Error("config set wrote ondeck/config.yml; the settings live in claudemux/config.yml")
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Summary.Enabled || cfg.Summary.TabTitle {
+		t.Errorf("after set: enabled=%v tab_title=%v, want both false", cfg.Summary.Enabled, cfg.Summary.TabTitle)
 	}
 }
 

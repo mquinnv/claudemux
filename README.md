@@ -1203,10 +1203,13 @@ ondeck used to be called claudemux. Each old name keeps working:
 | Go module, command directory | `github.com/mquinnv/ondeck`, `cmd/ondeck-head` | none |
 | Release tarballs | `ondeck_<version>_<os>_<arch>.tar.gz` | none |
 
-**Nothing on disk is moved or copied.** The new location is used when it exists,
-otherwise the old one when that exists, otherwise the new one. So `~/.config/claudemux/`,
-with its `config.yml` and `env`, keeps working as it is. When both an `ONDECK_` and a
-`CLAUDEMUX_` variable are set, the `ONDECK_` one wins. The state directory
+**Nothing on disk is moved or copied.** For the config directory, the folder that has a
+`config.yml` is used, `~/.config/ondeck` first. If neither has one, the folder that
+exists is used, `ondeck` first, and if neither exists, `~/.config/ondeck`. The `env`
+file is found on its own: `~/.config/ondeck/env` if it is there, otherwise
+`~/.config/claudemux/env`. So `~/.config/claudemux/` keeps working as it is, and you
+can move `config.yml` or `env` to `~/.config/ondeck/` one at a time. When both an
+`ONDECK_` and a `CLAUDEMUX_` variable are set, the `ONDECK_` one wins. The state directory
 `~/.claude/claudemux`, the hook copy `~/.claude/hooks/claudemux-head` and the
 `@claudemux_*` tmux options keep their names: old and new heads share them during an
 upgrade.
@@ -1456,8 +1459,9 @@ profile cannot be resolved, the existing limit meters remain visible.
 ## Configuration
 
 `ondeck-head` reads `config.yml` from `$XDG_CONFIG_HOME/ondeck/` (default
-`~/.config/ondeck/`). When that directory does not exist but `~/.config/claudemux/` does,
-it uses the old one, `env` file included. Every key, with its default:
+`~/.config/ondeck/`). If only `~/.config/claudemux/` has a `config.yml`, it reads that
+one instead; see [Coming from claudemux](#coming-from-claudemux). Every key, with its
+default:
 
 ```yaml
 summary:
