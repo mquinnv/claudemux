@@ -1,6 +1,6 @@
-# claudemux
+# ondeck
 
-**Run ten Claude Code sessions without losing track of any of them.** claudemux puts
+**Run ten Claude Code sessions without losing track of any of them.** ondeck puts
 each session in its own tmux workspace, watches them all from one lobby, and takes you
 straight to whichever one is waiting on you.
 
@@ -115,7 +115,7 @@ theme. This is the lobby in each:
 
 ### Hand work across repos
 
-When a session finds work that belongs in another repo, the bundled `claudemux-handoff`
+When a session finds work that belongs in another repo, the bundled `ondeck-handoff`
 skill starts a peer session there with a self-contained brief and, when the first one
 has nothing else to do, defers it until the peer reports back. The lobby shows them as one family.
 
@@ -127,12 +127,13 @@ has nothing else to do, defers it until the peer reports back. The lobby shows t
 ### Quickstart
 
 ```bash
-brew install mquinnv/tap/claudemux     # or see Install below
-claudemux ~/src/my-project             # a session for one project
-claudemux                              # the switchboard
+brew install mquinnv/tap/ondeck     # or see Install below
+ondeck ~/src/my-project             # a session for one project
+ondeck                              # the switchboard
 ```
 
 See [Install](#install) for the shell installer, Linux and WSL, and building from source.
+Used it when it was called claudemux? See [Coming from claudemux](#coming-from-claudemux).
 The screenshots are generated from an invented demo fleet by
 [`scripts/demo`](scripts/demo/README.md).
 
@@ -141,22 +142,22 @@ The screenshots are generated from an invented demo fleet by
 A tmux workspace for [Claude Code](https://claude.com/claude-code) sessions. Two pieces
 that ship together:
 
-- **`claudemux`** — the launcher. Point it at a project and it builds a tmux session for
+- **`ondeck`** — the launcher. Point it at a project and it builds a tmux session for
   it: `claude`, a shell, and a status pane above them.
-- **`claudemux-head`** — that status pane. It tails the session's JSONL transcript and
+- **`ondeck-head`** — that status pane. It tails the session's JSONL transcript and
   renders a compact bar showing session state (idle / working / waiting on you), token
   and rate-limit meters, the session's first and most recent prompt, and an
   LLM-generated one-line summary of what the session is doing right now.
 
-You run `claudemux`; `claudemux-head` is what it draws.
+You run `ondeck`; `ondeck-head` is what it draws.
 
 ## The pane model
 
-`claudemux some-project` creates a tmux session laid out like this:
+`ondeck some-project` creates a tmux session laid out like this:
 
 ```
 ┌────────────────────────────────────────┐
-│ claudemux-head                (5 rows) │
+│ ondeck-head                (5 rows) │
 ├─────────────────────────────┬──────────┤
 │                             │          │
 │ claude                      │  shell   │
@@ -164,7 +165,7 @@ You run `claudemux`; `claudemux-head` is what it draws.
 └─────────────────────────────┴──────────┘
 ```
 
-`claudemux-head` gets a fixed-height pane across the FULL width of the top (it re-pins
+`ondeck-head` gets a fixed-height pane across the FULL width of the top (it re-pins
 itself on every resize), `claude` runs below it, and a shell takes the right 30%
 of the remaining width, spanning that remaining height — it sits beside `claude`, not
 beside the head.
@@ -193,20 +194,21 @@ approved, on op 2.42 or later — and is then replaced
 by `claude` itself, with the secrets in its environment. Pressing any key skips the wait
 and starts `claude` immediately, *without* those secrets.
 
-Alongside the variables, the session gets `CLAUDEMUX_OP_ENV` set to the injected
-Environment's id. A project whose scripts wrap commands in
+Alongside the variables, the session gets `ONDECK_OP_ENV` set to the injected
+Environment's id. It also gets `CLAUDEMUX_OP_ENV`, the old name, with the same value, for
+scripts that still check that. A project whose scripts wrap commands in
 `op run --environment <id> -- …` can check it to skip `op` — and its per-call 1Password
 authorization prompt — when that exact environment is already loaded:
 
 ```sh
-[ "$CLAUDEMUX_OP_ENV" = "<id>" ] && exec "$@"
+[ "$ONDECK_OP_ENV" = "<id>" ] && exec "$@"
 exec op run --environment "<id>" -- "$@"
 ```
 
 ### Layouts
 
 The arrangement above — `shell-right` — is the default of four layouts. Pick one with
-`claudemux setup`, an interactive picker that shows all four as diagrams and writes the
+`ondeck setup`, an interactive picker that shows all four as diagrams and writes the
 choice to `launch.layout` in `config.yml`:
 
 - **`shell-right`** (default) — head across the top, `claude` below it, shell to the right.
@@ -216,10 +218,10 @@ choice to `launch.layout` in `config.yml`:
 - **`head-bottom`** — `claude` and the shell side by side on top, head full-width at the
   bottom.
 
-The first time you launch `claudemux` — bare, or pointed at a directory — with no
+The first time you launch `ondeck` — bare, or pointed at a directory — with no
 layout chosen yet, `setup` runs automatically before the session opens. Cancelling it
 (or a save failure) isn't fatal: the launch continues on `shell-right`, and you can run
-`claudemux setup` again whenever you want to change it.
+`ondeck setup` again whenever you want to change it.
 
 ### Sizing the shell pane
 
@@ -254,7 +256,7 @@ Set it per project with `shell_command:` in `.claudemux.yml`, which is where a
 project-scoped invocation belongs:
 
 ```yaml
-shell_command: gh-hud --repo mquinnv/claudemux
+shell_command: gh-hud --repo mquinnv/ondeck
 ```
 
 **The pane is still your shell.** The command runs, and when it exits — you quit it, it
@@ -271,9 +273,9 @@ up with the secrets in its environment rather than without them.
 
 ## The switchboard
 
-Run `claudemux` with no arguments to open a **switchboard** (`claudemux switch` does the
+Run `ondeck` with no arguments to open a **switchboard** (`ondeck switch` does the
 same thing, explicitly): a full-screen lobby session that watches
-every claudemux session and automatically carries your tmux client to whichever one
+every ondeck session and automatically carries your tmux client to whichever one
 is waiting on input — Claude's turn ended, or it asked you a question — sessions you've
 put first (`p`, see below) ahead of everything, then sessions about to close (ready to
 tear down, then a wrap-up waiting on an answer), then oldest first,
@@ -351,7 +353,7 @@ session paints its project color, and sessions without one (the lobby included)
 reset the tab to the terminal default.
 
 To **skip** a session you don't want to answer right now, jump back to the lobby —
-`claudemux switch` binds `prefix + S` to do exactly that (unless you've bound
+`ondeck switch` binds `prefix + S` to do exactly that (unless you've bound
 `prefix + S` yourself, in which case it's left alone). The skipped session is
 snoozed and the conductor carries you to the next waiting one. A snooze only
 says "someone else first": the moment every session is busy, deferred, or
@@ -360,8 +362,8 @@ the skipped sessions in the usual order. To stay out of a session, defer it.
 
 **Cmd+Shift+S** opens a session switcher popup over whatever you're doing, listing every
 session most-recently-used first. The popup is sized to fit the list and centered, drawn in
-your terminal's own colors, light or dark. `claudemux switch` binds it to `M-S` in tmux (again,
-unless you've bound that key yourself; an older claudemux binding is updated). In the popup,
+your terminal's own colors, light or dark. `ondeck switch` binds it to `M-S` in tmux (again,
+unless you've bound that key yourself; a binding from an older version is updated). In the popup,
 `Enter` switches to the highlighted session, `Esc` cancels, `j`/`k` (or the arrow keys) move
 the highlight, `/` filters by name, `1`–`9` jump straight to a row, and pressing
 Cmd+Shift+S again moves down. While the popup is open the lobby's conductor holds still, so
@@ -408,9 +410,9 @@ picker opens, listing the same projects the phone remote's New picker does
 (everything under `launch.project_dirs`, labelled with its folder). Typing
 filters it (case-insensitive, name-prefix matches first), `↑`/`↓` or
 `Ctrl+P`/`Ctrl+N` move the highlight, and `Enter` runs the equivalent of
-`claudemux -n` on the highlighted project. If nothing listed matches what you
+`ondeck -n` on the highlighted project. If nothing listed matches what you
 typed, `Enter` hands the text to the launcher instead — a project directory,
-zoxide query, or project name, the same thing you'd pass to `claudemux` on
+zoxide query, or project name, the same thing you'd pass to `ondeck` on
 the command line. A leading `~` expands here even though no shell is
 involved. The new session joins the list and you're switched straight to it;
 `Esc` cancels.
@@ -427,7 +429,7 @@ the account list first: pick one with `↑`/`↓` and `Enter`, then choose the
 project. While the prompt is open (or
 the launch is in flight) the conductor holds off dispatching you, so being
 carried away mid-keystroke isn't a thing. Under the hood this uses
-`claudemux -d`, which creates the session and prints its name instead of
+`ondeck -d`, which creates the session and prints its name instead of
 attaching.
 
 `Space` also works from any session's status pane — see *Toggling conduct mode*
@@ -521,7 +523,7 @@ that is exactly another session's name *links* the defer to that session, and th
 prompt shows `↳ links` before you press `Enter` so you can tell; anything else is a
 free-text blocker, as before. Pressing `d` on a
 deferred session asks why it is unblocked instead: type what changed and press `Enter`,
-and claudemux sends Claude `Blocker cleared (was: <blocker>): <what you typed>` and then
+and ondeck sends Claude `Blocker cleared (was: <blocker>): <what you typed>` and then
 clears the defer, so the session knows its wait is over. `Enter` on an empty line clears
 the defer without telling the session, and `Esc` leaves it deferred. The explanation is
 only ever typed into an empty prompt. While the session is on a permission prompt, on a
@@ -549,7 +551,7 @@ leading the row's second line; deferred rows sort to the bottom of the fleet lis
 a `─ deferred ─` rule, so the sessions you can still be carried into stay together at
 the top. The session's own status pane shows a
 `◆ defer: <blocker>` chip on its top line. A free-text defer never clears itself — the
-blocker is yours to resolve, not claudemux's to guess at — so it stays set until you
+blocker is yours to resolve, not ondeck's to guess at — so it stays set until you
 press `d` again.
 
 A **linked** defer clears itself once its blocker is out of the way: the blocking session
@@ -570,9 +572,9 @@ conductor brings you to it. Either way the status pane shows `◆ <name> finishe
 `◆ <name> closed` until the session's next turn, so an idle session that left defer on its
 own explains why.
 
-When the claudemux-handoff skill hands work to another session and has nothing to do until
+When the ondeck-handoff skill hands work to another session and has nothing to do until
 it reports, it defers its own session the same way, but marks it `wait` and links it to the
-peer (`claudemux-head defer --wait-on <session> --reason <text>`; `--clear` takes it off
+peer (`ondeck-head defer --wait-on <session> --reason <text>`; `--clear` takes it off
 again): the row's badge reads ` WAIT ` and the chip `◆ wait: <blocker>`. The agent clears
 the mark itself when the peer replies, and if that reply never arrives the link releases
 it as above.
@@ -611,11 +613,11 @@ you open finds the sessions that were running at the time and offers them back:
 `x` dismisses. Each restored session gets its old name, its project's usual
 layout, and claude resumed on the same conversation (`claude --resume`), started
 in the directory it was last working in — a worktree, if it had entered one. Its
-project's `/color` (if any) is applied at launch exactly as on any claudemux
+project's `/color` (if any) is applied at launch exactly as on any ondeck
 launch — that's a Claude Code color, local to its own UI, separate from the
 tmux/iTerm tinting under **Appearance: project colors** below.
 
-claudemux sends nothing to a restored session: it comes back exactly as claude
+ondeck sends nothing to a restored session: it comes back exactly as claude
 left it. Sessions that were mid-turn when the machine went down are only marked
 `⚡ interrupted` in the checklist, for you to check on — Claude Code itself may
 pick the interrupted turn back up on its own when it resumes.
@@ -670,7 +672,7 @@ Two more `web:` keys shape what teammates see:
 ```yaml
 web:
   listen: tailscale:7474
-  title: What Alex is working on      # heading and tab title (default "claudemux fleet")
+  title: What Alex is working on      # heading and tab title (default "ondeck fleet")
   hide_private_orgs: [acme-corp]       # keep these owners' PRIVATE repos off the page
 ```
 
@@ -740,14 +742,14 @@ tailscale serve --bg 7474      # https://<node>.<tailnet>.ts.net/
 
 > [!CAUTION]
 > Don't use `tailscale funnel` for this port: Funnel is open to the internet, and the
-> status page has no login. claudemux refuses requests that Tailscale marks as coming
+> status page has no login. ondeck refuses requests that Tailscale marks as coming
 > through Funnel, but a raw TCP funnel (`--tcp` or `--tls-terminated-tcp`) carries no mark
 > and would get through.
 
 **SSH.** With `web.listen: 127.0.0.1:7474`, `ssh -L 7474:127.0.0.1:7474 <host>` puts the
 page on `http://localhost:7474/` of the machine you connect from. No Tailscale needed.
 
-**Cloudflare Tunnel with Access.** claudemux checks the Access sign-in itself, so a
+**Cloudflare Tunnel with Access.** ondeck checks the Access sign-in itself, so a
 mistake in the Cloudflare setup gives a 403, not the page:
 
 1. Bind loopback (`web.listen: 127.0.0.1:7474`) and create a Cloudflare Tunnel with a
@@ -774,7 +776,7 @@ it can't use the tunnel. Cloudflare decrypts the traffic, your prompts and scree
 included.
 
 **ngrok and other public tunnels** are refused out of the box: their
-hostname isn't one claudemux recognizes, so every request gets a 403. Rewriting the Host
+hostname isn't one ondeck recognizes, so every request gets a 403. Rewriting the Host
 header (`--host-header=rewrite` in ngrok) gets past that check, and then the status page is
 public to anyone who finds the URL. Only do it with a login in front of the tunnel. With
 ngrok, a traffic policy can require a Google sign-in from your address:
@@ -820,7 +822,7 @@ remote:
 ```
 
 The token goes in the env file `summary.api_key_file` points at (or the process
-environment), as `CLAUDEMUX_REMOTE_TOKEN`. The `/remote/` routes exist only when
+environment), as `ONDECK_REMOTE_TOKEN`. The `/remote/` routes exist only when
 all three are set — `remote.enabled`, `web.listen` and a non-empty token — and
 the lobby's status line says which is missing. Unlike the status page, these
 routes act on sessions, so every request needs the token as a bearer header on
@@ -974,15 +976,15 @@ Tap **＋** to start a new session. The picker lists the projects under
 for a directory that isn't a git checkout itself (an org folder). Filter by
 typing; Enter starts the top match. Text that isn't a listed project's
 name (ignoring case) can also be started as-is (its Start row comes after any
-matches), and resolves the way `claudemux <query>` does on the command line (a
-claudemux command such as `setup` or `version` is refused). A root the picker
+matches), and resolves the way `ondeck <query>` does on the command line (a
+ondeck command such as `setup` or `version` is refused). A root the picker
 can't read is named there. With more than one Claude account configured, an
 **Account** row under the filter offers "Project default" (no `-a`) or each
 account, in its badge colour with its 5h/weekly usage; it starts on the same
 choice as the lobby's picker, so a maxed default account preselects the first
 other account that isn't, with "(default maxed)" beside it. The choice goes
 with a tapped project and a typed name alike, and the lobby refuses an account
-it doesn't have configured. The session is built with `claudemux -n -d`,
+it doesn't have configured. The session is built with `ondeck -n -d`,
 exactly as the lobby's new-session prompt builds it, and the remote switches
 to it as soon as the fleet lists it. If you have a reply half-typed, it waits
 until the composer is empty; opening another session or tapping **Back to
@@ -1060,7 +1062,7 @@ web:
 
 ```sh
 # in the lobby's environment, or in summary.api_key_file next to the API key
-CLAUDEMUX_REMOTE_TOKEN=<16+ bytes, e.g. from openssl rand -hex 16>
+ONDECK_REMOTE_TOKEN=<16+ bytes, e.g. from openssl rand -hex 16>
 ```
 
 Open `http://<node>:7474/remote#token=<token>` on the phone once. The token is
@@ -1068,7 +1070,7 @@ taken from the fragment (which never reaches the server), kept in the phone's
 browser storage, and stripped from the address bar (your browser's history may still keep
 the original link). Without a token set, the
 page loads and states what's wrong (token not set, or too short). Full
-details go only to the file named by `CLAUDEMUX_TEARDOWN_LOG`, which is off by
+details go only to the file named by `ONDECK_TEARDOWN_LOG`, which is off by
 default; set it in the lobby's environment before starting the lobby.
 Teammates who can see the status page can't drive anything without it. The remote shows *all* your sessions, including
 any that `hide_private_orgs` keeps off the status page, and drafts replies for
@@ -1079,33 +1081,34 @@ them too, so their screens go to the summary model.
 **Homebrew** (recommended — it installs `tmux` and `git` for you):
 
 ```bash
-brew install mquinnv/tap/claudemux
+brew install mquinnv/tap/ondeck
 ```
 
 **Shell** (no dependencies beyond `curl` and `tar`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mquinnv/claudemux/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/mquinnv/ondeck/main/install.sh | sh
 ```
 
-Installs to `~/.local/bin` (override with `CLAUDEMUX_PREFIX`). Verifies the release
-checksum before installing.
+Installs to `~/.local/bin` (override with `ONDECK_PREFIX`). Verifies the release
+checksum before installing. It also makes `claudemux` and `claudemux-head` links to the
+new files; see [Coming from claudemux](#coming-from-claudemux).
 
 **From source** (needs Go):
 
 ```bash
-go install github.com/mquinnv/claudemux/cmd/claudemux-head@latest
+go install github.com/mquinnv/ondeck/cmd/ondeck-head@latest
 ```
 
-That puts `claudemux-head` on your `PATH` (assuming `$(go env GOPATH)/bin` is on it), but
-**only the status-pane binary** — the Go module doesn't include the `claudemux` launcher
+That puts `ondeck-head` on your `PATH` (assuming `$(go env GOPATH)/bin` is on it), but
+**only the status-pane binary** — the Go module doesn't include the `ondeck` launcher
 or its color resolver. Clone the repo and symlink those separately:
 
 ```bash
-git clone https://github.com/mquinnv/claudemux
+git clone https://github.com/mquinnv/ondeck
 mkdir -p ~/.local/bin
-ln -s "$PWD/claudemux/bin/claudemux"               ~/.local/bin/claudemux
-ln -s "$PWD/claudemux/bin/project-color-resolve.sh" ~/.local/bin/project-color-resolve.sh
+ln -s "$PWD/ondeck/bin/ondeck"               ~/.local/bin/ondeck
+ln -s "$PWD/ondeck/bin/project-color-resolve.sh" ~/.local/bin/project-color-resolve.sh
 ```
 
 `~/.local/bin` must be on your `PATH` — it does not exist by default on macOS, and
@@ -1115,14 +1118,14 @@ isn't on `PATH` in a default shell. Add it if it isn't there:
 export PATH="$HOME/.local/bin:$PATH"   # in ~/.zshrc, ~/.bashrc, or config.fish
 ```
 
-**`claudemux` and `project-color-resolve.sh` must remain siblings.** `claudemux`
+**`ondeck` and `project-color-resolve.sh` must remain siblings.** `ondeck`
 sources the resolver by a path relative to its own location (`dirname` of its own
 resolved path), not via `PATH`. Symlinking only one of them, or symlinking them into
 different directories, breaks project-color resolution silently (it just no-ops).
 
 ### Linux, and Windows via WSL2
 
-claudemux is tmux plus bash, so there is no native Windows build — on Windows it runs
+ondeck is tmux plus bash, so there is no native Windows build — on Windows it runs
 inside WSL2, which is just Linux, hosted in Windows Terminal. Release tarballs exist for
 `linux_amd64` (what WSL usually is) and `linux_arm64`, and the shell installer picks the
 right one.
@@ -1130,11 +1133,11 @@ right one.
 1. **Windows only:** install WSL2 with Ubuntu (`wsl --install` from an admin
    PowerShell, then reboot) and open the Ubuntu profile in Windows Terminal. Every step
    below runs *inside* that Ubuntu shell.
-2. Install the dependencies and claudemux:
+2. Install the dependencies and ondeck:
 
    ```bash
    sudo apt-get update && sudo apt-get install -y tmux git curl
-   curl -fsSL https://raw.githubusercontent.com/mquinnv/claudemux/main/install.sh | sh
+   curl -fsSL https://raw.githubusercontent.com/mquinnv/ondeck/main/install.sh | sh
    ```
 
 3. Install Claude Code **inside Linux** too, and log in once with `claude`:
@@ -1148,7 +1151,7 @@ right one.
 4. Keep projects on the Linux filesystem (`~/src/…`), not under `/mnt/c/…`. git and file
    watching across that boundary are slow enough to make the head lag.
 
-Then `claudemux ~/src/some-project` as usual. What differs from macOS:
+Then `ondeck ~/src/some-project` as usual. What differs from macOS:
 
 - **Tab colors** are iTerm2 escape sequences; Windows Terminal ignores them, so tabs stay
   uncolored. Nothing else depends on them.
@@ -1157,6 +1160,58 @@ Then `claudemux ~/src/some-project` as usual. What differs from macOS:
 - **The fleet page** (`web.listen: tailscale:…`) binds the Tailscale address, so it needs
   Tailscale running inside WSL itself; Tailscale on the Windows host isn't visible to it.
 
+## Coming from claudemux
+
+ondeck used to be called claudemux. Each old name keeps working:
+
+| Thing | New | Old, still accepted |
+|---|---|---|
+| Launcher | `ondeck` | `claudemux` (symlink) |
+| Head binary | `ondeck-head` | `claudemux-head` (symlink) |
+| Config directory | `~/.config/ondeck` | `~/.config/claudemux` |
+| Project file | `.project.yml` | `.claudemux.yml`, which wins when a directory has both |
+| Documented env vars | `ONDECK_*` | `CLAUDEMUX_*` |
+| Handoff skill | `ondeck-handoff` | removed when it is our own copy |
+| Go module, command directory | `github.com/mquinnv/ondeck`, `cmd/ondeck-head` | none |
+| Release tarballs | `ondeck_<version>_<os>_<arch>.tar.gz` | none |
+
+**Nothing on disk is moved or copied.** The new location is used when it exists,
+otherwise the old one when that exists, otherwise the new one. So `~/.config/claudemux/`,
+with its `config.yml` and `env`, keeps working as it is. When both an `ONDECK_` and a
+`CLAUDEMUX_` variable are set, the `ONDECK_` one wins. The state directory
+`~/.claude/claudemux`, the hook copy `~/.claude/hooks/claudemux-head` and the
+`@claudemux_*` tmux options keep their names: old and new heads share them during an
+upgrade.
+
+To upgrade:
+
+- **Homebrew:** `brew update && brew upgrade`. The tap renames the formula, so a
+  claudemux install becomes ondeck. `claudemux` and `claudemux-head` stay on your `PATH`
+  as links.
+- **Shell installer:** run the `install.sh` line under [Install](#install). It installs
+  `ondeck` and `ondeck-head` and makes `claudemux` and `claudemux-head` links to them.
+  A file at either old name that did not come from claudemux is left alone, with a
+  message.
+- **From source:** install the new head, then replace the old one with a link, and put
+  the launcher on your `PATH` under its new name:
+
+  ```bash
+  go install github.com/mquinnv/ondeck/cmd/ondeck-head@latest
+  ln -sf ondeck-head "$(go env GOPATH)/bin/claudemux-head"
+  ln -s "$PWD/bin/ondeck" ~/.local/bin/ondeck   # from your checkout
+  ```
+
+  A `~/.local/bin/claudemux` link into your checkout keeps working: `bin/claudemux` is
+  now a link to `bin/ondeck`.
+
+Sessions that are already running carry on. A head started as `claudemux-head` watches
+that file, so once it is a link to `ondeck-head` the head restarts itself on the new
+binary.
+
+The handoff skill is now `ondeck-handoff`. The next launch installs it and removes
+`~/.claude/skills/claudemux-handoff/` if you never edited it. If a `CLAUDE.md` of yours
+names `claudemux-handoff`, change that line to `ondeck-handoff`.
+
 ## Dependencies
 
 Homebrew installs and pins `tmux` and `git` for you. On the other channels
@@ -1164,43 +1219,43 @@ they're your responsibility:
 
 | Tool | Required by | Without it |
 |---|---|---|
-| `tmux` | `claudemux` | `claudemux` cannot run at all |
-| `claudemux-head` on `PATH` | `claudemux` | the head pane dies at "command not found" and is left on screen saying so; an `op_env` session shows that in place of its waiting screen, then still starts `claude` once the secrets land |
-| `git` | `claudemux` (1Password org inference) | `op_account` in `.claudemux.yml` or `onepassword.default_account` still work |
-| `zoxide` | `claudemux` (fuzzy directory resolution) | `claudemux <query>` resolves literal directories and `launch.project_dirs` matches, but not `z`-style frecency queries |
-| `op` (1Password CLI) | `claudemux` (`op_env` injection) | sessions launch without injected secrets |
-| iTerm2 | `claudemux` (tab coloring) | other terminals silently ignore the OSC escape sequences |
+| `tmux` | `ondeck` | `ondeck` cannot run at all |
+| `ondeck-head` on `PATH` | `ondeck` | the head pane dies at "command not found" and is left on screen saying so; an `op_env` session shows that in place of its waiting screen, then still starts `claude` once the secrets land |
+| `git` | `ondeck` (1Password org inference) | `op_account` in `.claudemux.yml` or `onepassword.default_account` still work |
+| `zoxide` | `ondeck` (fuzzy directory resolution) | `ondeck <query>` resolves literal directories and `launch.project_dirs` matches, but not `z`-style frecency queries |
+| `op` (1Password CLI) | `ondeck` (`op_env` injection) | sessions launch without injected secrets |
+| iTerm2 | `ondeck` (tab coloring) | other terminals silently ignore the OSC escape sequences |
 
 ## The pane-map hook
 
-`claudemux-head` follows the transcript of the `claude` process in its *sibling* pane. A
+`ondeck-head` follows the transcript of the `claude` process in its *sibling* pane. A
 small Claude Code hook records which session lives in which tmux pane so it can do that.
 
 **You do not need to install or configure this.** Every install channel registers it, and
-`claudemux` re-checks at launch, so it is repaired automatically if it goes missing. It is
+`ondeck` re-checks at launch, so it is repaired automatically if it goes missing. It is
 written to `~/.claude/settings.json` — existing hooks and settings are preserved, and a
 backup is taken before any change.
 
-Without the hook, `claudemux-head` falls back to picking whichever transcript in the
+Without the hook, `ondeck-head` falls back to picking whichever transcript in the
 project directory changed most recently. That is wrong as soon as you have two Claude
 Code sessions open on the same project. At launch the head does not guess at all: it
 shows **Starting** until the hook binds it to the `claude` pane next to it, and only
 ever falls back to a transcript written *after* it started — the previous session's
 transcript in a project you have used before is never the one it is looking for.
 
-The hooks are subcommands of `claudemux-head` — `claudemux-head hook map`, `hook
+The hooks are subcommands of `ondeck-head` — `ondeck-head hook map`, `hook
 worktree` and `hook ask` — run from a copy of the binary at
 `~/.claude/hooks/claudemux-head`, so they need no shell, `jq`, or other tools. `hook
-ensure` (run by `install.sh` and by every `claudemux` launch) refreshes that copy after an upgrade
+ensure` (run by `install.sh` and by every `ondeck` launch) refreshes that copy after an upgrade
 and migrates a `settings.json` written by older releases, which registered shell scripts
 (`~/.claude/hooks/claudemux-*.sh`) instead: their entries are replaced, and the script
 files themselves become one-line shims into the new commands, because Claude Code sessions
 that were already running keep invoking the paths they started with.
 
-A second hook, `claudemux-head hook worktree`, is registered the same way —
+A second hook, `ondeck-head hook worktree`, is registered the same way —
 see `launch.auto_worktree` below for what it does.
 
-A third hook, `claudemux-head hook ask`, tracks pending `AskUserQuestion` calls. Claude
+A third hook, `ondeck-head hook ask`, tracks pending `AskUserQuestion` calls. Claude
 Code does not write the question to the transcript until it is answered, so without this
 hook a session sitting on a multiple-choice question reads as **Idle** or **Thinking** —
 exactly the wrong verdict for the one session that most needs your attention. With the
@@ -1232,38 +1287,38 @@ and publishes `Unsure:N`. The switchboard does not treat it as waiting, so the
 conductor will not escort you into a session whose pane may still say "2 shells still
 running". It clears on your next prompt or Claude's next turn.
 
-`claudemux-head hook ensure` installs and repairs all three hooks together: it refreshes
+`ondeck-head hook ensure` installs and repairs all three hooks together: it refreshes
 the `~/.claude/hooks/claudemux-head` copy and registers `hook map`, `hook worktree` and
 `hook ask` in `settings.json`.
 
 ## The handoff skill
 
-claudemux also ships a Claude Code skill, `claudemux-handoff`, for when a session finds
+ondeck also ships a Claude Code skill, `ondeck-handoff`, for when a session finds
 work that belongs in *another* repo. A subagent is the wrong tool there: it inherits this
 session's directory, hooks, `CLAUDE.md` and worktree. The skill has Claude launch a peer
-session rooted in the other directory (`claudemux -d -w -N <name> <dir>`), find it with
+session rooted in the other directory (`ondeck -d -w -N <name> <dir>`), find it with
 `ListAgents`, and hand over a self-contained brief with `SendMessage`, asking to be told
 when the peer goes idle.
 
 It is installed the same way as the hooks: `hook ensure` writes it to
-`~/.claude/skills/claudemux-handoff/` on every channel, and rewrites it when an upgrade
-changes it. The skill is embedded in `claudemux-head` (source:
-`cmd/claudemux-head/skills/`), so it always matches the launcher flags it documents.
-claudemux owns that directory, and a local edit to it is replaced on the next launch.
+`~/.claude/skills/ondeck-handoff/` on every channel, and rewrites it when an upgrade
+changes it. The skill is embedded in `ondeck-head` (source:
+`cmd/ondeck-head/skills/`), so it always matches the launcher flags it documents.
+ondeck owns that directory, and a local edit to it is replaced on the next launch.
 
 ## The statusline command and the account meters
 
 The `5h` and `wk` gauges in the head and the switchboard come from Claude Code itself.
 Claude Code hands its **statusline command** a JSON payload on every render, and that
-payload carries the account's rate-limit windows — so claudemux ships one:
-`claudemux-head statusline`, run from the same `~/.claude/hooks/claudemux-head` copy
+payload carries the account's rate-limit windows — so ondeck ships one:
+`ondeck-head statusline`, run from the same `~/.claude/hooks/claudemux-head` copy
 the hooks use and registered in the `statusLine` key of
 `~/.claude/settings.json`. It prints nothing (whatever a statusline command prints
 *becomes* your status line) and writes `~/.claude/claudemux/rate-limits.json`, which the
 head panes read.
 
 **`statusLine` is a single exclusive setting, so claiming it takes it from whoever had
-it.** `claudemux-head hook ensure` therefore claims it only when it is *empty*, when it
+it.** `ondeck-head hook ensure` therefore claims it only when it is *empty*, when it
 is *already ours*, or when it is `abtop-statusline.sh` — the shim these meters used to
 depend on. **Any other statusline you configured is left byte-for-byte alone**, a line
 saying so is printed to stderr, and the account meters simply stay blank. Nothing here
@@ -1271,23 +1326,23 @@ will silently replace a status line you built.
 
 Two consequences worth stating plainly:
 
-- If you were using **abtop**'s statusline shim, claudemux takes the slot from it and
+- If you were using **abtop**'s statusline shim, ondeck takes the slot from it and
   `~/.claude/abtop-rate-limits.json` stops being refreshed. Running heads migrate to our
   cache on their own within a second; abtop's own TUI, if you still run it, would go
   stale. Removing that dependency is the point of the change, not a side effect — which
   is why the claim is narrowed to abtop's exact filename and announced rather than done
   quietly.
-- If you keep your own statusline, everything else in claudemux works; only the account
+- If you keep your own statusline, everything else in ondeck works; only the account
   meters (`5h`, `wk`, and the per-model rows below) are unavailable.
 
-`CLAUDEMUX_RATE_LIMITS_PATH` overrides the cache path for both the writer and the readers.
+`ONDECK_RATE_LIMITS_PATH` overrides the cache path for both the writer and the readers.
 
 ### Per-model weekly meters, and the `claude` process behind them
 
 Max plans carry per-model weekly windows (a `fable` gauge, for example) that the
 statusline payload does not include — Claude Code narrows it to the 5-hour and 7-day
 windows before handing it over. The only place those rows exist is Claude Code's own
-`get_usage` control request, so **claudemux runs a short-lived `claude` process to ask
+`get_usage` control request, so **ondeck runs a short-lived `claude` process to ask
 for them**:
 
 ```
@@ -1318,7 +1373,7 @@ that changes:
 - A plan with no per-model window at all — backs off to one attempt every few hours
   rather than one every 15 minutes.
 
-`CLAUDEMUX_USAGE_CACHE_PATH` overrides the cache path, and `CLAUDEMUX_CLAUDE_BIN` points
+`ONDECK_USAGE_CACHE_PATH` overrides the cache path, and `ONDECK_CLAUDE_BIN` points
 the poller at a specific `claude` binary. If the whole thing is unavailable or broken, the
 `5h` and `wk` gauges are unaffected: the per-model rows are strictly additive.
 
@@ -1334,11 +1389,11 @@ when the pane is narrow, without moving it ahead of the other meters when
 there is room. The ordinary meters return when the window resets.
 
 This is the **prepaid credit balance**, not the remaining monthly spend
-allowance. While a window is exhausted, claudemux reads Claude's usage and
+allowance. While a window is exhausted, ondeck reads Claude's usage and
 prepaid-credit endpoints using the signed-in Claude profile. On macOS the
 token comes from Claude Code's Keychain entry, with its credentials file as
 fallback; other platforms use the credentials file. No token is logged or
-written to claudemux's cache, and claudemux never refreshes or changes credentials.
+written to ondeck's cache, and ondeck never refreshes or changes credentials.
 The first exhausted-limit snapshot triggers a balance check immediately on
 startup. Network refreshes run at most once per minute per profile and
 organization. Heads and the switchboard re-read the shared cache every few
@@ -1372,8 +1427,9 @@ profile cannot be resolved, the existing limit meters remain visible.
 
 ## Configuration
 
-`claudemux-head` reads `config.yml` from `$XDG_CONFIG_HOME/claudemux/` (default
-`~/.config/claudemux/`). Every key, with its default:
+`ondeck-head` reads `config.yml` from `$XDG_CONFIG_HOME/ondeck/` (default
+`~/.config/ondeck/`). When that directory does not exist but `~/.config/claudemux/` does,
+it uses the old one, `env` file included. Every key, with its default:
 
 ```yaml
 summary:
@@ -1381,7 +1437,7 @@ summary:
   tab_title: true
   model: claude-haiku-4-5
   min_interval: 20s
-  api_key_file: ~/.config/claudemux/env
+  api_key_file: ~/.config/ondeck/env
 
 head:
   show_last: true
@@ -1454,7 +1510,7 @@ web:
   🔔 Idle 3m  sonnet-5  ⟳ summarizing         ← state line   (always)
   ctx ███░░ 34%   5h ██░ 21%   wk █░ 12%       ← meters       (always)
   topic ❯ head shows last/first prompt rows    ← topic        (always)
-  now   ❯ editing cmd/claudemux-head/tui.go    ← now          (always)
+  now   ❯ editing cmd/ondeck-head/tui.go    ← now          (always)
   last  ❯ go test ./...                        ← head.show_last   (default on)
   first ❯ add last/first rows to the head      ← head.show_first  (default off)
   ```
@@ -1465,45 +1521,45 @@ web:
   that reason; turn it on for long sessions that drift, where *what was I actually asked
   for* stops being obvious from the topic.
 
-  **These also size the pane.** There is no separate height key: `claudemux` asks the head
+  **These also size the pane.** There is no separate height key: `ondeck` asks the head
   for `head.rows` at launch (4, plus one per enabled row) and pins the pane to it on every
   resize, so a row you turn on always has a line to draw in. `head.rows` is derived, not
   writable — `head: rows:` in `config.yml` is an unknown-key startup error like any other
   typo. A session already running keeps the height it launched with; the new one takes
-  effect on the next `claudemux` launch, the same as `launch.layout` and
+  effect on the next `ondeck` launch, the same as `launch.layout` and
   `launch.shell_size`.
 
   Both are ignored while the pane is on its keyless fallback — before the first summary
   lands, or with no API key at all, the two rows under the meters already *are*
   `first`/`last`, and a toggle would only print the same prompt twice.
-- `onepassword.default_account` / `onepassword.accounts` — consumed by `claudemux`, not
+- `onepassword.default_account` / `onepassword.accounts` — consumed by `ondeck`, not
   by the TUI itself, to pick a 1Password account when injecting an `op_env`. Ships empty;
   see `.claudemux.yml` below.
-- `launch.layout` — consumed by `claudemux`, not the TUI. Picks the pane arrangement for
+- `launch.layout` — consumed by `ondeck`, not the TUI. Picks the pane arrangement for
   new sessions: `shell-right` (default), `no-shell`, `shell-bottom`, or `head-bottom` —
   see **Layouts** above. Empty (never chosen) behaves as `shell-right`. Set it with
-  `claudemux setup`, the interactive picker, rather than hand-editing this file.
-- `launch.shell_size` — consumed by `claudemux`, not the TUI. How much of the split the
+  `ondeck setup`, the interactive picker, rather than hand-editing this file.
+- `launch.shell_size` — consumed by `ondeck`, not the TUI. How much of the split the
   shell pane takes: a percentage (`"40%"`) or a column/row count (`"80"`). Empty means the
   layout's default — 30% beside `claude`, 20% below it. Overridden per project with
   `shell_size:` in `.claudemux.yml`. A value that is neither is a startup error here; in a
   project file it is ignored in favor of the next source down. See **Sizing the shell
   pane** above.
-- `launch.shell_command` — consumed by `claudemux`, not the TUI. A command line the shell
+- `launch.shell_command` — consumed by `ondeck`, not the TUI. A command line the shell
   pane runs at launch instead of coming up at a bare prompt. The pane drops to a normal
   shell when the command exits, so a command that isn't installed costs an error message
   rather than the pane. Overridden per project with `shell_command:` in `.claudemux.yml`.
   Empty (the default) is a plain shell. See **Running something in the shell pane** above.
-- `launch.auto_worktree` — consumed by `claudemux`, not the TUI. When `true`, a launch
+- `launch.auto_worktree` — consumed by `ondeck`, not the TUI. When `true`, a launch
   in a git repo's main checkout **on its default branch** marks the session as wanting a
-  worktree rather than creating one at launch: `claudemux` prefixes both the `claude`
+  worktree rather than creating one at launch: `ondeck` prefixes both the `claude`
   command and the head pane's command with `env CLAUDEMUX_WORKTREE_PENDING=1`. The
-  worktree itself doesn't exist yet at that point — `claudemux-head hook worktree` (a
+  worktree itself doesn't exist yet at that point — `ondeck-head hook worktree` (a
   `UserPromptSubmit` hook) tells the model to call `EnterWorktree` **immediately before
   its first change to the repo's git state** — an edit, a new file, a commit — and not
   before, with a name derived from the task: 2-5 words, lowercase, dash-separated.
   That's why worktrees are now named things like `rename-worktrees-on-topic` instead of
-  `lovely-wandering-lovelace` — the model, not claudemux, is naming them, and it has the
+  `lovely-wandering-lovelace` — the model, not ondeck, is naming them, and it has the
   task in front of it. And it's why a session that only reads, investigates, or answers
   a question never gets one at all: investigation happens in the main checkout, and the
   worktree appears the moment the first edit is due, not at launch and not on the first
@@ -1517,29 +1573,29 @@ web:
   than it was when the head started while the session is still outside a worktree — the
   one outcome the marker exists to prevent — not merely because a turn ended without one.
   Feature branches, detached HEADs, existing
-  worktrees, and non-repos are left alone. Override per launch with `claudemux -w`
+  worktrees, and non-repos are left alone. Override per launch with `ondeck -w`
   (mark the session regardless of config or repo state) / `-W` (never mark), or per
   project with `worktree: true|false` in `.claudemux.yml`. Default `false`. `-w`/`-W`
   (and the config/`.claudemux.yml` toggles) only take effect on newly created sessions —
-  `claudemux -w <existing-session>` attaches without marking it, silently ignoring
+  `ondeck -w <existing-session>` attaches without marking it, silently ignoring
   `-w`, the same way name/color only apply at creation. Combine with `-n` to force a
   new session if you need `-w`/`-W` to take effect.
-- `launch.model` — consumed by `claudemux`, not the TUI. Passed to `claude` as
+- `launch.model` — consumed by `ondeck`, not the TUI. Passed to `claude` as
   `--model <value>` on every fresh launch: an alias (`opus`, `sonnet`, `fable`) or a full
   model id. Claude Code's `/model` saves its pick as the default for every later session,
   so one `/model fable` for a hard task quietly becomes the model for the next ten easy
-  ones. This pins new claudemux sessions back to a known model. The flag lasts only for
+  ones. This pins new ondeck sessions back to a known model. The flag lasts only for
   that session, and `/model` mid-session still works. A resume (`-r`, reboot restore)
   instead gets the model the session last ran on, read from its transcript
-  (`claudemux-head session model <id>`), so a session you moved to fable comes back on
+  (`ondeck-head session model <id>`), so a session you moved to fable comes back on
   fable. A resume with no answer in its transcript yet falls back to `launch.model`.
   Empty (the default) passes nothing on a fresh launch.
-- `launch.project_dirs` — consumed by `claudemux`, not the TUI. The roots to search by
+- `launch.project_dirs` — consumed by `ondeck`, not the TUI. The roots to search by
   name for a launch query that is not a real directory. A directory named *exactly* the
   query wins before zoxide is consulted (zoxide matches substrings, so `pa` would
   otherwise open a more frecent `1password-…` repo over a project called `pa`); prefix
   and substring matches come after zoxide misses — the fallback that keeps
-  `claudemux <name>` (and the switchboard's `n` key) from simply failing on a repo you
+  `ondeck <name>` (and the switchboard's `n` key) from simply failing on a repo you
   have never opened from the shell. Ships empty, which leaves resolution exactly as it
   was: directory, then zoxide, then nothing.
 
@@ -1575,12 +1631,12 @@ web:
   `host:port` is bound as written. A value with a missing or non-numeric port is
   rejected at startup, by name.
 - `web.title` — the web status page's heading and browser-tab title. Default
-  `claudemux fleet`.
+  `ondeck fleet`.
 - `web.hide_private_orgs` — GitHub owners whose private repos' sessions are left
   off the web status page (see **Sharing the fleet on the tailnet** above).
   Default empty: every session shows.
 - `web.control` — serve the phone remote at `/remote` (see **Answering from your
-  phone** above). Default `false`. Also needs `CLAUDEMUX_REMOTE_TOKEN` (16+
+  phone** above). Default `false`. Also needs `ONDECK_REMOTE_TOKEN` (16+
   bytes; hex from `openssl rand -hex 16` is easiest) in the lobby's environment or `summary.api_key_file`.
 - `web.cloudflare_access` — `hostname`, `team` and `aud` for a Cloudflare Tunnel with
   Access (see **Reaching it** above). All three or none. Default empty: every request
@@ -1589,7 +1645,7 @@ web:
   (`yes, go ahead`, `continue`, `commit and push`). Up to 6, each 1–200 characters.
 - `remote.enabled` — serve the token-protected `/remote/` routes for the glasses
   (see **Glasses remote** above). Default `false`. Needs `web.listen` and
-  `CLAUDEMUX_REMOTE_TOKEN`.
+  `ONDECK_REMOTE_TOKEN`.
 - `remote.replies` — the fixed replies offered on an idle session, each 1 to 80
   characters with no control or format characters. A list replaces the
   defaults (`Yes, go ahead`, `Continue`, `No, stop and wait for me`); `[]`
@@ -1611,7 +1667,7 @@ A missing file is fine — that's just defaults.
 
 If you use two Claude logins (say work and personal), switching `/login` in `~/.claude`
 breaks every live session, because their signed thinking blocks belong to the old login.
-So claudemux pins one account to each session at launch and never changes it. Declare the
+So ondeck pins one account to each session at launch and never changes it. Declare the
 accounts in `config.yml`:
 
 ```yaml
@@ -1620,7 +1676,7 @@ claude:
   accounts:
     work:
       config_dir: ~/.claude-accounts/work
-      color: blue          # optional badge color; claudemux picks one if unset
+      color: blue          # optional badge color; ondeck picks one if unset
     personal: {}           # no config_dir = the login already in ~/.claude
 ```
 
@@ -1628,7 +1684,7 @@ An account with no `config_dir` uses `~/.claude` and launches with `CLAUDE_CONFI
 unset; at most one account may do that. Names match `[a-z0-9][a-z0-9_-]{0,31}`. With no
 `claude:` block nothing changes: one implicit account, no badges.
 
-The account for a launch is, highest first: `claudemux -a <account>`,
+The account for a launch is, highest first: `ondeck -a <account>`,
 `claude_account: <name>` in the project's `.claudemux.yml` (or `.project.yml`), then
 `claude.default_account`. `default_account` is required once any account is declared:
 leaving it unset, or naming an account that isn't listed, is a startup error. An unknown
@@ -1648,10 +1704,10 @@ the `~/.claude` account.
 Manage account folders with the head binary:
 
 ```bash
-claudemux-head account setup <name>   # create the folder, symlink the shared parts of ~/.claude
-claudemux-head account check [name]   # report missing or replaced symlinks
-claudemux-head account login <name>   # throwaway claude on that account: run /login, then /exit
-claudemux-head account list           # accounts and their folders
+ondeck-head account setup <name>   # create the folder, symlink the shared parts of ~/.claude
+ondeck-head account check [name]   # report missing or replaced symlinks
+ondeck-head account login <name>   # throwaway claude on that account: run /login, then /exit
+ondeck-head account list           # accounts and their folders
 ```
 
 `setup` links what describes you or the machine (settings, `CLAUDE.md`, skills, plugins,
@@ -1659,14 +1715,14 @@ claudemux-head account list           # accounts and their folders
 When the account has no `.claude.json` yet, `setup` seeds one from `~/.claude.json`
 without its login and account keys (`oauthAccount`, `userID`, subscription, org and
 API-key state), so onboarding and project trust carry over; an existing one is never
-touched. **Run `claudemux-head account login <name>` once before launching detached
+touched. **Run `ondeck-head account login <name>` once before launching detached
 sessions on a new account**, or they stop at the login screen. Your user-level MCP servers from the `~/.claude` account are synced into the others at
 launch. **MCP logins are per account — run `/mcp` once in each.** The lobby also warns at
 startup when an account folder needs repair.
 
 ## `.claudemux.yml`
 
-`claudemux` reads an optional `.claudemux.yml` from the root of the project directory you
+`ondeck` reads an optional `.claudemux.yml` from the root of the project directory you
 launch it in. See [`.claudemux.yml.example`](.claudemux.yml.example) for the full format:
 
 ```yaml
@@ -1676,7 +1732,7 @@ emoji: 🧵             # this project's badge (optional)
 description: Terminal multiplexer for a fleet of Claude sessions  # one line, shown on the web page (optional)
 worktree: true        # opt this project in/out of the auto-worktree marker (optional)
 shell_size: 40%       # how big this project's shell pane is (optional)
-shell_command: gh-hud --repo mquinnv/claudemux  # run it in that pane (optional)
+shell_command: gh-hud --repo mquinnv/ondeck  # run it in that pane (optional)
 op_env: abcdefghijklmnopqrstuvwxyz  # 1Password Environment ID (optional)
 op_account: my.1password.com        # 1Password account for op_env (optional)
 claude_account: work                # Claude account for this project (optional)
@@ -1706,7 +1762,7 @@ overruled from above.
 There is nothing to set. The lobby asks tmux for its client's theme (`#{client_theme}`) on
 every poll, so it follows a system that switches at sunset without a restart. The switcher
 popup and the conductor's arrival card read it when they open. Where tmux can't tell (an
-older tmux, or a terminal that doesn't report it), claudemux goes by the terminal's
+older tmux, or a terminal that doesn't report it), ondeck goes by the terminal's
 background as it was at startup. For the web pages, see **Answering from your phone**.
 
 ## Appearance: project colors
@@ -1720,7 +1776,7 @@ visually identifiable at a glance:
   the tab in your terminal and the session inside it share a color.
 
 `color:` accepts a named color (`red blue green yellow purple orange pink cyan`) or a
-`#rrggbb` hex value. With no `color:`, claudemux leaves tmux and the tab at their
+`#rrggbb` hex value. With no `color:`, ondeck leaves tmux and the tab at their
 defaults.
 
 The tab coloring is **iTerm2-specific**. Other terminals silently ignore the escape
@@ -1773,7 +1829,7 @@ before emoji.
 ### Tab titles
 
 The status pane's summarizer also produces a short 2–4 word label for the
-session, and claudemux renames the tmux window to it. As the session's focus
+session, and ondeck renames the tmux window to it. As the session's focus
 settles, the label goes from the launch default to something like `crm
 bundling`. Because it is the tmux window name, it also appears as the window
 label in the tmux status bar.
@@ -1786,12 +1842,12 @@ is declared and the session name otherwise, the same pair the `r` reset uses
 below. Only the titlebar carries the prefix: the tmux status bar keeps showing
 the bare label, since the session name already sits a column to its left.
 
-This needs no tmux configuration — claudemux sets `set-titles` itself. It applies
+This needs no tmux configuration — ondeck sets `set-titles` itself. It applies
 only inside tmux, and only while summaries are on; turn it off with
 `summary.tab_title: false`. Outside tmux there is nothing to rename.
 
 **Worktree names.** When the head *observes* a session move from outside a worktree
-into one — the signature of `claudemux-head hook worktree` having just created one — the
+into one — the signature of `ondeck-head hook worktree` having just created one — the
 tab takes that worktree's name, dashes rendered as spaces, ahead of any Haiku label. It
 holds until the summarizer's topic replaces an already-established one, at which point
 Haiku's label takes over the tab for good. A session already sitting in a worktree when
@@ -1840,7 +1896,7 @@ conducting, the mark also carries you out of here — on to the next waiting
 session, or back to the lobby.
 
 **Restarting the status pane.** Press `R` (capital) to restart it in place. The
-process re-execs the `claudemux-head` binary as it stands on disk right now, so
+process re-execs the `ondeck-head` binary as it stands on disk right now, so
 this is how you pick up a rebuild or an edited `config.yml` without touching the
 session — the pane keeps its size and position, and `claude` is never disturbed.
 The lobby does the same thing on its own, with no key to press, whenever the
@@ -1874,7 +1930,7 @@ settings file. The first press arms: the status pane shows
 - `n` starts a new session in the same pane instead.
 - `esc` cancels.
 
-Either way the pane is respawned with the exact command `claudemux` launched it
+Either way the pane is respawned with the exact command `ondeck` launched it
 with, so the permission mode, project name, color and worktree marker all come
 back as they were. This is a kill, not a polite exit: the running `claude` is
 terminated on the spot, which is the only thing that works on a hung one. Nothing
@@ -1883,14 +1939,14 @@ pane held on screen with the error) is restarted in place the same way.
 
 Whenever a `claude` that was running has no live pane any more — it crashed and
 its dead pane is still on screen, or it exited cleanly and tmux closed the pane
-(claudemux has tmux keep only panes whose program failed) — the status pane
+(ondeck has tmux keep only panes whose program failed) — the status pane
 says `no claude pane — c to restart`. It does not say this while a freshly
 launched `claude` is still starting up. `c` respawns a dead pane in place; if tmux removed the pane, it
 puts a new `claude` pane back where the old one was (beside the shell, or above
 or below the status pane, as the layout had it). The new `claude` starts in the
 directory it was last working in (when resuming, the one whose project holds
 the session's transcript) while that still exists, otherwise the directory
-the session was opened in (the one `claudemux` resolved it to, not the shell's
+the session was opened in (the one `ondeck` resolved it to, not the shell's
 current directory). It resumes the session the status pane follows,
 or the session recorded when the status pane follows none and no `claude` is
 running. The status pane
@@ -1979,9 +2035,9 @@ first when the box is empty and waits for `-- INSERT --`; a NORMAL box holding a
 refused with `prompt is in vim normal mode; press i in claude and try again`.
 
 The worktree the gate watches is the one **the session's working directory is in** — the
-cwd from its transcript. `claudemux -w` (or `launch.auto_worktree`, or `worktree: true`
+cwd from its transcript. `ondeck -w` (or `launch.auto_worktree`, or `worktree: true`
 in `.claudemux.yml`) only marks the session as wanting one; it's the model, prompted by
-`claudemux-head hook worktree`, that actually calls `EnterWorktree` and moves the
+`ondeck-head hook worktree`, that actually calls `EnterWorktree` and moves the
 session's cwd there, typically during its first response. The gate reads that cwd
 regardless of when the move happened, so it holds just as well for a worktree entered
 mid-session as it would have for one that existed at launch. That is not where the
@@ -2034,9 +2090,9 @@ nothing, same as `x`.
 
 ## tmux notes
 
-**claudemux needs no `~/.tmux.conf`.** It sets everything it depends on per session at
+**ondeck needs no `~/.tmux.conf`.** It sets everything it depends on per session at
 launch — the status-bar style, the split layout, and a `window-resized` hook that
-re-pins the `claudemux-head` pane to exactly `head.rows` rows on every resize (including
+re-pins the `ondeck-head` pane to exactly `head.rows` rows on every resize (including
 on attach). That hook exists specifically to cope with tmux's default `window-size latest`
 behavior, which otherwise redistributes pane heights when a client attaches and would
 shrink the head pane, clipping its bottom rows. So the tool works out of the
@@ -2053,14 +2109,14 @@ billed to your account.** Roughly one Haiku call per `summary.min_interval` (20s
 default) of *active* session — none while the session is idle.
 
 - Set `summary.enabled: false` in `config.yml` to turn this off entirely.
-- If no API key is configured at all, the feature is simply off: `claudemux-head` falls
+- If no API key is configured at all, the feature is simply off: `ondeck-head` falls
   back to showing the raw first/last prompt instead of a generated summary. Nothing is
   billed.
 - **If you already have `ANTHROPIC_API_KEY` exported in your shell for other tools,
-  claudemux-head will pick it up and start billing you without any separate opt-in.** Set
+  ondeck-head will pick it up and start billing you without any separate opt-in.** Set
   `summary.enabled: false` if you don't want that.
 
-Summaries are the only thing claudemux spends. The `claude` process behind the per-model
+Summaries are the only thing ondeck spends. The `claude` process behind the per-model
 weekly meters sends no message and runs no inference — no tokens, nothing billed, and
 none of the limit it reports consumed — though it does cost ~2.2s and one firing of your
 `SessionStart` hooks per poll. See **The statusline command and the account meters**.
@@ -2070,7 +2126,7 @@ none of the limit it reports consumed — though it does cost ~2.2s and one firi
 Two keys are recognized: `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (the latter for
 users behind an Anthropic-compatible gateway). They are read from a plain `KEY=value`
 env file, **separate from `config.yml`**, at the path `summary.api_key_file` names
-(default `~/.config/claudemux/env`).
+(default `~/.config/ondeck/env`).
 
 **Why a second file, rather than a key in `config.yml`?** Because the secret is read as a
 byte *stream*, which lets it be a FIFO your secret manager mounts — so the key never
@@ -2082,20 +2138,20 @@ Precedence, highest first:
 
 1. The **process environment** — always wins. This is what makes `op run` work with no
    file at all.
-2. `CLAUDEMUX_ENV`, if set — overrides the configured path *outright*; nothing else is
+2. `ONDECK_ENV`, if set — overrides the configured path *outright*; nothing else is
    consulted.
-3. `summary.api_key_file` from `config.yml` (default `~/.config/claudemux/env`).
+3. `summary.api_key_file` from `config.yml` (default `~/.config/ondeck/env`).
 
 Three ways to provide the key:
 
 **1. Plain file** — the baseline:
 
 ```bash
-mkdir -p ~/.config/claudemux
-cat > ~/.config/claudemux/env <<'EOF'
+mkdir -p ~/.config/ondeck
+cat > ~/.config/ondeck/env <<'EOF'
 ANTHROPIC_API_KEY=sk-ant-...
 EOF
-chmod 0600 ~/.config/claudemux/env
+chmod 0600 ~/.config/ondeck/env
 ```
 
 One `KEY=value` per line, `#` comments allowed, no quoting.
@@ -2103,11 +2159,11 @@ One `KEY=value` per line, `#` comments allowed, no quoting.
 **2. `op run`** — no file at all, since the process environment beats the file:
 
 ```bash
-op run -- claudemux-head
+op run -- ondeck-head
 ```
 
 **3. Mounted FIFO** (e.g. a 1Password Environment) — mount the Environment so it serves
-its contents as a named pipe. `claudemux-head` reads the file as a byte stream, not as a
+its contents as a named pipe. `ondeck-head` reads the file as a byte stream, not as a
 regular file, so the key never has to land on disk in plaintext.
 
 If your secret manager already mounts the pipe somewhere else, point at it rather than
@@ -2121,11 +2177,11 @@ summary:
 Two behaviors are expected with a FIFO-backed env file and are not bugs:
 
 - **Contention is expected.** A FIFO serves one reader at a time. If several
-  `claudemux-head` panes start at once, they race on the open and the losers see an empty
-  pipe. `claudemux-head` retries with backoff (50ms, 150ms, 400ms) and the losers succeed
+  `ondeck-head` panes start at once, they race on the open and the losers see an empty
+  pipe. `ondeck-head` retries with backoff (50ms, 150ms, 400ms) and the losers succeed
   milliseconds later.
 - **A locked agent degrades, it does not hang.** Opening a FIFO with no writer on the
-  other end blocks forever. `claudemux-head` times out after 2 seconds and runs *without*
+  other end blocks forever. `ondeck-head` times out after 2 seconds and runs *without*
   summaries rather than freezing the TUI. The retries above do **not** multiply that
   wait: a read that times out means there is no writer at all, which retrying cannot
   fix, so it stops immediately. Only an empty-but-prompt read — real contention — is

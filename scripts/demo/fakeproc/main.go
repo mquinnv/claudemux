@@ -1,8 +1,8 @@
-// Command fakeproc stands in for a process the claudemux demo fleet needs to
+// Command fakeproc stands in for a process the ondeck demo fleet needs to
 // see in a tmux pane without running the real thing. tmux reports a pane's
 // program by its executable's base name, so the demo builds this binary twice:
 // as "claude" (prints a pre-rendered Claude Code screen, then idles), as
-// "claudemux-head" (idles, so the lobby counts the session as a claudemux one
+// "ondeck-head" (idles, so the lobby counts the session as an ondeck one
 // while the demo script publishes its state by hand) and as "zsh" (a shell
 // pane's screen). It never reads input and never touches the network.
 //

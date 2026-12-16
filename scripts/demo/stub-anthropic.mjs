@@ -1,5 +1,5 @@
 // A stand-in for the Anthropic Messages API, bound to 127.0.0.1 only. The
-// demo points claudemux at it with ANTHROPIC_BASE_URL, so the summaries,
+// demo points ondeck at it with ANTHROPIC_BASE_URL, so the summaries,
 // the fleet headline and the remote's suggested replies all come from the
 // canned answers in fleet.mjs. It never forwards anything anywhere.
 //

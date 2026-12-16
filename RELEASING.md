@@ -1,11 +1,41 @@
-# Releasing claudemux
+# Releasing ondeck
 
 Cutting a new version touches two channels that consume one set of GitHub
 Release artifacts. The order matters — publish the release **first**, because the
 Homebrew formula points at release tarballs by URL, and a formula that ships
 before its tarball exists fetches a 404.
 
-Replace `X.Y.Z` throughout.
+Replace `X.Y.Z` throughout. The first release as ondeck has extra steps: do
+"First release as ondeck" below before step 1.
+
+## First release as ondeck (once)
+
+The project was called claudemux. Existing users upgrade through Homebrew or
+`install.sh`, and both must carry them over.
+
+1. Rename the GitHub repo from `mquinnv/claudemux` to `mquinnv/ondeck`
+   (Settings, General, Repository name). GitHub redirects the old repo URLs.
+2. Tag and publish as in step 1 below. The tarballs are now `ondeck_*`.
+3. In `mquinnv/homebrew-tap`:
+   - Copy `packaging/homebrew/ondeck.rb` from this repo to `Formula/ondeck.rb`,
+     set the version in the four URLs, and replace each `REPLACE_AT_RELEASE`
+     with its sum as in step 2 below.
+   - Add `formula_renames.json` at the top of the tap:
+
+     ```json
+     {
+       "claudemux": "ondeck"
+     }
+     ```
+
+   - Remove `Formula/claudemux.rb` in the same commit. With the rename file,
+     `brew upgrade` moves a claudemux install to ondeck.
+4. Audit and check as in "Verify before pushing" below, with `ondeck` as the
+   formula name.
+
+After an upgrade through either channel, `claudemux` and `claudemux-head` are
+links to `ondeck` and `ondeck-head`, and running heads restart onto the new
+binary. Config and state are not moved.
 
 ## 1. Tag and publish the release (produces the artifacts)
 
@@ -14,8 +44,9 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-The `release` workflow cross-compiles `claudemux-head` for darwin/linux ×
-amd64/arm64, packages each with the five bash scripts as **siblings**, and
+The `release` workflow cross-compiles `ondeck-head` for darwin/linux ×
+amd64/arm64, packages each with `ondeck` and `project-color-resolve.sh` as
+**siblings**, and
 publishes the tarballs plus `SHA256SUMS`. Wait for it:
 
 ```bash
@@ -27,11 +58,13 @@ Then confirm the tarball actually contains every sibling — this is the cheapes
 place to catch a `release.yml` that forgot a newly added script:
 
 ```bash
-gh release download vX.Y.Z -R mquinnv/claudemux -p 'claudemux_X.Y.Z_darwin_arm64.tar.gz'
-tar -tzf claudemux_X.Y.Z_darwin_arm64.tar.gz    # 6 shipped files + LICENSE + README.md
+gh release download vX.Y.Z -R mquinnv/ondeck -p 'ondeck_X.Y.Z_darwin_arm64.tar.gz'
+tar -tzf ondeck_X.Y.Z_darwin_arm64.tar.gz    # 3 shipped files + LICENSE + README.md
 ```
 
 `install.sh` needs nothing further — it always resolves the *latest* release.
+It also makes the `claudemux` and `claudemux-head` links; the tarball has only
+the real files.
 
 ## 2. Homebrew formula (in mquinnv/homebrew-tap)
 
@@ -44,10 +77,12 @@ release-tarball URL, and an explicit `version` is now rejected by
 bumps the version.
 
 ```bash
-gh release download vX.Y.Z -R mquinnv/claudemux -p SHA256SUMS -O -
+gh release download vX.Y.Z -R mquinnv/ondeck -p SHA256SUMS -O -
 ```
 
-Edit `Formula/claudemux.rb`: replace each `url` and `sha256`. The mapping is:
+Edit `Formula/ondeck.rb`: replace each `url` and `sha256`. Keep
+`packaging/homebrew/ondeck.rb` in this repo in step with it, apart from the
+version and sums. The mapping is:
 
 | SHA256SUMS line          | formula block          |
 |--------------------------|------------------------|
@@ -70,18 +105,12 @@ those — it is a separate, hand-maintained list that must be kept in sync by
 hand, every time a shipped script is added, renamed, or removed here.
 
 As of this writing that list must name exactly these **three** files, kept as
-siblings: `claudemux-head`, `claudemux`, `project-color-resolve.sh`.
+siblings: `ondeck-head`, `ondeck`, `project-color-resolve.sh`. The
+`claudemux` and `claudemux-head` links are made by `install_symlink` and are
+not in the tarball.
 
-**The first release after the hooks became Go must shrink the list from six.**
-Earlier releases also shipped `claudemux-map.sh`, `claudemux-worktree.sh` and
-`claudemux-ask.sh`; those are now `claudemux-head hook map|worktree|ask`, and
-the tarball no longer contains them. A formula that still lists them fails
-`brew install` outright, because `libexec.install` of a file that is not in
-the tarball is an error. The same release can drop the formula's `jq`
-dependency: nothing in claudemux runs jq any more.
-
-Skills and hooks are not on this list. Both are inside `claudemux-head` —
-skills embedded (`cmd/claudemux-head/skills/`) and written out by `hook
+Skills and hooks are not on this list. Both are inside `ondeck-head` —
+skills embedded (`cmd/ondeck-head/skills/`) and written out by `hook
 ensure`, hooks as subcommands of the copy of the binary `hook ensure`
 installs — so a new or changed skill or hook needs no packaging change in any
 channel.
@@ -97,8 +126,9 @@ If you added, renamed, or removed a shipped file in this release, update
 
 1. `install.sh` (this repo)
 2. `.github/workflows/release.yml` (this repo)
-3. `Formula/claudemux.rb`'s `libexec.install` list, in `mquinnv/homebrew-tap`
-   (a separate repo — not edited from here)
+3. `Formula/ondeck.rb`'s `libexec.install` list, in `mquinnv/homebrew-tap`
+   (a separate repo — not edited from here), and its copy in
+   `packaging/homebrew/ondeck.rb`
 
 ### Verify before pushing
 
@@ -108,11 +138,11 @@ edit into the local tap first, audit there, then push:
 
 ```bash
 tapdir="$(brew --repository)/Library/Taps/mquinnv/homebrew-tap"
-cp Formula/claudemux.rb "$tapdir/Formula/claudemux.rb"
+cp Formula/ondeck.rb "$tapdir/Formula/ondeck.rb"
 
-brew audit --strict --online mquinnv/tap/claudemux   # must exit 0
-brew fetch mquinnv/tap/claudemux                     # url + sha256 resolve for THIS arch
-brew info mquinnv/tap/claudemux | head -1            # prints "stable X.Y.Z"
+brew audit --strict --online mquinnv/tap/ondeck   # must exit 0
+brew fetch mquinnv/tap/ondeck                     # url + sha256 resolve for THIS arch
+brew info mquinnv/tap/ondeck | head -1            # prints "stable X.Y.Z"
 ```
 
 `brew fetch` is the non-destructive half of an install check: it proves the URL
@@ -124,29 +154,30 @@ Once the audit is green, push the tap, then resync the local copy so `brew
 update` isn't sitting on a dirty tree:
 
 ```bash
-git -C "$tapdir" checkout -- Formula/claudemux.rb
+git -C "$tapdir" checkout -- Formula/ondeck.rb
 git -C "$tapdir" pull --ff-only
 ```
 
 ## Sanity check both channels
 
 ```bash
-brew install mquinnv/tap/claudemux
-claudemux-head version                               # prints X.Y.Z
+brew install mquinnv/tap/ondeck
+ondeck-head version                                  # prints X.Y.Z
+claudemux-head version                               # the link: prints X.Y.Z
 
 # a scratch HOME *does* isolate this one: install.sh writes to
-# ${CLAUDEMUX_PREFIX:-$HOME/.local/bin}
-curl -fsSL https://raw.githubusercontent.com/mquinnv/claudemux/main/install.sh | sh
+# ${ONDECK_PREFIX:-$HOME/.local/bin}
+curl -fsSL https://raw.githubusercontent.com/mquinnv/ondeck/main/install.sh | sh
 ```
 
 The two halves isolate differently, so don't treat them the same. `install.sh`
 is confined by `HOME`; `brew install` links into the Homebrew prefix globally
 and a scratch `HOME` does nothing to contain it. On a machine where you also
-run claudemux from source (`~/.local/bin`, `~/go/bin`), the Homebrew symlinks
+run ondeck from source (`~/.local/bin`, `~/go/bin`), the Homebrew symlinks
 and your dev build will shadow each other depending on `PATH` order. And if any
 live session *is* running the Homebrew build, `binwatch` will notice its own
 binary change underneath it and re-exec the head (see
-`cmd/claudemux-head/binwatch.go`, which names a release upgrade as exactly this
+`cmd/ondeck-head/binwatch.go`, which names a release upgrade as exactly this
 case), so a verification install is not observationally free.
 
 Do the Homebrew half somewhere you don't develop. If you can't, `brew fetch`
@@ -156,9 +187,13 @@ quietly claiming a check you didn't run.
 
 ## Tell people to upgrade
 
-`brew upgrade claudemux` alone compares against cached tap metadata and will
+`brew upgrade ondeck` alone compares against cached tap metadata and will
 report nothing to do. The refresh is the part that matters:
 
 ```bash
-brew update && brew upgrade claudemux
+brew update && brew upgrade ondeck
 ```
+
+For the first release as ondeck, people who have claudemux installed can
+still run `brew update && brew upgrade claudemux`: the rename file sends it to
+ondeck.

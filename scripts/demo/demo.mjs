@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The claudemux demo fleet: builds claudemux-head from this checkout and runs
+// The ondeck demo fleet: builds ondeck-head from this checkout and runs
 // its real lobby, web status page and remote against an invented fleet, on a
 // private tmux server with a private HOME, for screenshots.
 //
@@ -9,7 +9,7 @@
 //   node scripts/demo/demo.mjs all     down, up, shoot, down: once dark, once light
 //
 // Isolation: every process runs under `env -i` with HOME, XDG and PATH
-// pointing into the demo dir, on its own tmux server (-L claudemux-demo).
+// pointing into the demo dir, on its own tmux server (-L ondeck-demo).
 // PATH starts with shims that stand in for claude, gh, security, tailscale,
 // op and the launcher, so nothing can reach a real login, GitHub or the
 // tailnet. The Anthropic API is a localhost stub (stub-anthropic.mjs) and
@@ -69,9 +69,9 @@ export function down({ quiet = false } = {}) {
 function buildBinaries() {
   fs.mkdirSync(BIN, { recursive: true });
   const env = { ...process.env, CGO_ENABLED: '0' };
-  sh('go', ['build', '-o', path.join(BIN, 'claudemux-head'), './cmd/claudemux-head'], { cwd: REPO, env, stdio: 'inherit' });
+  sh('go', ['build', '-o', path.join(BIN, 'ondeck-head'), './cmd/ondeck-head'], { cwd: REPO, env, stdio: 'inherit' });
   fs.copyFileSync(path.join(REPO, 'bin', 'project-color-resolve.sh'), path.join(BIN, 'project-color-resolve.sh'));
-  for (const name of ['claude', 'claudemux-head', 'zsh']) {
+  for (const name of ['claude', 'ondeck-head', 'zsh']) {
     sh('go', ['build', '-o', path.join(FAKE, name), './scripts/demo/fakeproc'], { cwd: REPO, env, stdio: 'inherit' });
   }
   // tmux and git are the only real tools the demo needs; link them in so
@@ -81,8 +81,8 @@ function buildBinaries() {
 }
 
 function writeShims() {
-  const refuse = (name) => `#!/bin/sh\necho "demo: $0 is disabled in the claudemux demo" >&2\nexit 1\n`;
-  for (const name of ['claude', 'security', 'tailscale', 'claudemux', 'op', 'zoxide', 'osascript', 'open']) {
+  const refuse = (name) => `#!/bin/sh\necho "demo: $0 is disabled in the ondeck demo" >&2\nexit 1\n`;
+  for (const name of ['claude', 'security', 'tailscale', 'ondeck', 'claudemux', 'op', 'zoxide', 'osascript', 'open']) {
     write(path.join(SHIMS, name), refuse(name), 0o755);
   }
   // gh answers `gh pr view N --repo R --json ...` from the demo's PR table
@@ -95,7 +95,7 @@ if [ "$1" = pr ] && [ "$2" = view ]; then
   f="${ROOT}/gh/$(printf %s "$repo" | tr / _)_$num.json"
   [ -f "$f" ] && exec cat "$f"
 fi
-echo "demo: gh is disabled in the claudemux demo" >&2
+echo "demo: gh is disabled in the ondeck demo" >&2
 exit 1
 `, 0o755);
   for (const [key, pr] of Object.entries(prs)) {
@@ -113,7 +113,7 @@ exit 1
 function writeConfig() {
   const acct = Object.entries(accounts).map(([name, a]) =>
     `    ${name}:\n${a.configDir ? `      config_dir: ${a.configDir}\n` : ''}      color: ${a.color}\n`).join('');
-  write(path.join(HOME, '.config', 'claudemux', 'config.yml'), `# claudemux demo config (scripts/demo). Invented accounts; loopback only.
+  write(path.join(HOME, '.config', 'ondeck', 'config.yml'), `# ondeck demo config (scripts/demo). Invented accounts; loopback only.
 summary:
   enabled: true
   min_interval: 5s
@@ -130,7 +130,7 @@ web:
 remote:
   enabled: true
 `);
-  write(path.join(HOME, '.config', 'claudemux', 'env'), '');
+  write(path.join(HOME, '.config', 'ondeck', 'env'), '');
 }
 
 function git(dir, ...args) {
@@ -141,7 +141,7 @@ function writeProjects() {
   for (const [name, p] of Object.entries(projects)) {
     const dir = projectDir(name);
     fs.mkdirSync(dir, { recursive: true });
-    write(path.join(dir, '.claudemux.yml'), `color: "#${p.color}"\nemoji: ${p.emoji}\ndescription: ${p.description}\n`);
+    write(path.join(dir, '.project.yml'), `color: "#${p.color}"\nemoji: ${p.emoji}\ndescription: ${p.description}\n`);
     write(path.join(dir, 'README.md'), `# ${name}\n\n${p.description}.\n`);
     git(dir, 'init', '-q');
     git(dir, 'add', '-A');
@@ -160,7 +160,7 @@ function writeAccountsAndMeters() {
   // account's folder, exactly as a user would, so the lobby has no repair
   // warning to show.
   for (const [name, a] of Object.entries(accounts)) {
-    if (a.configDir) sh(path.join(BIN, 'claudemux-head'), ['account', 'setup', name], { env: demoEnv(), cwd: HOME });
+    if (a.configDir) sh(path.join(BIN, 'ondeck-head'), ['account', 'setup', name], { env: demoEnv(), cwd: HOME });
   }
   const t = now();
   for (const [name, a] of Object.entries(accounts)) {
@@ -177,7 +177,7 @@ function writeAccountsAndMeters() {
 // reads PR status from this shared cache (heads fill it from gh). The format
 // version is read from the source so a bump there cannot silently orphan it.
 function prCachePath(key) {
-  const src = fs.readFileSync(path.join(REPO, 'cmd', 'claudemux-head', 'prstatus.go'), 'utf8');
+  const src = fs.readFileSync(path.join(REPO, 'cmd', 'ondeck-head', 'prstatus.go'), 'utf8');
   const version = src.match(/const prStatusFormatVersion = "([^"]+)"/)[1];
   const sum = crypto.createHash('sha256').update(`${version}\x00${key}`).digest('hex');
   return path.join(HOME, '.claude', 'claudemux', 'poll', `pr-${sum.slice(0, 16)}.json`);
@@ -305,8 +305,8 @@ const HEAD_ROWS = 5;
 function createSession(s, created) {
   const dir = projectDir(s.project);
   const head = s.real
-    ? `exec ${path.join(BIN, 'claudemux-head')} --session ${uuidFor(s.name)}`
-    : `exec ${path.join(FAKE, 'claudemux-head')}`;
+    ? `exec ${path.join(BIN, 'ondeck-head')} --session ${uuidFor(s.name)}`
+    : `exec ${path.join(FAKE, 'ondeck-head')}`;
   const acct = accounts[s.account];
   const extraEnv = acct.configDir ? ['-e', `CLAUDE_CONFIG_DIR=${expand(acct.configDir)}`] : [];
   if (!created) {
@@ -357,11 +357,11 @@ function linkParent(s) {
   tmux('set-option', '-t', `=${s.name}:`, '@claudemux_parent_created', created);
 }
 
-// deferSession runs the real `claudemux-head defer`, the command the handoff
+// deferSession runs the real `ondeck-head defer`, the command the handoff
 // skill runs, from inside the session's head pane.
 function deferSession(s, headPane) {
   const tmuxEnv = tmux('display-message', '-p', '-t', headPane, '#{socket_path},#{pid},0');
-  sh(path.join(BIN, 'claudemux-head'), ['defer', '--wait-on', s.defer.on, '--reason', s.defer.reason], {
+  sh(path.join(BIN, 'ondeck-head'), ['defer', '--wait-on', s.defer.on, '--reason', s.defer.reason], {
     env: demoEnv({ TMUX: tmuxEnv, TMUX_PANE: headPane }),
   });
 }
@@ -373,7 +373,7 @@ export async function up() {
   }
   down({ quiet: true });
   fs.mkdirSync(ROOT, { recursive: true });
-  write(path.join(ROOT, MARKER), 'claudemux demo dir; `node scripts/demo/demo.mjs down` deletes it\n');
+  write(path.join(ROOT, MARKER), 'ondeck demo dir; `node scripts/demo/demo.mjs down` deletes it\n');
   fs.mkdirSync(path.join(ROOT, 'tmux'), { recursive: true, mode: 0o700 });
   fs.mkdirSync(SCREENS, { recursive: true });
 
@@ -409,7 +409,7 @@ export async function up() {
   for (const s of sessions) if (s.parent) linkParent(s);
   for (const s of sessions) if (s.defer) deferSession(s, panes[s.name].headPane);
 
-  tmux('new-session', '-d', '-s', 'switchboard', '-x', '170', '-y', '46', '-c', HOME, `exec ${path.join(BIN, 'claudemux-head')} switchboard`);
+  tmux('new-session', '-d', '-s', 'switchboard', '-x', '170', '-y', '46', '-c', HOME, `exec ${path.join(BIN, 'ondeck-head')} switchboard`);
   console.log(`demo: up. tmux -L ${SOCK}; web ${webURL}/ ; remote ${webURL}/remote#token=${TOKEN}`);
 }
 
@@ -426,7 +426,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       for (const theme of ['dark', 'light']) {
         for (const step of ['down', 'up', 'shoot', 'down']) {
           execFileSync(process.execPath, [fileURLToPath(import.meta.url), step], {
-            stdio: 'inherit', env: { ...process.env, CLAUDEMUX_DEMO_THEME: theme },
+            stdio: 'inherit', env: { ...process.env, ONDECK_DEMO_THEME: theme },
           });
         }
       }

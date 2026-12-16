@@ -1,6 +1,6 @@
 // Pre-rendered Claude Code screens for the demo's stand-in claude panes.
 // The escape sequences and glyphs follow the captured fixtures under
-// cmd/claudemux-head/testdata (dialog_*_ansi.txt, prompt_*.txt), so the
+// cmd/ondeck-head/testdata (dialog_*_ansi.txt, prompt_*.txt), so the
 // remote's pane parser reads these the way it reads a real claude pane.
 
 import { LIGHT } from './env.mjs';

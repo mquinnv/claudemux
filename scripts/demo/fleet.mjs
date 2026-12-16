@@ -35,7 +35,7 @@ export const prs = {
 
 // sessions, in creation order (a handoff parent before its child). since is
 // seconds in the current state; ctx the context percentage. A session with
-// real: true runs the real claudemux-head against a fabricated transcript;
+// real: true runs the real ondeck-head against a fabricated transcript;
 // the rest run a stand-in head and have their state published by the script.
 export const sessions = [
   {

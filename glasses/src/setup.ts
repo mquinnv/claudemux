@@ -11,9 +11,9 @@ export function mountSetup(root: HTMLElement, deps: SetupDeps): void {
   const origin = document.createElement('p');
   origin.textContent = deps.origin
     ? `Lobby: ${deps.origin}`
-    : 'Built without CLAUDEMUX_REMOTE_ORIGIN: the app cannot reach a lobby.';
+    : 'Built without ONDECK_REMOTE_ORIGIN: the app cannot reach a lobby.';
   const label = document.createElement('label');
-  label.textContent = 'Remote token (CLAUDEMUX_REMOTE_TOKEN)';
+  label.textContent = 'Remote token (ONDECK_REMOTE_TOKEN)';
   const input = document.createElement('input');
   input.type = 'password';
   input.autocomplete = 'off';

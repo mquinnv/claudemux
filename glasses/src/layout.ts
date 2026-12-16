@@ -7,7 +7,7 @@ import { getAdvW, getTextWidth } from '@evenrealities/pretext';
 // Width every line of text is laid out to: the 576 px display less a safety
 // margin, so the firmware never re-wraps a line. Every width calculation in
 // the app uses this constant. The lobby's remoteBodyCols x remoteBodyLines
-// (46 x 3, cmd/claudemux-head/remotedetail.go) is only a character-count
+// (46 x 3, cmd/ondeck-head/remotedetail.go) is only a character-count
 // approximation of this layout.
 export const WIDTH_PX = 560;
 

@@ -4,16 +4,16 @@
 // Chromium into docs/screenshots/.
 //
 // Playwright is resolved from this repo's node_modules, then from
-// CLAUDEMUX_DEMO_PLAYWRIGHT (a path to a playwright package directory).
+// ONDECK_DEMO_PLAYWRIGHT (a path to a playwright package directory).
 // SHOTS=lobby,head,... limits the run to some shots. A light run
-// (CLAUDEMUX_DEMO_THEME=light) writes <name>-light.png beside <name>.png.
+// (ONDECK_DEMO_THEME=light) writes <name>-light.png beside <name>.png.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { BIN, LIGHT, ROOT, SOCK, THEME, demoEnv, remoteToken, tmux, webURL } from './env.mjs';
+import { BIN, LIGHT, ROOT, SOCK, THEME, demoEnv, demoSetting, remoteToken, tmux, webURL } from './env.mjs';
 import { composite, page, parse, rowsToHTML, trimRows } from './ansi2html.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -22,12 +22,12 @@ const themed = (file) => (LIGHT ? file.replace(/\.png$/, '-light.png') : file);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function loadPlaywright() {
-  const tries = [process.env.CLAUDEMUX_DEMO_PLAYWRIGHT, path.join(HERE, '..', '..', 'node_modules', 'playwright')].filter(Boolean);
+  const tries = [demoSetting('PLAYWRIGHT'), path.join(HERE, '..', '..', 'node_modules', 'playwright')].filter(Boolean);
   for (const t of tries) {
     try { return createRequire(path.join(t, 'package.json'))(t); } catch { /* next */ }
   }
   try { return await import('playwright'); } catch { /* fall through */ }
-  throw new Error('playwright not found: npm i -D playwright, or set CLAUDEMUX_DEMO_PLAYWRIGHT=/path/to/node_modules/playwright');
+  throw new Error('playwright not found: npm i -D playwright, or set ONDECK_DEMO_PLAYWRIGHT=/path/to/node_modules/playwright');
 }
 
 const capture = (target) => tmux('capture-pane', '-p', '-e', '-N', '-t', target);
@@ -75,12 +75,12 @@ const shots = {
   // selected session.
   async lobby(browser) {
     await waitForPane('=switchboard:', 'deferred');
-    await shootHTML(browser, paneHTML('=switchboard:', 'claudemux — switchboard', 12.5), 'lobby.png');
+    await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'lobby.png');
   },
   // A session's window: the head on top of its claude and shell panes.
   async head(browser) {
     await waitForPane('=billing-service:.0', 'topic');
-    await shootHTML(browser, windowHTML('billing-service', 'claudemux — billing-service', { fontSize: 12.5 }), 'session-head.png');
+    await shootHTML(browser, windowHTML('billing-service', 'ondeck — billing-service', { fontSize: 12.5 }), 'session-head.png');
   },
   // The new-session picker, opened with n. The default account (work) is
   // maxed, so the picker starts on personal.
@@ -89,7 +89,7 @@ const shots = {
     try {
       await waitForPane('=switchboard:', 'default maxed');
       await sleep(300);
-      await shootHTML(browser, paneHTML('=switchboard:', 'claudemux — switchboard', 12.5), 'new-session-picker.png');
+      await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'new-session-picker.png');
     } finally {
       tmux('send-keys', '-t', '=switchboard:', 'Escape');
     }
@@ -100,7 +100,7 @@ const shots = {
     try {
       await waitForPane('=switchboard:', 'closed sessions');
       await sleep(300);
-      await shootHTML(browser, paneHTML('=switchboard:', 'claudemux — switchboard', 12.5), 'reopen-picker.png');
+      await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'reopen-picker.png');
     } finally {
       tmux('send-keys', '-t', '=switchboard:', 'Escape');
     }
@@ -133,9 +133,9 @@ const shots = {
   },
   // The phone remote on the permission prompt at the head of the queue.
   async phone(browser) {
-    // CLAUDEMUX_DEMO_PHONE_WIDTH checks other phone widths; those shots get
+    // ONDECK_DEMO_PHONE_WIDTH checks other phone widths; those shots get
     // the width in their name, so the README image is always the 390 one.
-    const w = Number(process.env.CLAUDEMUX_DEMO_PHONE_WIDTH || 390);
+    const w = Number(demoSetting('PHONE_WIDTH') || 390);
     const file = w === 390 ? 'remote-phone.png' : `remote-phone-${w}.png`;
     const pg = await browser.newPage({ colorScheme: THEME, deviceScaleFactor: 3, viewport: { width: w, height: 844 }, isMobile: true, hasTouch: true });
     await pg.goto(`${webURL}/remote#token=${remoteToken}`);
@@ -195,7 +195,7 @@ const shots = {
         await sleep(1100);
       }
       const inner = tmux('display-message', '-p', '-t', '=billing-service:', '#{socket_path},#{pid},0');
-      execFileSync(path.join(BIN, 'claudemux-head'), ['switcher', '--open', '--client', client, '--theme', THEME], { env: demoEnv({ TMUX: inner }), timeout: 1500, stdio: 'ignore' });
+      execFileSync(path.join(BIN, 'ondeck-head'), ['switcher', '--open', '--client', client, '--theme', THEME], { env: demoEnv({ TMUX: inner }), timeout: 1500, stdio: 'ignore' });
     } catch (e) {
       // --open stays up as long as the popup does; the timeout leaves it open.
       if (e.code !== 'ETIMEDOUT') { outer('kill-server'); throw e; }
@@ -208,7 +208,7 @@ const shots = {
       }
       await sleep(500);
       const text = outer('capture-pane', '-p', '-e', '-N', '-t', '=client:');
-      await shootHTML(browser, page(rowsToHTML(parse(text, w, h)), { title: 'claudemux — billing-service', fontSize: 12.5 }), 'switcher.png');
+      await shootHTML(browser, page(rowsToHTML(parse(text, w, h)), { title: 'ondeck — billing-service', fontSize: 12.5 }), 'switcher.png');
     } finally {
       outer('kill-server');
     }

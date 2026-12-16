@@ -1,6 +1,6 @@
-# claudemux glasses remote
+# ondeck glasses remote
 
-An Even Hub app for the Even G2 glasses and R1 ring. It polls the claudemux lobby for the next session that
+An Even Hub app for the Even G2 glasses and R1 ring. It polls the ondeck lobby for the next session that
 is waiting on you, shows the question on the glasses, and sends your pick back: scroll the ring to move,
 tap to choose, double-tap for the session list.
 
@@ -9,7 +9,7 @@ real tmux pane, after checking the pane still shows the same dialog.
 
 ## 1. Enable the remote in the lobby
 
-In claudemux's `config.yml`, turn the remote on and make sure the web server listens on the tailnet:
+In ondeck's `config.yml`, turn the remote on and make sure the web server listens on the tailnet:
 
 ```yaml
 web:
@@ -18,11 +18,12 @@ remote:
   enabled: true
 ```
 
-Put a long random token in the claudemux env file (the one `summary.api_key_file` points at, where the
-API key lives) as `CLAUDEMUX_REMOTE_TOKEN`; a process environment variable of the same name wins:
+Put a long random token in the ondeck env file (the one `summary.api_key_file` points at, where the
+API key lives) as `ONDECK_REMOTE_TOKEN`; a process environment variable of the same name wins. The old
+name, `CLAUDEMUX_REMOTE_TOKEN`, still works in both places:
 
 ```
-CLAUDEMUX_REMOTE_TOKEN=<output of: openssl rand -hex 24>
+ONDECK_REMOTE_TOKEN=<output of: openssl rand -hex 24>
 ```
 
 The `/remote/` routes exist only when `remote.enabled` is true, `web.listen` is set and the token is
@@ -43,13 +44,16 @@ package is built, so the pack script bakes the origin in. Use the origin the pho
 ```sh
 cd glasses
 npm ci
-CLAUDEMUX_REMOTE_ORIGIN=http://100.64.0.15:7474 node scripts/pack.mjs
+ONDECK_REMOTE_ORIGIN=http://100.64.0.15:7474 node scripts/pack.mjs
 ```
 
 This writes `app.json` from `app.json.tmpl` (one whitelisted origin, package id `net.claudemux.glasses`),
-runs `vite build` and produces `claudemux-glasses.ehpk`. The script stops with a message if
-`CLAUDEMUX_REMOTE_ORIGIN` is unset or is not `http(s)://host[:port]`. The token is never put in the package.
-If the lobby's address changes, pack again.
+runs `vite build` and produces `ondeck-glasses.ehpk`. The script stops with a message if
+`ONDECK_REMOTE_ORIGIN` is unset or is not `http(s)://host[:port]`. `CLAUDEMUX_REMOTE_ORIGIN` still works.
+The token is never put in the package. If the lobby's address changes, pack again.
+
+The package id keeps the old name on purpose. Even Hub knows the app by its id, so a new id would make
+it a different app from the one already installed.
 
 ## 3. Install on the phone
 
@@ -59,8 +63,8 @@ Private build (needs an interactive terminal for the login):
 
 ```sh
 npx evenhub login
-npx evenhub create claudemux-glasses.ehpk --name "claudemux remote" --tagline "answer waiting sessions"
-npx evenhub upload claudemux-glasses.ehpk -m "first build"
+npx evenhub create ondeck-glasses.ehpk --name "ondeck remote" --tagline "answer waiting sessions"
+npx evenhub upload ondeck-glasses.ehpk -m "first build"
 ```
 
 `create` is needed once; later builds only need `upload`. Then, in the Even app on the iPhone:
@@ -76,7 +80,7 @@ does, so start it with the same variable, and run `scripts/pack.mjs` once first 
 comes from `app.json`:
 
 ```sh
-CLAUDEMUX_REMOTE_ORIGIN=http://100.64.0.15:7474 npm run dev
+ONDECK_REMOTE_ORIGIN=http://100.64.0.15:7474 npm run dev
 ```
 
 (Even's own documentation describes a different menu path. The one above is what the Even app showed on one
@@ -84,7 +88,7 @@ iPhone during the spike; it is not guaranteed to match other versions of the app
 
 ## 4. Enter the token
 
-Open the app from the phone. Its page has a token field: paste `CLAUDEMUX_REMOTE_TOKEN` and tap
+Open the app from the phone. Its page has a token field: paste `ONDECK_REMOTE_TOKEN` and tap
 "Save token". It is kept in the app's local storage on the phone (`bridge.setLocalStorage('token', ...)`).
 The page also shows the last ten log lines, which is where to look when the glasses show an error.
 
