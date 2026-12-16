@@ -40,6 +40,7 @@ if [ -z "$version" ]; then
   [ -n "$version" ] || die "could not determine the latest release"
 fi
 v="${version#v}"
+version="v$v" # every tag starts with v; accept 1.6.0 as well as v1.6.0
 
 tarball="ondeck_${v}_${os}_${arch}.tar.gz"
 base="${ONDECK_DOWNLOAD_URL:-https://github.com/$REPO/releases/download/$version}"
@@ -48,17 +49,34 @@ tmp="$(mktemp -d)"
 # shellcheck disable=SC2064  # $tmp must expand NOW, not at trap time
 trap "rm -rf '$tmp'" EXIT INT TERM
 
+curl -fsSL "$base/SHA256SUMS"  -o "$tmp/SHA256SUMS" || die "could not fetch SHA256SUMS for $version"
+
+# sum_for FILE prints FILE's sum from SHA256SUMS. The release workflow writes
+# bare filenames; a leading ./ is tolerated in case it was generated with one.
+sum_for() {
+  sed -n "s#^\([a-f0-9]\{64\}\)  \(\./\)\{0,1\}$1\$#\1#p" "$tmp/SHA256SUMS"
+}
+
+expected="$(sum_for "$tarball")"
+if [ -z "$expected" ] && [ -n "$(sum_for "claudemux_${v}_${os}_${arch}.tar.gz")" ]; then
+  # A release from before the rename. Its files are named claudemux_*, and
+  # only that release's own installer lays them out. Nothing is changed yet.
+  echo "ondeck: $version is from before the rename to ondeck, so this installer" >&2
+  echo "    cannot install it. Install it with that release's own installer:" >&2
+  echo >&2
+  echo "    curl -fsSL https://raw.githubusercontent.com/$REPO/$version/install.sh | CLAUDEMUX_PREFIX=\"$PREFIX\" CLAUDEMUX_VERSION=$version sh" >&2
+  echo >&2
+  echo "    That makes claudemux and claudemux-head real files again. ondeck and" >&2
+  echo "    ondeck-head in $PREFIX stay; remove them to keep only the old release." >&2
+  exit 1
+fi
+[ -n "$expected" ] || die "$tarball is not listed in SHA256SUMS for $version"
+
 echo "ondeck: downloading $tarball ($version)"
 curl -fsSL "$base/$tarball"    -o "$tmp/$tarball" || die "download failed: $base/$tarball"
-curl -fsSL "$base/SHA256SUMS"  -o "$tmp/SHA256SUMS" || die "could not fetch SHA256SUMS"
 
 # Verify before unpacking. An installer piped from the network into a shell that
 # skips this is a supply-chain hole.
-expected="$(sed -n "s#^\([a-f0-9]\{64\}\)  \(\./\)\{0,1\}${tarball}\$#\1#p" "$tmp/SHA256SUMS")"
-# The `\(\./\)\{0,1\}` makes the leading ./ optional: the release workflow
-# writes bare filenames, but tolerate a ./ prefix in case SHA256SUMS was
-# generated the other way.
-[ -n "$expected" ] || die "$tarball is not listed in SHA256SUMS"
 
 if command -v shasum >/dev/null 2>&1; then
   actual="$(shasum -a 256 "$tmp/$tarball" | cut -d' ' -f1)"
@@ -90,14 +108,25 @@ done
 #
 # A file already at an old name is replaced only when it is ours. The launcher
 # says so in its header. The head has no header, and its `version` prints
-# only a number, so it is recognised by the Go module path built into it.
+# only a number, so it is recognised as a Mach-O or ELF binary with the Go
+# module path built into it. The binary check keeps a script that only
+# mentions the module path, such as someone's own wrapper, from counting.
+is_binary() {
+  case "$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')" in
+    7f454c46) return 0 ;;                            # ELF
+    feedface|feedfacf|cefaedfe|cffaedfe) return 0 ;; # Mach-O, 32 and 64 bit
+    cafebabe) return 0 ;;                            # Mach-O universal
+    *) return 1 ;;
+  esac
+}
+
 is_ours() {
   case "$1" in
     claudemux)
       [ "$(sed -n 2p "$2" 2>/dev/null)" = "# Launch tmux sessions with a Claude Code environment." ] &&
         sed -n 3p "$2" 2>/dev/null | grep -Eq '^# Usage: (claudemux|ondeck) ' ;;
     claudemux-head)
-      LC_ALL=C grep -aqF -e 'github.com/mquinnv/claudemux' -e 'github.com/mquinnv/ondeck' "$2" 2>/dev/null ;;
+      is_binary "$2" && LC_ALL=C grep -aqF -e 'github.com/mquinnv/claudemux' -e 'github.com/mquinnv/ondeck' "$2" 2>/dev/null ;;
     *) return 1 ;;
   esac
 }
@@ -111,6 +140,11 @@ link_old_name() {
     echo "ondeck: left $dest alone: it is not a claudemux or ondeck file." >&2
     echo "    Move it away and run this again to make $old a link to $new." >&2
     return 0
+  fi
+  # A link of ours that pointed elsewhere, such as into a source checkout, gets
+  # a line: its owner may not expect it to move.
+  if [ -L "$dest" ]; then
+    echo "ondeck: $dest pointed to $(readlink "$dest"); it now points to $new."
   fi
   # Make the link beside the file and rename it into place, so a running head
   # never sees the old name missing.

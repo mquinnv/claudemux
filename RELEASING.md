@@ -13,10 +13,28 @@ Replace `X.Y.Z` throughout. The first release as ondeck has extra steps: do
 The project was called claudemux. Existing users upgrade through Homebrew or
 `install.sh`, and both must carry them over.
 
+The public install line runs `install.sh` from main, and that script installs
+the *latest* release. The two must match. The `install.sh` on main today looks
+for `claudemux_*` files, and the new release has only `ondeck_*` files; the new
+`install.sh` cannot install a `claudemux_*` release. So from the moment the
+release is published until main is pushed, `curl | sh` fails. Keep that gap
+to minutes by doing the steps in this order, back to back:
+
 1. Rename the GitHub repo from `mquinnv/claudemux` to `mquinnv/ondeck`
    (Settings, General, Repository name). GitHub redirects the old repo URLs.
-2. Tag and publish as in step 1 below. The tarballs are now `ondeck_*`.
-3. In `mquinnv/homebrew-tap`:
+2. Tag the release commit on its branch, before main moves, and push only the
+   tag:
+
+   ```bash
+   git tag vX.Y.Z <release-commit>
+   git push origin vX.Y.Z
+   ```
+
+   The `release` workflow runs on any pushed `v*` tag, whatever branch the
+   commit is on. It checks out the tagged commit and runs that commit's own
+   `release.yml`, so it builds the `ondeck_*` tarballs.
+3. Wait for it to publish, and check the assets as in step 1 below.
+4. Straight away, push main (the release commit), then update the tap:
    - Copy `packaging/homebrew/ondeck.rb` from this repo to `Formula/ondeck.rb`,
      set the version in the four URLs, and replace each `REPLACE_AT_RELEASE`
      with its sum as in step 2 below.
@@ -29,13 +47,48 @@ The project was called claudemux. Existing users upgrade through Homebrew or
      ```
 
    - Remove `Formula/claudemux.rb` in the same commit. With the rename file,
-     `brew upgrade` moves a claudemux install to ondeck.
-4. Audit and check as in "Verify before pushing" below, with `ondeck` as the
-   formula name.
+     `brew update` moves a claudemux install to ondeck.
+5. Before pushing the tap, audit as in "Verify before pushing" below, with
+   `ondeck` as the formula name. Then, on a real machine, with the tap
+   changes overlaid on the local tap:
+   - `brew install mquinnv/tap/ondeck` and `brew test mquinnv/tap/ondeck` on a
+     machine without claudemux. `ondeck-head version` and
+     `claudemux-head version` both print X.Y.Z.
+   - On a machine with claudemux 1.6.0 from the tap: `brew update && brew
+     upgrade`. Expect `brew list` to show ondeck and not claudemux, `claudemux`
+     and `claudemux-head` still on `PATH` as links into the ondeck keg, and a
+     running lobby restarting onto the new head.
+   - The same machine state, after `brew pin claudemux`. Homebrew's migrator
+     moves a pinned keg to the new name and pins it there, so expect `brew
+     list --pinned` to show ondeck at 1.6.0 and `claudemux` to keep working.
+     `brew unpin ondeck && brew upgrade ondeck` then upgrades it.
 
 After an upgrade through either channel, `claudemux` and `claudemux-head` are
 links to `ondeck` and `ondeck-head`, and running heads restart onto the new
 binary. Config and state are not moved.
+
+### Rolling back to a release from before the rename
+
+The new `install.sh` cannot install a `claudemux_*` release. Asked for one
+(`ONDECK_VERSION=1.6.0`, with or without the `v`), it stops before changing
+anything and prints the command that runs that release's own installer, with
+the same prefix:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mquinnv/ondeck/v1.6.0/install.sh | CLAUDEMUX_PREFIX="$HOME/.local/bin" CLAUDEMUX_VERSION=v1.6.0 sh
+```
+
+That replaces the `claudemux` and `claudemux-head` links with the old real
+files. `ondeck` and `ondeck-head` stay in the prefix until removed by hand.
+The old installer also left the `ondeck-handoff` skill and the newer hook copy
+in `~/.claude/hooks` as they were. Running the new
+`install.sh` again later turns the old names back into links. Checked with the
+v1.6.0 installer and release, over an ondeck install and back, before the repo
+rename; after it, the raw and release URLs rely on GitHub's redirects.
+
+Homebrew has no formula for the old release once the tap is renamed. To stay
+on 1.6.0, `brew pin claudemux` before `brew update`: the keg moves to the
+name ondeck but keeps 1.6.0. Otherwise use the command above.
 
 ## 1. Tag and publish the release (produces the artifacts)
 
