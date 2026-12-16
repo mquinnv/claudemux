@@ -121,6 +121,11 @@ send-keys)
 		[ -n "$FAKE_ESC_MARK" ] && : > "$FAKE_ESC_MARK"
 		exit 0 ;;
 	esac
+	case "$*" in "send-keys -t %1 i")
+		[ -n "$FAKE_FAIL_I" ] && { echo "fake: i refused" >&2; exit 1; }
+		[ -n "$FAKE_AFTER_I" ] && cp "$FAKE_AFTER_I" "` + screenFile + `"
+		exit 0 ;;
+	esac
 	case "$*" in *" -l "*)
 		[ -n "$FAKE_FAIL_SEND" ] && { : > "` + sendFailed + `"; exit 1; }
 		: > "` + textSent + `"
@@ -172,7 +177,7 @@ exit 0
 	t.Setenv(warnLogDirEnv, t.TempDir())
 	// The kill paths write session records through this fake.
 	resetRecordWriteHealth(t)
-	for _, env := range []string{"FAKE_AFTER_TEXT", "FAKE_AFTER_CLEAR", "FAKE_FAIL_CAPTURE_AFTER_TEXT", "FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_ESC_MARK", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR", "FAKE_FAIL_LOOKUP", "FAKE_EMPTY_LOOKUP", "FAKE_KILL_SURVIVES", "FAKE_FAIL_OPTIONS", "FAKE_FAIL_FIRST_CAPTURE_AFTER_TEXT", "FAKE_ENTER_LANDS", "FAKE_HAS_SESSION_ERR", "FAKE_ENTER_LANDS_LATE", "FAKE_CLAUDE_EXITS_ON_ENTER", "FAKE_FAIL_CAPTURE_AFTER_ENTER", "FAKE_FAIL_ESC_LANDS", "FAKE_AFTER_ENTER", "FAKE_PRETYPED"} {
+	for _, env := range []string{"FAKE_AFTER_TEXT", "FAKE_AFTER_CLEAR", "FAKE_FAIL_CAPTURE_AFTER_TEXT", "FAKE_NO_PANES", "FAKE_FAIL_ESC", "FAKE_FAIL_SEND", "FAKE_FAIL_ENTER", "FAKE_FAIL_RECLEAR", "FAKE_FAIL_CLEAR", "FAKE_AFTER_ESC", "FAKE_ESC_MARK", "FAKE_TEXT_MARK", "FAKE_FAIL_KILL", "FAKE_FAIL_FIRST_CLEAR", "FAKE_FAIL_LOOKUP", "FAKE_EMPTY_LOOKUP", "FAKE_KILL_SURVIVES", "FAKE_FAIL_OPTIONS", "FAKE_FAIL_FIRST_CAPTURE_AFTER_TEXT", "FAKE_ENTER_LANDS", "FAKE_HAS_SESSION_ERR", "FAKE_ENTER_LANDS_LATE", "FAKE_CLAUDE_EXITS_ON_ENTER", "FAKE_FAIL_CAPTURE_AFTER_ENTER", "FAKE_FAIL_ESC_LANDS", "FAKE_AFTER_I", "FAKE_FAIL_I", "FAKE_AFTER_ENTER", "FAKE_PRETYPED"} {
 		t.Setenv(env, "")
 	}
 	return log
@@ -246,6 +251,8 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 	working := "✻ Cogitating… (3s · esc to interrupt)\n" + prompt
 	normal := readFixture(t, "prompt_normal.txt")
 	draft := readFixture(t, "prompt_draft.txt")
+	// A NORMAL-mode box (no INSERT footer) that holds a draft.
+	normalDraft := strings.Replace(draft, "-- INSERT --", "", 1)
 	const draftLine = "❯\u00a0please look at the half typed draft"
 	if !strings.Contains(draft, draftLine) {
 		t.Fatalf("prompt_draft.txt no longer holds %q", draftLine)
@@ -267,6 +274,7 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		esc     = "send-keys -t %1 Escape"
 		capture = "capture-pane -p -J -t %1 -e"
 		clear   = "send-keys -t %1 C-u"
+		press   = "send-keys -t %1 i"
 		exit    = "send-keys -t %1 -l -- /exit"
 		enter   = "send-keys -t %1 Enter"
 	)
@@ -282,8 +290,9 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		afterClear string
 		// afterEnter is the screen once a failing Enter is sent (FAKE_FAIL_ENTER).
 		afterEnter string
-		vimOff     bool // claude's config says vim mode is off
-		vimAssumed bool // vim mode on, assumed: no config parsed
+		afterI     string // the screen once an "i" lands ("": unchanged)
+		vimOff     bool   // claude's config says vim mode is off
+		vimAssumed bool   // vim mode on, assumed: no config parsed
 		wantCalls  []string
 		wantMsg    teardownSentMsg
 	}{
@@ -414,7 +423,16 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 			wantCalls: []string{capture, clear}, wantMsg: teardownSentMsg{note: "couldn't type /exit", keepNote: true}},
 		// vim NORMAL mode (vim on, no "-- INSERT --" in the footer): "/exit"
 		// would run as motions, so nothing is typed at all.
-		{name: "vim normal mode refuses before typing", kind: StateIdle, screen: normal,
+		// An EMPTY box with a config-known vim mode gets one "i" first; this
+		// fake never shows INSERT, so after the bounded polls it still refuses.
+		{name: "vim normal mode, INSERT never shows, refuses before typing", kind: StateIdle, screen: normal,
+			wantCalls: []string{capture, press, capture, capture, capture, capture}, wantMsg: teardownSentMsg{note: "prompt is in vim normal mode", keepNote: true}},
+		{name: "vim normal empty box: i, then exit", kind: StateIdle, screen: normal, afterI: prompt,
+			wantCalls: []string{capture, press, capture, clear, exit, capture, enter}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit"}},
+		{name: "vim normal empty box: failed i refuses", kind: StateIdle, screen: normal, env: []string{"FAKE_FAIL_I"},
+			wantCalls: []string{capture, press}, wantMsg: teardownSentMsg{note: "couldn't leave vim normal mode: tmux send-keys: exit status 1: fake: i refused", keepNote: true}},
+		// A NORMAL box holding a draft is never typed over.
+		{name: "vim normal with a draft: no i", kind: StateIdle, screen: normalDraft,
 			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: "prompt is in vim normal mode", keepNote: true}},
 		// No input box the remote recognises: nothing to check the typed
 		// text against, so nothing is typed.
@@ -480,7 +498,7 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 			wantCalls: []string{capture, clear, exit, capture, enter}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit"}},
 		// After an Escape the refusal says the dialog was closed.
 		{name: "Escape then vim normal mode", kind: StateAsking, screen: dialog, afterEsc: normal,
-			wantCalls: []string{capture, esc, capture}, wantMsg: teardownSentMsg{note: "dialog closed, then prompt is in vim normal mode", keepNote: true, dialogClosed: true}},
+			wantCalls: []string{capture, esc, capture, press, capture, capture, capture, capture}, wantMsg: teardownSentMsg{note: "dialog closed, then prompt is in vim normal mode", keepNote: true, dialogClosed: true}},
 		// After an Escape, a failed literal send (cleared and read back
 		// clean), a failed Enter (cleared and read back clean), or a failed
 		// Enter whose clear fails too (left typed) still says the dialog was
@@ -545,6 +563,13 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Setenv("FAKE_AFTER_CLEAR", f)
+			}
+			if c.afterI != "" {
+				f := filepath.Join(t.TempDir(), "after-i.txt")
+				if err := os.WriteFile(f, []byte(c.afterI), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("FAKE_AFTER_I", f)
 			}
 			if c.afterEnter != "" {
 				f := filepath.Join(t.TempDir(), "after-enter.txt")

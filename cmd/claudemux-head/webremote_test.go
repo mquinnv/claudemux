@@ -52,6 +52,9 @@ type fakeRemoteTmux struct {
 	// escapeScreen, when set, is what the pane shows after an Escape
 	// (default: the empty prompt).
 	escapeScreen string
+	// insertScreen, when set, is what the pane shows after an "i" (vim
+	// NORMAL -> INSERT); unset, the "i" changes nothing.
+	insertScreen string
 	// clearScreen, when set, is what the pane shows after a C-u (default:
 	// the empty prompt). Set it to a draft to model a C-u that cleared
 	// nothing (a multi-line draft, a mode the remote misread).
@@ -145,6 +148,9 @@ func (f *fakeRemoteTmux) keys(pane string, keys ...string) error {
 		if f.escapeScreen != "" {
 			f.screens[pane] = f.escapeScreen
 		}
+	}
+	if len(keys) == 1 && keys[0] == "i" && f.insertScreen != "" {
+		f.screens[pane] = f.insertScreen
 	}
 	if len(keys) == 1 && keys[0] == "C-u" {
 		f.screens[pane] = idleScreen("")
@@ -2058,10 +2064,12 @@ func TestRemoteSendVimAndReplaceSafety(t *testing.T) {
 		msg         string // a substring the message must hold ("" = unchecked)
 		calls       []string
 	}{
-		{what: "vim NORMAL, empty box", vim: true, screen: idleScreen(""),
-			status: http.StatusConflict, code: "vim_normal"},
-		{what: "vim NORMAL, replace", vim: true, screen: idleScreen(""), replace: true,
-			status: http.StatusConflict, code: "vim_normal"},
+		// Known vim mode, empty box: "i" is pressed, but this pane never
+		// shows INSERT, so the send is refused after it.
+		{what: "vim NORMAL, empty box, INSERT never shows", vim: true, screen: idleScreen(""),
+			status: http.StatusConflict, code: "vim_normal", msg: "pressed i", calls: []string{"keys %1 i"}},
+		{what: "vim NORMAL, replace, INSERT never shows", vim: true, screen: idleScreen(""), replace: true,
+			status: http.StatusConflict, code: "vim_normal", calls: []string{"keys %1 i"}},
 		{what: "vim NORMAL, draft, replace", vim: true, screen: idleScreen("half"), replace: true,
 			status: http.StatusConflict, code: "vim_normal"},
 		{what: "vim INSERT, empty box", vim: true, screen: vimInsertScreen(""),
@@ -2483,8 +2491,12 @@ func TestRemoteSendDismissedIntoAnUnusablePrompt(t *testing.T) {
 		if !strings.Contains(e.Message, "dialog dismissed, but") {
 			t.Errorf("%s: message %q does not say the dialog was dismissed", tc.what, e.Message)
 		}
-		if got := ft.log(); !reflect.DeepEqual(got, []string{"keys %1 Escape"}) {
-			t.Errorf("%s: calls = %q, want the Escape only", tc.what, got)
+		want := []string{"keys %1 Escape"}
+		if tc.vim {
+			want = append(want, "keys %1 i") // the empty NORMAL box gets its "i"
+		}
+		if got := ft.log(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: calls = %q, want %q", tc.what, got, want)
 		}
 	}
 }
@@ -3432,5 +3444,106 @@ func TestWebRemoteArrivalCardUsesBannerTrain(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
+	}
+}
+
+// A known-vim NORMAL box that is empty gets one "i", then the footer is read
+// until it shows INSERT, and the message goes in as for any empty INSERT box.
+func TestRemoteSendPressesIForEmptyVimNormal(t *testing.T) {
+	for _, tc := range []struct {
+		what    string
+		screen  string
+		replace bool
+	}{
+		{what: "plain box", screen: idleScreen("")},
+		{what: "NORMAL footer", screen: normalFooterScreen("")},
+		{what: "replace set", screen: idleScreen(""), replace: true},
+	} {
+		s := idleSession()
+		r, ft, h := newTestRemote(t, testFleet(s), nil)
+		r.vimMode = true
+		ft.screens["%1"] = tc.screen
+		ft.insertScreen = vimInsertScreen("")
+		rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+			remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "go", Replace: tc.replace})
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: got %d %s, want 200", tc.what, rec.Code, rec.Body)
+		}
+		want := []string{"keys %1 i", "type %1 go", "keys %1 Enter"}
+		if got := ft.log(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: calls = %q, want %q", tc.what, got, want)
+		}
+	}
+}
+
+// Never press "i" when vim mode is only assumed, or the box holds a draft;
+// and a NORMAL box whose INSERT never shows is retried only a bounded number
+// of times, then refused.
+func TestRemoteSendVimInsertGuards(t *testing.T) {
+	for _, tc := range []struct {
+		what     string
+		assumed  bool
+		screen   string
+		calls    []string
+		captures int // captures after the first
+	}{
+		{what: "assumed vim, empty box", assumed: true, screen: idleScreen("")},
+		{what: "known vim, draft", screen: idleScreen("half")},
+		{what: "known vim, NORMAL footer, draft", screen: normalFooterScreen("half")},
+		{what: "INSERT never appears", screen: idleScreen(""), calls: []string{"keys %1 i"}, captures: remoteInsertPolls},
+	} {
+		s := idleSession()
+		r, ft, h := newTestRemote(t, testFleet(s), nil)
+		r.vimMode = true
+		r.vimAssumed = tc.assumed
+		ft.screens["%1"] = tc.screen
+		rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+			remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "go"})
+		if rec.Code != http.StatusConflict || remoteCode(t, rec) != "vim_normal" {
+			t.Errorf("%s: got %d %s, want 409 vim_normal", tc.what, rec.Code, rec.Body)
+		}
+		if got := ft.log(); !reflect.DeepEqual(got, tc.calls) {
+			t.Errorf("%s: calls = %q, want %q", tc.what, got, tc.calls)
+		}
+		if got := len(ft.captured()) - 1; got != tc.captures {
+			t.Errorf("%s: %d captures after the first, want %d", tc.what, got, tc.captures)
+		}
+	}
+}
+
+// vim mode off: an empty box with no INSERT footer is typed into as before,
+// no "i".
+func TestRemoteSendNonVimNoI(t *testing.T) {
+	s := idleSession()
+	_, ft, h := newTestRemote(t, testFleet(s), nil)
+	ft.screens["%1"] = idleScreen("")
+	rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+		remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "go"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d %s, want 200", rec.Code, rec.Body)
+	}
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 go", "keys %1 Enter"}) {
+		t.Errorf("calls = %q, want type and Enter only", got)
+	}
+}
+
+// A dialog dismissed into an empty vim NORMAL box: the "i" goes in and the
+// send continues.
+func TestRemoteSendDismissedThenInsert(t *testing.T) {
+	s := idleSession()
+	s.State = "Asking"
+	r, ft, h := newTestRemote(t, testFleet(s), nil)
+	r.vimMode = true
+	ft.screens["%1"] = dialogScreen()
+	ft.escapeScreen = idleScreen("")
+	ft.insertScreen = vimInsertScreen("")
+	rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+		remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "use postgres", Escape: true})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d %s, want 200", rec.Code, rec.Body)
+	}
+	want := []string{"keys %1 Escape", "keys %1 i", "type %1 use postgres", "keys %1 Enter"}
+	if got := ft.log(); !reflect.DeepEqual(got, want) {
+		t.Errorf("calls = %q, want %q", got, want)
 	}
 }

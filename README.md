@@ -605,9 +605,12 @@ For each waiting session it shows:
   replacing it. It never types over one silently. Replacing clears the input
   line (Ctrl-U), so a multi-line draft may not be cleared completely; the
   remote checks that the clear worked before typing, and refuses if it
-  didn't (by then Ctrl-U has run, so part of the draft may already be gone). When claude's prompt is in vim NORMAL mode, or the screen isn't
-  one it recognises, the remote refuses the send instead of offering to
-  replace.
+  didn't (by then Ctrl-U has run, so part of the draft may already be gone). When claude's prompt is in vim NORMAL mode with an empty box and
+  claude's config says vim mode is on (not merely assumed), the remote presses
+  `i` first and sends once the footer shows `-- INSERT --`; if INSERT never
+  shows, or the NORMAL-mode box holds a draft, or the screen isn't one it
+  recognises, the remote refuses the send instead of offering to replace. The
+  `/done` button and the remote end-session (`/exit`) follow the same rule.
 - **Skip**, **Defer** (anything typed, up to 200 characters, becomes the blocker) and **Esc** (shown on
   an open question, or as **Interrupt** on a busy session). Skip only
   affects the phone: the session comes back on its next waiting spell, or
@@ -687,7 +690,7 @@ refuses any open dialog, and Force refuses one that opened after the state it ac
 that its Esc didn't close). The head may refuse the request (claude got busy, the wrap-up
 isn't ready or is just starting, a startup prompt is open), or the exit may fail: there is
 no claude pane, the screen couldn't be read, claude is working, a dialog is still on screen,
-the prompt couldn't be checked or cleared (vim normal mode, claude's editor setting
+the prompt couldn't be checked or cleared (vim normal mode that `i` didn't leave, claude's editor setting
 unreadable and no INSERT footer shown, a multi-line draft, an unrecognised or unreadable
 prompt, a draft still there after clearing, or claude's command menu highlighting something
 other than `/exit`), a keystroke couldn't be sent (including an Esc whose failure left the

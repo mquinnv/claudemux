@@ -1463,6 +1463,68 @@ func remotePromptState(raw string, vim bool) (empty bool, code string) {
 	return false, "draft"
 }
 
+// Pressing "i" to leave vim NORMAL mode: the footer is read up to
+// remoteInsertPolls times, remoteInsertPoll apart (about a second in all),
+// for "-- INSERT --".
+const (
+	remoteInsertPolls = 4
+	remoteInsertPoll  = 250 * time.Millisecond
+)
+
+// vimNormalEmptyBox reports whether raw (a capture-pane -e of the claude
+// pane) shows an input box that is a single row holding only the "❯" (or dim
+// ghost text, as promptEmpty allows) with no "-- INSERT --" footer: an empty
+// box in vim NORMAL mode, where one "i" opens INSERT mode and loses nothing.
+// A box holding a draft, a multi-row box or an unrecognised screen is false.
+func vimNormalEmptyBox(raw string) bool {
+	rawLines, top, bottom := promptBoxBounds(raw)
+	if top < 0 || bottom-top != 2 {
+		return false
+	}
+	lines := make([]string, len(rawLines))
+	for i, l := range rawLines {
+		lines[i] = ansi.Strip(l)
+	}
+	if promptTailLen(lines, bottom) > promptTailLines {
+		return false
+	}
+	if strings.Contains(strings.Join(lines[bottom+1:], "\n"), "-- INSERT --") {
+		return false
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSpace(lines[top+1]), "❯")
+	if !ok {
+		return false
+	}
+	return strings.TrimSpace(rest) == "" || dimOnly(rawLines[top+1])
+}
+
+// vimEnterInsert presses "i" (press) and polls capture until the footer reads
+// "-- INSERT --". raw is the last capture; entered says INSERT showed up. A
+// failed press or capture is err (the "i" may or may not have landed).
+func vimEnterInsert(press func() error, capture func() (string, error), sleep func(time.Duration)) (raw string, entered bool, err error) {
+	if err := press(); err != nil {
+		return "", false, err
+	}
+	for i := 0; i < remoteInsertPolls; i++ {
+		sleep(remoteInsertPoll)
+		raw, err = capture()
+		if err != nil {
+			return "", false, err
+		}
+		if strings.Contains(ansi.Strip(raw), "-- INSERT --") {
+			return raw, true, nil
+		}
+	}
+	return raw, false, nil
+}
+
+// vimInsertable reports whether a vim_normal box may be switched to INSERT
+// with "i": vim mode read from claude's config (never assumed, since then the
+// "i" might be typed literally) and the box empty.
+func (r *webRemote) vimInsertable(raw string) bool {
+	return r.vimMode && !r.vimAssumed && vimNormalEmptyBox(raw)
+}
+
 func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	var body remoteSendReq
 	if !decodeRemote(w, req, &body) {
@@ -1592,7 +1654,28 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		// those checks answer "unrecognized" and nothing is typed.)
 		teardownLogf("remote: send to %s: published %s but no such dialog is on the pane; going on", s.Name, s.State)
 	}
-	if empty, code := remotePromptState(raw, r.vimMode); !empty {
+	empty, code := remotePromptState(raw, r.vimMode)
+	insertNote := ""
+	if code == "vim_normal" && r.vimInsertable(raw) {
+		// Known vim mode and an empty box: one "i" is harmless, so press it
+		// rather than send the person back to the terminal.
+		teardownLogf("remote: send to %s: prompt in vim NORMAL mode, pressing i", s.Name)
+		nraw, entered, err := vimEnterInsert(
+			func() error { return r.tmux.keys(pane, "i") },
+			func() (string, error) { return r.tmux.capture(pane, true, 0) },
+			r.sleep)
+		if err != nil {
+			fail("insert mode", err)
+			return
+		}
+		if entered {
+			raw = nraw
+			empty, code = remotePromptState(raw, r.vimMode)
+		} else {
+			insertNote = " (pressed i, but INSERT mode never showed)"
+		}
+	}
+	if !empty {
 		if done != "" {
 			// The dialog is gone, and with it the episode the page saw: let it
 			// refetch and decide about the draft against the new screen.
@@ -1601,7 +1684,7 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 			case "draft":
 				remoteError(w, http.StatusConflict, "dismissed_draft", "dialog dismissed, but the prompt isn't empty")
 			case "vim_normal":
-				remoteError(w, http.StatusConflict, "vim_normal", r.vimNormalMsg("dialog dismissed, but claude's prompt is in vim NORMAL mode; nothing was typed"))
+				remoteError(w, http.StatusConflict, "vim_normal", r.vimNormalMsg("dialog dismissed, but claude's prompt is in vim NORMAL mode"+insertNote+"; nothing was typed"))
 			default:
 				remoteError(w, http.StatusConflict, "unrecognized", "dialog dismissed, but the remote doesn't recognise the screen now; nothing was typed")
 			}
@@ -1612,7 +1695,7 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 			// Replace is honoured only here, where a box with text in it was
 			// positively recognised.
 		case "vim_normal":
-			remoteError(w, http.StatusConflict, "vim_normal", r.vimNormalMsg("claude's prompt is in vim NORMAL mode; switch it to insert mode first"))
+			remoteError(w, http.StatusConflict, "vim_normal", r.vimNormalMsg("claude's prompt is in vim NORMAL mode"+insertNote+"; switch it to insert mode first"))
 			return
 		default:
 			remoteError(w, http.StatusConflict, "unrecognized", "the remote doesn't recognise this screen; nothing was typed")

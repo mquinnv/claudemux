@@ -878,7 +878,24 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 		// NORMAL mode "/exit" would run as motions, so either way the Enter
 		// could submit text nobody on the phone saw.
 		vim, assumed, homeErr := remoteExitVimMode()
-		if note := remoteExitPromptNote(raw, vim); note != "" {
+		note = remoteExitPromptNote(raw, vim)
+		if note == remoteExitVimNormalNote && vim && !assumed && vimNormalEmptyBox(raw) {
+			// Known vim mode and an empty box: press "i" instead of refusing.
+			teardownLogf("remote end: prompt on %s is in vim NORMAL mode, pressing i", pane)
+			nraw, entered, ierr := vimEnterInsert(
+				func() error { return (execRemoteTmux{}).run([]string{"send-keys", "-t", pane, "i"}) },
+				func() (string, error) { return execRemoteTmux{}.capture(pane, true, 0) },
+				teardownKeySleep)
+			switch {
+			case ierr != nil:
+				warnLogf("remote end: pressing i on %s failed: %v", pane, ierr)
+				return afterEscape("couldn't leave vim normal mode: "+ierr.Error(), false)
+			case entered:
+				raw = nraw
+				note = remoteExitPromptNote(raw, vim)
+			}
+		}
+		if note != "" {
 			if note == remoteExitVimNormalNote && assumed {
 				// The box reads as NORMAL only because no footer says INSERT
 				// and vim mode was assumed on: claude's config did not parse.
