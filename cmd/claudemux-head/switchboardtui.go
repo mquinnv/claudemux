@@ -165,6 +165,10 @@ type swSnapshotMsg struct {
 	// switcher popup's heartbeat. Like conductReq it survives a fleet-listing
 	// error, so the lobby never loses track of an open popup.
 	switcherHold string
+	// theme is the lobby's client's #{client_theme} ("light", "dark", or ""
+	// when tmux cannot tell), read every poll so a system appearance switch
+	// reaches the adaptive colours without a restart (see swApplyTheme).
+	theme string
 	// sleepers are the sleep records on disk and liveIDs each live session's
 	// claude session id (from the pane map), read alongside the listings so
 	// Update can merge them (mergeSleepers). Left empty on a listing error.
@@ -945,6 +949,11 @@ func swPollCmd(selfPane string, rlPaths map[string]string) tea.Cmd {
 		// whose fleet listing fails — see swSnapshotMsg.conductReq.
 		msg := swSnapshotMsg{at: time.Now(), rl: rls, rlErr: rlErrs, conductReq: readConductRequestOption(ctx),
 			switcherHold: readSwitcherOption(ctx)}
+		if selfPane != "" {
+			if out, err := swTmux(ctx, "display-message", "-p", "-t", selfPane, "#{client_theme}"); err == nil {
+				msg.theme = strings.TrimSpace(out)
+			}
+		}
 		// Sleep records before the listings: sleepCmd writes the record and
 		// then kills, so a record seen here was written before the listing
 		// that may still show its session (see swSleepStaleGrace).
@@ -973,6 +982,22 @@ func swPollCmd(selfPane string, rlPaths map[string]string) tea.Cmd {
 			msg.liveIDs = swLiveSessionIDs(msg.snap.Sessions, paneMapDir())
 		}
 		return msg
+	}
+}
+
+// swApplyTheme points lipgloss's adaptive colours (swSelRowBG and friends)
+// at tmux's word for the client's theme. lipgloss asks the terminal for its
+// background once, at startup, so a lobby started dark stayed dark after the
+// system went light: the selected row's bar stayed dark grey and its
+// reversed name drew black on black. tmux tracks the appearance itself, so
+// each poll corrects it. An unknown theme ("" from an older tmux) leaves
+// lipgloss's own guess alone. Called from Update, where View reads it.
+func swApplyTheme(theme string) {
+	switch theme {
+	case "light":
+		lipgloss.SetHasDarkBackground(false)
+	case "dark":
+		lipgloss.SetHasDarkBackground(true)
 	}
 }
 
@@ -1128,7 +1153,8 @@ func swSwitchCmd(client, target string, card *bannerCard) tea.Cmd {
 		// timeout with headroom rather than sharing the switch's 2s budget.
 		bctx, bcancel := context.WithTimeout(context.Background(), swBannerHold+3*time.Second)
 		defer bcancel()
-		_ = exec.CommandContext(bctx, "tmux", swBannerPopupArgs(self, client, *card)...).Run()
+		theme, _ := swTmux(bctx, "display-message", "-p", "-c", client, "#{client_theme}")
+		_ = exec.CommandContext(bctx, "tmux", swBannerPopupArgs(self, client, strings.TrimSpace(theme), *card)...).Run()
 		return nil
 	}
 }
@@ -1251,6 +1277,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// than lagging it by a beat. The token is the raw request value: the
 		// head leaves it published, so every poll re-reads the same press, and
 		// only a value this lobby hasn't applied yet counts as a new one.
+		swApplyTheme(msg.theme)
 		if tok, ok := parseConductRequest(msg.conductReq, msg.at); ok && tok != m.conductReq {
 			m.conductReq = tok
 			m.toggleStandby()

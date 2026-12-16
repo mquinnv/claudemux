@@ -244,7 +244,7 @@ func TestSwBannerCommandKeepsZeroContext(t *testing.T) {
 }
 
 func TestSwBannerPopupArgsTargetsClientAndQuotesCommand(t *testing.T) {
-	args := swBannerPopupArgs("/usr/local/bin/claudemux-head", "client-0", bannerCard{Session: "it's", Context: -1})
+	args := swBannerPopupArgs("/usr/local/bin/claudemux-head", "client-0", "", bannerCard{Session: "it's", Context: -1})
 	if args[0] != "display-popup" {
 		t.Fatalf("want display-popup argv, got %q", args)
 	}
@@ -260,7 +260,7 @@ func TestSwBannerPopupArgsTargetsClientAndQuotesCommand(t *testing.T) {
 
 func TestSwBannerPopupArgsSizesToCard(t *testing.T) {
 	card := bannerFixture()
-	args := swBannerPopupArgs("/bin/self", "c", card)
+	args := swBannerPopupArgs("/bin/self", "c", "", card)
 	var w, h string
 	for i, a := range args {
 		if a == "-w" && i+1 < len(args) {

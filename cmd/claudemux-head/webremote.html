@@ -10,6 +10,9 @@
 <meta name="theme-color" content="#0e1116">
 <meta name="referrer" content="no-referrer">
 <title>claudemux remote</title>
+<script>
+/*@@WEBTHEME@@*/
+</script>
 <style>
 :root {
   --bg: #0e1116; --panel: #161b22; --panel2: #1c232d; --line: #2a3340;
@@ -24,19 +27,30 @@
   --kb: 0px;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
+  --theme-color: #0e1116;
+  /* The live screen (and the arrival card): a terminal's ground and its
+     16 named colours, per scheme (webtheme.js sets data-theme). */
+  --scr-bg: #0d1117; --scr-fg: #e6edf3; --scr-line: #2a3340; --scr-dim: #8b98a8; --scr-chip: #161b22;
+  --t0: #484f58; --t1: #ff7b72; --t2: #3fb950; --t3: #d29922; --t4: #58a6ff; --t5: #bc8cff; --t6: #39c5cf; --t7: #b1bac4;
+  --t8: #6e7681; --t9: #ffa198; --t10: #56d364; --t11: #e3b341; --t12: #79c0ff; --t13: #d2a8ff; --t14: #56d4dd; --t15: #f0f6fc;
   color-scheme: dark;
 }
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    --bg: #f6f7f9; --panel: #ffffff; --panel2: #f0f2f5; --line: #dde2e8;
-    --text: #1b2129; --dim: #5b6775; --faint: #8b96a3;
-    --accent: #c4623f; --accent-ink: #ffffff;
-    --pr: #1a7f37; --pr-draft: #59636e; --pr-merged: #8250df; --pr-closed: #cf222e; --pr-pending: #9a6700;
-    --defer-reason: #0a7f99;
-    --wait: #a87400; --busy: #0969da; --ok: #1a7f37; --bad: #cf222e; --defer: #0b8a93; --close: #b3477a;
-    --chip: #eef1f5; --chip-line: #d3dae2;
-    color-scheme: light;
-  }
+:root[data-theme="light"] {
+  --bg: #f6f7f9; --panel: #ffffff; --panel2: #f0f2f5; --line: #dde2e8;
+  --text: #1b2129; --dim: #5b6775; --faint: #8b96a3;
+  --accent: #c4623f; --accent-ink: #ffffff;
+  --pr: #1a7f37; --pr-draft: #59636e; --pr-merged: #8250df; --pr-closed: #cf222e; --pr-pending: #9a6700;
+  --defer-reason: #0a7f99;
+  --wait: #a87400; --busy: #0969da; --ok: #1a7f37; --bad: #cf222e; --defer: #0b8a93; --close: #b3477a;
+  --chip: #eef1f5; --chip-line: #d3dae2;
+  --theme-color: #f6f7f9;
+  /* The live screen in light: GitHub's light terminal palette. Claude Code
+     on auto draws its light theme when the system is light, so the capture
+     is meant for a light ground. */
+  --scr-bg: #ffffff; --scr-fg: #1f2328; --scr-line: #d0d7de; --scr-dim: #59636e; --scr-chip: #f6f8fa;
+  --t0: #24292f; --t1: #cf222e; --t2: #116329; --t3: #4d2d00; --t4: #0969da; --t5: #8250df; --t6: #1b7c83; --t7: #6e7781;
+  --t8: #57606a; --t9: #a40e26; --t10: #1a7f37; --t11: #633c01; --t12: #218bff; --t13: #a475f9; --t14: #3192aa; --t15: #8c959f;
+  color-scheme: light;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; }
@@ -140,23 +154,22 @@ main {
 .opt-desc { display: block; font-weight: 400; font-size: 13px; color: var(--dim); margin-top: 2px; }
 
 /* ---------- the screen: the page's main display ----------
-   Drawn like the terminal it comes from, dark in both color schemes,
-   because the pane's colors are picked for its own background. */
+   Drawn like the terminal it comes from, in the page's scheme (--scr-*,
+   --t0..--t15): Claude Code on auto follows the same system setting, so
+   its colours are picked for that ground. */
 .screen-card {
-  margin-top: 14px; background: #0d1117; border-color: #2a3340;
-  --t0: #484f58; --t1: #ff7b72; --t2: #3fb950; --t3: #d29922; --t4: #58a6ff; --t5: #bc8cff; --t6: #39c5cf; --t7: #b1bac4;
-  --t8: #6e7681; --t9: #ffa198; --t10: #56d364; --t11: #e3b341; --t12: #79c0ff; --t13: #d2a8ff; --t14: #56d4dd; --t15: #f0f6fc;
+  margin-top: 14px; background: var(--scr-bg); border-color: var(--scr-line);
 }
 .screen-bar {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 6px 10px 6px 14px; border-bottom: 1px solid #2a3340;
-  font-size: 11px; font-weight: 700; color: #8b98a8; text-transform: uppercase; letter-spacing: .06em;
+  padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--scr-line);
+  font-size: 11px; font-weight: 700; color: var(--scr-dim); text-transform: uppercase; letter-spacing: .06em;
 }
 .screen {
   margin: 0; padding: 10px 12px; font-size: 11px; line-height: 1.35;
   white-space: pre-wrap; word-break: break-word;
   max-height: 55vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  color: #e6edf3; background: #0d1117;
+  color: var(--scr-fg); background: var(--scr-bg);
 }
 .screen.tall { max-height: 85vh; }
 .screen .b { font-weight: 700; }
@@ -169,7 +182,7 @@ main {
 .screen .rule { display: inline-block; max-width: 100%; overflow: hidden; white-space: pre; vertical-align: bottom; }
 .screen-toggle {
   font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0;
-  padding: 4px 11px; border-radius: 999px; background: #161b22; border: 1px solid #2a3340; color: #8b98a8;
+  padding: 4px 11px; border-radius: 999px; background: var(--scr-chip); border: 1px solid var(--scr-line); color: var(--scr-dim);
 }
 
 
@@ -402,12 +415,12 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 .sv-footer { display: none; }
 .kbd-only { display: none; }
 /* ---------- the arrival card (a conductor move) ----------
-   banner.go's card in HTML: the locomotive, then the caption lines. Its
-   own colours: the phone has no --sw-* (they are scoped to the wide
+   banner.go's card in HTML: the locomotive, then the caption lines. The
+   screen's colours: the phone has no --sw-* (they are scoped to the wide
    bodies). */
 .arrival { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center;
   background: rgba(0,0,0,.55); padding: 12px; }
-.arrival-card { background: #101216; color: #e4e4e4; border: 1px solid #626262; padding: 14px 18px;
+.arrival-card { background: var(--scr-bg); color: var(--scr-fg); border: 1px solid var(--scr-dim); padding: 14px 18px;
   font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; max-width: 100%; overflow: hidden;
   display: flex; flex-direction: column; align-items: center; }
 .arrival-card pre { margin: 0; font: inherit; white-space: pre; }
@@ -499,9 +512,10 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 
   /* ---------- the switchboard view (nothing open) ----------
      The terminal lobby drawn in HTML: switchboardtui.go's View, its
-     lipgloss colours copied as --sw-* (ANSI 256 index noted). Dark in
-     both themes: it is a terminal. The session view (body.sv) shares
-     the palette. */
+     lipgloss colours copied as --sw-* (ANSI 256 index noted). The session
+     view (body.sv) shares the palette. The light scheme overrides it
+     below: the bright terminal hues darkened to read on a light ground,
+     the badges kept (dark ink on a bright fill reads on both). */
   body.sw, body.sv {
     --sw-bg: #101216; --sw-fg: #e4e4e4; --sw-ink: #080808;      /* 232 */
     --sw-wait: #ffaf00;      /* 214 swWaitStyle */
@@ -525,6 +539,26 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     --sw-green: #04b575; --sw-yellow: #ffcc00; --sw-red: #ef4444; /* thresholdColor */
     background: var(--sw-bg); color: var(--sw-fg);
   }
+  :root[data-theme="light"] body.sw, :root[data-theme="light"] body.sv {
+    --sw-bg: #ffffff; --sw-fg: #1f2328; --sw-ink: #080808;
+    --sw-wait: #9a6700; --sw-busy: #0969da; --sw-unknown: #6e7781; --sw-faint: #59636e;
+    --sw-sel-bg: #e4e4e4;    /* 254 swSelRowBG's light half */
+    --sw-conduct: #1a7f37;   /* status line; the badge keeps a bright fill */
+    --sw-standby: #9a6700;
+    --sw-paused: #8c959f; --sw-paused-ink: #ffffff;
+    --sw-close: #bf3989; --sw-close-run-bg: #ffeff7;
+    --sw-defer: #0a7f99;
+    --sw-pr: #1a7f37; --sw-pr-draft: #6e7781; --sw-pr-merged: #8250df; --sw-pr-closed: #cf222e; --sw-pr-pending: #9a6700;
+    --sw-border: #d0d7de; --sw-bar-empty: #c4cbd3;
+    --sw-green: #1a7f37; --sw-yellow: #bf8700; --sw-red: #cf222e;
+    /* Badge fills: the terminal's bright hues, under dark ink. */
+    --sw-badge-wait: #ffaf00; --sw-badge-defer: #00d7ff; --sw-badge-close: #ff5f87; --sw-badge-conduct: #00af5f;
+  }
+  /* Session, family and account colours arrive inline, picked for a dark
+     terminal; darken them to read on white. Not the live screen's spans. */
+  :root[data-theme="light"] :is(body.sw, body.sv) :is(.sw-list, .sw-title, .sw-meter, .sv-head) [style^="color"] {
+    filter: brightness(.72) saturate(1.15);
+  }
   body.sw header { display: none; }
   body.sw main { display: block; max-width: none; margin: 0; padding: 0; }
   /* div.sw, not .sw: body.sw carries the class too, and the root's
@@ -537,8 +571,8 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   div.sw .banner { white-space: normal; font-family: inherit; }
   .sw-title b { font-weight: 700; }
   .sw-mode { font-weight: 700; color: var(--sw-ink); padding: 0 1ch; margin-left: 2ch; }
-  .sw-mode.conducting { background: var(--sw-conduct); }
-  .sw-mode.standby { background: var(--sw-standby); }
+  .sw-mode.conducting { background: var(--sw-badge-conduct, var(--sw-conduct)); }
+  .sw-mode.standby { background: var(--sw-badge-wait, var(--sw-standby)); }
   .sw-mode.paused { background: var(--sw-paused); color: var(--sw-paused-ink); }
   .sw-title .sw-warn { color: var(--sw-wait); margin-left: 2ch; }
   .sw-meter { display: flex; align-items: center; padding-left: 1ch; }
@@ -556,7 +590,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .sw-line > .sw-prc { overflow: visible; }
   .sw-ident { display: flex; }
   .sw-ident .sw-name { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .sw-row.sel .sw-name { background: var(--sw-fg); color: var(--sw-ink) !important; }
+  .sw-row.sel .sw-name { background: var(--sw-fg); color: var(--sw-bg) !important; }
   .sw-emo { display: inline-block; width: 2ch; margin-right: 1ch; text-align: center; overflow: visible; }
   .sw-tree, .sw-dim { color: var(--sw-faint); }
   .sw-topic { font-weight: 700; }
@@ -572,9 +606,9 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .sw-ck-pending { color: var(--sw-pr-pending); }
   .sw-ck-fail { color: var(--sw-pr-closed); }
   .sw-badge { font-weight: 700; color: var(--sw-ink); padding: 0 1ch; margin-right: 1ch; }
-  .sw-badge.first, .sw-badge.close-wait { background: var(--sw-wait); }
-  .sw-badge.defer, .sw-badge.sleep { background: var(--sw-defer); }
-  .sw-badge.close-ready { background: var(--sw-close); }
+  .sw-badge.first, .sw-badge.close-wait { background: var(--sw-badge-wait, var(--sw-wait)); }
+  .sw-badge.defer, .sw-badge.sleep { background: var(--sw-badge-defer, var(--sw-defer)); }
+  .sw-badge.close-ready { background: var(--sw-badge-close, var(--sw-close)); }
   .sw-badge.close-run { background: var(--sw-close-run-bg); color: var(--sw-close); }
   .sw-badge.close-wait, .sw-badge.close-ready, .sw-badge.close-run { display: inline-block; min-width: 9ch; }
   .sw-d-closing { color: var(--sw-close); }
@@ -596,8 +630,6 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .sw-preview pre {
     flex: 1 1 0; margin: 0; overflow: hidden; font: inherit; white-space: pre; color: var(--sw-fg);
     display: flex; flex-direction: column; justify-content: flex-end;
-    --t0: #484f58; --t1: #ff7b72; --t2: #3fb950; --t3: #d29922; --t4: #58a6ff; --t5: #bc8cff; --t6: #39c5cf; --t7: #b1bac4;
-    --t8: #6e7681; --t9: #ffa198; --t10: #56d364; --t11: #e3b341; --t12: #79c0ff; --t13: #d2a8ff; --t14: #56d4dd; --t15: #f0f6fc;
   }
   .sw-preview pre > .sw-tail { display: block; }
   .sw-preview pre .b { font-weight: 700; }
@@ -657,7 +689,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     border-radius: 0; background: var(--sw-sel-bg); border: 0; border-left: 2px solid var(--sw-wait);
     padding: 2px 1ch; margin: 0 0 .75em; font-size: inherit;
   }
-  body.sv .next-bar button { border-radius: 0; background: var(--sw-wait); color: var(--sw-ink); padding: 0 1ch; font: inherit; font-weight: 700; }
+  body.sv .next-bar button { border-radius: 0; background: var(--sw-badge-wait, var(--sw-wait)); color: var(--sw-ink); padding: 0 1ch; font: inherit; font-weight: 700; }
   /* Pinned to the window's top: the page scrolls under it. The negative
      margin takes in main's top padding so nothing shows above it. */
   body.sv .sv-top {
@@ -678,7 +710,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   .sv-warn { color: var(--sw-wait); }
   /* CONDUCTING → <name>: shown while conducting, after a conductor move. */
   .sv-conducting:empty { display: none; }
-  .sv-conducting { font-weight: 700; color: var(--sw-ink); background: var(--sw-conduct); padding: 0 1ch; margin-left: 2ch; }
+  .sv-conducting { font-weight: 700; color: var(--sw-ink); background: var(--sw-badge-conduct, var(--sw-conduct)); padding: 0 1ch; margin-left: 2ch; }
   .sv-link { font: inherit; color: var(--sw-faint); background: none; border: 0; padding: 0; cursor: pointer; }
   .sv-link:hover { color: var(--sw-fg); text-decoration: underline; }
   .sv-head .prchip { font-size: inherit; }
@@ -717,7 +749,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   body.sv .opt .opt-mark, body.sv .key.suggested, body.sv .opt-sugg { color: var(--sw-wait); }
   body.sv .opt-desc { font-size: inherit; color: var(--sw-faint); font-weight: 400; margin: 0; }
   body.sv .keynum {
-    width: auto; height: auto; border-radius: 0; padding: 0 1ch; background: var(--sw-wait); color: var(--sw-ink); font-weight: 700;
+    width: auto; height: auto; border-radius: 0; padding: 0 1ch; background: var(--sw-badge-wait, var(--sw-wait)); color: var(--sw-ink); font-weight: 700;
   }
   /* Side by side as the width allows, so a handful fits without a scroll. */
   body.sv .suggestions { display: grid; grid-template-columns: repeat(auto-fill, minmax(48ch, 1fr)); gap: 2px 2ch; }
@@ -778,6 +810,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     <span class="spacer"></span>
     <button class="hbtn on" id="conductBtn" aria-pressed="true" title="Walk the waiting queue"><span>▶</span><span class="lbl">Conduct</span></button>
     <button class="hbtn" id="newBtn" aria-label="New session" title="New session">＋</button>
+    <button class="hbtn" id="themeBtn" aria-label="Colour scheme" title="Colour scheme: auto, light, dark">◐</button>
     <button class="hbtn" id="listBtn" aria-label="All sessions">☰</button>
   </div>
   <div class="meters hidden" id="meters" aria-label="Usage"></div>
@@ -1788,7 +1821,7 @@ function renderAnsi(pre, text) {
     const rule = /^([─━╌╍═┄┅┈┉]{8,})(\r?\n)?$/.exec(s);
     if (rule && rule[2]) { put(rule[1]); frag.append(document.createTextNode(rule[2])); return; }
     let fg = st.fg, bg = st.bg;
-    if (st.rev) { const t = fg; fg = bg || '#0d1117'; bg = t || '#e6edf3'; }
+    if (st.rev) { const t = fg; fg = bg || 'var(--scr-bg)'; bg = t || 'var(--scr-fg)'; }
     const cls = [rule && 'rule', st.b && 'b', st.d && 'd', st.i && 'i', st.u && 'u', st.s && 's'].filter(Boolean).join(' ');
     if (!fg && !bg && !cls) { frag.append(document.createTextNode(s)); return; }
     const sp = document.createElement('span');
@@ -2647,14 +2680,22 @@ function renderSidebar() {
 // computes them (tree_prefix, badges, detail, family_*); only layout and
 // colour are decided here. Mouse only for now: a click selects (S.sel), a
 // double click opens (goView).
-const SW_FOOTER = '? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · s sleep · R reload';
+const SW_FOOTER = '? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · s sleep · T theme · R reload';
 // Footer keys a click can press, for the header buttons they replace.
 const SW_FOOTER_ACTS = {
   '?': () => showHelp(),
   'space': () => toggleConduct(),
   'n': () => openNewSheet(),
   'R': () => location.reload(),
+  'T': () => cycleTheme(),
 };
+// cycleTheme steps the colour scheme auto -> light -> dark (webtheme.js),
+// shared with the fleet page, and says which it is now.
+function cycleTheme() {
+  const p = claudemuxTheme.cycle();
+  toast('Theme: ' + (p === 'auto' ? 'auto (' + claudemuxTheme.theme + ', following the system)' : p), { duration: 1800 });
+}
+$('themeBtn').onclick = () => cycleTheme();
 // swGroup values (switchboard.go): where a row is drawn.
 const SW_GROUP_CLOSING = 1, SW_GROUP_DEFERRED = 2;
 const SW_NAME_COL_W = 24, SW_TOPIC_COL_W = 40, SW_STATE_COL_W = 17, SW_AGE_COL_W = 6, SW_CTX_BAR_W = 5,
@@ -4219,6 +4260,7 @@ const SWITCHBOARD_KEYS = [
     if (s.sleeping) editSleeperBlocker(s.name); else sleepSession(s.name, true);
   }],
   [['X'], 'Forget a sleeper (twice)', () => forgetKey(S.sel)],
+  [['T'], 'Colour scheme: auto, light, dark', () => cycleTheme()],
   [['R'], 'Reload the page', () => location.reload()],
   [['?'], 'Help', () => showHelp()],
 ];
@@ -4267,6 +4309,7 @@ const SESSION_KEYS = [
     if (!s || !s.pr_url) return false;
     window.open(s.pr_url, '_blank', 'noopener');
   }],
+  [['T'], 'Colour scheme: auto, light, dark', () => cycleTheme()],
   [['?'], 'Help', () => showHelp()],
 ];
 // The chords, listed under both maps (onShortcut handles them first).

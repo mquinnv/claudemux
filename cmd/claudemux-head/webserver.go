@@ -21,7 +21,11 @@ import (
 // server's own logger is discarded and diagnostics go to teardownLogf.
 
 //go:embed webpage.html
-var webPageHTML []byte
+var webPageRawHTML []byte
+
+// webPageHTML is the served page: the embedded HTML with webtheme.js
+// spliced into its <head> (webtheme.go).
+var webPageHTML = spliceWebTheme(webPageRawHTML)
 
 const (
 	webReadHeaderTimeout = 5 * time.Second

@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>claudemux fleet</title>
+<script>
+/*@@WEBTHEME@@*/
+</script>
 <style>
   /* --defer-badge is the terminal's deferred color (ANSI 256 "45", see
      swDeferStyle in deferpub.go); --defer is a darker cyan for light-mode text.
@@ -15,15 +18,15 @@
     --hover: #f3f4f6; --defer-bg: #ecfeff; --defer-line: #a5f3fc; --defer-hover: #cffafe;
     --close: #be123c; --close-badge: #ff5f87; --close-bg: #fff1f2; --close-line: #fecdd3; --close-hover: #ffe4e6;
     --pr: #1a7f37; --pr-draft: #59636e; --pr-merged: #8250df; --pr-closed: #cf222e; --pr-pending: #9a6700;
+    color-scheme: light;
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #111214; --fg: #e8e8e8; --dim: #9a9a9a; --card: #1b1c1f; --line: #2a2b2f;
-      --wait: #f59e0b; --busy: #60a5fa; --defer: #00d7ff; --bar: #2a2b2f; --fill: #60a5fa;
-      --hover: #222327; --defer-bg: #0b1f25; --defer-line: #164e5a; --defer-hover: #10303a;
-      --close: #ff5f87; --close-bg: #25101a; --close-line: #5a1630; --close-hover: #3a1022;
-      --pr: #3fb950; --pr-draft: #9198a1; --pr-merged: #a371f7; --pr-closed: #f85149; --pr-pending: #d29922;
-    }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111214; --fg: #e8e8e8; --dim: #9a9a9a; --card: #1b1c1f; --line: #2a2b2f;
+    --wait: #f59e0b; --busy: #60a5fa; --defer: #00d7ff; --bar: #2a2b2f; --fill: #60a5fa;
+    --hover: #222327; --defer-bg: #0b1f25; --defer-line: #164e5a; --defer-hover: #10303a;
+    --close: #ff5f87; --close-bg: #25101a; --close-line: #5a1630; --close-hover: #3a1022;
+    --pr: #3fb950; --pr-draft: #9198a1; --pr-merged: #a371f7; --pr-closed: #f85149; --pr-pending: #d29922;
   }
   * { box-sizing: border-box; }
   body {
@@ -32,6 +35,7 @@
     max-width: 1400px; margin-inline: auto;
   }
   body.offline { opacity: .55; }
+  #themebtn { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline dotted; }
   header { margin-bottom: 14px; }
   h1 { font-size: 20px; margin: 0 0 4px; }
   #newlink { float: right; margin-top: -28px; font-size: 14px; font-weight: 600; color: inherit; text-decoration: none; padding: 4px 10px; border: 1px solid currentColor; border-radius: 999px; opacity: .8; }
@@ -150,10 +154,16 @@
 <div id="closing"></div>
 <div id="deferred"></div>
 <div id="empty" hidden>no claudemux sessions</div>
-<footer>read-only · served by claudemux</footer>
+<footer>read-only · served by claudemux · <button type="button" id="themebtn" title="Colour scheme: auto follows the system">theme: auto</button></footer>
 <script>
 (function () {
   'use strict';
+  // The colour scheme (webtheme.js): auto, light, dark, shared with the remote.
+  const themeBtn = document.getElementById('themebtn');
+  const themeLabel = () => { themeBtn.textContent = 'theme: ' + claudemuxTheme.pref; };
+  themeBtn.addEventListener('click', () => { claudemuxTheme.cycle(); });
+  claudemuxTheme.onChange(themeLabel);
+  themeLabel();
   // The New session link leads to the phone remote's picker, which only
   // exists when web.control is on: show it once /remote answers. A 404
   // means web.control is off; with the glasses remote on, the probe is

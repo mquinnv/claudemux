@@ -193,9 +193,19 @@ func swBannerCommand(self string, c bannerCard) string {
 	return strings.Join(append(parts, swShellQuote(c.Session)), " ")
 }
 
+// swBannerLightStyle and swBannerLightBorder dress the popup for a light
+// client: a user's popup-style is often a dark grey picked for a dark
+// terminal, and the card's faint text and project tints are lost on it.
+const (
+	swBannerLightStyle  = "bg=white,fg=black"
+	swBannerLightBorder = "bg=white,fg=colour245"
+)
+
 // swBannerPopupArgs builds the tmux argv that shows the arrival banner on the
-// driven client, sized to exactly fit the card plus the popup border.
-func swBannerPopupArgs(self, client string, c bannerCard) []string {
+// driven client, sized to exactly fit the card plus the popup border. theme
+// is the client's #{client_theme}: "light" gets a white popup; anything else
+// ("dark", or "" from a tmux too old to know) keeps the user's popup-style.
+func swBannerPopupArgs(self, client, theme string, c bannerCard) []string {
 	lines := renderBannerCard(c)
 	w := 0
 	for _, l := range lines {
@@ -203,11 +213,14 @@ func swBannerPopupArgs(self, client string, c bannerCard) []string {
 			w = lw
 		}
 	}
-	return []string{
+	args := []string{
 		"display-popup", "-c", client,
 		"-w", strconv.Itoa(w + 2), "-h", strconv.Itoa(len(lines) + 2),
-		"-E", swBannerCommand(self, c),
 	}
+	if theme == "light" {
+		args = append(args, "-s", swBannerLightStyle, "-S", swBannerLightBorder)
+	}
+	return append(args, "-E", swBannerCommand(self, c))
 }
 
 // parseBannerArgs reads the banner subcommand's argv. Every flag is optional: a

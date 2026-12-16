@@ -48,8 +48,8 @@ var webRemoteRawHTML []byte
 var webConductorJS []byte
 
 // webRemoteHTML is the served page: the embedded HTML with webconductor.js
-// spliced in at its marker, once, at package init.
-var webRemoteHTML = spliceWebConductor(webRemoteRawHTML, webConductorJS)
+// and webtheme.js spliced in at their markers, once, at package init.
+var webRemoteHTML = spliceWebTheme(spliceWebConductor(webRemoteRawHTML, webConductorJS))
 
 const webConductorMarker = "/*@@WEBCONDUCTOR@@*/"
 
