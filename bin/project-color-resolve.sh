@@ -2,12 +2,12 @@
 # Shared project-color resolver. Source this, then call:
 #     resolve_project_hex "$start_dir"
 # It walks $start_dir and ancestors for the nearest project color, preferring
-# .ondeck.yml (`color: <named|#hex>`), then the older names .claudemux.yml and
-# .project.yml, then legacy .project-color (#hex/named), and echoes a 6-digit
-# hex (no leading #). Returns 1 if nothing is found.
+# .claudemux.yml (deprecated, wins when both exist) or .project.yml
+# (`color: <named|#hex>`), then legacy .project-color (#hex/named), and echoes
+# a 6-digit hex (no leading #). Returns 1 if nothing is found.
 #
 # The walk is by DISTANCE first, name second: a nearer .project.yml beats a
-# farther .ondeck.yml, so a directory that carries its own config is never
+# farther .claudemux.yml, so a directory that carries its own config is never
 # overruled from above. cmd/ondeck-head/projectconfig.go applies the same
 # name preference when reading a single directory, and so does
 # project_config_file in bin/ondeck. Keep the three in step.
@@ -49,7 +49,7 @@ name_to_hex() {
 resolve_project_hex() {
     local dir="$1" raw="" f=""
     while [ -n "$dir" ] && [ "$dir" != "/" ]; do
-        for f in "$dir/.ondeck.yml" "$dir/.claudemux.yml" "$dir/.project.yml"; do
+        for f in "$dir/.claudemux.yml" "$dir/.project.yml"; do
             [ -f "$f" ] || continue
             raw=$(sed -n 's/^[[:space:]]*color:[[:space:]]*//p' "$f" \
                   | head -1 | tr -d "\"' \r")

@@ -9,7 +9,7 @@ import (
 
 func TestProjectDeclaredDescription(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, ".ondeck.yml")
+	p := filepath.Join(dir, ".project.yml")
 	if got := projectDeclaredDescription(p); got != "" {
 		t.Fatalf("missing file = %q, want empty", got)
 	}

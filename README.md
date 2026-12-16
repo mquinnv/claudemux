@@ -234,7 +234,7 @@ One setting, because there is one thing being sized. It's a *width* in `shell-ri
 dimension "how big is the shell pane" means, so a second key would always leave one of
 the two inert. `no-shell` ignores it.
 
-A project overrides it with `shell_size:` in its `.claudemux.yml`. A value that isn't a
+A project overrides it with `shell_size:` in its `.project.yml`. A value that isn't a
 positive count with an optional `%` is rejected: in `config.yml` at startup, by name, the
 way every other bad key is; in a project file — which never passes through that check —
 it's ignored, and the next source down applies, so one project's typo can't throw away
@@ -252,7 +252,7 @@ launch:
   shell_command: gh-hud
 ```
 
-Set it per project with `shell_command:` in `.claudemux.yml`, which is where a
+Set it per project with `shell_command:` in `.project.yml`, which is where a
 project-scoped invocation belongs:
 
 ```yaml
@@ -1534,7 +1534,7 @@ web:
   `first`/`last`, and a toggle would only print the same prompt twice.
 - `onepassword.default_account` / `onepassword.accounts` — consumed by `ondeck`, not
   by the TUI itself, to pick a 1Password account when injecting an `op_env`. Ships empty;
-  see `.claudemux.yml` below.
+  see `.project.yml` below.
 - `launch.layout` — consumed by `ondeck`, not the TUI. Picks the pane arrangement for
   new sessions: `shell-right` (default), `no-shell`, `shell-bottom`, or `head-bottom` —
   see **Layouts** above. Empty (never chosen) behaves as `shell-right`. Set it with
@@ -1542,13 +1542,13 @@ web:
 - `launch.shell_size` — consumed by `ondeck`, not the TUI. How much of the split the
   shell pane takes: a percentage (`"40%"`) or a column/row count (`"80"`). Empty means the
   layout's default — 30% beside `claude`, 20% below it. Overridden per project with
-  `shell_size:` in `.claudemux.yml`. A value that is neither is a startup error here; in a
+  `shell_size:` in `.project.yml`. A value that is neither is a startup error here; in a
   project file it is ignored in favor of the next source down. See **Sizing the shell
   pane** above.
 - `launch.shell_command` — consumed by `ondeck`, not the TUI. A command line the shell
   pane runs at launch instead of coming up at a bare prompt. The pane drops to a normal
   shell when the command exits, so a command that isn't installed costs an error message
-  rather than the pane. Overridden per project with `shell_command:` in `.claudemux.yml`.
+  rather than the pane. Overridden per project with `shell_command:` in `.project.yml`.
   Empty (the default) is a plain shell. See **Running something in the shell pane** above.
 - `launch.auto_worktree` — consumed by `ondeck`, not the TUI. When `true`, a launch
   in a git repo's main checkout **on its default branch** marks the session as wanting a
@@ -1575,8 +1575,8 @@ web:
   Feature branches, detached HEADs, existing
   worktrees, and non-repos are left alone. Override per launch with `ondeck -w`
   (mark the session regardless of config or repo state) / `-W` (never mark), or per
-  project with `worktree: true|false` in `.claudemux.yml`. Default `false`. `-w`/`-W`
-  (and the config/`.claudemux.yml` toggles) only take effect on newly created sessions —
+  project with `worktree: true|false` in `.project.yml`. Default `false`. `-w`/`-W`
+  (and the config/`.project.yml` toggles) only take effect on newly created sessions —
   `ondeck -w <existing-session>` attaches without marking it, silently ignoring
   `-w`, the same way name/color only apply at creation. Combine with `-n` to force a
   new session if you need `-w`/`-W` to take effect.
@@ -1685,7 +1685,7 @@ unset; at most one account may do that. Names match `[a-z0-9][a-z0-9_-]{0,31}`. 
 `claude:` block nothing changes: one implicit account, no badges.
 
 The account for a launch is, highest first: `ondeck -a <account>`,
-`claude_account: <name>` in the project's `.claudemux.yml` (or `.project.yml`), then
+`claude_account: <name>` in the project's `.project.yml`, then
 `claude.default_account`. `default_account` is required once any account is declared:
 leaving it unset, or naming an account that isn't listed, is a startup error. An unknown
 `-a` name is an error that names it. A project file that names an account this machine
@@ -1720,10 +1720,10 @@ sessions on a new account**, or they stop at the login screen. Your user-level M
 launch. **MCP logins are per account — run `/mcp` once in each.** The lobby also warns at
 startup when an account folder needs repair.
 
-## `.claudemux.yml`
+## `.project.yml`
 
-`ondeck` reads an optional `.claudemux.yml` from the root of the project directory you
-launch it in. See [`.claudemux.yml.example`](.claudemux.yml.example) for the full format:
+`ondeck` reads an optional `.project.yml` from the root of the project directory you
+launch it in. See [`.project.yml.example`](.project.yml.example) for the full format:
 
 ```yaml
 color: blue          # tmux status-bar / iTerm2 tab color
@@ -1742,20 +1742,19 @@ claude_account: work                # Claude account for this project (optional)
 from `config.yml`, which is what makes a project-scoped invocation — a dashboard pointed
 at *this* repo — a property of the repo rather than of your global config.
 
-**`.claudemux.yml` is gitignored by this repo on purpose, and `op_env` should not be
+**`.project.yml` is gitignored by this repo on purpose, and `op_env` should not be
 committed** — it's an identifier that points at your secrets. Copy the example instead
 of tracking the real file:
 
 ```bash
-cp .claudemux.yml.example .claudemux.yml
+cp .project.yml.example .project.yml
 ```
 
-**Formerly `.project.yml`.** That name is still read when a directory has no
-`.claudemux.yml`, so existing projects keep working untouched and there is no migration
-step — rename yours whenever you get to it. Both names are gitignored. When a directory
-somehow has both, `.claudemux.yml` wins; when they sit at different depths, the nearer
-file wins regardless of name, so a subdirectory that carries its own config is never
-overruled from above.
+**`.claudemux.yml` is deprecated.** It still works and wins when a directory has both,
+because some projects keep local settings in it beside a committed `.project.yml`. To
+move off it, rename it to `.project.yml`; every version reads that name. When the two sit
+at different depths, the nearer file wins regardless of name, so a subdirectory that
+carries its own config is never overruled from above.
 
 ## Appearance: light and dark
 
@@ -1767,7 +1766,7 @@ background as it was at startup. For the web pages, see **Answering from your ph
 
 ## Appearance: project colors
 
-The `color:` field in `.claudemux.yml` drives two things at once, so a session is
+The `color:` field in `.project.yml` drives two things at once, so a session is
 visually identifiable at a glance:
 
 - **The tmux status bar and active-pane border** for the session are tinted to that
@@ -1785,7 +1784,7 @@ breaks; the color simply doesn't appear on the tab.
 
 ### Project emoji
 
-`emoji:` in `.claudemux.yml` gives a project a badge. It leads the tmux window name (and
+`emoji:` in `.project.yml` gives a project a badge. It leads the tmux window name (and
 so the window list and the terminal titlebar, as `crm · 🧵 crm bundling`), sits in the
 status pane's state line beside the project's `name:`, and gets its own column in the
 switchboard ahead of the session name (the switchboard's topic column drops it, so it
@@ -1837,7 +1836,7 @@ label in the tmux status bar.
 The terminal's tab and titlebar show that label behind the project it belongs
 to — `crm · crm bundling` — so a window announces its project from the moment it
 opens, before any label has landed, and two sessions that settle on the same
-topic stay tellable apart. The project is the `.claudemux.yml` `name:` when one
+topic stay tellable apart. The project is the `.project.yml` `name:` when one
 is declared and the session name otherwise, the same pair the `r` reset uses
 below. Only the titlebar carries the prefix: the tmux status bar keeps showing
 the bare label, since the session name already sits a column to its left.
@@ -1860,7 +1859,7 @@ are repainted from `color:`. The tab then stays put — summaries keep running,
 but they stop renaming the window — and the status pane shows `⬚ pinned`. Press
 `r` again to hand control back; the current label is re-applied straight away.
 
-Sessions cloned with `-n` share one `.claudemux.yml`, so `webapp-2` restores to
+Sessions cloned with `-n` share one `.project.yml`, so `webapp-2` restores to
 `Webapp 2` rather than colliding with `webapp`'s `Webapp`.
 
 **Refreshing the summary.** Summaries normally land on their own, when a turn
@@ -2036,7 +2035,7 @@ refused with `prompt is in vim normal mode; press i in claude and try again`.
 
 The worktree the gate watches is the one **the session's working directory is in** — the
 cwd from its transcript. `ondeck -w` (or `launch.auto_worktree`, or `worktree: true`
-in `.claudemux.yml`) only marks the session as wanting one; it's the model, prompted by
+in `.project.yml`) only marks the session as wanting one; it's the model, prompted by
 `ondeck-head hook worktree`, that actually calls `EnterWorktree` and moves the
 session's cwd there, typically during its first response. The gate reads that cwd
 regardless of when the move happened, so it holds just as well for a worktree entered

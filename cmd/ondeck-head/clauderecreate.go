@@ -646,7 +646,7 @@ func launchLayoutOf(layout string) launchLayout {
 	return layoutShellRight
 }
 
-// declaredShellSize is the shell size the project (.ondeck.yml's
+// declaredShellSize is the shell size the project (.project.yml's
 // shell_size) or config.yml (launch.shell_size) sets, the project first, with
 // bin/ondeck's shell_size_for precedence: "" when neither sets a legal
 // size, so the caller applies its own default (bin/ondeck gives

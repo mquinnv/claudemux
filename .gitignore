@@ -11,10 +11,8 @@
 
 # Per-user project config. Contains op_env, an ID pointing at your secrets.
 # Gitignored so that neither this repo nor any repo using ondeck can leak it.
-# See .ondeck.yml.example for the format. .claudemux.yml and .project.yml are
-# the file's former names, still read as fallbacks and still ignored so an
-# unmigrated checkout cannot commit one by accident.
-.ondeck.yml
+# See .project.yml.example for the format. .claudemux.yml is the deprecated
+# name, still read and still ignored so a checkout cannot commit one by accident.
 .claudemux.yml
 .project.yml
 

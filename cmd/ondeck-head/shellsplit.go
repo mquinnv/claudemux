@@ -21,7 +21,7 @@ const defaultShellSplitSize = "30%"
 type shellSplitMsg struct{ note string }
 
 // shellSplitSize resolves the width of `t`'s shell pane with bin/ondeck's
-// shell_size_for precedence: the project's .ondeck.yml shell_size, then
+// shell_size_for precedence: the project's .project.yml shell_size, then
 // launch.shell_size, then the default. An illegal value at either level is
 // skipped rather than handed to tmux, where it would fail the split.
 func shellSplitSize(configPath, launchSize string) string {

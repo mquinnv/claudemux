@@ -35,7 +35,7 @@ const emojiCellW = 2
 // pair) — valid. A rune count would reject both.
 //
 // A rejected value is treated as "nothing declared" rather than as an error,
-// matching how isHex6 guards `color:`: .ondeck.yml is read leniently, and a
+// matching how isHex6 guards `color:`: .project.yml is read leniently, and a
 // mistyped badge should cost you the badge, not the launch.
 func validProjectEmoji(s string) bool {
 	s = strings.TrimSpace(s)

@@ -995,7 +995,7 @@ func TestClaudeShareEdges(t *testing.T) {
 func TestDeclaredShellSize(t *testing.T) {
 	dir := t.TempDir()
 	write := func(body string) string {
-		p := filepath.Join(dir, ".ondeck.yml")
+		p := filepath.Join(dir, ".project.yml")
 		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}

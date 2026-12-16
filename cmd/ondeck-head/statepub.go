@@ -183,14 +183,14 @@ const (
 	// work directory and shelling out to the resolver once per session per poll.
 	infoColorOption = "@claudemux_color"
 
-	// infoEmojiOption carries the project badge (`emoji:` in .ondeck.yml),
+	// infoEmojiOption carries the project badge (`emoji:` in .project.yml),
 	// published once at start for the same reason as the color: it comes from a
 	// file that does not change under a running session, and the lobby never
 	// reads the filesystem.
 	infoEmojiOption = "@claudemux_emoji"
 
 	// infoDescriptionOption carries the project's one-line `description:`
-	// (.ondeck.yml), published once at start like the badge. The web status
+	// (.project.yml), published once at start like the badge. The web status
 	// page prints it under the session name.
 	infoDescriptionOption = "@claudemux_description"
 )

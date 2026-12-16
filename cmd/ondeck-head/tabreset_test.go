@@ -63,7 +63,7 @@ func TestResolveProjectStyleLightColorPicksBlack(t *testing.T) {
 	}
 }
 
-// The resolver reads the current config name, not only the legacy one.
+// The resolver reads the current config name, not only the deprecated one.
 func TestResolveProjectStyleReadsCurrentConfigName(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, projectConfigName), []byte("color: purple\n"), 0o644); err != nil {
@@ -78,10 +78,9 @@ func TestResolveProjectStyleReadsCurrentConfigName(t *testing.T) {
 	}
 }
 
-// A project mid-rename has both files. The current name wins, matching
-// projectConfigPath — otherwise the tab and the status bar could disagree about
-// a project's color depending on which reader ran.
-func TestResolveProjectStylePrefersCurrentConfigName(t *testing.T) {
+// A directory with both files reads .claudemux.yml, matching projectConfigPath,
+// so the tab and the status bar never disagree about a project's color.
+func TestResolveProjectStylePrefersLegacyConfigName(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, projectConfigName), []byte("color: purple\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -93,24 +92,23 @@ func TestResolveProjectStylePrefersCurrentConfigName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve_project_style: %v", err)
 	}
-	if got != "b34dff #ffffff" {
-		t.Errorf("style = %q, want purple (the current name), got %q", got, got)
+	if got != "ffd24d #000000" {
+		t.Errorf("style = %q, want yellow (.claudemux.yml)", got)
 	}
 }
 
-// A nearer legacy file beats a farther current one: the walk is by distance
-// first, name preference second. A worktree carrying its own .project.yml must
-// not be overruled by a .ondeck.yml further up the tree.
+// A nearer .project.yml beats a farther .claudemux.yml: the walk is by distance
+// first, name preference second.
 func TestResolveProjectStyleNearestAncestorWins(t *testing.T) {
 	parent := t.TempDir()
-	if err := os.WriteFile(filepath.Join(parent, projectConfigName), []byte("color: purple\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(parent, legacyProjectConfigName), []byte("color: purple\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	child := filepath.Join(parent, "child")
 	if err := os.Mkdir(child, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(child, legacyProjectConfigName), []byte("color: yellow\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(child, projectConfigName), []byte("color: yellow\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got, err := runResolveStyle(t, child)

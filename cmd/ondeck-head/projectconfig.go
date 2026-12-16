@@ -30,25 +30,25 @@ func projectField(dir, key string) string {
 
 // The per-project config file ondeck reads from a project's root.
 //
-// projectConfigName is the current name. The other two are what it was called
-// before: .ondeck.yml from before the rename to ondeck, and before that an
-// un-namespaced .project.yml, which claimed the generic name in the root of
-// every repo it was launched in. All three are read, newest first, so neither
-// rename needs a migration step: a project keeps working on its old file until
-// someone renames it.
+// projectConfigName is the current name. It carries no brand, so it never
+// needs renaming again, and every released version already reads it.
+// legacyProjectConfigName is the deprecated name from before the rename to
+// ondeck. It is read first, because some projects keep local settings in it
+// beside a committed .project.yml, so it wins when both exist. There is no
+// .project.yml.
 //
 // bin/project-color-resolve.sh and project_config_file in bin/ondeck apply the
 // same order. Keep the three in step.
 const (
-	projectConfigName          = ".ondeck.yml"
-	claudemuxProjectConfigName = ".claudemux.yml"
-	legacyProjectConfigName    = ".project.yml"
+	projectConfigName       = ".project.yml"
+	legacyProjectConfigName = ".claudemux.yml"
 )
 
-var projectConfigNames = []string{projectConfigName, claudemuxProjectConfigName, legacyProjectConfigName}
+var projectConfigNames = []string{legacyProjectConfigName, projectConfigName}
 
 // projectConfigPath returns the project config file to read from dir: the
-// first of projectConfigNames that exists, else the current name.
+// first of projectConfigNames that exists, else the current name
+// (.project.yml), which is the name to create.
 //
 // The no-file case returns a path rather than "" because every caller reads the
 // result and treats a missing file as "nothing declared" — projectDeclaredName

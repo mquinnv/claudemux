@@ -52,7 +52,7 @@
 # CLAUDEMUX_WORKTREE_PENDING; `ondeck-head hook worktree` then asks the model to
 # create one named after the task on its first response. Creating it at launch
 # meant naming it before any prompt existed. With launch.auto_worktree enabled
-# in config.yml (or `worktree: true` in .ondeck.yml), a launch on a repo's
+# in config.yml (or `worktree: true` in .project.yml), a launch on a repo's
 # default branch is marked automatically; feature branches, detached HEADs,
 # linked worktrees, and non-repos are left alone.
 #
@@ -334,9 +334,9 @@ attach() {
 }
 
 # project_config_file DIR — echo the project config file to read from DIR: the
-# first of .ondeck.yml, .claudemux.yml (its name before the rename) and the
-# older .project.yml that exists. Always echoes a path; a project with none of
-# them gets the current name, which project_field then reads as "no such
+# first of .claudemux.yml (deprecated, but it wins when both exist) and
+# .project.yml that exists. Always echoes a path; a project with neither gets
+# .project.yml, the name to create, which project_field then reads as "no such
 # file", i.e. no declared values.
 #
 # The name preference is duplicated in two other readers — the ancestor walk in
@@ -347,13 +347,13 @@ attach() {
 # of silently launching without them. Keep the three in step.
 project_config_file() {
   local f
-  for f in .ondeck.yml .claudemux.yml .project.yml; do
+  for f in .claudemux.yml .project.yml; do
     if [ -f "$1/$f" ]; then
       echo "$1/$f"
       return
     fi
   done
-  echo "$1/.ondeck.yml"
+  echo "$1/.project.yml"
 }
 
 # project_field DIR KEY — echo the trimmed, unquoted value of a top-level
@@ -435,7 +435,7 @@ auto_worktree_wanted() {
 
 # worktree_requested DIR — success when this launch should mark the session
 # for a worktree. Precedence, highest first: -w/-W, `worktree:` in
-# DIR/.ondeck.yml, launch.auto_worktree in config.yml. An explicit -w skips
+# DIR/.project.yml, launch.auto_worktree in config.yml. An explicit -w skips
 # the appropriateness heuristic entirely — the user asked, and if DIR turns
 # out not to be a repo, that surfaces later as a failed EnterWorktree
 # mid-session plus a permanent "no worktree" chip, since `claude --worktree`
@@ -458,7 +458,7 @@ worktree_requested() {
 }
 
 # shell_size_for LAYOUT DIR — echo the `-l` argument for LAYOUT's shell split.
-# Precedence, highest first: `shell_size` in DIR/.ondeck.yml,
+# Precedence, highest first: `shell_size` in DIR/.project.yml,
 # launch.shell_size in config.yml, then the layout's own default.
 #
 # ONE setting sizes what is a WIDTH in shell-right and head-bottom but a HEIGHT
@@ -473,7 +473,7 @@ worktree_requested() {
 #
 # ondeck-head rejects a bad launch.shell_size at load (config.go
 # legalShellSize, same shape), so that source arrives pre-validated; it is
-# re-checked here anyway because .ondeck.yml never passes through it and one
+# re-checked here anyway because .project.yml never passes through it and one
 # pattern serving both is one fewer thing to keep in step. The Go one still
 # has to match this: keep the two together.
 shell_size_for() {
@@ -532,7 +532,7 @@ session_size() {
 }
 
 # shell_command_for DIR — echo the command line the shell pane should run at
-# launch, or "" for a plain shell. `shell_command` in DIR/.ondeck.yml wins
+# launch, or "" for a plain shell. `shell_command` in DIR/.project.yml wins
 # over launch.shell_command in config.yml, so a project can point the pane at
 # its own dashboard without disturbing the global default.
 #
@@ -551,7 +551,7 @@ shell_command_for() {
 }
 
 # op_account_for DIR — the 1Password account for DIR's repo. Precedence:
-#   1. explicit `op_account` in DIR/.ondeck.yml
+#   1. explicit `op_account` in DIR/.project.yml
 #   2. onepassword.accounts.<github-org> from ondeck-head's config.yml
 #   3. onepassword.default_account from the same
 # An empty result is valid and expected: `op` then picks its own default account.
@@ -919,9 +919,9 @@ maybe_onboard() {
 # session_title_name DECLARED_NAME SESSION_NAME CLONE_SUFFIX — the project's
 # name as the terminal titlebar should show it. It mirrors restoreName
 # (cmd/ondeck-head/tabreset.go) so a titlebar and a tab that has just been
-# reset with `r` agree on what this project is called: the .ondeck.yml
+# reset with `r` agree on what this project is called: the .project.yml
 # `name:` when one is declared, otherwise the session name, which is already
-# unique. Clones (`ondeck -n`) share one .ondeck.yml, so the suffix that
+# unique. Clones (`ondeck -n`) share one .project.yml, so the suffix that
 # made the session name unique rides along onto the declared name — "Remix 2",
 # rather than four titlebars all reading "Remix".
 #
@@ -1070,7 +1070,7 @@ create_session() {
     "$HEAD_BIN" account sync-mcp "$ACCOUNT" >&2 || true
   fi
 
-  # Project metadata (.ondeck.yml), passed to claude at launch: color as a
+  # Project metadata (.project.yml), passed to claude at launch: color as a
   # "/color X" prompt argument. Claude's own name (-n) is the tmux session name,
   # so SendMessage reaches it under the same name before and after a restore;
   # the project `name:` labels the titlebar only. No post-startup send-keys —

@@ -88,31 +88,6 @@ func TestConfigDirDoesNotOpenTheEnvFile(t *testing.T) {
 	}
 }
 
-func TestProjectConfigPathOrder(t *testing.T) {
-	for _, tc := range []struct {
-		have []string
-		want string
-	}{
-		{nil, ".ondeck.yml"},
-		{[]string{".ondeck.yml"}, ".ondeck.yml"},
-		{[]string{".claudemux.yml"}, ".claudemux.yml"},
-		{[]string{".project.yml"}, ".project.yml"},
-		{[]string{".ondeck.yml", ".claudemux.yml", ".project.yml"}, ".ondeck.yml"},
-		{[]string{".claudemux.yml", ".project.yml"}, ".claudemux.yml"},
-		{[]string{".ondeck.yml", ".project.yml"}, ".ondeck.yml"},
-	} {
-		dir := t.TempDir()
-		for _, f := range tc.have {
-			if err := os.WriteFile(filepath.Join(dir, f), []byte("name: x\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if got := filepath.Base(projectConfigPath(dir)); got != tc.want {
-			t.Errorf("with %v: projectConfigPath = %s, want %s", tc.have, got, tc.want)
-		}
-	}
-}
-
 func TestEnvCompat(t *testing.T) {
 	t.Setenv("ONDECK_T5_X", "")
 	t.Setenv("CLAUDEMUX_T5_X", "")

@@ -213,7 +213,7 @@ type LaunchConfig struct {
 // not a smaller shell pane, it is a request tmux refuses.
 //
 // bin/ondeck re-checks the SAME shape with a `case` glob for the
-// per-project override in .ondeck.yml, which never passes through this
+// per-project override in .project.yml, which never passes through this
 // file. Keep the two in step.
 var legalShellSize = regexp.MustCompile(`^[1-9][0-9]*%?$`)
 
