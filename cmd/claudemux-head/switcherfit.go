@@ -69,16 +69,19 @@ func switcherPopupSize(m switcherModel, clientW, clientH int) (w, h int) {
 }
 
 // switcherPopupArgs is the tmux argv that opens the switcher's popup on
-// client. -s bg=default,fg=default draws it in the terminal's own colors:
-// tmux's popup-style default is the theme's dark grey, which on a light
-// terminal turns the whole box grey and the faint rows illegible. The theme
+// client. -s/-S bg=terminal draw it, border included, in the terminal's own
+// colors: tmux's popup-style and popup-border-style default to the theme's
+// dark grey, which on a light terminal turns the whole box grey. It has to
+// be `terminal`, not `default`: in a popup style, default means inherit the
+// popup-style, which is that same grey. The theme
 // rides along so the switcher inside can pick light or dark colors without
 // asking a terminal that a popup cannot reliably reach.
 func switcherPopupArgs(self, client, theme string, w, h int) []string {
 	cmd := swShellQuote(self) + " switcher --client " + swShellQuote(client) + " --theme " + swShellQuote(theme)
 	return []string{
 		"display-popup", "-c", client,
-		"-s", "bg=default,fg=default",
+		"-s", "bg=terminal,fg=terminal",
+		"-S", "bg=terminal",
 		"-w", strconv.Itoa(w), "-h", strconv.Itoa(h),
 		"-T", " sessions ",
 		"-E", cmd,

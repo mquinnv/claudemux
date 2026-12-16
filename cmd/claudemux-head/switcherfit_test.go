@@ -75,7 +75,8 @@ func TestSwitcherPopupArgs(t *testing.T) {
 	args := switcherPopupArgs("/opt/claude mux/claudemux-head", "/dev/ttys003", "light", 64, 12)
 	for _, pair := range [][2]string{
 		{"-c", "/dev/ttys003"},
-		{"-s", "bg=default,fg=default"},
+		{"-s", "bg=terminal,fg=terminal"},
+		{"-S", "bg=terminal"},
 		{"-w", "64"},
 		{"-h", "12"},
 	} {
