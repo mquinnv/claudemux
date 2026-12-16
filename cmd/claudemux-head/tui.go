@@ -2817,10 +2817,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// failed kill from here on must not say it may be left typed.
 		m.teardownSentUnverified = false
 		m.teardownEscaped = false
-		// Ended on purpose: never offer this session back after a reboot.
-		// Removed before the kill, since a kill that lands takes the head
-		// with it; a failed kill writes the record back (killFailedMsg).
-		removeSessionRecord(sessionRecordDir(), m.recordName)
+		// Ended on purpose: kept in closed/ for undo, never offered by
+		// reboot restore. Moved before the kill, since a kill that lands
+		// takes the head with it; a failed kill writes the record back
+		// (killFailedMsg).
+		if err := closeSessionRecord(heartbeatDirFn(), closedDirFn(), m.recordName, time.Now()); err != nil {
+			warnLogf("couldn't keep closed session record name=%s err=%v", m.recordName, err)
+		}
 		kill := tagKillFailed(m.teardownGen, killSessionCmd(m.selfPane))
 		if kill != nil {
 			// The deadline's start, only for a kill actually issued.

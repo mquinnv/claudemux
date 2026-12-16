@@ -580,3 +580,30 @@ func TestSendLiteralArgsEscapesTrailingSemicolon(t *testing.T) {
 		}
 	}
 }
+
+// A deliberate close moves the session's record into closed/ (stamped) for
+// undo, and takes it out of the heartbeat dir so reboot restore never sees it.
+func TestTeardownCloseArchivesRecord(t *testing.T) {
+	hb, closed := t.TempDir(), t.TempDir()
+	oldHB, oldClosed := heartbeatDirFn, closedDirFn
+	defer func() { heartbeatDirFn, closedDirFn = oldHB, oldClosed }()
+	heartbeatDirFn = func() string { return hb }
+	closedDirFn = func() string { return closed }
+
+	m := teardownTestModel()
+	m.recordName = "sess"
+	m.teardown = teardownExiting
+	m.teardownAt = time.Now()
+	if err := writeSessionRecord(hb, sessionRecord{SessionName: "sess", SessionID: "id-s", LaunchDir: "/x"}); err != nil {
+		t.Fatal(err)
+	}
+	m.update(claudeGoneMsg{gone: true, gen: m.teardownGen})
+
+	if got := readSessionRecords(hb); len(got) != 0 {
+		t.Errorf("heartbeat records left: %+v", got)
+	}
+	got := readSessionRecords(closed)
+	if len(got) != 1 || got[0].Rec.SessionID != "id-s" || got[0].Rec.ClosedAt == 0 {
+		t.Fatalf("closed records = %+v", got)
+	}
+}
