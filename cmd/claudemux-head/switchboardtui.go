@@ -2181,6 +2181,21 @@ func swInlineReason(sess swSession, width, topicW int) string {
 }
 
 func (m swModel) View() string {
+	if p := m.reopen; p != nil && !m.helpVisible {
+		// The picker floats over the lobby as a fitted box, like the
+		// switcher's popup, instead of taking the screen.
+		under := m
+		under.reopen = nil
+		maxH := 0
+		if m.height > 0 {
+			maxH = m.height - switcherPopupHMargin
+		}
+		maxW := 0
+		if m.width > 0 {
+			maxW = m.width - swReopenBoxMargin
+		}
+		return swOverlayCenter(under.View(), swReopenBox(p, time.Now(), maxW, maxH), m.width, m.height)
+	}
 	if m.helpVisible {
 		return renderShortcutHelp("Switchboard shortcuts", switchboardShortcuts, m.width, m.height, m.helpOffset)
 	}
@@ -2223,13 +2238,6 @@ func (m swModel) View() string {
 			footer = clipLine(footer, m.width)
 		}
 		b.WriteString("\n" + status + "\n" + footer)
-		return b.String()
-	}
-	if m.reopen != nil {
-		b.WriteString("\n")
-		for _, l := range swReopenLines(m.reopen, now, m.width) {
-			b.WriteString(l + "\n")
-		}
 		return b.String()
 	}
 	if o := m.restore; o != nil {

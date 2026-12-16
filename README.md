@@ -305,12 +305,36 @@ the skipped sessions in the usual order. To stay out of a session, defer it.
 **Cmd+Shift+S** opens a session switcher popup over whatever you're doing, listing every
 session most-recently-used first. The popup is sized to fit the list and centered, drawn in
 your terminal's own colors, light or dark. `claudemux switch` binds it to `M-S` in tmux (again,
-unless you've bound that key yourself; an older claudemux binding is updated). iTerm2 needs a one-time mapping so the shortcut reaches tmux:
-Settings → Keys → Key Bindings → `⌘⇧S` → Send Escape Sequence → `S`. In the popup, `Enter`
-switches to the highlighted session, `Esc` cancels, `j`/`k` (or the arrow keys) move the
-highlight, `/` filters by name, `1`–`9` jump straight to a row, and pressing Cmd+Shift+S again moves down. While the popup is open the lobby's
-conductor holds still, so it won't carry you off to another session mid-pick. `Cmd+S` /
-`prefix + S` (skip to the lobby) is unchanged.
+unless you've bound that key yourself; an older claudemux binding is updated). In the popup,
+`Enter` switches to the highlighted session, `Esc` cancels, `j`/`k` (or the arrow keys) move
+the highlight, `/` filters by name, `1`–`9` jump straight to a row, and pressing
+Cmd+Shift+S again moves down. While the popup is open the lobby's conductor holds still, so
+it won't carry you off to another session mid-pick.
+
+**Reopening a closed session**: press `u` in the lobby. A box like the switcher's lists the
+sessions you closed in the last 7 days, newest first; `Enter` (or `1`–`9`) reopens one,
+resuming its conversation in its project, and `Esc` backs out.
+
+### Keyboard shortcuts in your terminal
+
+tmux only sees what your terminal sends, so the two shortcuts above need a one-time
+mapping on macOS, where `⌘` never reaches the terminal program. Map **Cmd+S** to send
+your tmux prefix followed by `S` (`\x02S` for the default `C-b` prefix; use `\x01S` for
+`C-a`), and **Cmd+Shift+S** to send `Esc S`, which tmux reads as `M-S`:
+
+| Terminal | Cmd+S (skip to the lobby) | Cmd+Shift+S (switcher) |
+|---|---|---|
+| iTerm2 | Settings → Keys → Key Bindings → `+` → `⌘S` → **Send Hex Codes** `0x02 0x53` | `⌘⇧S` → **Send Escape Sequence** `S` |
+| Ghostty | `keybind = super+s=text:\x02S` | `keybind = super+shift+s=esc:S` |
+| WezTerm | `{ key = 's', mods = 'CMD', action = wezterm.action.SendString '\x02S' }` | `{ key = 'S', mods = 'CMD\|SHIFT', action = wezterm.action.SendString '\x1bS' }` |
+| kitty | `map cmd+s send_text all \x02S` | `map cmd+shift+s send_text all \x1bS` |
+
+On **Linux and Windows** (WSL) there is no `⌘` to map, and none is needed: most terminals
+(GNOME Terminal, Konsole, Windows Terminal, and the Linux builds of the ones above) already
+send `Esc S` for **Alt+Shift+S**, so that opens the switcher as-is, and `prefix + S` skips
+to the lobby. If your terminal binds Alt+Shift+S to something of its own, unbind it there.
+On macOS, Option+Shift+S works the same way when the terminal treats Option as Meta
+(iTerm2: Profiles → Keys → Left Option key → Esc+).
 
 **Deferring a session** is different from a snooze: it says this session is waiting on
 something — a review, a build, another person, or another session — and the conductor

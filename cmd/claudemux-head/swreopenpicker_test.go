@@ -41,7 +41,7 @@ func TestReopenPickerListsNewestFirst(t *testing.T) {
 		t.Fatalf("picker = %+v", m.reopen)
 	}
 	v := m.View()
-	if !strings.Contains(v, "▸ new") || !strings.Contains(v, "closed") {
+	if !strings.Contains(v, "1 new") || !strings.Contains(v, "closed sessions") {
 		t.Errorf("view:\n%s", v)
 	}
 }
@@ -152,5 +152,51 @@ func TestSwModelReopenStatusWording(t *testing.T) {
 	view := ansi.Strip(got.View())
 	if !strings.Contains(view, "reopen api failed: boom") || strings.Contains(view, "create failed") {
 		t.Errorf("reopen failure wording:\n%s", view)
+	}
+}
+
+func TestReopenPickerDigitLaunches(t *testing.T) {
+	r := recentClosed("a", "11111111-2222-3333-4444-555555555555", time.Minute)
+	r.LaunchDir = t.TempDir()
+	m := reopenModel(t, r)
+	orig := swReopenLaunch
+	t.Cleanup(func() { swReopenLaunch = orig })
+	swReopenLaunch = func(context.Context, []string) (string, error) { return "a2", nil }
+	m, _ = swPickPress(t, m, swRunes("u"))
+	if m2, cmd := swPickPress(t, m, swRunes("2")); m2.reopen == nil || cmd != nil {
+		t.Fatal("2 past the end must leave the picker open")
+	}
+	m, cmd := swPickPress(t, m, swRunes("1"))
+	if m.reopen != nil || !m.reopenBusy || cmd == nil {
+		t.Fatalf("reopen=%v busy=%v cmd=%v", m.reopen, m.reopenBusy, cmd)
+	}
+}
+
+func TestReopenBoxFitsAndCenters(t *testing.T) {
+	m := reopenModel(t, recentClosed("api", "i1", time.Minute))
+	m.width, m.height = 120, 30
+	m, _ = swPickPress(t, m, swRunes("u"))
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	top := -1
+	for i, l := range lines {
+		if strings.Contains(l, "┌ closed sessions") {
+			top = i
+			break
+		}
+	}
+	if top < 0 {
+		t.Fatalf("no box:\n%s", strings.Join(lines, "\n"))
+	}
+	l := lines[top]
+	x := strings.Index(l, "┌")
+	w := ansi.StringWidth(strings.TrimRight(l[x:], " "))
+	if w >= 100 || w < swReopenBoxMinW {
+		t.Errorf("box width %d, want fitted", w)
+	}
+	if left := ansi.StringWidth(l[:x]); left < (120-w)/2-1 || left > (120-w)/2+1 {
+		t.Errorf("box at column %d, want centered for width %d", left, w)
+	}
+	if top < 5 || top > 20 {
+		t.Errorf("box top at row %d, want mid-screen", top)
 	}
 }
