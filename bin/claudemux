@@ -1330,15 +1330,21 @@ open_switchboard() {
     tmux bind-key S switch-client -t '=switchboard'
   fi
   # M-S (iTerm sends it for Cmd+Shift+S, see README) opens the session
-  # switcher popup: `claudemux-head switcher` lists sessions most-recently-used
-  # first and switch-clients to the pick. run-shell expands #{client_name} in
-  # its command, and display-popup run from run-shell has no implicit client,
-  # so the client is passed with -c; the same name is handed to the switcher so
-  # it knows which client to switch. Same never-override rule as prefix+S, but
-  # against the root table (-n).
-  if ! tmux list-keys -T root 2>/dev/null \
-      | grep -qE '^bind-key([[:space:]]+-r)?[[:space:]]+-T[[:space:]]+root[[:space:]]+M-S([[:space:]]|$)'; then
-    tmux bind-key -n M-S run-shell -b "tmux display-popup -c '#{client_name}' -E -w 80% -h 60% -T ' sessions ' '$head_bin switcher --client #{client_name}'"
+  # switcher popup. The binding runs `claudemux-head switcher --open`, which
+  # lists the sessions, sizes a popup to fit them (tmux cannot resize one once
+  # it is open) and opens it on the client that pressed the key. run-shell
+  # expands #{client_name} and #{client_theme} against that client; the theme
+  # lets the switcher pick light or dark colors inside the popup, where asking
+  # the terminal is unreliable.
+  #
+  # Never over a binding the user set themselves — but a binding that is
+  # already ours (it runs `switcher`) is replaced, so an install whose key
+  # predates --open picks up the new one on the next launch.
+  local ms_binding
+  ms_binding="$(tmux list-keys -T root 2>/dev/null \
+    | grep -E '^bind-key([[:space:]]+-r)?[[:space:]]+-T[[:space:]]+root[[:space:]]+M-S([[:space:]]|$)' || true)"
+  if [ -z "$ms_binding" ] || [[ "$ms_binding" == *" switcher "* ]]; then
+    tmux bind-key -n M-S run-shell -b "$(printf '%q' "$head_bin") switcher --open --client '#{client_name}' --theme '#{client_theme}'"
   fi
   # Follow the client with the iTerm2 tab color: client-session-changed fires
   # once per client switch — conductor escort, prefix+S skip, and manual

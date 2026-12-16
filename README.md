@@ -303,8 +303,9 @@ snoozed, all snoozes are released and the conductor carries you back through
 the skipped sessions in the usual order. To stay out of a session, defer it.
 
 **Cmd+Shift+S** opens a session switcher popup over whatever you're doing, listing every
-session most-recently-used first. `claudemux switch` binds it to `M-S` in tmux (again, unless
-that key is already bound). iTerm2 needs a one-time mapping so the shortcut reaches tmux:
+session most-recently-used first. The popup is sized to fit the list and centered, drawn in
+your terminal's own colors, light or dark. `claudemux switch` binds it to `M-S` in tmux (again,
+unless you've bound that key yourself; an older claudemux binding is updated). iTerm2 needs a one-time mapping so the shortcut reaches tmux:
 Settings → Keys → Key Bindings → `⌘⇧S` → Send Escape Sequence → `S`. In the popup, `Enter`
 switches to the highlighted session, `Esc` cancels, `j`/`k` (or the arrow keys) move the
 highlight, `/` filters by name, `1`–`9` jump straight to a row, and pressing Cmd+Shift+S again moves down. While the popup is open the lobby's

@@ -203,12 +203,15 @@ func (m switcherModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 var swFaint = lipgloss.NewStyle().Faint(true)
 
+// switcherHeader is the popup's first line.
+const switcherHeader = "Switch session — enter go · / filter · esc cancel"
+
 func (m switcherModel) View() string {
 	w := m.width
 	if w <= 0 {
 		w = 80
 	}
-	head := []string{swFaint.Render(ansi.Truncate("Switch session — enter go · / filter · esc cancel", w, "…"))}
+	head := []string{swFaint.Render(ansi.Truncate(switcherHeader, w, "…"))}
 	if m.filtering || m.filter != "" {
 		head = append(head, ansi.Truncate("/"+m.filter, w, "…"))
 	}
@@ -339,28 +342,34 @@ func switcherPollCmd(client string, now func() time.Time) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		switcherStamp(ctx, client, now())
-		sessOut, err := swTmux(ctx, "list-sessions", "-F", swSessionListFormat)
-		if err != nil {
-			return switcherSnapMsg{err: err}
-		}
-		paneOut, err := swTmux(ctx, "list-panes", "-a", "-F",
-			"#{session_name}\t#{pane_id}\t#{pane_current_command}\t#{window_name}")
-		if err != nil {
-			return switcherSnapMsg{err: err}
-		}
-		clientOut, err := swTmux(ctx, "list-clients", "-F",
-			"#{client_name}\t#{client_session}\t#{client_last_session}")
-		if err != nil {
-			return switcherSnapMsg{err: err}
-		}
-		lastOut, err := swTmux(ctx, "list-sessions", "-F", "#{session_name}\t#{session_last_attached}")
-		if err != nil {
-			return switcherSnapMsg{err: err}
-		}
-		msg := switcherSnapshotFrom(sessOut, paneOut, clientOut, client)
-		msg.last = parseLastAttached(lastOut)
-		return msg
+		return switcherFetch(ctx, client)
 	}
+}
+
+// switcherFetch lists the fleet for client: the lobby's three listings plus
+// each session's last-attached time.
+func switcherFetch(ctx context.Context, client string) switcherSnapMsg {
+	sessOut, err := swTmux(ctx, "list-sessions", "-F", swSessionListFormat)
+	if err != nil {
+		return switcherSnapMsg{err: err}
+	}
+	paneOut, err := swTmux(ctx, "list-panes", "-a", "-F",
+		"#{session_name}\t#{pane_id}\t#{pane_current_command}\t#{window_name}")
+	if err != nil {
+		return switcherSnapMsg{err: err}
+	}
+	clientOut, err := swTmux(ctx, "list-clients", "-F",
+		"#{client_name}\t#{client_session}\t#{client_last_session}")
+	if err != nil {
+		return switcherSnapMsg{err: err}
+	}
+	lastOut, err := swTmux(ctx, "list-sessions", "-F", "#{session_name}\t#{session_last_attached}")
+	if err != nil {
+		return switcherSnapMsg{err: err}
+	}
+	msg := switcherSnapshotFrom(sessOut, paneOut, clientOut, client)
+	msg.last = parseLastAttached(lastOut)
+	return msg
 }
 
 // switcherSnapshotFrom builds the popup's rows from the lobby's listings. A
@@ -383,6 +392,8 @@ func runSwitcher(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("switcher", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	client := fs.String("client", "", "tmux client to switch (required)")
+	theme := fs.String("theme", "", "tmux #{client_theme}: light, dark, or empty when unknown")
+	open := fs.Bool("open", false, "size and open the popup that runs the switcher (the M-S binding's entry point)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -390,6 +401,10 @@ func runSwitcher(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "claudemux-head switcher: --client NAME is required")
 		return 2
 	}
+	if *open {
+		return runSwitcherOpen(*client, *theme, stderr)
+	}
+	switcherApplyTheme(*theme)
 	// Always release the conductor, however the program ends.
 	defer switcherUnstamp()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
