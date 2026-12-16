@@ -92,19 +92,29 @@ func newAccessVerifier(c CloudflareAccessConfig, issuer string) *accessVerifier 
 	}
 }
 
-// verify checks the token's signature, issuer, audience and expiry. Any
-// failure, including keys that cannot be fetched, is an error.
-func (v *accessVerifier) verify(ctx context.Context, token string) error {
+// verify checks the token's signature, issuer, audience and expiry, and
+// returns its email claim. A token with no email, such as a service token,
+// gives "". Any failure, including keys that cannot be fetched, is an error.
+func (v *accessVerifier) verify(ctx context.Context, token string) (string, error) {
 	if v == nil {
-		return errors.New("web.cloudflare_access is not set")
+		return "", errors.New("web.cloudflare_access is not set")
 	}
 	if token == "" {
-		return errors.New("no " + accessJWTHeader + " header")
+		return "", errors.New("no " + accessJWTHeader + " header")
 	}
 	ctx, cancel := context.WithTimeout(ctx, v.timeout)
 	defer cancel()
-	_, err := v.verifier.Verify(ctx, token)
-	return err
+	idt, err := v.verifier.Verify(ctx, token)
+	if err != nil {
+		return "", err
+	}
+	var claims struct {
+		Email string `json:"email"`
+	}
+	if err := idt.Claims(&claims); err != nil {
+		return "", err
+	}
+	return claims.Email, nil
 }
 
 // cameThroughCloudflare says whether the request arrived by the tunnel: its

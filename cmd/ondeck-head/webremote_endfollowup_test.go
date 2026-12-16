@@ -314,7 +314,7 @@ function toast(msg, o = {}) { toasts.push((o.err ? '! ' : '') + msg); }
 const inputEl = { value: '' };
 function $(id) { if (id === 'input') return inputEl; throw new Error('unexpected $(' + id + ')'); }
 const document = { hidden: false };
-let token = 'tok';
+let token = 'tok', inside = true;
 // The API: the queue answers with queuePayload (or throws queueError); a
 // session detail throws detailError (or answers {}).
 let queuePayload = null, queueError = null, detailError = null, queuePolls = 0;

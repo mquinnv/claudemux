@@ -138,7 +138,8 @@ const webFunnelHeader = "Tailscale-Funnel-Request"
 // The checks run in order: source address, Funnel, Cloudflare, Host. A
 // request that came through Cloudflare needs a valid Access token and then
 // skips the Host check, since its Host is the tunnel's. Any other request
-// needs a recognised Host.
+// needs a recognised Host. Only the Cloudflare path sets an identity: the
+// verified token's email, in the request context.
 func webGuard(next http.Handler, allow webAllow) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !webAllowedRemote(r.RemoteAddr) {
@@ -152,12 +153,14 @@ func webGuard(next http.Handler, allow webAllow) http.Handler {
 			return
 		}
 		if cameThroughCloudflare(r, allow.Access) {
-			if err := allow.Access.verify(r.Context(), r.Header.Get(accessJWTHeader)); err != nil {
+			email, err := allow.Access.verify(r.Context(), r.Header.Get(accessJWTHeader))
+			if err != nil {
 				teardownLogf("web: refused %s %s: it came through Cloudflare without a valid Access token: %v", r.Method, r.URL.Path, err)
 				http.Error(w, "forbidden: sign in through Cloudflare Access (web.cloudflare_access in config.yml)", http.StatusForbidden)
 				return
 			}
-			next.ServeHTTP(w, r)
+			// The only place a request gets an identity (webcontrol.go).
+			next.ServeHTTP(w, withAccessIdentity(r, email))
 			return
 		}
 		if !webAllowedHost(r.Host, allow) {

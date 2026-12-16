@@ -245,14 +245,14 @@ func TestAccessVerifierKeys(t *testing.T) {
 		tok := signAccessToken(t, k1, accessClaims(srv.URL))
 		srv.down.Store(true)
 		start := time.Now()
-		if err := v.verify(context.Background(), tok); err == nil {
+		if _, err := v.verify(context.Background(), tok); err == nil {
 			t.Fatal("verify succeeded with the key server down")
 		}
 		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("verify took %s with the key server down, want under 5s", d)
 		}
 		srv.down.Store(false)
-		if err := v.verify(context.Background(), tok); err != nil {
+		if _, err := v.verify(context.Background(), tok); err != nil {
 			t.Fatalf("verify once the key server is up: %v", err)
 		}
 	})
@@ -261,12 +261,12 @@ func TestAccessVerifierKeys(t *testing.T) {
 		k1 := newAccessTestKey(t, "k1")
 		srv := newAccessKeyServer(t, k1)
 		v := newAccessVerifier(accessTestConfig(), srv.URL)
-		if err := v.verify(context.Background(), signAccessToken(t, k1, accessClaims(srv.URL))); err != nil {
+		if _, err := v.verify(context.Background(), signAccessToken(t, k1, accessClaims(srv.URL))); err != nil {
 			t.Fatalf("first verify: %v", err)
 		}
 		k2 := newAccessTestKey(t, "k2")
 		srv.add(k2)
-		if err := v.verify(context.Background(), signAccessToken(t, k2, accessClaims(srv.URL))); err != nil {
+		if _, err := v.verify(context.Background(), signAccessToken(t, k2, accessClaims(srv.URL))); err != nil {
 			t.Fatalf("verify with the rotated key: %v", err)
 		}
 	})
@@ -290,7 +290,7 @@ func TestAccessVerifierKeys(t *testing.T) {
 		v.timeout = 200 * time.Millisecond
 		k := newAccessTestKey(t, "k1")
 		start := time.Now()
-		if err := v.verify(context.Background(), signAccessToken(t, k, accessClaims(srv.URL))); err == nil {
+		if _, err := v.verify(context.Background(), signAccessToken(t, k, accessClaims(srv.URL))); err == nil {
 			t.Fatal("verify succeeded with a hanging key server")
 		}
 		if d := time.Since(start); d > 2*time.Second {

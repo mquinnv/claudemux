@@ -94,7 +94,7 @@ const calls = [];
 const hidden = () => ({ classList: { contains: c => c === 'hidden' } });
 const els = { newSheet: hidden(), sheet: hidden(), confirmHost: { childNodes: [], textContent: '', querySelector: () => null } };
 const $ = id => els[id];
-const WIDE = { matches: true }; const token = 't';
+const WIDE = { matches: true }; const token = 't', inside = true;
 let sw = true; const swShown = () => sw;
 const KEYS = { restart: null }; const FIND = { on: false };
 const SWITCHBOARD_KEYS = [[['X'], '', () => calls.push('X')], [['j'], '', () => calls.push('j')], [['Escape'], '', () => calls.push('esc')]];

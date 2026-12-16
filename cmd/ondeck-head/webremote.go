@@ -32,6 +32,8 @@ import (
 //     Teammates on the tailnet can read the status page; they cannot drive.
 //     The custom header also means a cross-origin page can't forge a request:
 //     it would need a CORS preflight, and nothing here answers one.
+//     Or the caller signed in through Cloudflare Access as one of
+//     web.control_users, from our own page (webcontrol.go).
 //
 // "Conduction" on the phone mirrors the lobby's conductor: the queue is the
 // same waitingQueue order (closing first, then oldest), and the page walks it
@@ -200,12 +202,17 @@ func (execRemoteTmux) run(args []string) error {
 // webRemote is the remote's state: where it reads the fleet, how it drives
 // tmux, and the suggestion cache.
 type webRemote struct {
-	fleet   *webFleet
-	token   string
-	replies []string
-	tmux    remoteTmux
-	suggest *remoteSuggestions
-	vimMode bool
+	fleet *webFleet
+	token string
+	// controlUsers is web.control_users, lowered (webcontrol.go); nil when
+	// unset. accessHost is web.cloudflare_access.hostname, for the Origin
+	// check on requests let in by sign-in.
+	controlUsers map[string]bool
+	accessHost   string
+	replies      []string
+	tmux         remoteTmux
+	suggest      *remoteSuggestions
+	vimMode      bool
 	// vimAssumed: vimMode is true only because no claude config file parsed
 	// (claudeVimModeDetail's parsed=false), not because editorMode says vim.
 	vimAssumed bool
@@ -334,13 +341,15 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		teardownLogf("remote: no claude settings file parsed (looked in %s); assuming vim mode, so sends are refused unless the footer shows -- INSERT --", where)
 	}
 	return &webRemote{
-		fleet:      fleet,
-		token:      token,
-		replies:    replies,
-		tmux:       execRemoteTmux{},
-		suggest:    newRemoteSuggestions(gen),
-		vimMode:    vim,
-		vimAssumed: assumed,
+		fleet:        fleet,
+		token:        token,
+		controlUsers: controlUserSet(cfg.Web.ControlUsers),
+		accessHost:   cfg.Web.CloudflareAccess.Hostname,
+		replies:      replies,
+		tmux:         execRemoteTmux{},
+		suggest:      newRemoteSuggestions(gen),
+		vimMode:      vim,
+		vimAssumed:   assumed,
 		vimFresh: func() bool {
 			v, a, _ := remoteExitVimMode()
 			return v && !a
@@ -383,6 +392,11 @@ func (r *webRemote) vimNormalMsg(msg string) string {
 // reads as a setup step rather than a dead link.
 func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 	setupReason := ""
+	if tokenErr != nil && len(r.controlUsers) > 0 {
+		// Sign-in still works; only the bearer token is off.
+		teardownLogf("remote: no token accepted, only sign-in by web.control_users: %v", tokenErr)
+		tokenErr = nil
+	}
 	if tokenErr != nil {
 		// The detail (which can name the key file) goes to the log only:
 		// the 503 below reaches callers who have not authenticated, so it
@@ -409,8 +423,8 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 				remoteError(w, http.StatusServiceUnavailable, "setup", setupReason)
 				return
 			}
-			if !r.authorized(req) {
-				remoteError(w, http.StatusUnauthorized, "token", "missing or wrong remote token")
+			if status, code, msg := r.admit(req); status != 0 {
+				remoteError(w, status, code, msg)
 				return
 			}
 			if req.Method == http.MethodPost && !strings.HasPrefix(req.Header.Get("Content-Type"), "application/json") {

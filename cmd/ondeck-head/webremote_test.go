@@ -2614,15 +2614,20 @@ func TestRemotePageAndServerAgreeOnCodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	control, err := os.ReadFile("webcontrol.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = append(src, control...)
 	// "episode" and "control" are emitted too, but the page has no special
 	// handling for them: they reach the user through the generic error toast.
-	for _, code := range []string{"token", "setup", "draft", "dismissed_draft", "dialog", "moved", "partial",
+	for _, code := range []string{"token", "not_allowed", "setup", "draft", "dismissed_draft", "dialog", "moved", "partial",
 		"vim_normal", "unrecognized", "not_cleared"} {
 		if !strings.Contains(page, "'"+code+"'") {
 			t.Errorf("the page never checks for code %q", code)
 		}
 		if !strings.Contains(string(src), `"`+code+`"`) {
-			t.Errorf("webremote.go never emits code %q", code)
+			t.Errorf("webremote.go and webcontrol.go never emit code %q", code)
 		}
 	}
 	for _, path := range []string{"send", "key"} {

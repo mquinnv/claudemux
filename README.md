@@ -798,8 +798,9 @@ web:
 
 Every request that comes through Cloudflare must carry a valid Access token for that
 application, or it gets a 403. That includes other Cloudflare setups, such as a tunnel
-that rewrites the Host header: they now get a 403 until you add the block. The phone
-remote still needs its own token on top of the sign-in. The glasses app can't sign in, so
+that rewrites the Host header: they now get a 403 until you add the block. To drive
+sessions from the phone remote with no token, list yourself in `web.control_users` (see
+[Answering from your phone](#answering-from-your-phone)). The glasses app can't sign in, so
 it can't use the tunnel. Cloudflare decrypts the traffic, your prompts and screens
 included.
 
@@ -1077,9 +1078,38 @@ calling it ended. Requests older than about 20 seconds, or from before the statu
 restarted, are not acted on, and the page says so when it can. A session needs its status
 pane (head) to be ended this way. Both need `web.control`.
 
-Because it types into your sessions, the remote is off unless you turn it on,
-and every API request also needs a token (the page itself loads without one),
-on top of the tailnet-only guard:
+Because it types into your sessions, the remote is off unless you turn it on.
+Once on, every API request must come from someone you listed, signed in, or carry
+a token. The page itself loads without either. The tailnet-only guard still applies.
+
+**Sign in (with Cloudflare Access).** Behind a
+[Cloudflare Tunnel with Access](#reaching-it-tailscale-and-what-else-works), list the
+people who may control sessions:
+
+```yaml
+web:
+  listen: 127.0.0.1:7474
+  control: true
+  control_users: [you@example.com]
+  cloudflare_access:
+    hostname: fleet.example.com
+    team: my-team
+    aud: <application AUD tag>
+```
+
+Sign in through Access and open `https://fleet.example.com/remote`. There is no token
+to find. The address comes from the token Access signs, never from a header. Entries
+are full addresses in plain ASCII, compared without regard to case; wildcards and bare
+domains are refused at startup. Someone who signs in but isn't listed can still read
+the status page. On `/remote` they see the address they signed in with, and the token
+box.
+
+What you accept: whoever can pass your Access login as a listed address can type into
+your sessions. With the token, they needed that too. Use a short Access session if that
+matters to you.
+
+**Token.** A setup with no Access uses a shared token instead. The glasses use the
+same one:
 
 ```yaml
 web:
@@ -1093,10 +1123,11 @@ web:
 ONDECK_REMOTE_TOKEN=<16+ bytes, e.g. from openssl rand -hex 16>
 ```
 
+With `control_users` set the token is optional: without it, only sign-in works.
 Open `http://<node>:7474/remote#token=<token>` on the phone once. The token is
 taken from the fragment (which never reaches the server), kept in the phone's
 browser storage, and stripped from the address bar (your browser's history may still keep
-the original link). Without a token set, the
+the original link). Without a token set, and no `control_users`, the
 page loads and states what's wrong (token not set, or too short). Full
 details go only to the file named by `ONDECK_TEARDOWN_LOG`, which is off by
 default; set it in the lobby's environment before starting the lobby.
@@ -1668,8 +1699,13 @@ web:
   off the web status page (see **Sharing the fleet on the tailnet** above).
   Default empty: every session shows.
 - `web.control` — serve the phone remote at `/remote` (see **Answering from your
-  phone** above). Default `false`. Also needs `ONDECK_REMOTE_TOKEN` (16+
-  bytes; hex from `openssl rand -hex 16` is easiest) in the lobby's environment or `summary.api_key_file`.
+  phone** above). Default `false`. Also needs `web.control_users`, or
+  `ONDECK_REMOTE_TOKEN` (16+ bytes; hex from `openssl rand -hex 16` is easiest) in
+  the lobby's environment or `summary.api_key_file`.
+- `web.control_users` — email addresses that may control sessions after signing in
+  through Cloudflare Access, with no token. Full ASCII addresses, compared without
+  regard to case; no wildcards or bare domains. Needs `web.control: true` and
+  `web.cloudflare_access`. Default empty.
 - `web.cloudflare_access` — `hostname`, `team` and `aud` for a Cloudflare Tunnel with
   Access (see **Reaching it** above). All three or none. Default empty: every request
   that comes through Cloudflare gets a 403.

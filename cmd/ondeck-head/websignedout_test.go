@@ -29,7 +29,7 @@ func pageSlice(t *testing.T, page, from, to string) string {
 // pollQueue against a scripted fetch. Each fetch answer comes from replies.
 const remoteSignedOutHarness = `
 const out = {};
-let token = 't';
+let token = 't', inside = true, checking = false;
 const store = { del() {} };
 const TOKEN_KEY = 'k';
 const els = {

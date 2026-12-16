@@ -944,6 +944,10 @@ if (wantNewSheet && !/token=/.test(location.hash)) history.replaceState(null, ''
 })();
 
 let token = hashToken || store.get(TOKEN_KEY) || '';
+// inside: the lobby lets this page in, by token or by sign-in. A saved
+// token counts until a call says otherwise. checking: asking the lobby
+// whether sign-in is enough; the token box waits for its answer.
+let inside = !!token, checking = !token;
 
 // Wide (desktop) layout: sidebar | center | screen. See the @media block.
 const WIDE = window.matchMedia('(min-width: 1200px)');
@@ -1002,7 +1006,10 @@ async function api(path, body, timeoutMs) {
   const timer = setTimeout(() => ctl.abort(), timeoutMs || API_TIMEOUT_MS);
   // redirect: 'manual' keeps a Cloudflare Access login redirect from being
   // followed across origins; it comes back as an opaque redirect instead.
-  const opts = { headers: { 'Authorization': 'Bearer ' + token }, signal: ctl.signal, redirect: 'manual' };
+  // X-Ondeck-Remote tells the lobby the call came from this page; another
+  // site cannot add it without a preflight the lobby never answers.
+  const opts = { headers: { 'X-Ondeck-Remote': '1' }, signal: ctl.signal, redirect: 'manual' };
+  if (token) opts.headers['Authorization'] = 'Bearer ' + token;
   if (isPost) {
     opts.method = 'POST';
     opts.headers['Content-Type'] = 'application/json';
@@ -1291,7 +1298,7 @@ window.addEventListener('error', ev => globalError(ev.error || new Error(ev.mess
 
 async function pollQueue() {
   clearTimeout(queueTimer);
-  if (!token) return;
+  if (!inside) return;
   const seq = ++queueSeq;
   let q;
   try {
@@ -1300,7 +1307,7 @@ async function pollQueue() {
     try { handleApiFailure(e); } catch (e2) { pageError(e2); }
   } finally {
     // Only the newest poll re-arms, so overlapping calls don't stack timers.
-    if (seq === queueSeq && token) {
+    if (seq === queueSeq && inside) {
       clearTimeout(queueTimer);
       queueTimer = setTimeout(pollQueue, document.hidden ? 15000 : 2000);
     }
@@ -1347,7 +1354,7 @@ function applyPriorityHolds() {
 async function pollDetail() {
   clearTimeout(detailTimer);
   const name = S.current;
-  if (!name || !token) { S.detail = null; render(); return; }
+  if (!name || !inside) { S.detail = null; render(); return; }
   const seq = ++detailSeq;
   let rearm = true;
   try {
@@ -1381,7 +1388,7 @@ async function pollDetail() {
 const OFF_MSG = 'Remote control is off or this device isn’t allowed';
 // Failures that are about the connection or the lobby as a whole, not
 // one session's detail.
-const isGlobalFailure = e => e.code === 'token' || e.code === 'setup' || e.code === 'offline' || e.code === 'signedout' || e.status === 403 || e.status === 404;
+const isGlobalFailure = e => e.code === 'token' || e.code === 'not_allowed' || e.code === 'setup' || e.code === 'offline' || e.code === 'signedout' || e.status === 403 || e.status === 404;
 
 // The notice for an expired sign-in. It is its own element, outside the
 // views, so a draft in the composer is never touched, and nothing reloads
@@ -1393,7 +1400,7 @@ function setSignedOut(on) { $('signedout').hidden = !on; }
 function handleApiFailure(e) {
   // Any HTTP answer proves the lobby is reachable, even after an offline poll.
   if (e.status > 0) S.online = true;
-  if (e.code === 'token') { token = ''; store.del(TOKEN_KEY); S.setupError = 'That token was refused.'; render(); return; }
+  if (e.code === 'token' || e.code === 'not_allowed') { refused(e); return; }
   if (e.code === 'setup') { S.setupError = e.message; renderSetup(true); return; }
   if (e.code === 'offline') { S.online = false; render(); return; }
   if (e.code === 'signedout') { setSignedOut(true); return; }
@@ -1420,16 +1427,43 @@ function handleWriteFailure(e, name) {
   return false;
 }
 
-// With no token yet, ask the lobby once anyway: if it isn't set up for
-// remote control, say so before asking for a token it can't accept.
-async function probeSetup() {
+// refused: the lobby turned this page away. A saved token is dropped and
+// sign-in is tried once more before the token box shows. not_allowed means
+// signed in but not listed; its message names who you are signed in as.
+function refused(e) {
+  if (checking || !inside) return;
+  const had = !!token;
+  token = ''; store.del(TOKEN_KEY); inside = false;
+  const why = had ? 'That token was refused.' : '';
+  if (e.code === 'not_allowed') { S.setupError = (why ? why + ' ' : '') + e.message; render(); return; }
+  if (had) { probeSetup(why); return; }
+  S.setupError = why; render();
+}
+
+// With no token yet, ask the lobby whether sign-in is enough. If it is, the
+// page opens with no token box. If the lobby isn't set up for remote
+// control, say so before asking for a token it can't accept. why is shown
+// with the token box if it comes to that.
+async function probeSetup(why) {
+  checking = true; render();
+  let e = null;
   try { await api('/api/remote/queue'); }
-  catch (e) {
-    if (e.code === 'setup') { S.setupError = e.message; renderSetup(true); }
-    else if (e.status === 403 || e.status === 404) { S.setupError = OFF_MSG + ' (HTTP ' + e.status + ').'; render(); }
-    else if (e.code === 'offline') { S.online = false; render(); }
-    else if (e.code !== 'token' && e.status !== 401) console.error('setup probe:', e);
+  catch (err) { e = err; }
+  if (!e) {
+    checking = false; inside = true; S.setupError = '';
+    pollQueue();
+    openPendingNewSheet();
+    return;
   }
+  // An expired login: the signed-out notice says to reload.
+  if (e.code === 'signedout') { setSignedOut(true); return; }
+  checking = false;
+  if (why) S.setupError = why;
+  if (e.code === 'setup') { S.setupError = e.message; renderSetup(true); }
+  else if (e.code === 'not_allowed') { S.setupError = (why ? why + ' ' : '') + e.message; render(); }
+  else if (e.status === 403 || e.status === 404) { S.setupError = OFF_MSG + ' (HTTP ' + e.status + ').'; render(); }
+  else if (e.code === 'offline') { S.online = false; render(); }
+  else { if (e.code !== 'token' && e.status !== 401) console.error('setup probe:', e); render(); }
 }
 
 $('signedoutReload').onclick = () => location.reload();
@@ -1597,17 +1631,27 @@ function render() {
   lbl.className = 'lbl';
   lbl.textContent = S.conduct ? 'Conduct' : 'Paused';
   cb.replaceChildren(ico, lbl);
-  document.body.classList.toggle('no-token', !token);
-  $('sidebar').classList.toggle('hidden', !token);
-  document.body.classList.toggle('sw', !!token && swShown());
-  document.body.classList.toggle('sv', !!token && WIDE.matches && !swShown());
-  if (!token) { renderSetup(false); return; }
+  document.body.classList.toggle('no-token', !inside);
+  $('sidebar').classList.toggle('hidden', !inside);
+  document.body.classList.toggle('sw', inside && swShown());
+  document.body.classList.toggle('sv', inside && WIDE.matches && !swShown());
+  if (checking) { renderChecking(); return; }
+  if (!inside) { renderSetup(false); return; }
   if (WIDE.matches) renderSidebar();
   if (!$('sheet').classList.contains('hidden')) renderSheet();
   if (swShown()) { renderSwitchboard(); return; }
   if (WIDE.matches) { renderSessionView(); return; }
   if (!S.current) { renderEmpty(); return; }
   renderDetail();
+}
+
+// renderChecking is the page while the lobby is asked about sign-in.
+function renderChecking() {
+  $('composer').classList.add('hidden');
+  const m = $('main'); m.textContent = '';
+  const box = el('div', 'setup');
+  box.append(el('p', null, 'Checking your sign-in…'));
+  m.append(box);
 }
 
 function renderSetup(isSetupErr) {
@@ -1629,7 +1673,7 @@ function renderSetup(isSetupErr) {
   const go = el('button', 'cbtn go', 'Connect'); go.style.width = '100%';
   go.onclick = () => {
     const v = input.value.trim(); if (!v) return;
-    token = v; S.setupError = '';
+    token = v; inside = true; S.setupError = '';
     if (!store.set(TOKEN_KEY, v)) toast(NO_STORE_MSG, { err: true, duration: 6000 });
     pollQueue();
     openPendingNewSheet();
@@ -1640,7 +1684,7 @@ function renderSetup(isSetupErr) {
 }
 
 function renderEmpty() {
-  if (token && swShown()) { renderSwitchboard(); return; }
+  if (inside && swShown()) { renderSwitchboard(); return; }
   $('composer').classList.add('hidden');
   setComposerHeight();
   const m = $('main'); m.textContent = '';
@@ -3181,7 +3225,7 @@ function swRenderPreview() {
 // once the view, the layout or the selection moves on.
 async function pollPreview() {
   clearTimeout(PV.timer);
-  const live = () => token && swShown() && S.previewOn;
+  const live = () => inside && swShown() && S.previewOn;
   const s = byName(S.sel);
   if (!live() || !s || s.sleeping || !s.pane) { PV.seq++; PV.name = s && live() ? s.name : ''; PV.data = null; PV.err = ''; return; }
   const name = s.name, seq = ++PV.seq;
@@ -3243,7 +3287,7 @@ function closeNewSheet() { $('newSheet').classList.add('hidden'); }
 // reopen once a token is entered in setup.
 function closeNewSheetFor(e) {
   closeNewSheet();
-  if (e.code === 'token' || e.code === 'setup') wantNewSheet = true;
+  if (e.code === 'token' || e.code === 'not_allowed' || e.code === 'setup') wantNewSheet = true;
 }
 async function loadProjects() {
   const seq = ++newLoadSeq;
@@ -4406,7 +4450,7 @@ $('helpBtn').onclick = () => showHelp();
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']);
 const REPEAT_KEYS = new Set(['j', 'k', 'ArrowDown', 'ArrowUp']);
 function onShortcut(e) {
-  if (!WIDE.matches || !token) return;
+  if (!WIDE.matches || !inside) return;
   // ⌘/Ctrl chords work even from a text box. The browser may keep ⌘N for
   // itself (Chrome does outside an installed app); n is the fallback.
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.isComposing) {
@@ -4477,8 +4521,7 @@ window.addEventListener('resize', measureHead);
 measureHead();
 
 render();
-if (token) pollQueue(); else probeSetup();
-if (token) openPendingNewSheet();
+if (inside) { pollQueue(); openPendingNewSheet(); } else probeSetup();
 if (storeFailed) toast(NO_STORE_MSG, { err: true, duration: 6000 });
 })();
 </script>

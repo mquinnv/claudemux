@@ -275,7 +275,8 @@ type WebConfig struct {
 	// that can TYPE INTO your sessions, so it is off by default and, once on,
 	// still refuses every API request (/api/remote/*) without the
 	// ONDECK_REMOTE_TOKEN secret, or CLAUDEMUX_REMOTE_TOKEN (read like the
-	// API key: environment first, then summary.api_key_file).
+	// API key: environment first, then summary.api_key_file), unless the
+	// caller signed in as one of ControlUsers.
 	// The status page is for teammates; the remote is for you.
 	Control bool `yaml:"control"`
 	// Replies are the canned answers the remote offers when a session is
@@ -287,6 +288,11 @@ type WebConfig struct {
 	// CloudflareAccess lets a Cloudflare Tunnel in, for requests signed in
 	// through Access (webaccess.go). Empty refuses every tunnel request.
 	CloudflareAccess CloudflareAccessConfig `yaml:"cloudflare_access"`
+	// ControlUsers are the people who may control sessions after signing in
+	// through Cloudflare Access, with no token (webcontrol.go). Full email
+	// addresses, ASCII only, compared without regard to case. It needs
+	// Control and CloudflareAccess.
+	ControlUsers []string `yaml:"control_users"`
 }
 
 // remoteTokenKey is the env-file key holding the shared secret for the /remote/
@@ -576,6 +582,9 @@ func (c Config) validate() error {
 		return err
 	}
 	if err := c.Web.CloudflareAccess.validate(); err != nil {
+		return err
+	}
+	if err := c.Web.validateControlUsers(); err != nil {
 		return err
 	}
 	if len(c.Web.Replies) > webMaxReplies {
