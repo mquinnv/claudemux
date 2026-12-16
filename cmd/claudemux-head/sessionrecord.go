@@ -57,6 +57,10 @@ type sessionRecord struct {
 	// Account is the claude account the session runs on (@claudemux_account).
 	// Restore and resume pass it back with -a so the session keeps its config dir.
 	Account string `json:"account,omitempty"`
+	// ClosedAt is the unix time the session was deliberately closed. Set only
+	// on records kept in the closed directory (closedrecord.go); a live
+	// heartbeat never carries it.
+	ClosedAt int64 `json:"closed_at,omitempty"`
 }
 
 // loadedRecord pairs a record with the file it came from, so the lobby can
