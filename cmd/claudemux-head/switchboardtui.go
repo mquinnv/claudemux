@@ -161,6 +161,10 @@ type swSnapshotMsg struct {
 	// error: standby is a local flag, and a wedged tmux is no reason to drop a
 	// key the user pressed.
 	conductReq string
+	// switcherHold is the raw @claudemux_switcher value — the session
+	// switcher popup's heartbeat. Like conductReq it survives a fleet-listing
+	// error, so the lobby never loses track of an open popup.
+	switcherHold string
 	// sleepers are the sleep records on disk and liveIDs each live session's
 	// claude session id (from the pane map), read alongside the listings so
 	// Update can merge them (mergeSleepers). Left empty on a listing error.
@@ -361,6 +365,9 @@ type swModel struct {
 	// Empty at startup, which needs no seeding — anything left in the option
 	// from before this lobby existed is stale by then (see parseConductRequest).
 	conductReq string
+	// switcherHold is the latest popup heartbeat, copied from every snapshot;
+	// switcherHeld says whether it is still fresh.
+	switcherHold string
 	// standby stops all conducting (space toggles it): the lobby keeps
 	// showing live states but the conductor is never stepped, so the user
 	// can sit and look at the fleet without being dispatched.
@@ -936,7 +943,8 @@ func swPollCmd(selfPane string, rlPaths map[string]string) tea.Cmd {
 		}
 		// Read ahead of the listings so a head's toggle still lands on a poll
 		// whose fleet listing fails — see swSnapshotMsg.conductReq.
-		msg := swSnapshotMsg{at: time.Now(), rl: rls, rlErr: rlErrs, conductReq: readConductRequestOption(ctx)}
+		msg := swSnapshotMsg{at: time.Now(), rl: rls, rlErr: rlErrs, conductReq: readConductRequestOption(ctx),
+			switcherHold: readSwitcherOption(ctx)}
 		// Sleep records before the listings: sleepCmd writes the record and
 		// then kills, so a record seen here was written before the listing
 		// that may still show its session (see swSleepStaleGrace).
@@ -1237,6 +1245,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				a.applyRateLimits(msg, acct)
 			}
 		}
+		m.switcherHold = msg.switcherHold
 		// Apply a head's space before publishing below, so the mode this poll
 		// announces already includes a toggle this same poll picked up rather
 		// than lagging it by a beat. The token is the raw request value: the
@@ -1329,7 +1338,8 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// mid-checklist) would yank the user off the prompt, and dispatching
 		// while a launch is in flight would race the switch the launch is
 		// about to issue itself. It also sits out undeferHold: the session the
-		// user just told why it is unblocked would otherwise pull them in.
+		// user just told why it is unblocked would otherwise pull them in. And
+		// the switcher popup: the user is choosing where to go.
 		pv := m.previewCmd()
 		now := time.Now()
 		// Before the conductor: a note typed now starts undeferHold, which
@@ -1341,7 +1351,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// An enter-wake in flight is about to switch the client itself
 		// (woke): stepping now would move it first, and the wake's switch
 		// would then yank it back.
-		if !m.standby && !m.creating && !m.finding && !m.createBusy && !m.deferring && !m.undeferHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0 {
+		if !m.standby && !m.creating && !m.finding && !m.createBusy && !m.deferring && !m.undeferHeld(now) && !m.switcherHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0 {
 			if act, ok := m.cond.step(m.snap, now); ok {
 				return m, tea.Batch(swNextTick(),
 					swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target)), pv, pub, restoreScan, creditCmd, wakes)

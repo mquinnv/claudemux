@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -101,4 +103,18 @@ func switcherFilter(rows []swSession, query string) []swSession {
 		}
 	}
 	return out
+}
+
+// switcherHeld reports whether the switcher popup's heartbeat is fresh: while
+// it is, the conductor sits out.
+func (m swModel) switcherHeld(now time.Time) bool { return switcherHoldFresh(m.switcherHold, now) }
+
+// readSwitcherOption fetches the raw popup heartbeat for the lobby's poll.
+// -q keeps an unset option from being an error; any failure reads as no hold.
+func readSwitcherOption(ctx context.Context) string {
+	out, err := exec.CommandContext(ctx, "tmux", "show-option", "-gqv", switcherOption).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
