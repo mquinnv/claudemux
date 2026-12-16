@@ -306,8 +306,8 @@ the skipped sessions in the usual order. To stay out of a session, defer it.
 session most-recently-used first. `claudemux switch` binds it to `M-S` in tmux (again, unless
 that key is already bound). iTerm2 needs a one-time mapping so the shortcut reaches tmux:
 Settings → Keys → Key Bindings → `⌘⇧S` → Send Escape Sequence → `S`. In the popup, `Enter`
-switches to the highlighted session, `Esc` cancels, `/` filters by name, `1`–`9` jump straight
-to a row, and pressing Cmd+Shift+S again moves down. While the popup is open the lobby's
+switches to the highlighted session, `Esc` cancels, `j`/`k` (or the arrow keys) move the
+highlight, `/` filters by name, `1`–`9` jump straight to a row, and pressing Cmd+Shift+S again moves down. While the popup is open the lobby's
 conductor holds still, so it won't carry you off to another session mid-pick. `Cmd+S` /
 `prefix + S` (skip to the lobby) is unchanged.
 

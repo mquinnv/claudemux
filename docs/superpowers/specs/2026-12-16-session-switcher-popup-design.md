@@ -69,7 +69,7 @@ conductor sees a manual move — the existing walk-away / paused logic applies
 unchanged (escortee snoozed, conductor paused until hand-back).
 
 **Conductor hold.** While open, the switcher sets a server option
-`@claudemux_switcher` to `<client>:<unix-ts>`, refreshed every second, and
+`@claudemux_switcher` to `<client><TAB><unix-ts>` (tab-separated), refreshed every second, and
 unsets it on exit. The lobby adds `!m.switcherHeld(now)` to the existing
 "conductor sits out" condition (`switchboardtui.go` ~L1342); a value older
 than 3s counts as absent so a killed popup cannot wedge the conductor. The

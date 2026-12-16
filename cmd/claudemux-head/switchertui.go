@@ -2,10 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -30,7 +31,8 @@ type switcherModel struct {
 
 	filter    string
 	filtering bool
-	errLine   string
+	errLine   string // last failed switch; cleared by the next key
+	pollErr   string // last failed listing; cleared by the next good one
 
 	width, height int
 
@@ -60,27 +62,44 @@ func (m switcherModel) rows() []swSession { return switcherFilter(m.all, m.filte
 // applySnapshot installs a fresh listing, keeping the highlighted row by name.
 // The first snapshot places the cursor via switcherStartIndex.
 func (m switcherModel) applySnapshot(sessions []swSession, last map[string]int64, current string) (switcherModel, tea.Cmd) {
-	prev := ""
-	if vis := m.rows(); m.loaded && m.sel >= 0 && m.sel < len(vis) {
-		prev = vis[m.sel].Name
-	}
+	prev := m.selectedName()
 	m.all = switcherOrder(sessions, last, current)
 	m.last, m.cur = last, current
-	vis := m.rows()
-	switch {
-	case !m.loaded:
-		m.sel = switcherStartIndex(vis, current)
-	default:
-		m.sel = 0
-		for i, r := range vis {
-			if r.Name == prev {
-				m.sel = i
-				break
-			}
-		}
+	if !m.loaded {
+		m.sel = switcherStartIndex(m.rows(), current)
+	} else {
+		m = m.reselect(prev)
 	}
 	m.loaded = true
+	m.pollErr = ""
 	return m, nil
+}
+
+// selectedName is the highlighted row's session, or "" when none is.
+func (m switcherModel) selectedName() string {
+	if vis := m.rows(); m.sel >= 0 && m.sel < len(vis) {
+		return vis[m.sel].Name
+	}
+	return ""
+}
+
+// reselect points the cursor at the row named prev after the visible rows
+// changed (refresh or filter edit). If that row is gone it falls back to the
+// first row that is not the current session, since Enter there is a no-op.
+func (m switcherModel) reselect(prev string) switcherModel {
+	vis := m.rows()
+	fallback := -1
+	for i, r := range vis {
+		if r.Name == prev && prev != "" {
+			m.sel = i
+			return m
+		}
+		if fallback < 0 && r.Name != m.cur {
+			fallback = i
+		}
+	}
+	m.sel = max(fallback, 0)
+	return m
 }
 
 func (m switcherModel) Init() tea.Cmd {
@@ -99,7 +118,10 @@ func (m switcherModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(switcherPollCmd(m.client, m.now), switcherTickCmd())
 	case switcherSnapMsg:
 		if msg.err != nil {
-			return m, nil // keep the previous list; try again next tick
+			// Keep the previous list and try again next tick, but say why
+			// the list is stale (or, before the first, missing).
+			m.pollErr = msg.err.Error()
+			return m, nil
 		}
 		return m.applySnapshot(msg.sessions, msg.last, msg.current)
 	case tea.KeyMsg:
@@ -134,17 +156,20 @@ func (m switcherModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if s == "ctrl+c" {
 		return m, tea.Quit
 	}
+	m.errLine = "" // a failed switch is old news once the user acts again
 	if m.filtering {
+		prev := m.selectedName()
 		switch k.Type {
 		case tea.KeyEsc:
-			m.filter, m.filtering, m.sel = "", false, 0
+			m.filter, m.filtering = "", false
+			m = m.reselect(prev)
 		case tea.KeyEnter:
 			return m.choose(m.sel)
 		case tea.KeyBackspace:
 			if r := []rune(m.filter); len(r) > 0 {
 				m.filter = string(r[:len(r)-1])
 			}
-			m.sel = 0
+			m = m.reselect(prev)
 		case tea.KeyUp, tea.KeyShiftTab:
 			m = m.move(-1)
 		case tea.KeyDown, tea.KeyTab:
@@ -152,7 +177,7 @@ func (m switcherModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case tea.KeyRunes, tea.KeySpace:
 			if !k.Alt {
 				m.filter += string(k.Runes)
-				m.sel = 0
+				m = m.reselect(prev)
 			} else if s == "alt+S" {
 				m = m.move(1)
 			}
@@ -183,30 +208,51 @@ func (m switcherModel) View() string {
 	if w <= 0 {
 		w = 80
 	}
-	var b strings.Builder
-	b.WriteString(swFaint.Render(ansi.Truncate("Switch session — enter go · / filter · esc cancel", w, "…")))
-	b.WriteString("\n")
+	head := []string{swFaint.Render(ansi.Truncate("Switch session — enter go · / filter · esc cancel", w, "…"))}
 	if m.filtering || m.filter != "" {
-		b.WriteString(ansi.Truncate("/"+m.filter, w, "…") + "\n")
+		head = append(head, ansi.Truncate("/"+m.filter, w, "…"))
 	}
 	vis := m.rows()
-	others := 0
-	for _, r := range vis {
-		if r.Name != m.cur {
-			others++
+	switch {
+	case !m.loaded:
+		head = append(head, "loading…")
+	case !switcherHasOther(vis, m.cur):
+		head = append(head, "no other sessions")
+	}
+	var tail []string
+	for _, e := range []string{m.pollErr, m.errLine} {
+		if e != "" {
+			tail = append(tail, ansi.Truncate("error: "+e, w, "…"))
 		}
 	}
-	if others == 0 {
-		b.WriteString("no other sessions\n")
+	// bubbletea keeps only the last height lines of a taller view, which
+	// would cut the header and possibly the selection: show a window of rows
+	// that holds the selected one.
+	first, last := 0, len(vis)
+	if m.height > 0 {
+		budget := max(m.height-len(head)-len(tail), 1)
+		if last > budget {
+			first = max(m.sel-budget+1, 0)
+			last = first + budget
+		}
 	}
 	now := m.now()
-	for i, s := range vis {
-		b.WriteString(m.renderRow(i, s, i == m.sel, now, w) + "\n")
+	lines := head
+	for i := first; i < last; i++ {
+		lines = append(lines, m.renderRow(i, vis[i], i == m.sel, now, w))
 	}
-	if m.errLine != "" {
-		b.WriteString(ansi.Truncate("error: "+m.errLine, w, "…") + "\n")
+	lines = append(lines, tail...)
+	return strings.Join(lines, "\n")
+}
+
+// switcherHasOther reports whether rows hold any session but current.
+func switcherHasOther(rows []swSession, current string) bool {
+	for _, r := range rows {
+		if r.Name != current {
+			return true
+		}
 	}
-	return b.String()
+	return false
 }
 
 func (m switcherModel) renderRow(i int, s swSession, selected bool, now time.Time, w int) string {
@@ -258,7 +304,21 @@ func switcherSwitch(client, target string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_, err := swTmux(ctx, "switch-client", "-c", client, "-t", "="+target)
-	return err
+	return switcherExecErr(err)
+}
+
+// switcherExecErr puts tmux's own explanation (its stderr, on one line) in
+// front of a bare "exit status 1"; other errors pass through unchanged.
+func switcherExecErr(err error) error {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return err
+	}
+	msg := strings.Join(strings.Fields(string(ee.Stderr)), " ")
+	if msg == "" {
+		return err
+	}
+	return fmt.Errorf("%s (%w)", msg, err)
 }
 
 // switcherStamp refreshes the heartbeat the lobby's conductor reads.
@@ -297,9 +357,25 @@ func switcherPollCmd(client string, now func() time.Time) tea.Cmd {
 		if err != nil {
 			return switcherSnapMsg{err: err}
 		}
-		snap := buildSwSnapshot(sessOut, paneOut, clientOut, os.Getenv("TMUX_PANE"))
-		return switcherSnapMsg{sessions: snap.Sessions, last: parseLastAttached(lastOut), current: snap.Clients[client]}
+		msg := switcherSnapshotFrom(sessOut, paneOut, clientOut, client)
+		msg.last = parseLastAttached(lastOut)
+		return msg
 	}
+}
+
+// switcherSnapshotFrom builds the popup's rows from the lobby's listings. A
+// popup job has no TMUX_PANE, so buildSwSnapshot cannot spot the lobby by its
+// pane; drop it by name instead, or it would lead the list (Cmd+S visits it
+// constantly, so it is nearly always the most recently attached).
+func switcherSnapshotFrom(sessOut, paneOut, clientOut, client string) switcherSnapMsg {
+	snap := buildSwSnapshot(sessOut, paneOut, clientOut, "")
+	rows := make([]swSession, 0, len(snap.Sessions))
+	for _, s := range snap.Sessions {
+		if s.Name != swLobbySession {
+			rows = append(rows, s)
+		}
+	}
+	return switcherSnapMsg{sessions: rows, current: snap.Clients[client]}
 }
 
 // runSwitcher is the `switcher` subcommand, run inside tmux display-popup.

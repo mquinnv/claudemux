@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -159,5 +161,170 @@ func TestSwitcherOnlyCurrentSessionIsNoOp(t *testing.T) {
 	}
 	if !strings.Contains(m.View(), "no other sessions") {
 		t.Fatalf("view lacks 'no other sessions':\n%s", m.View())
+	}
+}
+
+// Popup jobs have no TMUX_PANE, so the lobby cannot be found by pane; it must
+// still be dropped by name or it leads the list (Cmd+S visits it constantly).
+func TestSwitcherSnapshotHidesLobby(t *testing.T) {
+	sessOut := swLobbySession + "\tIdle\t1754700000\t37\t\t\t\t\t\t\t\t\t\t\n" +
+		"api\tIdle\t1754700000\t37\t\t\t\t\t\t\t\t\t\t\n"
+	paneOut := swLobbySession + "\t%1\tclaudemux-head\tt\n" +
+		"api\t%2\tclaudemux-head\tt\n"
+	clientOut := "c1\tapi\t" + swLobbySession + "\n"
+	msg := switcherSnapshotFrom(sessOut, paneOut, clientOut, "c1")
+	if msg.err != nil {
+		t.Fatal(msg.err)
+	}
+	for _, s := range msg.sessions {
+		if s.Name == swLobbySession {
+			t.Fatalf("lobby listed: %+v", swNames(msg.sessions))
+		}
+	}
+	if got := swNames(msg.sessions); len(got) != 1 || got[0] != "api" {
+		t.Fatalf("sessions = %v, want [api]", got)
+	}
+	if msg.current != "api" {
+		t.Fatalf("current = %q, want api", msg.current)
+	}
+}
+
+// bubbletea keeps only the last height lines of a taller View, which would cut
+// the header; the rows must window around the selection instead.
+func TestSwitcherViewScrollsToSelection(t *testing.T) {
+	names := []string{"c"}
+	for i := 0; i < 40; i++ {
+		names = append(names, fmt.Sprintf("s%02d", i))
+	}
+	m := newTestSwitcher(swRows(names...), "c", nil)
+	m.height = 10
+	for i := 0; i < 30; i++ {
+		m, _ = swRune(m, "j")
+	}
+	sel := m.rows()[m.sel].Name
+	v := m.View()
+	lines := strings.Split(v, "\n")
+	if len(lines) > m.height {
+		t.Fatalf("view is %d lines, height %d:\n%s", len(lines), m.height, v)
+	}
+	if strings.HasSuffix(v, "\n") {
+		t.Fatal("view ends with a newline")
+	}
+	if !strings.Contains(lines[0], "Switch session") {
+		t.Fatalf("header not first:\n%s", v)
+	}
+	if !strings.Contains(v, sel) {
+		t.Fatalf("selected %q not in view:\n%s", sel, v)
+	}
+	// With a filter and an error line the budget still holds.
+	m.errLine = "boom"
+	m, _ = swRune(m, "/")
+	if n := len(strings.Split(m.View(), "\n")); n > m.height {
+		t.Fatalf("filter+error view is %d lines, height %d", n, m.height)
+	}
+	if !strings.Contains(m.View(), m.rows()[m.sel].Name) {
+		t.Fatalf("selection lost with filter line:\n%s", m.View())
+	}
+}
+
+func TestSwitcherExecErrText(t *testing.T) {
+	err := switcherExecErr(&exec.ExitError{Stderr: []byte("can't find session:\n  nope\n")})
+	if got := err.Error(); !strings.Contains(got, "can't find session: nope") {
+		t.Fatalf("error = %q", got)
+	}
+	plain := errors.New("context deadline exceeded")
+	if got := switcherExecErr(plain); got != plain {
+		t.Fatalf("non-exit error rewritten: %v", got)
+	}
+	if switcherExecErr(nil) != nil {
+		t.Fatal("nil error became non-nil")
+	}
+	if got := switcherExecErr(&exec.ExitError{}).Error(); got == "" {
+		t.Fatal("empty stderr gave empty error")
+	}
+}
+
+func TestSwitcherFilterKeepsSelectionByName(t *testing.T) {
+	m := newTestSwitcher(swRows("c", "a", "b"), "c", nil)
+	m, _ = swRune(m, "j") // a -> b
+	m, _ = swRune(m, "/")
+	m, _ = swRune(m, "b")
+	if got := m.rows()[m.sel].Name; got != "b" {
+		t.Fatalf("after typing, selected %q, want b", got)
+	}
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	if got := m.rows()[m.sel].Name; got != "b" {
+		t.Fatalf("after backspace, selected %q, want b", got)
+	}
+	m, _ = swRune(m, "b")
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if got := m.rows()[m.sel].Name; got != "b" {
+		t.Fatalf("after esc, selected %q, want b", got)
+	}
+	// The selected row filtered away: fall back to the first non-current row.
+	m = newTestSwitcher(swRows("cat", "can", "x"), "cat", nil)
+	m, _ = swRune(m, "j") // can -> x
+	m, _ = swRune(m, "/")
+	m, _ = swRune(m, "ca")
+	if got := m.rows()[m.sel].Name; got != "can" {
+		t.Fatalf("fallback selected %q, want can", got)
+	}
+}
+
+func TestSwitcherErrLineClears(t *testing.T) {
+	m := newTestSwitcher(swRows("c", "a"), "c", func(c, t string) error { return errors.New("boom") })
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !strings.Contains(m.View(), "boom") {
+		t.Fatal("setup: no error shown")
+	}
+	m, _ = swRune(m, "j")
+	if strings.Contains(m.View(), "boom") {
+		t.Fatalf("error survived a key:\n%s", m.View())
+	}
+	nm, _ := m.Update(switcherSnapMsg{err: errors.New("list failed")})
+	m = nm.(switcherModel)
+	if !strings.Contains(m.View(), "list failed") {
+		t.Fatalf("poll error not shown:\n%s", m.View())
+	}
+	nm, _ = m.Update(switcherSnapMsg{sessions: swRows("c", "a"), last: map[string]int64{}, current: "c"})
+	m = nm.(switcherModel)
+	if strings.Contains(m.View(), "list failed") {
+		t.Fatalf("poll error survived a good snapshot:\n%s", m.View())
+	}
+}
+
+func TestSwitcherLoadingUntilFirstSnapshot(t *testing.T) {
+	m := newSwitcherModel("c1", nil)
+	m.now = func() time.Time { return swTestNow }
+	v := m.View()
+	if !strings.Contains(v, "loading") || strings.Contains(v, "no other sessions") {
+		t.Fatalf("pre-snapshot view:\n%s", v)
+	}
+	nm, _ := m.Update(switcherSnapMsg{err: errors.New("no server running")})
+	v = nm.(switcherModel).View()
+	if !strings.Contains(v, "no server running") || strings.Contains(v, "no other sessions") {
+		t.Fatalf("failed-first-poll view:\n%s", v)
+	}
+}
+
+func TestSwitcherKeysOnEmptyFilteredList(t *testing.T) {
+	called := false
+	m := newTestSwitcher(swRows("c", "a", "b"), "c", func(c, t string) error { called = true; return nil })
+	m, _ = swRune(m, "/")
+	m, _ = swRune(m, "zzz")
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyDown})
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyUp})
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m.filtering = false // leave filter mode, keeping the empty result
+	for _, k := range []string{"j", "k", "1", "9"} {
+		var cmd tea.Cmd
+		m, cmd = swRune(m, k)
+		if isQuit(cmd) {
+			t.Fatalf("%q quit on an empty list", k)
+		}
+		_ = m.View()
+	}
+	if called {
+		t.Fatal("switched on an empty list")
 	}
 }

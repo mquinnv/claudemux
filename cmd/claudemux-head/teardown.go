@@ -1196,7 +1196,7 @@ func clientsOnSession(listing, session string) []string {
 // session merely prefixed "switchboard…" can't be selected by accident.
 func rescueSwitches(client string) [][]string {
 	return [][]string{
-		{"switch-client", "-c", client, "-t", "=switchboard"},
+		{"switch-client", "-c", client, "-t", "=" + swLobbySession},
 		{"switch-client", "-c", client, "-l"},
 	}
 }
