@@ -1631,7 +1631,7 @@ close the cheatsheet and return to the head. Session-action keys are inactive
 while help is open; `Ctrl+C` still quits. The switchboard pauses conducting
 while its cheatsheet is open.
 
-`q`, `ctrl+c` and `esc` quit instead, and quitting **closes the pane**: the head
+`q` and `ctrl+c` quit instead (`esc` only cancels an armed close; it never quits), and quitting **closes the pane**: the head
 is the pane's program, and a clean exit is not the failure that
 `remain-on-exit` keeps a pane open for. Nothing else is harmed — `claude` and
 the shell pane carry on — but the only way back is a new session, which is what

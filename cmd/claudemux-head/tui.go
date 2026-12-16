@@ -1956,11 +1956,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "c":
 			return m.claudeRestartKey()
 		case "esc":
-			// esc cancels an armed teardown rather than quitting: a key that
-			// arms a kill-session needs a way out, and adding a second cancel
-			// key to a four-key TUI would be worse. An empty note is a no-op
-			// for teardownChip's TTL branch, so this doesn't leave a stray
-			// abort reason on the status line.
+			// esc cancels an armed teardown and does nothing else. It used to
+			// quit the head when nothing was armed, and a quit closes the pane
+			// (remain-on-exit is `failed`), so a reflexive esc in the head
+			// left the session headless. q quits; esc only backs out. An
+			// empty note is a no-op for teardownChip's TTL branch, so this
+			// doesn't leave a stray abort reason on the status line.
 			if m.teardown != teardownIdle {
 				if m.killing() {
 					// claude is already gone and the kill is running: it
@@ -1975,7 +1976,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m.abortTeardown("", time.Now()), nil
 			}
-			return m, tea.Quit
+			return m, nil
 		case "R":
 			// Restart in place: quit, and let main re-exec the binary from
 			// disk. Without it the only way to pick up a rebuilt head is to

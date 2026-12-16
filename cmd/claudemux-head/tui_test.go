@@ -3094,15 +3094,13 @@ func TestEscCancelsTeardown(t *testing.T) {
 	}
 }
 
-// With no teardown armed, esc still quits — the pre-existing binding.
-func TestEscQuitsWhenIdle(t *testing.T) {
+// With no teardown armed, esc does nothing. A quit closes the head's pane,
+// and a reflexive esc must never leave the session headless; q quits.
+func TestEscDoesNotQuitWhenIdle(t *testing.T) {
 	m := teardownTestModel()
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if cmd == nil {
-		t.Fatal("esc did not quit from teardownIdle")
-	}
-	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Errorf("esc issued %T, want tea.QuitMsg", cmd())
+	if cmd != nil {
+		t.Errorf("esc from teardownIdle issued %T, want no command", cmd())
 	}
 }
 

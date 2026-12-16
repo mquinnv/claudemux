@@ -13,7 +13,7 @@ var headShortcuts = []string{
 	"Space Conduct/standby", "d Defer (Tab: session) / undefer and say why", "D Edit blocker", "t Open shell", "p Parent session",
 	"c Restart Claude: c resume / n fresh / Esc cancel",
 	"x Wrap up; x again when ready closes session", "X Direct close (press twice)",
-	"Esc Cancel armed close / quit head", "q/Ctrl+C Quit head (closes pane)",
+	"Esc Cancel armed close", "q/Ctrl+C Quit head (closes pane)",
 }
 
 var switchboardShortcuts = []string{
