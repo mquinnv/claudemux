@@ -270,6 +270,13 @@ func mergeTmuxRecord(r sessionRecord, out string) (sessionRecord, bool) {
 // kill took never reads the message. A kill that lands only after that write
 // leaves a stale record behind, as a heartbeat written just before it would.
 func writeRecordIfSessionStandsCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd {
+	return writeRecordIfSessionStandsThenCmd(selfPane, dir, r, at, nil)
+}
+
+// writeRecordIfSessionStandsThenCmd is writeRecordIfSessionStandsCmd that also
+// runs onStands (when non-nil) once the session is known to stand, before the
+// record is written. The abort uses it to take the session back out of closed/.
+func writeRecordIfSessionStandsThenCmd(selfPane, dir string, r sessionRecord, at time.Time, onStands func()) tea.Cmd {
 	write := writeRecordCmd(selfPane, dir, r, at)
 	return func() tea.Msg {
 		out, err := teardownTmuxOutput("display-message", "-p", "-t", selfPane, "#{session_id}")
@@ -288,6 +295,9 @@ func writeRecordIfSessionStandsCmd(selfPane, dir string, r sessionRecord, at tim
 		if !standing {
 			warnLogf("kill deadline: session %s of %s not standing; record not rewritten", session, selfPane)
 			return nil
+		}
+		if onStands != nil {
+			onStands()
 		}
 		return write()
 	}

@@ -4005,3 +4005,39 @@ func TestDeskExitClearIgnoresEscaped(t *testing.T) {
 		t.Errorf("clear answer = %#v, want escaped false for a desk exit wait", cleared)
 	}
 }
+
+// A failed kill leaves the session standing, so the closed/ entry made by the
+// close must go (else undo would offer a live session).
+func TestKillFailedDropsClosedRecord(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		hb, closed := t.TempDir(), t.TempDir()
+		oldHB, oldClosed := heartbeatDirFn, closedDirFn
+		heartbeatDirFn = func() string { return hb }
+		closedDirFn = func() string { return closed }
+		m := teardownTestModel()
+		m.selfPane = "%0"
+		m.sessionID = "sess-1"
+		m.recordName = "sess"
+		m.teardown = teardownExiting
+		m.teardownAt = time.Now()
+		if err := writeSessionRecord(hb, sessionRecord{SessionName: "sess", SessionID: "sess-1", LaunchDir: "/x"}); err != nil {
+			t.Fatal(err)
+		}
+		next, _ := m.update(claudeGoneMsg{gone: true, gen: m.teardownGen})
+		m = next.(model)
+		if len(readSessionRecords(closed)) != 1 {
+			t.Fatalf("late=%v: close did not archive", late)
+		}
+		if late {
+			m.teardownKillAt = time.Now().Add(-2 * teardownKillTimeout)
+			m, _ = m.abortKillFailed(time.Now(), true)
+			m.update(killFailedMsg{err: os.ErrClosed, gen: m.teardownGen})
+		} else {
+			m.update(killFailedMsg{err: os.ErrClosed, gen: m.teardownGen})
+		}
+		if got := readSessionRecords(closed); len(got) != 0 {
+			t.Errorf("late=%v: closed records after failed kill = %+v", late, got)
+		}
+		heartbeatDirFn, closedDirFn = oldHB, oldClosed
+	}
+}

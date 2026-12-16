@@ -2819,8 +2819,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.teardownEscaped = false
 		// Ended on purpose: kept in closed/ for undo, never offered by
 		// reboot restore. Moved before the kill, since a kill that lands
-		// takes the head with it; a failed kill writes the record back
-		// (killFailedMsg).
+		// takes the head with it; a failed kill writes the heartbeat record
+		// back and drops the closed copy (abortKillFailed, killFailedMsg).
 		if err := closeSessionRecord(heartbeatDirFn(), closedDirFn(), m.recordName, time.Now()); err != nil {
 			warnLogf("couldn't keep closed session record name=%s err=%v", m.recordName, err)
 		}
@@ -2844,6 +2844,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			now := time.Now()
+			m.dropClosedRecordFn()()
 			m.recordRetry = true
 			return m, writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
 		}
@@ -4600,6 +4601,14 @@ func (m model) reopenTeardownGate(now time.Time) model {
 // resolved within teardownKillTimeout.
 const killFailedNote = "couldn't close the tmux session"
 
+// dropClosedRecordFn returns a func removing this session's closed/ entry,
+// for a close whose kill failed and left the session standing. The path is
+// resolved now so the func is safe to run from a tea.Cmd.
+func (m model) dropClosedRecordFn() func() {
+	path := sessionRecordFile(closedDirFn(), m.recordName)
+	return func() { removeClosedRecord(path) }
+}
+
 // abortKillFailed is the one abort for a failed kill: killFailedMsg and the
 // teardownKillTimeout deadline both come here. claude has exited but the
 // session outlived the kill, so the teardown returns to idle with
@@ -4627,9 +4636,12 @@ func (m model) abortKillFailed(now time.Time, deadline bool) (model, tea.Cmd) {
 	if m.selfPane == "" || m.sessionID == "" {
 		return m, nil
 	}
+	// The close moved the record into closed/; the session survived, so it
+	// must not also be offered for undo.
 	if deadline {
-		return m, writeRecordIfSessionStandsCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
+		return m, writeRecordIfSessionStandsThenCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now, m.dropClosedRecordFn())
 	}
+	m.dropClosedRecordFn()()
 	m.recordRetry = true
 	return m, writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now)
 }
