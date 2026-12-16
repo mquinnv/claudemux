@@ -2895,9 +2895,10 @@ func swDeferTarget(sess swSession) string {
 // trailing colon is required for the same reason swDeferTarget takes a pane id:
 // tmux resolves a bare name by window-name PREFIX in the caller's session
 // before session names, and the lobby's window is the head's name — so a
-// session named "ondeck" or "claudemux" can resolve to the lobby's own window. Empty in,
-// empty out: ":" alone means "the current session", which would be a silent
-// no-op escort rather than a visible failure.
+// session named "ondeck", or "claudemux" with a lobby started before the
+// rename, can resolve to the lobby's own window. Empty in, empty out: ":"
+// alone means "the current session", which would be a silent no-op escort
+// rather than a visible failure.
 func swSwitchTarget(session string) string {
 	if session == "" {
 		return ""

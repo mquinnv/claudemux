@@ -1297,11 +1297,11 @@ create_session() {
   # The "$session_name:" form is required, not stylistic: tmux resolves a bare
   # `-t NAME` by window-name PREFIX in the CALLER's session first, and the
   # lobby — which runs this script for its `n` key — has a window called
-  # "ondeck-head" ("claudemux-head" before the rename). A project named
-  # "claudemux" therefore set this hook on
-  # the LOBBY, leaving the new session with no re-pin and a head pane scaled to
-  # whatever the attach did to it. Same reason for every other session target
-  # in this file.
+  # "ondeck-head" ("claudemux-head" for a lobby started before the rename). A
+  # project named "ondeck", or "claudemux" with an old lobby, would therefore
+  # set this hook on the LOBBY, leaving the new session with no re-pin and a
+  # head pane scaled to whatever the attach did to it. Same reason for every
+  # other session target in this file.
   tmux set-hook -t "$session_name:" window-resized "resize-pane -t $head_pane -y $head_rows"
 
   # Let the terminal tab track the tmux window name — ondeck-head renames the

@@ -138,6 +138,7 @@ func TestWarnLogfFallsBackToTempDir(t *testing.T) {
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("HOME", "")
 	t.Setenv(warnLogDirEnv, "")
+	t.Setenv("CLAUDEMUX_WARN_LOG_DIR", "")
 	if _, err := os.UserHomeDir(); err == nil {
 		t.Skip("os.UserHomeDir resolves without HOME on this platform")
 	}
