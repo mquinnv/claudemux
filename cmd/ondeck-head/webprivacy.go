@@ -280,7 +280,7 @@ func githubRepoPrivate(ctx context.Context, owner, repo string) (bool, error) {
 		return true, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "claudemux")
+	req.Header.Set("User-Agent", "ondeck")
 	resp, err := webVisClient.Do(req)
 	if err != nil {
 		return true, err

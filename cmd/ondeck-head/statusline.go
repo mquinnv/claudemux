@@ -28,14 +28,14 @@ type statuslineWindow struct {
 	ResetsAt       int64   `json:"resets_at"`
 }
 
-// runStatusline implements `claudemux-head statusline`, registered in the
+// runStatusline implements `ondeck-head statusline`, registered in the
 // statusLine slot of ~/.claude/settings.json. It reads the payload Claude Code
 // writes to stdin and caches the rate-limit windows for the head panes.
 //
 // It ALWAYS exits 0 and ALWAYS stays silent on stdout. Whatever a statusline
 // command prints becomes the user's status line, and any non-zero exit is
 // surfaced to them as a broken statusline — neither is an acceptable outcome
-// for a cache write that only claudemux cares about.
+// for a cache write that only ondeck cares about.
 //
 // Hence the signature: stdin and an exit code, and nothing else. The other
 // subcommands here take (args, stdout, stderr) because they parse flags and
@@ -98,7 +98,7 @@ func writeRateLimitsCache(path string, out rawRateLimitsFile) {
 // file, and a dir that maps to no account writes nothing: never guess, or one
 // account's numbers land on another's meters.
 func statuslineWritePaths(cc ClaudeConfig, envDir string) []string {
-	if os.Getenv("CLAUDEMUX_RATE_LIMITS_PATH") != "" || !cc.Multi() {
+	if envCompat("RATE_LIMITS_PATH") != "" || !cc.Multi() {
 		if p := defaultStatuslineCachePath(); p != "" {
 			return []string{p}
 		}
@@ -124,12 +124,12 @@ func statuslineWritePaths(cc ClaudeConfig, envDir string) []string {
 
 // rateLimitsPathFor is the rate-limit cache for an account: the legacy
 // rate-limits.json when only one account exists, rate-limits-<account>.json
-// otherwise. CLAUDEMUX_RATE_LIMITS_PATH overrides everything.
+// otherwise. ONDECK_RATE_LIMITS_PATH overrides everything.
 func rateLimitsPathFor(account string, multi bool) string {
 	if !multi {
 		return defaultStatuslineCachePath()
 	}
-	if p := os.Getenv("CLAUDEMUX_RATE_LIMITS_PATH"); p != "" {
+	if p := envCompat("RATE_LIMITS_PATH"); p != "" {
 		return p
 	}
 	home, err := os.UserHomeDir()
@@ -211,10 +211,10 @@ func writeJSONAtomic(path string, v any) error {
 }
 
 // defaultStatuslineCachePath is where this command writes and the head reads.
-// CLAUDEMUX_RATE_LIMITS_PATH overrides both halves in step, which is what lets
+// ONDECK_RATE_LIMITS_PATH overrides both halves in step, which is what lets
 // the tests point the pair at a temp dir.
 func defaultStatuslineCachePath() string {
-	if p := os.Getenv("CLAUDEMUX_RATE_LIMITS_PATH"); p != "" {
+	if p := envCompat("RATE_LIMITS_PATH"); p != "" {
 		return p
 	}
 	home, err := os.UserHomeDir()

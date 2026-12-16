@@ -440,7 +440,7 @@ func TestSummarizeErrorsOnWhitespaceOnlyLines(t *testing.T) {
 
 func TestNewSummarizerNilWithoutKey(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
-	// Without this, configValue falls through to the real claudemux-head env
+	// Without this, configValue falls through to the real ondeck-head env
 	// file on this machine (and any FIFO-backed one blocks for envFileTimeout).
 	t.Setenv("CLAUDEMUX_ENV", filepath.Join(t.TempDir(), "absent"))
 	if s := newSummarizer(defaultConfig().Summary); s != nil {
@@ -520,7 +520,7 @@ func TestSummarizerEnvOptionsDefaultBaseURL(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
 	t.Setenv("ANTHROPIC_BASE_URL", "")
 	// The empty ANTHROPIC_BASE_URL above would otherwise fall through to
-	// whatever ANTHROPIC_BASE_URL the real claudemux-head env file supplies.
+	// whatever ANTHROPIC_BASE_URL the real ondeck-head env file supplies.
 	t.Setenv("CLAUDEMUX_ENV", filepath.Join(t.TempDir(), "absent"))
 
 	d := &fakeDoer{body: toolUseResponse("a", "b")}

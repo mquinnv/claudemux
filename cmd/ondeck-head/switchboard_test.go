@@ -17,10 +17,12 @@ const (
 		"scratch\t\t\t\t\t\t\t\t\t\t\t\n" +
 		"switchboard\t\t\t\t\t\t\t\t\t\t\t\n" +
 		"plain\t\t\t\t\t\t\t\t\t\t\t\n"
-	swPaneOut = "api\t%1\tclaudemux-head\tbuild fixes\n" +
+	// web and the lobby run the head under its old name, as panes started
+	// before the rename do: both names count.
+	swPaneOut = "api\t%1\tondeck-head\tbuild fixes\n" +
 		"api\t%2\tclaude\tbuild fixes\n" +
 		"web\t%5\tclaudemux-head\tcolor picker\n" +
-		"scratch\t%7\tclaudemux-head\t\n" +
+		"scratch\t%7\tondeck-head\t\n" +
 		"switchboard\t%9\tclaudemux-head\tswitchboard\n" +
 		"plain\t%11\tzsh\tplain\n"
 	swClientOut = "/dev/ttys001\tswitchboard\n/dev/ttys002\tplain\n"
@@ -116,7 +118,7 @@ func TestBuildSwSnapshotPanelessSessionIsNotHeadless(t *testing.T) {
 func TestBuildSwSnapshotMalformedRowWithHeadIsHeadless(t *testing.T) {
 	// 15 fields: the family triple half-present, which is malformed.
 	sessOut := swSessOut + "odd" + strings.Repeat("\t", 14) + "\n"
-	paneOut := swPaneOut + "odd\t%14\t" + swHeadCommand + "\to\n"
+	paneOut := swPaneOut + "odd\t%14\t" + headName + "\to\n"
 	s := buildSwSnapshot(sessOut, paneOut, swClientOut, "%9")
 	if _, ok := s.session("odd"); ok {
 		t.Error("malformed row is listed in Sessions")
@@ -300,7 +302,7 @@ func TestBuildSwSnapshotRecordsClaudePane(t *testing.T) {
 	}
 }
 
-// HeadPane records the session's own claudemux-head pane, distinct from
+// HeadPane records the session's own ondeck-head pane, distinct from
 // ClaudePane: the fleet-restart key needs it to know where to type R.
 func TestBuildSwSnapshotRecordsHeadPane(t *testing.T) {
 	s := buildSwSnapshot(swSessOut, swPaneOut, swClientOut, "%9")
@@ -312,7 +314,7 @@ func TestBuildSwSnapshotRecordsHeadPane(t *testing.T) {
 	if !ok || web.HeadPane != "%5" {
 		t.Errorf("web.HeadPane = %q, want %%5", web.HeadPane)
 	}
-	// plain has no claudemux-head pane at all: it must not surface as a
+	// plain has no ondeck-head pane at all: it must not surface as a
 	// session, let alone with a stray HeadPane.
 	if _, ok := s.session("plain"); ok {
 		t.Error("plain has no head pane and must be excluded from Sessions")

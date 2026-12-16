@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// A head started on a brand-new project races Claude Code's boot: claudemux
+// A head started on a brand-new project races Claude Code's boot: ondeck
 // launches both panes in the same second, and the transcript only exists once
 // claude finishes starting. The head used to exit 1 then ("Make sure you're in
 // a directory with an active Claude Code session"), leaving a dead pane on

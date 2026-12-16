@@ -236,10 +236,10 @@ func TestDeferNudgeText(t *testing.T) {
 		reason  string
 		want    string
 	}{
-		{"alpha", false, "waiting on review", "claudemux: alpha has stopped, so this session is no longer deferred on it (waiting on review). Check for its report, then pick up where you left off."},
-		{"alpha", true, "waiting on review", "claudemux: alpha has closed, so this session is no longer deferred on it (waiting on review). Check what it left behind, then pick up where you left off."},
-		{"alpha", false, "", "claudemux: alpha has stopped, so this session is no longer deferred on it. Check for its report, then pick up where you left off."},
-		{"alpha", true, "alpha", "claudemux: alpha has closed, so this session is no longer deferred on it. Check what it left behind, then pick up where you left off."},
+		{"alpha", false, "waiting on review", "ondeck: alpha has stopped, so this session is no longer deferred on it (waiting on review). Check for its report, then pick up where you left off."},
+		{"alpha", true, "waiting on review", "ondeck: alpha has closed, so this session is no longer deferred on it (waiting on review). Check what it left behind, then pick up where you left off."},
+		{"alpha", false, "", "ondeck: alpha has stopped, so this session is no longer deferred on it. Check for its report, then pick up where you left off."},
+		{"alpha", true, "alpha", "ondeck: alpha has closed, so this session is no longer deferred on it. Check what it left behind, then pick up where you left off."},
 	}
 	for _, c := range cases {
 		if got := deferNudgeText(c.blocker, c.gone, c.reason); got != c.want {

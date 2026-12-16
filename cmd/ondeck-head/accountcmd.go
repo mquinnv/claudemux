@@ -69,7 +69,7 @@ func recordedAccount(dir, sessionID string) (string, bool) {
 	return "", false
 }
 
-// runAccount dispatches `claudemux-head account <sub>`.
+// runAccount dispatches `ondeck-head account <sub>`.
 func runAccount(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
@@ -87,7 +87,7 @@ func runAccount(args []string, stdout, stderr io.Writer) int {
 			return runAccountSyncMCP(args[1:], stderr)
 		}
 	}
-	fmt.Fprintln(stderr, "usage: claudemux-head account resolve --dir D [--account X] [--resume ID] | setup <name> | check [name] | login <name> | list | sync-mcp <name>")
+	fmt.Fprintln(stderr, "usage: ondeck-head account resolve --dir D [--account X] [--resume ID] | setup <name> | check [name] | login <name> | list | sync-mcp <name>")
 	return 2
 }
 
@@ -102,7 +102,7 @@ func runAccountResolve(args []string, stdout, stderr io.Writer) int {
 	}
 	cfg, err := loadConfig()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 3
 	}
 	recDir := sessionRecordDir()
@@ -110,7 +110,7 @@ func runAccountResolve(args []string, stdout, stderr io.Writer) int {
 		func(id string) (string, bool) { return recordedAccount(recDir, id) },
 		func(d string) string { return projectAccountFor(cfg.Claude, d, stderr) })
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "%s\t%s\t%s\n", c.Name, c.ConfigDir, c.Source)
@@ -131,7 +131,7 @@ func projectAccountFor(cfg ClaudeConfig, dir string, stderr io.Writer) string {
 		if len(cfg.Accounts) == 0 {
 			return "" // no claude: block here, so a project's account means nothing: stay quiet
 		}
-		fmt.Fprintf(stderr, "claudemux: %s names claude account %q, which is not configured here; using %s\n",
+		fmt.Fprintf(stderr, "ondeck: %s names claude account %q, which is not configured here; using %s\n",
 			filepath.Base(projectConfigPath(dir)), name, cfg.Default())
 		return ""
 	}

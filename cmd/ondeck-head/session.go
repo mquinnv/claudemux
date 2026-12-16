@@ -111,7 +111,7 @@ func discoverSessionsFromJSONL(projectDir string) (string, error) {
 }
 
 // waitingTranscript is the placeholder path a head binds to when its project
-// has no transcript yet — a brand-new project, where claudemux launches the
+// has no transcript yet — a brand-new project, where ondeck launches the
 // head and the claude pane in the same second and Claude Code only creates its
 // .jsonl after it finishes booting. The file never exists; it anchors the
 // follow-active scan to the right project dir (pollData globs the placeholder's
@@ -135,7 +135,7 @@ func isWaitingTranscript(path string) bool {
 // launchWaits decides whether a head starts in waiting mode instead of
 // binding to the project dir's newest transcript.
 //
-// bin/claudemux always launches a FRESH claude session next to the head, so
+// bin/ondeck always launches a FRESH claude session next to the head, so
 // in any project that has been used before, the newest transcript on disk is
 // the previous session's — never the sibling pane's. Binding to it showed
 // that session's prompt, model and context gauge (and summarized it) until

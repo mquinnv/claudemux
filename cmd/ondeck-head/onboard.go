@@ -9,8 +9,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// `claudemux-head onboard` is the layout picker: bin/claudemux runs it on a
-// session's first launch (when launch.layout is still unset) and `claudemux
+// `ondeck-head onboard` is the layout picker: bin/ondeck runs it on a
+// session's first launch (when launch.layout is still unset) and `ondeck
 // setup` runs it any time after. It is a small, standalone bubbletea
 // program in the style of boot.go — plain model, no ticking, no altscreen —
 // because unlike boot's holding screen this one has a real outcome to leave
@@ -90,12 +90,12 @@ var onboardSelStyle = lipgloss.NewStyle().Reverse(true)
 
 // onboardConfirmLine is the exact line task-3-brief.md specifies for a
 // successful save.
-const onboardConfirmLine = "claudemux: layout saved — change it anytime with: claudemux setup"
+const onboardConfirmLine = "ondeck: layout saved — change it anytime with: ondeck setup"
 
 // onboardCancelLine explains a cancel's consequence: nothing was written, so
-// bin/claudemux keeps treating the unset layout as shell-right until the
-// user opts in through `claudemux setup`.
-const onboardCancelLine = "claudemux: no layout saved — the default (shell-right) applies until you run: claudemux setup"
+// bin/ondeck keeps treating the unset layout as shell-right until the
+// user opts in through `ondeck setup`.
+const onboardCancelLine = "ondeck: no layout saved — the default (shell-right) applies until you run: ondeck setup"
 
 // onboardModel is the picker's state. writeLayout is injected rather than
 // calling configSet directly so tests can observe what would have been
@@ -245,7 +245,7 @@ func onboardRow(left, right onboardLayout, leftSel, rightSel bool) []string {
 
 func (m onboardModel) View() string {
 	var b strings.Builder
-	b.WriteString(promptLabelStyle.Render("claudemux: choose a pane layout for new sessions") + "\n\n")
+	b.WriteString(promptLabelStyle.Render("ondeck: choose a pane layout for new sessions") + "\n\n")
 	b.WriteString(strings.Join(onboardRow(onboardLayouts[0], onboardLayouts[1], m.sel == 0, m.sel == 1), "\n"))
 	b.WriteString("\n\n")
 	b.WriteString(strings.Join(onboardRow(onboardLayouts[2], onboardLayouts[3], m.sel == 2, m.sel == 3), "\n"))
@@ -273,7 +273,7 @@ func onboardResult(m onboardModel, stderr io.Writer) int {
 		fmt.Fprintln(stderr, onboardConfirmLine)
 		return 0
 	case m.saveErr != nil:
-		fmt.Fprintf(stderr, "claudemux-head onboard: %v\n", m.saveErr)
+		fmt.Fprintf(stderr, "ondeck-head onboard: %v\n", m.saveErr)
 		return 3
 	default:
 		fmt.Fprintln(stderr, onboardCancelLine)
@@ -286,14 +286,14 @@ func onboardResult(m onboardModel, stderr io.Writer) int {
 // reusing the same "something went wrong" code onboardResult gives a save
 // failure. Split out from runOnboard for the same reason onboardResult is:
 // testable without a real terminal to run the program against. Kept distinct
-// from exit code 1 (user cancel) on purpose: a caller scripting `claudemux
+// from exit code 1 (user cancel) on purpose: a caller scripting `ondeck
 // setup` can tell "the user declined" from "the TUI broke" this way.
 func onboardFatal(msg string, stderr io.Writer) int {
-	fmt.Fprintf(stderr, "claudemux-head onboard: %s\n", msg)
+	fmt.Fprintf(stderr, "ondeck-head onboard: %s\n", msg)
 	return 3
 }
 
-// runOnboard is the `claudemux-head onboard` entry point. Exit codes:
+// runOnboard is the `ondeck-head onboard` entry point. Exit codes:
 //
 //	0 — a layout was chosen and saved (onboardResult)
 //	1 — the user cancelled (q/esc/ctrl+c) without choosing (onboardResult)

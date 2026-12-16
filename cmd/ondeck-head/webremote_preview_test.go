@@ -13,7 +13,7 @@ import (
 // visual checks. It is skipped unless CLAUDEMUX_REMOTE_PREVIEW names a listen
 // address:
 //
-//	CLAUDEMUX_REMOTE_PREVIEW=127.0.0.1:7499 go test ./cmd/claudemux-head -run TestRemotePreviewServer -timeout 0
+//	CLAUDEMUX_REMOTE_PREVIEW=127.0.0.1:7499 go test ./cmd/ondeck-head -run TestRemotePreviewServer -timeout 0
 //
 // then open http://127.0.0.1:7499/remote#token=0123456789abcdef-test
 func TestRemotePreviewServer(t *testing.T) {

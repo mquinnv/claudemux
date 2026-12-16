@@ -1,16 +1,20 @@
 # Build output. Anchored with a leading slash on purpose: a bare pattern also
-# matches the cmd/claudemux-head/ SOURCE directory, silently ignoring every file
-# a contributor adds there.
+# matches the cmd/ondeck-head/ SOURCE directory, silently ignoring every file
+# a contributor adds there. The old names are build output from before the
+# rename.
+/ondeck-head
+/ondeck
 /claudemux-head
 /claudemux
 # `go build` run inside the package directory drops its binary there.
-/cmd/claudemux-head/claudemux-head
+/cmd/ondeck-head/ondeck-head
 
 # Per-user project config. Contains op_env, an ID pointing at your secrets.
-# Gitignored so that neither this repo nor any repo using claudemux can leak it.
-# See .claudemux.yml.example for the format. .project.yml is the file's former
-# name, still read as a fallback and still ignored so an unmigrated checkout
-# cannot commit one by accident.
+# Gitignored so that neither this repo nor any repo using ondeck can leak it.
+# See .ondeck.yml.example for the format. .claudemux.yml and .project.yml are
+# the file's former names, still read as fallbacks and still ignored so an
+# unmigrated checkout cannot commit one by accident.
+.ondeck.yml
 .claudemux.yml
 .project.yml
 

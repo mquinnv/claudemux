@@ -12,7 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// runConfigSet implements `claudemux-head config set <dotted.path> <value>`
+// runConfigSet implements `ondeck-head config set <dotted.path> <value>`
 // and returns the process exit code.
 //
 // Unlike config get, there is no "absent key" case here — writing a path
@@ -24,12 +24,12 @@ import (
 //	    validate(), or the write itself fails (message on stderr)
 func runConfigSet(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 2 {
-		fmt.Fprintln(stderr, "usage: claudemux-head config set <dotted.path> <value>")
+		fmt.Fprintln(stderr, "usage: ondeck-head config set <dotted.path> <value>")
 		return 2
 	}
 
 	if err := configSet(args[0], args[1]); err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 3
 	}
 	return 0

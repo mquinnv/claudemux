@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// The three Claude Code hooks claudemux registers, run as `claudemux-head hook
+// The three Claude Code hooks ondeck registers, run as `ondeck-head hook
 // <name>`. They were bash scripts (hooks/claudemux-{map,ask,worktree}.sh) that
 // spawned jq, find and mv on every prompt; these are ports with the same
 // stdout, exit codes and files for every well-formed payload. The scripts'
@@ -34,25 +34,25 @@ import (
 // means older than seven days.
 const hookStaleAge = 7 * 24 * time.Hour
 
-// hookRunners maps `claudemux-head hook <name>` to its implementation.
+// hookRunners maps `ondeck-head hook <name>` to its implementation.
 var hookRunners = map[string]func(stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int{
 	"map":      runHookMap,
 	"ask":      runHookAsk,
 	"worktree": runHookWorktree,
 }
 
-// runHookCommand implements `claudemux-head hook ...`; args are the words
+// runHookCommand implements `ondeck-head hook ...`; args are the words
 // after `hook`. `ensure` is the installer (hook.go); every other name is a
 // Claude Code hook from hookRunners, run with the event payload on stdin.
 //
 // Only a bare `hook` is a usage error with exit 2 — Claude Code never runs
 // that. A name this binary does not know is exit 1: settings.json written by
-// a newer claudemux can name a hook an older copy of this binary lacks, and
+// a newer ondeck can name a hook an older copy of this binary lacks, and
 // exit 2 there would block every prompt. A panic in a runner is caught for
 // the same reason; left alone, the Go runtime exits 2.
 func runHookCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) (rc int) {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: claudemux-head hook ensure | claudemux-head hook map|ask|worktree < payload")
+		fmt.Fprintln(stderr, "usage: ondeck-head hook ensure | ondeck-head hook map|ask|worktree < payload")
 		return 2
 	}
 	name := args[0]
@@ -61,12 +61,12 @@ func runHookCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 	}
 	run, ok := hookRunners[name]
 	if !ok {
-		fmt.Fprintf(stderr, "claudemux hook: unknown hook %q (this binary may be older than settings.json)\n", name)
+		fmt.Fprintf(stderr, "ondeck hook: unknown hook %q (this binary may be older than settings.json)\n", name)
 		return 1
 	}
 	defer func() {
 		if v := recover(); v != nil {
-			fmt.Fprintf(stderr, "claudemux hook %s: internal error: %v\n", name, v)
+			fmt.Fprintf(stderr, "ondeck hook %s: internal error: %v\n", name, v)
 			rc = 1
 		}
 	}()
@@ -210,9 +210,9 @@ func pruneStale(dir string, match func(name string) bool) {
 // themselves and any `.json.tmp.<pid>` a crashed run left behind.
 func jsonFileName(name string) bool { return strings.Contains(name, ".json") }
 
-// runHookMap implements `claudemux-head hook map` (SessionStart +
+// runHookMap implements `ondeck-head hook map` (SessionStart +
 // UserPromptSubmit): record which session lives in which tmux pane so
-// claudemux-head can follow its sibling pane's transcript. Keyed by
+// ondeck-head can follow its sibling pane's transcript. Keyed by
 // $TMUX_PANE, inherited from the claude process.
 //
 // MUST stay silent on stdout: UserPromptSubmit stdout is injected into the
@@ -224,12 +224,12 @@ func runHookMap(stdin io.Reader, _, stderr io.Writer, getenv func(string) string
 	}
 	state, err := claudemuxStateDir()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux hook map: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck hook map: %v\n", err)
 		return 1
 	}
 	dir := filepath.Join(state, "panes")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		fmt.Fprintf(stderr, "claudemux hook map: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck hook map: %v\n", err)
 		return 1
 	}
 
@@ -261,7 +261,7 @@ func runHookMap(stdin io.Reader, _, stderr io.Writer, getenv func(string) string
 
 	f := filepath.Join(dir, strings.TrimPrefix(pane, "%")+".json")
 	if err := writeHookFile(f, out.Bytes()); err != nil {
-		fmt.Fprintf(stderr, "claudemux hook map: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck hook map: %v\n", err)
 		return 1
 	}
 
@@ -292,9 +292,9 @@ func compactJQ(raw json.RawMessage) []byte {
 	return buf.Bytes()
 }
 
-// runHookAsk implements `claudemux-head hook ask` (PreToolUse + PostToolUse +
+// runHookAsk implements `ondeck-head hook ask` (PreToolUse + PostToolUse +
 // PermissionRequest + UserPromptSubmit): track pending AskUserQuestion calls
-// so claudemux-head can tell "asking the human" apart from Idle/Thinking.
+// so ondeck-head can tell "asking the human" apart from Idle/Thinking.
 // Claude Code does NOT flush the assistant tool_use event to the transcript
 // while a question is on screen — it lands only when the question is answered
 // — so the transcript alone reads as Idle or Thinking for the whole time the
@@ -353,7 +353,7 @@ func runHookAsk(stdin io.Reader, _, stderr io.Writer, getenv func(string) string
 
 	state, err := claudemuxStateDir()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux hook ask: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck hook ask: %v\n", err)
 		return 1
 	}
 	dir := filepath.Join(state, "asking")
@@ -372,7 +372,7 @@ func runHookAsk(stdin io.Reader, _, stderr io.Writer, getenv func(string) string
 			err = writeHookFile(path, blob)
 		}
 		if err != nil {
-			fmt.Fprintf(stderr, "claudemux hook ask: %v\n", err)
+			fmt.Fprintf(stderr, "ondeck hook ask: %v\n", err)
 			return 1
 		}
 		return 0
@@ -449,12 +449,12 @@ digits, dots, underscores and dashes, up to 64 characters total.
 </claudemux-worktree>
 `
 
-// runHookWorktree implements `claudemux-head hook worktree` (UserPromptSubmit):
+// runHookWorktree implements `ondeck-head hook worktree` (UserPromptSubmit):
 // ask the model to create a worktree named after the task, for sessions
-// bin/claudemux marked as wanting one — and to create it no sooner than its
+// bin/ondeck marked as wanting one — and to create it no sooner than its
 // first change.
 //
-// claudemux no longer passes `claude --worktree` — that named the worktree
+// ondeck no longer passes `claude --worktree` — that named the worktree
 // during startup, before any prompt existed to name it from, which is how
 // every worktree ended up called "lovely-wandering-lovelace". Instead the
 // launcher exports CLAUDEMUX_WORKTREE_PENDING and this hook asks the model to

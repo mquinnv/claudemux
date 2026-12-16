@@ -168,7 +168,7 @@ func TestBuildSwSnapshotParsesParentFields(t *testing.T) {
 	shortF := slices.Clone(base[:12])
 	shortF[0] = "t"
 	short := strings.Join(shortF, "\t")
-	paneOut := "s\t%1\tclaudemux-head\ttopic\nt\t%2\tclaudemux-head\ttopic"
+	paneOut := "s\t%1\tondeck-head\ttopic\nt\t%2\tondeck-head\ttopic"
 	snap := buildSwSnapshot(long+"\n"+short, paneOut, "", "")
 	if len(snap.Sessions) != 2 {
 		t.Fatalf("sessions = %d, want 2", len(snap.Sessions))

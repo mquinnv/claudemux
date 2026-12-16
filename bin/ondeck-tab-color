@@ -1,14 +1,14 @@
 #!/bin/bash
 # Repaint one iTerm2 tab after a tmux client changes sessions.
 #
-# Usage: claudemux-tab-color CLIENT_TTY SESSION_PATH
+# Usage: ondeck-tab-color CLIENT_TTY SESSION_PATH
 #
-# Invoked by the client-session-changed hook that `claudemux switch` installs,
+# Invoked by the client-session-changed hook that `ondeck switch` installs,
 # with an already-resolved absolute path (so plain dirname finds the sibling
 # resolver — no symlink walk needed here). Writes the iTerm2 escapes directly
 # to CLIENT_TTY: only the tab whose client actually moved gets painted, unlike
 # the retired focus hooks that repainted every tab on each focus change (see
-# apply_tab_color in bin/claudemux). A session with no project color — the
+# apply_tab_color in bin/ondeck). A session with no project color — the
 # switchboard lobby, a non-project dir — resets the tab to the terminal
 # default so stale colors never linger.
 

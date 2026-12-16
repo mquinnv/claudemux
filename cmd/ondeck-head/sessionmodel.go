@@ -40,8 +40,8 @@ func lastModel(r io.Reader) string {
 	}
 }
 
-// runSessionModel implements `claudemux-head session model [--config-dir DIR]
-// <session-id>`: print the model the session last ran on. bin/claudemux calls
+// runSessionModel implements `ondeck-head session model [--config-dir DIR]
+// <session-id>`: print the model the session last ran on. bin/ondeck calls
 // it on a resume, so a restored session comes back on the model it had rather
 // than on Claude Code's saved default. --config-dir is the account's
 // CLAUDE_CONFIG_DIR, empty for ~/.claude.
@@ -54,7 +54,7 @@ func runSessionModel(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	configDir := fs.String("config-dir", "", "the account's CLAUDE_CONFIG_DIR; empty means ~/.claude")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: claudemux-head session model [--config-dir DIR] <session-id>")
+		fmt.Fprintln(stderr, "usage: ondeck-head session model [--config-dir DIR] <session-id>")
 		return 2
 	}
 	base := *configDir

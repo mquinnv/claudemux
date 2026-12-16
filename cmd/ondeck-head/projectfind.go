@@ -29,7 +29,7 @@ const projectMatchDepth = 2
 // findProject returns the best project directory under roots for query, or
 // ok=false when nothing matches.
 //
-// bin/claudemux's resolve_dir calls this twice. First exact-only, BEFORE
+// bin/ondeck's resolve_dir calls this twice. First exact-only, BEFORE
 // zoxide: a directory literally named after the query is what the user meant,
 // and zoxide matches substrings anywhere in the last path component, so a
 // short query like "pa" would otherwise be answered by a more frecent
@@ -152,14 +152,14 @@ func (c projectCandidate) less(other projectCandidate) bool {
 	}
 }
 
-// runProjectFind implements `claudemux-head project find [--exact] <query>`
+// runProjectFind implements `ondeck-head project find [--exact] <query>`
 // and returns the process exit code. --exact accepts only a directory named
 // exactly <query> (case-insensitively); the launcher asks that before zoxide.
 // An older binary rejects --exact as a usage error (2), which the launcher
 // treats as "no match" — so a new script on an old binary just keeps the old
 // directory-then-zoxide order.
 //
-// The codes mirror `config get`'s, because bin/claudemux reads them the same
+// The codes mirror `config get`'s, because bin/ondeck reads them the same
 // way:
 //
 //	0 — found; the absolute directory on stdout
@@ -176,13 +176,13 @@ func runProjectFind(args []string, stdout, stderr io.Writer) int {
 		args = args[1:]
 	}
 	if len(args) != 1 {
-		fmt.Fprintln(stderr, "usage: claudemux-head project find [--exact] <query>")
+		fmt.Fprintln(stderr, "usage: ondeck-head project find [--exact] <query>")
 		return 2
 	}
 
 	cfg, err := loadConfig()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 3
 	}
 

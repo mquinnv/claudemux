@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// A head launched by bin/claudemux always sits next to a FRESH claude
+// A head launched by bin/ondeck always sits next to a FRESH claude
 // session, so in an existing project the newest transcript in the project dir
 // is the previous session's, never the sibling pane's. Binding to it at
 // startup showed yesterday's prompt, model, and context gauge until the new

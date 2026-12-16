@@ -15,20 +15,20 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// `claudemux-head boot` holds a tmux pane while something slow happens outside
+// `ondeck-head boot` holds a tmux pane while something slow happens outside
 // it, then becomes the program it was asked to run.
 //
 // It exists because launching claude in a project with an op_env means waiting
 // on 1Password: an authorization prompt, then the Environment read. That was
 // never a flicker. On op 2.38.1 the beta `op environment read` alone took
 // 22-27s; inject_op_env now uses `op run --environment`, which reads in about
-// a second, but the prompt still takes as long as the user does. bin/claudemux
+// a second, but the prompt still takes as long as the user does. bin/ondeck
 // used to spend that time showing an
 // interactive shell with an echoed notice in it — a prompt, a typed command,
 // and a second prompt underneath — which is both ugly and indistinguishable
 // from a session that failed to start.
 //
-// The contract with bin/claudemux is that this pane BECOMES claude. Every exit
+// The contract with bin/ondeck is that this pane BECOMES claude. Every exit
 // path here ends in exec: the wait can be cut short by a keypress, abandoned on
 // a timeout, or skipped entirely when there is no terminal to draw on, and all
 // three still launch the command. A holder that could exit without launching
@@ -55,7 +55,7 @@ const (
 )
 
 // bootOptions is a parsed `boot` invocation. argv is the command to exec once
-// the wait ends, already split into arguments — bin/claudemux passes it after a
+// the wait ends, already split into arguments — bin/ondeck passes it after a
 // `--`, so tmux's shell does the splitting and nothing here has to re-parse a
 // quoted command line.
 type bootOptions struct {
@@ -168,7 +168,7 @@ func bootLines(o bootOptions, elapsed time.Duration, frame string, height int) [
 // what happens next rather than only what is happening now. The escape hatch is
 // spelled out because it is lossy: a key press launches immediately, which
 // means launching WITHOUT whatever the wait was going to provide.
-// The name is the basename because bin/claudemux resolves the binary to an
+// The name is the basename because bin/ondeck resolves the binary to an
 // absolute path before handing it over (see its claude_bin comment); "claude
 // starts here" is the sentence, not "/opt/homebrew/bin/claude starts here".
 func bootHint(argv []string) string {
@@ -254,26 +254,26 @@ func (m bootModel) View() string {
 // execBoot replaces this process with argv.
 //
 // syscall.Exec, not exec.Command: the pane's foreground process must BE the
-// program, or tmux reports `claudemux-head` as pane_current_command forever and
+// program, or tmux reports `ondeck-head` as pane_current_command forever and
 // every consumer of it — the pane map the head follows, the teardown's
 // exit-wait, deferred_launch's own guard — is looking at the wrong process. It
 // also means no wrapper is left holding the pty.
 //
-// A failure here is reported and exits non-zero on purpose: bin/claudemux sets
+// A failure here is reported and exits non-zero on purpose: bin/ondeck sets
 // remain-on-exit=failed on this pane, so the message stays on screen instead of
 // the pane silently closing.
 func execBoot(argv []string, stderr io.Writer) int {
 	if len(argv) == 0 {
-		fmt.Fprintln(stderr, "claudemux-head boot: nothing to run")
+		fmt.Fprintln(stderr, "ondeck-head boot: nothing to run")
 		return 2
 	}
 	path, err := exec.LookPath(argv[0])
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head boot: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head boot: %v\n", err)
 		return 127
 	}
 	if err := syscall.Exec(path, argv, os.Environ()); err != nil {
-		fmt.Fprintf(stderr, "claudemux-head boot: exec %s: %v\n", path, err)
+		fmt.Fprintf(stderr, "ondeck-head boot: exec %s: %v\n", path, err)
 		return 126
 	}
 	return 0 // unreachable: a successful Exec never returns
@@ -286,8 +286,8 @@ func execBoot(argv []string, stderr io.Writer) int {
 func runBoot(args []string, stderr io.Writer) int {
 	opts, err := parseBootArgs(args)
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head boot: %v\n", err)
-		fmt.Fprintln(stderr, "usage: claudemux-head boot [--label TEXT] [--project NAME] [--expected DUR] [--timeout DUR] -- COMMAND [ARG...]")
+		fmt.Fprintf(stderr, "ondeck-head boot: %v\n", err)
+		fmt.Fprintln(stderr, "usage: ondeck-head boot [--label TEXT] [--project NAME] [--expected DUR] [--timeout DUR] -- COMMAND [ARG...]")
 		return 2
 	}
 	p := tea.NewProgram(newBootModel(opts, time.Now()), tea.WithAltScreen())

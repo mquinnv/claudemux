@@ -1024,7 +1024,7 @@ type swCreateMsg struct {
 }
 
 // swLastLine is the last non-empty line of a command's output, trimmed —
-// claudemux -d prints exactly the session name, but taking the last line keeps
+// ondeck -d prints exactly the session name, but taking the last line keeps
 // this robust against anything else that learns to chat on the same stream.
 func swLastLine(out string) string {
 	last := ""
@@ -1036,9 +1036,9 @@ func swLastLine(out string) string {
 	return last
 }
 
-// swCreateCmd launches a new claudemux session for query (on account, or
-// the project's own account when "") via the launcher script: `claudemux -n -d` builds the session (forcing a new one on a name
-// collision, exactly like the user's own `claudemux -n`) and prints its name
+// swCreateCmd launches a new ondeck session for query (on account, or
+// the project's own account when "") via the launcher script: `ondeck -n -d` builds the session (forcing a new one on a name
+// collision, exactly like the user's own `ondeck -n`) and prints its name
 // instead of attaching — attaching is impossible from inside tmux, and the
 // caller here wants to switch-client anyway. The query resolves the same way
 // it does on the command line: a real directory, else a project named exactly
@@ -1067,10 +1067,10 @@ const swLaunchTimeout = 30 * time.Second
 // stderr to close once it has exited or been killed.
 const swLaunchWaitDelay = 2 * time.Second
 
-// errLauncherNotRun marks a launchSession failure where the claudemux
+// errLauncherNotRun marks a launchSession failure where the ondeck
 // launcher never started (e.g. not on the lobby's PATH under launchd), so no
 // session can exist and the caller can say so instead of "check the list".
-var errLauncherNotRun = errors.New("can't run claudemux")
+var errLauncherNotRun = errors.New("can't run ondeck")
 
 // launchArgs is the launcher's argv for launchSession: `-n -d`, then
 // `-a account` when one was chosen (the launcher's getopts flag; it outranks
@@ -1085,7 +1085,7 @@ func launchArgs(query, account string) []string {
 	return append(args, "--", query)
 }
 
-// launchSession runs `claudemux -n -d [-a account] -- query` and returns the
+// launchSession runs `ondeck -n -d [-a account] -- query` and returns the
 // new session's name. The lobby's new-session picker and the phone remote's
 // New button (webnewsession.go) both launch
 // through it.
@@ -1093,10 +1093,10 @@ func launchSession(ctx context.Context, query, account string) (string, error) {
 	return runLauncher(ctx, launchArgs(query, account))
 }
 
-// runLauncher runs `claudemux args...` and returns the session name the
+// runLauncher runs `ondeck args...` and returns the session name the
 // launcher prints. launchSession and the lobby's reopen share it.
 func runLauncher(ctx context.Context, args []string) (string, error) {
-	cmd := exec.CommandContext(ctx, "claudemux", args...)
+	cmd := exec.CommandContext(ctx, launcherCommand(), args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// A child of the launcher that inherited the pipes must not keep Run
@@ -1127,9 +1127,9 @@ func runLauncher(ctx context.Context, args []string) (string, error) {
 				what = "timed out"
 			}
 			if detail != "" {
-				return "", fmt.Errorf("claudemux -d %s; a session may still have started: %w (%s)", what, cerr, detail)
+				return "", fmt.Errorf("ondeck -d %s; a session may still have started: %w (%s)", what, cerr, detail)
 			}
-			return "", fmt.Errorf("claudemux -d %s; a session may still have started: %w", what, cerr)
+			return "", fmt.Errorf("ondeck -d %s; a session may still have started: %w", what, cerr)
 		}
 		// The launcher never started (not found, not executable): there is
 		// no session to look for.
@@ -1145,7 +1145,7 @@ func runLauncher(ctx context.Context, args []string) (string, error) {
 	}
 	name := swLastLine(stdout.String())
 	if name == "" {
-		return "", errors.New("claudemux -d printed no session name")
+		return "", errors.New("ondeck -d printed no session name")
 	}
 	return name, nil
 }
@@ -2219,7 +2219,7 @@ func (m swModel) View() string {
 	}
 	now := time.Now()
 	var b strings.Builder
-	title := swTitleStyle.Render("claudemux switchboard") + "  " + swModeBadge(m.standby, m.cond.phase)
+	title := swTitleStyle.Render("ondeck switchboard") + "  " + swModeBadge(m.standby, m.cond.phase)
 	// public is the Cloudflare URL beside the local one, dropped first
 	// when the row is too narrow for everything.
 	public := ""
@@ -2289,7 +2289,7 @@ func (m swModel) View() string {
 	}
 	b.WriteString("\n")
 	if len(m.snap.Sessions) == 0 {
-		b.WriteString(swUnknownStyle.Render("no claudemux sessions") + "\n")
+		b.WriteString(swUnknownStyle.Render("no ondeck sessions") + "\n")
 	}
 
 	lay, start, end := m.listWindow()
@@ -2749,11 +2749,11 @@ func swMoreText(above, below int) string {
 	return "… " + strings.Join(parts, " · ")
 }
 
-// runSwitchboard is the `claudemux-head switchboard` entry point.
+// runSwitchboard is the `ondeck-head switchboard` entry point.
 func runSwitchboard(stderr io.Writer) int {
 	selfPane := os.Getenv("TMUX_PANE")
 	if selfPane == "" {
-		fmt.Fprintln(stderr, "claudemux-head switchboard must run inside tmux (start it with `claudemux switch`)")
+		fmt.Fprintln(stderr, "ondeck-head switchboard must run inside tmux (start it with `ondeck switch`)")
 		return 1
 	}
 	cfg, err := loadConfig()
@@ -2878,8 +2878,8 @@ func (m swModel) undeferHeld(now time.Time) bool {
 // The head pane id, not the session name: set-option's -t is a target-PANE,
 // and tmux resolves a bare name by trying a window-name PREFIX match in the
 // caller's own session before it tries session names. The lobby's window is
-// "claudemux-head", so a session named "claudemux" resolved to the lobby's
-// own window and the toggle landed on the switchboard session instead —
+// "ondeck-head" ("claudemux-head" before the rename), so a session named
+// "claudemux" resolved to the lobby's own window and the toggle landed on the switchboard session instead —
 // the only session in the fleet it could happen to, and the one it did. A
 // pane id is unambiguous; the head's own d key already targets one. The
 // fallback is the explicit "name:" session form for a row that has no head
@@ -2894,8 +2894,8 @@ func swDeferTarget(sess swSession) string {
 // swSwitchTarget is the tmux target the lobby switches a client to. The
 // trailing colon is required for the same reason swDeferTarget takes a pane id:
 // tmux resolves a bare name by window-name PREFIX in the caller's session
-// before session names, and the lobby's window is "claudemux-head" — so a
-// session named "claudemux" can resolve to the lobby's own window. Empty in,
+// before session names, and the lobby's window is the head's name — so a
+// session named "ondeck" or "claudemux" can resolve to the lobby's own window. Empty in,
 // empty out: ":" alone means "the current session", which would be a silent
 // no-op escort rather than a visible failure.
 func swSwitchTarget(session string) string {

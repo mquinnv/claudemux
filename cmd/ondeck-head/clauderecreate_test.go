@@ -137,8 +137,8 @@ func TestLaunchRecordStale(t *testing.T) {
 // The orphan check: only a successful read with no claude pane, and only once
 // a claude has been here.
 func TestClaudeGoneFrom(t *testing.T) {
-	headOnly := headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n%3 @1 zsh /w\n"}
-	withClaude := headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n%2 @1 claude /w\n"}
+	headOnly := headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n%3 @1 zsh /w\n"}
+	withClaude := headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n%2 @1 claude /w\n"}
 	rec := launchRecord{session: "s1"}
 	cases := []struct {
 		name     string
@@ -556,7 +556,7 @@ func readCalls(t *testing.T, log string) string {
 	return string(blob)
 }
 
-const headOnlyListing = `%1 @1 claudemux-head /w\n`
+const headOnlyListing = `%1 @1 ondeck-head /w\n`
 
 // The whole path: no claude pane left and the head grew into its space
 // (no-shell), so `c` splits one off the head, sets it up the way the launcher
@@ -597,7 +597,7 @@ func TestRestartClaudeCmdRecreatesRemovedPane(t *testing.T) {
 func TestRestartClaudeCmdRecreatesBesideShell(t *testing.T) {
 	wt := t.TempDir()
 	log := restartTmux{
-		listing:  `%1 @1 claudemux-head /w\n%3 @1 zsh /w\n`,
+		listing:  `%1 @1 ondeck-head /w\n%3 @1 zsh /w\n`,
 		geometry: `%1 5 120 1 0 0\n%3 34 120 0 0 1\n`,
 		record:   `claude\t` + wt + `\tsess-1`,
 	}.install(t)
@@ -693,7 +693,7 @@ func TestRestartClaudeCmdNoRecreateWithoutEvidence(t *testing.T) {
 		{"resume with no session recorded", restartTmux{listing: headOnlyListing, record: `claude\t\t`}, "", "no session recorded — n to start fresh"},
 		// A last pane that is still listed live, running neither claude nor
 		// node: claude about to start there after a respawn.
-		{"last pane still starting", restartTmux{listing: `%1 @1 claudemux-head /w\n%5 @1 zsh /w\n`, lastPane: "absent", record: `claude\t\tsess-1`}, "%5", "no claude pane yet"},
+		{"last pane still starting", restartTmux{listing: `%1 @1 ondeck-head /w\n%5 @1 zsh /w\n`, lastPane: "absent", record: `claude\t\tsess-1`}, "%5", "no claude pane yet"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -995,7 +995,7 @@ func TestClaudeShareEdges(t *testing.T) {
 func TestDeclaredShellSize(t *testing.T) {
 	dir := t.TempDir()
 	write := func(body string) string {
-		p := filepath.Join(dir, ".claudemux.yml")
+		p := filepath.Join(dir, ".ondeck.yml")
 		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1335,7 +1335,7 @@ func TestPickClaudePane(t *testing.T) {
 // rather than splitting a second claude.
 func TestRestartClaudeCmdRespawnsLiveClaudePaneAfterReexec(t *testing.T) {
 	log := restartTmux{
-		listing:   `%1 @1 claudemux-head /w\n%5 @1 vim /w\n`,
+		listing:   `%1 @1 ondeck-head /w\n%5 @1 vim /w\n`,
 		deadPanes: `%5 @1 0 1\n`,
 		paneCmd:   "claude -n x",
 		record:    `claude -n x\t\tsess-1`,
@@ -1373,7 +1373,7 @@ func TestStartupLaunchState(t *testing.T) {
 	if m.launchRecUnread || m.claudePane != "%5" {
 		t.Errorf("unread=%v claudePane=%q, want false and %%5", m.launchRecUnread, m.claudePane)
 	}
-	editing := headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n%5 @1 vim /w\n"}
+	editing := headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n%5 @1 vim /w\n"}
 	if claudeGoneFrom(editing, m.selfPane, m.claudePane, m.launchRec) {
 		t.Error("a seeded live claude pane running vim reads as gone")
 	}
@@ -1543,11 +1543,11 @@ func TestClaudeGoneFromLiveLastPane(t *testing.T) {
 		name, listing, lastPane string
 		want                    bool
 	}{
-		{"last pane starting (zsh)", "%1 @1 claudemux-head /w\n%42 @1 zsh /w\n", "%42", false},
-		{"last pane held by the boot holder", "%1 @1 claudemux-head /w\n%42 @1 claudemux-head /w\n", "%42", false},
-		{"last pane gone (or dead)", "%1 @1 claudemux-head /w\n%7 @1 zsh /w\n", "%42", true},
-		{"claude runs as node", "%1 @1 claudemux-head /w\n%2 @1 node /w\n", "%5", false},
-		{"claude in another window", "%1 @1 claudemux-head /w\n%2 @2 claude /w\n", "%5", false},
+		{"last pane starting (zsh)", "%1 @1 ondeck-head /w\n%42 @1 zsh /w\n", "%42", false},
+		{"last pane held by the boot holder", "%1 @1 ondeck-head /w\n%42 @1 ondeck-head /w\n", "%42", false},
+		{"last pane gone (or dead)", "%1 @1 ondeck-head /w\n%7 @1 zsh /w\n", "%42", true},
+		{"claude runs as node", "%1 @1 ondeck-head /w\n%2 @1 node /w\n", "%5", false},
+		{"claude in another window", "%1 @1 ondeck-head /w\n%2 @2 claude /w\n", "%5", false},
 	}
 	for _, c := range cases {
 		hp := headPoll{ok: true, listing: c.listing}
@@ -1751,7 +1751,7 @@ func TestPollClaudeWiring(t *testing.T) {
 		mirrored++
 		return have, onPane, miss
 	}
-	live := headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n%2 @1 claude /w\n"}
+	live := headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n%2 @1 claude /w\n"}
 	in := claudePollIn{follow: true, selfPane: "%1", paneDir: paneDir, projectsDir: projects, lastPane: "%2"}
 
 	// Mapped to a session with no transcript yet: the waiting placeholder.
@@ -1816,7 +1816,7 @@ func TestPollClaudePassesClaudeGoneToFollowTarget(t *testing.T) {
 	}
 	in := claudePollIn{follow: true, selfPane: "%1", paneDir: t.TempDir(), lastPane: "%2", jsonlPath: old, projectsDir: projects}
 
-	out := pollClaude(headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n"}, in, noMirror(t))
+	out := pollClaude(headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n"}, in, noMirror(t))
 	if !out.claudeGone || out.activeJSONL != "" {
 		t.Errorf("claude gone: claudeGone=%v activeJSONL=%q, want true and none", out.claudeGone, out.activeJSONL)
 	}
@@ -1836,7 +1836,7 @@ func TestPollClaudeRetriesPendingWrite(t *testing.T) {
 		calls = append(calls, claudePane)
 		return have, have, miss
 	}
-	headOnly := headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n"}
+	headOnly := headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n"}
 	in := claudePollIn{follow: true, selfPane: "%1", paneDir: t.TempDir(),
 		launchRec: launchRecord{cmd: "claude", session: "s2"}, launchRecPane: launchRecord{cmd: "claude", cwd: "/old", session: "s1"}}
 	out := pollClaude(headOnly, in, mirror)
@@ -1861,7 +1861,7 @@ func TestPollClaudeRereadsRecordAfterFailedStartupRead(t *testing.T) {
 		reads++
 		return launchRecord{cmd: "claude", session: "s1"}, nil
 	}
-	headOnly := headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n"}
+	headOnly := headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n"}
 	in := claudePollIn{follow: true, selfPane: "%1", paneDir: t.TempDir(), readRecord: read}
 	out := pollClaude(headOnly, in, noMirror(t))
 	if reads != 1 || !out.launchRecRead || out.launchRec.session != "s1" || out.launchRecPane != out.launchRec {
@@ -1870,7 +1870,7 @@ func TestPollClaudeRereadsRecordAfterFailedStartupRead(t *testing.T) {
 	if !out.claudeGone {
 		t.Error("the re-read record did not reach the gone check")
 	}
-	live := headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n%2 @1 claude /w\n"}
+	live := headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n%2 @1 claude /w\n"}
 	pollClaude(live, in, func(_, _, _, _ string, have, onPane launchRecord, miss string) (launchRecord, launchRecord, string) {
 		return have, onPane, miss
 	})
@@ -1969,6 +1969,7 @@ func TestClaudeCommandFromStartStripsHeadWrapper(t *testing.T) {
 		`"cd '/w' && exec claude -n x --resume s1"`:             "claude -n x",
 		`"cd '/w/it'\\''s' && exec claude -n x"`:                "claude -n x",
 		`"exec claude -n x --resume 0b1c-2d"`:                   "claude -n x",
+		`"exec ondeck-head boot -- claude -n x --resume s1"`:    "claude -n x",
 		`"exec claudemux-head boot -- claude -n x --resume s1"`: "claude -n x",
 		`"exec claude /color\\ purple"`:                         `claude /color\ purple`,
 		`"cd /unquoted && exec claude"`:                         "cd /unquoted && exec claude",
@@ -2019,10 +2020,12 @@ func TestNamesClaude(t *testing.T) {
 		"/opt/homebrew/bin/claude --permission-mode x": true,
 		"env X=1 claude -n proj":                       true,
 		"op run --env-file x -- /usr/local/bin/claude": true,
-		"claudemux-head boot -- op run -- claude -n x": true,
+		"ondeck-head boot -- op run -- claude -n x":    true,
 		"claude-beta":                       true,
+		"ondeck-head":                       false,
 		"claudemux-head":                    false,
 		"/usr/local/bin/claudemux new proj": false,
+		"/usr/local/bin/ondeck new proj":    false,
 		"zsh -n claudemux":                  false,
 		"/bin/zsh":                          false,
 		"vim my-claude-notes.md":            false,
@@ -2038,12 +2041,12 @@ func TestNamesClaude(t *testing.T) {
 // reports gone only from a launch record naming a session.
 func TestPollClaudePinnedHead(t *testing.T) {
 	restartTmux{}.install(t)
-	live := headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n%2 @1 claude /w\n"}
+	live := headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n%2 @1 claude /w\n"}
 	in := claudePollIn{selfPane: "%1", paneDir: t.TempDir()}
 	if out := pollClaude(live, in, noMirror(t)); out.claudePane != "" || out.claudeGone {
 		t.Errorf("pinned, live claude: %+v", out)
 	}
-	headOnly := headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n"}
+	headOnly := headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n"}
 	if out := pollClaude(headOnly, in, noMirror(t)); out.claudeGone {
 		t.Error("pinned head with no record reported gone")
 	}
@@ -2081,7 +2084,7 @@ func TestRestartClaudeCmdNeverRespawnsUsersNodePane(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	for _, lastPane := range []string{"", "%3"} {
 		log := restartTmux{
-			listing:  `%1 @1 claudemux-head /w\n%3 @1 node /w\n`,
+			listing:  `%1 @1 ondeck-head /w\n%3 @1 node /w\n`,
 			paneKind: "0 node",
 			record:   `claude\t\t`,
 		}.install(t)
@@ -2124,7 +2127,7 @@ func TestRestartClaudeCmdRecordFallbackNeedsClaudesPane(t *testing.T) {
 	// A live pane listed as `claude` is vouched for by the listing: no need
 	// to ask tmux what it is.
 	t.Setenv("HOME", t.TempDir())
-	log := restartTmux{listing: `%1 @1 claudemux-head /w\n%2 @1 claude /w\n`, paneKind: "0 zsh"}.install(t)
+	log := restartTmux{listing: `%1 @1 ondeck-head /w\n%2 @1 claude /w\n`, paneKind: "0 zsh"}.install(t)
 	msg := restartClaudeCmd(restartRequest{selfPane: "%1", paneDir: t.TempDir(), launchDir: "/launch", rec: launchRecord{cmd: "claude -r"}, shape: headShape{rows: 5}})()
 	if got, _ := msg.(claudeRestartMsg); got.note != "restarting claude…" || got.pane != "%2" {
 		t.Errorf("listed claude: msg = %#v", msg)
@@ -2160,7 +2163,7 @@ func TestRestartClaudeCmdFreshStartWithoutSession(t *testing.T) {
 
 	// The passive chip still needs the session: a record with only a
 	// command is a launch whose claude may not have started.
-	if claudeGoneFrom(headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n"}, "%1", "", launchRecord{cmd: "claude"}) {
+	if claudeGoneFrom(headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n"}, "%1", "", launchRecord{cmd: "claude"}) {
 		t.Error("a command-only record called claude gone")
 	}
 
@@ -2189,7 +2192,7 @@ func TestPollClaudeRetriesFailedClaudePaneSearch(t *testing.T) {
 		finds++
 		return "%5", true, true
 	}
-	headOnly := headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n"}
+	headOnly := headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n"}
 	in := claudePollIn{follow: true, selfPane: "%1", paneDir: t.TempDir(), findPane: find}
 	out := pollClaude(headOnly, in, noMirror(t))
 	if finds != 1 || !out.foundPaneRead || out.foundPane != "%5" {
@@ -2206,7 +2209,7 @@ func TestPollClaudeRetriesFailedClaudePaneSearch(t *testing.T) {
 		t.Errorf("known pane: out=%+v", out)
 	}
 	in.lastPane = ""
-	live := headPoll{ok: true, listing: "%1 @1 claudemux-head /w\n%2 @1 claude /w\n"}
+	live := headPoll{ok: true, listing: "%1 @1 ondeck-head /w\n%2 @1 claude /w\n"}
 	if out := pollClaude(live, in, func(_, _, _, _ string, have, onPane launchRecord, miss string) (launchRecord, launchRecord, string) {
 		return have, onPane, miss
 	}); !out.foundPaneRead {

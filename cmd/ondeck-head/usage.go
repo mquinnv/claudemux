@@ -288,7 +288,7 @@ type rawUsageCache struct {
 // default; the env override is what lets a dev point the poller at a specific
 // build without touching PATH.
 func usageClaudeBin() string {
-	if p := os.Getenv("CLAUDEMUX_CLAUDE_BIN"); p != "" {
+	if p := envCompat("CLAUDE_BIN"); p != "" {
 		return p
 	}
 	return "claude"
@@ -297,12 +297,12 @@ func usageClaudeBin() string {
 // usageCachePathFor is the usage cache for an account: the legacy usage.json
 // when only one account exists, usage-<account>.json otherwise. The lock and
 // failure markers derive from it, so accounts never block one another.
-// CLAUDEMUX_USAGE_CACHE_PATH overrides everything.
+// ONDECK_USAGE_CACHE_PATH overrides everything.
 func usageCachePathFor(account string, multi bool) string {
 	if !multi {
 		return defaultUsageCachePath()
 	}
-	if p := os.Getenv("CLAUDEMUX_USAGE_CACHE_PATH"); p != "" {
+	if p := envCompat("USAGE_CACHE_PATH"); p != "" {
 		return p
 	}
 	home, err := os.UserHomeDir()
@@ -313,7 +313,7 @@ func usageCachePathFor(account string, multi bool) string {
 }
 
 func defaultUsageCachePath() string {
-	if p := os.Getenv("CLAUDEMUX_USAGE_CACHE_PATH"); p != "" {
+	if p := envCompat("USAGE_CACHE_PATH"); p != "" {
 		return p
 	}
 	home, err := os.UserHomeDir()
@@ -504,7 +504,7 @@ func refreshUsageCache(ctx context.Context, path, claudeBin, configDir string, n
 // and backoff stay on the per-account path.
 func mirrorLegacyUsage(path string, usage PlanUsage) {
 	cc := loadClaudeConfig()
-	if !cc.Multi() || os.Getenv("CLAUDEMUX_USAGE_CACHE_PATH") != "" {
+	if !cc.Multi() || envCompat("USAGE_CACHE_PATH") != "" {
 		return
 	}
 	if path != usageCachePathFor(cc.Default(), true) {

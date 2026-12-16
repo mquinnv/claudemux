@@ -122,7 +122,7 @@ func parseClientSize(out string) (w, h int) {
 func runSwitcherOpen(client, theme string, stderr io.Writer) int {
 	self, err := os.Executable()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head switcher: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head switcher: %v\n", err)
 		return 1
 	}
 	switcherApplyTheme(theme)
@@ -141,7 +141,7 @@ func runSwitcherOpen(client, theme string, stderr io.Writer) int {
 	// at once or waits for the popup to close, killing it on a timer would
 	// only lose the error message, never close the popup.
 	if out, err := exec.Command("tmux", switcherPopupArgs(self, client, theme, w, h)...).CombinedOutput(); err != nil {
-		fmt.Fprintf(stderr, "claudemux-head switcher: display-popup: %v: %s\n", err, strings.TrimSpace(string(out)))
+		fmt.Fprintf(stderr, "ondeck-head switcher: display-popup: %v: %s\n", err, strings.TrimSpace(string(out)))
 		return 1
 	}
 	return 0

@@ -16,7 +16,7 @@ import (
 )
 
 // The arrival banner: after the conductor escorts the client into a session,
-// a small display-popup names where it landed. The popup runs `claudemux-head
+// a small display-popup names where it landed. The popup runs `ondeck-head
 // banner <session>`, which prints the card and holds until a key is pressed or
 // swBannerHold elapses — a popup swallows keystrokes while open, so dismissing
 // on the first key caps the cost at one swallowed press.
@@ -376,7 +376,7 @@ func parseBannerArgs(args []string, stderr io.Writer) (bannerCard, bool) {
 		return bannerCard{}, false
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: claudemux-head banner [--style S] [--topic T] [--color HEX] [--model ID] [--context N] [--next NAME] [--more N] <session>")
+		fmt.Fprintln(stderr, "usage: ondeck-head banner [--style S] [--topic T] [--color HEX] [--model ID] [--context N] [--next NAME] [--more N] <session>")
 		return bannerCard{}, false
 	}
 	return bannerCard{
@@ -391,7 +391,7 @@ func parseBannerArgs(args []string, stderr io.Writer) (bannerCard, bool) {
 	}, true
 }
 
-// runBanner is the `claudemux-head banner [flags] <session>` entry point, run
+// runBanner is the `ondeck-head banner [flags] <session>` entry point, run
 // inside the popup's pty.
 func runBanner(args []string, stdout, stderr io.Writer) int {
 	card, ok := parseBannerArgs(args, stderr)

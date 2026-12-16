@@ -61,9 +61,9 @@ func TestBuildSwSnapshotParsesStay(t *testing.T) {
 	sessOut := "api\tThinking\t1754700000\t37\t\t\t\t\t\t\t\t1\n" +
 		"web\tThinking\t1754700000\t37\t\t\t\t\t\t\t\t\n" +
 		"scratch\tThinking\t1754700000\t37\t\t\t\t\t\t\t\t0\n"
-	paneOut := "api\t%1\tclaudemux-head\tt\n" +
-		"web\t%2\tclaudemux-head\tt\n" +
-		"scratch\t%3\tclaudemux-head\tt\n"
+	paneOut := "api\t%1\tondeck-head\tt\n" +
+		"web\t%2\tondeck-head\tt\n" +
+		"scratch\t%3\tondeck-head\tt\n"
 	s := buildSwSnapshot(sessOut, paneOut, "", "")
 	if api, _ := s.session("api"); !api.Stay {
 		t.Error("api.Stay = false, want true")

@@ -278,7 +278,7 @@ func TestBootModelAdvancesSpinner(t *testing.T) {
 }
 
 // The success path replaces the process, so only the failure path is testable
-// here — and it must be loud, because bin/claudemux keeps the dead pane on
+// here — and it must be loud, because bin/ondeck keeps the dead pane on
 // screen precisely to show this message.
 func TestExecBootMissingCommand(t *testing.T) {
 	var buf bytes.Buffer

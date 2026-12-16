@@ -100,7 +100,7 @@ func TestResolveProjectStylePrefersCurrentConfigName(t *testing.T) {
 
 // A nearer legacy file beats a farther current one: the walk is by distance
 // first, name preference second. A worktree carrying its own .project.yml must
-// not be overruled by a .claudemux.yml further up the tree.
+// not be overruled by a .ondeck.yml further up the tree.
 func TestResolveProjectStyleNearestAncestorWins(t *testing.T) {
 	parent := t.TempDir()
 	if err := os.WriteFile(filepath.Join(parent, projectConfigName), []byte("color: purple\n"), 0o644); err != nil {
@@ -148,7 +148,7 @@ func TestFindShippedScriptPrefersBinaryDir(t *testing.T) {
 }
 
 // The development layout: the script is not beside the binary, only beside the
-// claudemux symlink's target. Without this fallback the reset loses its colors
+// ondeck symlink's target. Without this fallback the reset loses its colors
 // on the machine of the person who asked for the feature.
 func TestFindShippedScriptFallsBackToClaudemuxDir(t *testing.T) {
 	exists := func(p string) bool { return p == "/repo/bin/project-color-resolve.sh" }
@@ -214,7 +214,7 @@ func TestRestoreNameUsesDeclaredName(t *testing.T) {
 	}
 }
 
-// `claudemux -n` clones a session as remix-2, remix-3, ... while the work
+// `ondeck -n` clones a session as remix-2, remix-3, ... while the work
 // directory — and therefore .project.yml — stays the same. Verified live on
 // 2026-07-31: four sessions, one .project.yml declaring `name: Remix`, one
 // color. Restoring all four to "Remix" would leave four indistinguishable tabs,
@@ -247,7 +247,7 @@ func TestRestoreNameUnrelatedSessionName(t *testing.T) {
 	if got := restoreName("Remix", "scratch", "/Users/x/Projects/remix"); got != "scratch" {
 		t.Errorf("name = %q, want %q", got, "scratch")
 	}
-	// A session hand-renamed to <basename>-<word> is not a `claudemux -n` clone:
+	// A session hand-renamed to <basename>-<word> is not an `ondeck -n` clone:
 	// the suffix is not a clone number, so there is nothing to carry onto the
 	// declared name and the session name stands.
 	if got := restoreName("Remix", "remix-scratch", "/Users/x/Projects/remix"); got != "remix-scratch" {
@@ -388,7 +388,7 @@ func TestTabResetTmuxArgsNoPaneOrSession(t *testing.T) {
 	}
 }
 
-// The exact byte sequence bin/claudemux:apply_tab_color writes, for purple.
+// The exact byte sequence bin/ondeck:apply_tab_color writes, for purple.
 func TestItermTabColorBytes(t *testing.T) {
 	got := string(itermTabColorBytes("b34dff"))
 	want := "\033]6;1;bg;red;brightness;179\a" +

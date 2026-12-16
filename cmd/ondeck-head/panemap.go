@@ -32,7 +32,7 @@ func paneMapDir() string {
 // claudePaneCandidates scans `tmux list-panes` output ("%pane @window command"
 // per line) and returns every pane, excluding self, running claude (matched
 // exactly as "claude", or "node" for runtimes that report the shim, so
-// "claudemux-head" panes never match). Candidates are ordered by preference:
+// "ondeck-head" panes never match). Candidates are ordered by preference:
 // same-window claude, same-window node, other-window claude, other-window
 // node; ordering within a group is stable (listing order). self's window is
 // found by locating self's own line in the listing; if self isn't present,
@@ -87,7 +87,7 @@ func claudePaneCandidates(listing, self string) []string {
 // #{pane_current_path}". pane_current_path is last because it is the only field
 // that can contain spaces. Empty string outside tmux or on error.
 //
-// Dead panes are filtered out by tmux itself. bin/claudemux sets
+// Dead panes are filtered out by tmux itself. bin/ondeck sets
 // remain-on-exit=failed on the claude pane, so a claude that exited non-zero
 // leaves its pane on screen with the error — and tmux keeps reporting "claude"
 // as that pane's pane_current_command. Without the filter the head would bind

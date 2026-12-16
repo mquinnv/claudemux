@@ -17,7 +17,7 @@ import (
 // The phone remote's New button: GET /api/remote/projects lists what the
 // picker offers, POST /api/remote/new launches one. Both sit behind the
 // remote's bearer token like every other /api/remote route (webremote.go
-// register), and the launch goes through the same `claudemux -n -d` the
+// register), and the launch goes through the same `ondeck -n -d` the
 // lobby's new-session prompt uses (launchSession), so a session started from
 // the phone is built exactly like one started at the desk.
 
@@ -253,8 +253,8 @@ func (b newSessionRequest) accountError(cc ClaudeConfig) (code, msg string) {
 	return "", ""
 }
 
-// launcherOnlySubcommands are first arguments the launcher (bin/claudemux)
-// dispatches itself before resolving a directory, on top of claudemux-head's
+// launcherOnlySubcommands are first arguments the launcher (bin/ondeck)
+// dispatches itself before resolving a directory, on top of ondeck-head's
 // knownSubcommands, which it either passes to the head (version, config,
 // project, hook) or refuses as internal. Either way the query is never
 // resolved as a project.
@@ -297,7 +297,7 @@ func (b newSessionRequest) target(r *webRemote) (target string, status int, code
 			return "", http.StatusBadRequest, "query", "that isn't a project name or path"
 		}
 		if isLauncherSubcommand(query) {
-			return "", http.StatusBadRequest, "query", "that's a claudemux command, not a project"
+			return "", http.StatusBadRequest, "query", "that's an ondeck command, not a project"
 		}
 		return query, 0, "", ""
 	default:

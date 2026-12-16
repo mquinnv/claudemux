@@ -13,7 +13,7 @@ import (
 // Restarting claude from the head: `c` arms, then `c` resumes
 // resumableSession() (`claude --resume <id>`) — the followed session, or the
 // launch record's once its claude is gone — or `n` starts a fresh one. Either
-// way the claude pane is respawned with the command bin/claudemux launched it
+// way the claude pane is respawned with the command bin/ondeck launched it
 // with, so the permission mode, project name, color prompt and worktree
 // marker all come back exactly as they were.
 //
@@ -26,7 +26,7 @@ import (
 // keys split a new claude pane instead, from the copy of the command the head
 // keeps on its own pane: see clauderecreate.go.
 
-// claudeCmdOption is the tmux pane option bin/claudemux sets on the claude
+// claudeCmdOption is the tmux pane option bin/ondeck sets on the claude
 // pane at launch, holding the command verbatim. The pane option, not the
 // session's: a `-n` clone gets its own pane and its own command. The launcher
 // sets a copy on the head's pane too, which the head keeps current and which
@@ -55,7 +55,7 @@ type claudeRestartMsg struct {
 // in double quotes with backslashes and quotes escaped (`/color\ purple`
 // becomes `/color\\ purple`), or in single quotes when nothing inside needed
 // escaping. The `exec ` prefix is run_in_pane's, not the command's. A pane
-// still held by `claudemux-head boot` reports the holder; the command it was
+// still held by `ondeck-head boot` reports the holder; the command it was
 // handed after `--` is what actually runs, so that is what a restart wants.
 //
 // A pane the head itself started has the head's line as its start command:
@@ -75,7 +75,7 @@ func claudeCommandFromStart(start string) string {
 	}
 	s = strings.TrimPrefix(stripCdPrefix(s), "exec ")
 	if fields := strings.Fields(s); len(fields) >= 2 &&
-		filepath.Base(fields[0]) == "claudemux-head" && fields[1] == "boot" {
+		isHeadCommand(filepath.Base(fields[0])) && fields[1] == "boot" {
 		if _, after, ok := strings.Cut(s, " -- "); ok {
 			s = after
 		}
@@ -142,7 +142,7 @@ func resumeIDOK(id string) bool {
 // -k kills whatever is running there first; without it tmux refuses to
 // respawn a live pane, and a hung claude is exactly the case this exists for.
 // No -c: the pane keeps the working directory it was created with — the
-// launch dir — the same choice bin/claudemux's run_in_pane makes. `exec`
+// launch dir — the same choice bin/ondeck's run_in_pane makes. `exec`
 // for the same reason it is there too: pane_current_command has to name
 // claude, not the shell tmux wraps the command in.
 //
@@ -227,10 +227,11 @@ func readClaudeCommand(pane string) (string, error) {
 // namesClaude reports whether cmd runs claude: some word of it is a path
 // whose base name starts with "claude" (`claude`, `/opt/claude`,
 // `claude-beta`, `env X=1 claude`, `op run … -- /path/claude`, and the
-// command a `claudemux-head boot -- …` holder wraps). claudemux's own
-// binaries (`claudemux`, `claudemux-head`) and a `-n claudemux` project name
-// are not claude: a pane they started, or a shell whose start command merely
-// mentions them, must not be respawned as claude.
+// command an `ondeck-head boot -- …` holder wraps). Our own binaries under
+// their old names (`claudemux`, `claudemux-head`) and a `-n claudemux`
+// project name are not claude: a pane they started, or a shell whose start
+// command merely mentions them, must not be respawned as claude. The new
+// names do not start with "claude".
 func namesClaude(cmd string) bool {
 	for _, f := range strings.Fields(cmd) {
 		base := filepath.Base(f)
@@ -371,7 +372,7 @@ func restartClaudeCmd(req restartRequest) tea.Cmd {
 				// cannot call claude gone. A fresh start (`n`) is safe on what
 				// tmux did say — no live claude, no pane tagged as claude's —
 				// whereas a launch whose claude has not started yet has its
-				// pane tagged before anything runs in it (bin/claudemux tags it
+				// pane tagged before anything runs in it (bin/ondeck tags it
 				// right after starting the head), and is respawned in place
 				// above. Without this, `c n` said "no claude pane yet" forever.
 				teardownLogf("claude-restart fresh start: no claude pane, record has no session")

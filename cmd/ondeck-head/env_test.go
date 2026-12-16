@@ -11,17 +11,17 @@ import (
 
 // TestMain is the backstop for the whole class of bug this file guards
 // against: it defaults CLAUDEMUX_ENV to a path that does not exist, so no
-// test can reach claudemux-head's real env file — in production potentially a
+// test can reach ondeck-head's real env file — in production potentially a
 // FIFO mounted by a secret manager (1Password Environments, for one) serving
 // a live secret — unless it explicitly opts in via t.Setenv. Individual tests
 // may still pin CLAUDEMUX_ENV themselves; that stays fine and
 // self-documenting, this is just the safety net for any test (present or
 // future) that forgets to.
 func TestMain(m *testing.M) {
-	os.Setenv("CLAUDEMUX_ENV", filepath.Join(os.TempDir(), "claudemux-head-absent-env"))
+	os.Setenv("CLAUDEMUX_ENV", filepath.Join(os.TempDir(), "ondeck-head-absent-env"))
 	// Keep the developer's real ~/.config/claudemux out of the suite: a claude:
 	// block there turns on multi-account rendering and breaks view goldens.
-	xdg, err := os.MkdirTemp("", "claudemux-head-xdg")
+	xdg, err := os.MkdirTemp("", "ondeck-head-xdg")
 	if err != nil {
 		panic(err)
 	}
@@ -122,7 +122,7 @@ func TestEnvFileValueMissingFile(t *testing.T) {
 }
 
 // TestEnvFileValueFIFOTimeout is the most important test in this file: env.go
-// reads claudemux-head's config from files that, in production, may be FIFOs
+// reads ondeck-head's config from files that, in production, may be FIFOs
 // mounted by a secret manager (1Password Environments, for one). Opening a
 // FIFO with no writer blocks forever, so a regression that removed the
 // timeout would hang the whole TUI at startup. This test creates a real
@@ -136,7 +136,7 @@ func TestEnvFileValueFIFOTimeout(t *testing.T) {
 
 	const shortTimeout = 200 * time.Millisecond
 	start := time.Now()
-	got, timedOut := readEnvFileValue(fifoPath, "ANTHROPIC_API_KEY", shortTimeout)
+	got, timedOut := readEnvFileValue(fifoPath, []string{"ANTHROPIC_API_KEY"}, shortTimeout)
 	elapsed := time.Since(start)
 
 	if got != "" {
@@ -286,7 +286,7 @@ func TestClaudeHeadEnvPathsUsesConfigDir(t *testing.T) {
 
 	paths := claudeHeadEnvPaths("")
 
-	want := filepath.Join("/xdg", "claudemux", "env")
+	want := filepath.Join("/xdg", "ondeck", "env")
 	if len(paths) != 1 || paths[0] != want {
 		t.Errorf("claudeHeadEnvPaths(%q) = %v, want exactly [%q]", "", paths, want)
 	}

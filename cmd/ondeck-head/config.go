@@ -41,7 +41,7 @@ func (d Duration) MarshalYAML() (any, error) {
 	return d.String(), nil
 }
 
-// Config is claudemux-head's non-secret configuration. Secrets are deliberately
+// Config is ondeck-head's non-secret configuration. Secrets are deliberately
 // NOT here: they live in a separate line-oriented env file (see env.go) that a
 // secret manager can serve over a FIFO, which YAML cannot be.
 type Config struct {
@@ -64,7 +64,7 @@ type ConductorConfig struct {
 }
 
 // HeadConfig picks which context rows the status pane draws under its state and
-// meters lines. It is also what SIZES the pane: bin/claudemux asks for
+// meters lines. It is also what SIZES the pane: bin/ondeck asks for
 // `head.rows` at launch and pins the pane to that many rows, so turning a row
 // on is enough to make it visible. There is deliberately no second height
 // setting to keep in step — and so no way to configure a row the pane has no
@@ -94,12 +94,12 @@ type HeadConfig struct {
 }
 
 // headBaseRows is the pane height HeadConfig adds to: the state line, the
-// meters line, and the two summary rows. Every bin/claudemux layout gets at
+// meters line, and the two summary rows. Every bin/ondeck layout gets at
 // least these.
 const headBaseRows = 4
 
-// Rows is the pane height this configuration needs — what `claudemux-head
-// config get head.rows` prints, and what bin/claudemux pins the head pane to on
+// Rows is the pane height this configuration needs — what `ondeck-head
+// config get head.rows` prints, and what bin/ondeck pins the head pane to on
 // every resize.
 //
 // Deliberately computed HERE rather than written out in shell. The launcher
@@ -143,7 +143,7 @@ type SummaryConfig struct {
 	TabTitle bool `yaml:"tab_title"`
 }
 
-// OnePasswordConfig is consumed by bin/claudemux via `claudemux-head config get`,
+// OnePasswordConfig is consumed by bin/ondeck via `ondeck-head config get`,
 // not by the TUI. It ships empty: Accounts maps a GitHub org to the 1Password
 // account that holds its secrets, and any built-in mapping would be one user's
 // employer structure baked into everyone's binary.
@@ -152,16 +152,16 @@ type OnePasswordConfig struct {
 	Accounts       map[string]string `yaml:"accounts"`
 }
 
-// LaunchConfig is consumed by bin/claudemux via `claudemux-head config get`,
+// LaunchConfig is consumed by bin/ondeck via `ondeck-head config get`,
 // not by the TUI. AutoWorktree makes the launcher pass `--worktree` to claude
 // when the launch directory is a repo's main checkout sitting on its default
 // branch (the launcher owns that heuristic and its overrides — see
-// bin/claudemux worktree_requested). Default false: launching into a surprise
+// bin/ondeck worktree_requested). Default false: launching into a surprise
 // worktree must be something the user asked for.
 type LaunchConfig struct {
 	AutoWorktree bool `yaml:"auto_worktree"`
-	// Layout is the pane arrangement bin/claudemux builds for a new session,
-	// chosen by `claudemux-head onboard` (or hand-set). Empty means the user
+	// Layout is the pane arrangement bin/ondeck builds for a new session,
+	// chosen by `ondeck-head onboard` (or hand-set). Empty means the user
 	// has never chosen: the launcher treats it as shell-right AND knows to
 	// offer onboarding. Values: shell-right, no-shell, shell-bottom,
 	// head-bottom.
@@ -179,7 +179,7 @@ type LaunchConfig struct {
 	ShellSize string `yaml:"shell_size"`
 	// ShellCommand is a command line the shell pane runs at launch instead of
 	// coming up at a bare prompt. It is a command LINE, not a program name:
-	// bin/claudemux splices it into the pane's command verbatim, so flags,
+	// bin/ondeck splices it into the pane's command verbatim, so flags,
 	// quoting and substitutions are the user's to write and the user's to get
 	// right. The pane drops to a normal shell when it exits, so a typo or a
 	// missing binary costs an error message rather than the pane.
@@ -187,7 +187,7 @@ type LaunchConfig struct {
 	// Empty (the default) is a plain shell — the behavior this key was added
 	// to make optional.
 	ShellCommand string `yaml:"shell_command"`
-	// ProjectDirs are the roots bin/claudemux searches by name for a launch
+	// ProjectDirs are the roots bin/ondeck searches by name for a launch
 	// query that is not a real directory: an exact name match before zoxide,
 	// prefix/substring matches after zoxide misses, as the last resort before
 	// the launcher gives up. Ships empty, which keeps resolution exactly as it
@@ -212,12 +212,12 @@ type LaunchConfig struct {
 // share of the space being split. Zero is excluded — a zero-sized pane is
 // not a smaller shell pane, it is a request tmux refuses.
 //
-// bin/claudemux re-checks the SAME shape with a `case` glob for the
-// per-project override in .claudemux.yml, which never passes through this
+// bin/ondeck re-checks the SAME shape with a `case` glob for the
+// per-project override in .ondeck.yml, which never passes through this
 // file. Keep the two in step.
 var legalShellSize = regexp.MustCompile(`^[1-9][0-9]*%?$`)
 
-// legalLayouts are the pane arrangements bin/claudemux knows how to build.
+// legalLayouts are the pane arrangements bin/ondeck knows how to build.
 // Kept as a slice (not a map) because validate() also uses it to render the
 // list of legal values in its error message. Built from the launchLayout
 // constants (clauderecreate.go) so the recreate's layout switch and this list
@@ -262,7 +262,7 @@ type DeferConfig struct {
 // negative is rejected, zero means no floor.
 //
 // Title is the page's heading and browser-tab title ("" keeps
-// "claudemux fleet"). HidePrivateOrgs lists GitHub owners whose PRIVATE
+// "ondeck fleet"). HidePrivateOrgs lists GitHub owners whose PRIVATE
 // repos' sessions are left off the page entirely — public repos of the same
 // owner still show (webprivacy.go).
 type WebConfig struct {
@@ -273,8 +273,8 @@ type WebConfig struct {
 	// Control turns on the phone remote at /remote (webremote.go): a page
 	// that can TYPE INTO your sessions, so it is off by default and, once on,
 	// still refuses every API request (/api/remote/*) without the
-	// CLAUDEMUX_REMOTE_TOKEN secret (read like the API key: environment
-	// first, then summary.api_key_file).
+	// ONDECK_REMOTE_TOKEN secret, or CLAUDEMUX_REMOTE_TOKEN (read like the
+	// API key: environment first, then summary.api_key_file).
 	// The status page is for teammates; the remote is for you.
 	Control bool `yaml:"control"`
 	// Replies are the canned answers the remote offers when a session is
@@ -290,7 +290,11 @@ type WebConfig struct {
 
 // remoteTokenKey is the env-file key holding the shared secret for the /remote/
 // routes. Like the API key it lives in the env file, never in config.yml.
-const remoteTokenKey = "CLAUDEMUX_REMOTE_TOKEN"
+// legacyRemoteTokenKey is its name from before the rename, still read.
+const (
+	remoteTokenKey       = "ONDECK_REMOTE_TOKEN"
+	legacyRemoteTokenKey = "CLAUDEMUX_REMOTE_TOKEN"
+)
 
 // remoteReplyMaxRunes caps one fixed reply: the glasses display is tiny.
 const remoteReplyMaxRunes = 80
@@ -309,7 +313,7 @@ type RemoteConfig struct {
 // remoteToken returns the remote's shared secret: the process environment wins,
 // then the env file, as configValue does for every other secret.
 func remoteToken(cfg Config) string {
-	return strings.TrimSpace(configValue(cfg.Summary.APIKeyFile, remoteTokenKey))
+	return strings.TrimSpace(configValue(cfg.Summary.APIKeyFile, remoteTokenKey, legacyRemoteTokenKey))
 }
 
 func defaultConfig() Config {
@@ -346,23 +350,36 @@ func defaultConfig() Config {
 // $XDG_CONFIG_HOME replaces the default when set, rather than being searched
 // before it.
 //
-// Named for the package (claudemux), not for this binary (claudemux-head). The two
-// ship together and share one configuration: claudemux reads the same file via
-// `claudemux-head config get`, so a second directory would only be a second place to
-// look.
+// Named for the package (ondeck), not for this binary (ondeck-head). The two
+// ship together and share one configuration: ondeck reads the same file via
+// `ondeck-head config get`, so a second directory would only be a second place
+// to look.
+//
+// ondeck was called claudemux, and nothing is moved: ondeck/ is used when it
+// exists, else claudemux/ when that exists, else ondeck/. Only the directory is
+// checked. Its env file can be a 1Password-mounted pipe, which must not be
+// opened just to decide.
 //
 // Hand-rolled on purpose. os.UserConfigDir() returns ~/Library/Application
 // Support on macOS, which is not where a terminal tool's dotfile-style config
 // belongs and not where this project's users keep it.
 func configDir() (string, error) {
-	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
-		return filepath.Join(x, "claudemux"), nil
+	root := os.Getenv("XDG_CONFIG_HOME")
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		root = filepath.Join(home, ".config")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+	dir := filepath.Join(root, "ondeck")
+	if dirExists(dir) {
+		return dir, nil
 	}
-	return filepath.Join(home, ".config", "claudemux"), nil
+	if old := filepath.Join(root, "claudemux"); dirExists(old) {
+		return old, nil
+	}
+	return dir, nil
 }
 
 // loadConfig reads config.yml, returning defaults for the keys it does not name.
@@ -419,7 +436,7 @@ func loadConfig() (Config, error) {
 // resolveAPIKeyFile turns summary.api_key_file into an absolute path: the
 // default (<config dir>/env) when unset, and a `~`-expanded path otherwise.
 //
-// Resolved here, once, rather than at each read: `claudemux-head config get
+// Resolved here, once, rather than at each read: `ondeck-head config get
 // summary.api_key_file` should print the file actually consulted, not a blank
 // that the reader has to know how to expand.
 func resolveAPIKeyFile(cfg *Config, dir string) {
@@ -486,7 +503,7 @@ func (c Config) validate() error {
 			c.Summary.MinInterval.Duration)
 	}
 	// Empty is legal (the user has never chosen a layout); anything else must
-	// be a name bin/claudemux actually knows how to build, or the launcher
+	// be a name bin/ondeck actually knows how to build, or the launcher
 	// would fall back to shell-right without any indication why.
 	if c.Launch.Layout != "" && !slices.Contains(legalLayouts, c.Launch.Layout) {
 		return fmt.Errorf("launch.layout is %q: must be one of %s",

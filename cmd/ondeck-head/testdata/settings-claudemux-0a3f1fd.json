@@ -1,0 +1,76 @@
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "command": "'@HOME@/.claude/hooks/claudemux-head' hook ask",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "'@HOME@/.claude/hooks/claudemux-head' hook ask",
+            "type": "command"
+          }
+        ],
+        "matcher": "AskUserQuestion"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "'@HOME@/.claude/hooks/claudemux-head' hook ask",
+            "type": "command"
+          }
+        ],
+        "matcher": "AskUserQuestion"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "'@HOME@/.claude/hooks/claudemux-head' hook map",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "'@HOME@/.claude/hooks/claudemux-head' hook map",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "'@HOME@/.claude/hooks/claudemux-head' hook worktree",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "'@HOME@/.claude/hooks/claudemux-head' hook ask",
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  },
+  "statusLine": {
+    "command": "'@HOME@/.claude/hooks/claudemux-head' statusline",
+    "type": "command"
+  }
+}

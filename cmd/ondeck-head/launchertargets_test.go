@@ -13,14 +13,14 @@ import (
 // user noticing a pane is the wrong height.
 //
 // tmux resolves a bare `-t NAME` by trying a window-name PREFIX match in the
-// CALLER's session before it tries session names. bin/claudemux runs as a
+// CALLER's session before it tries session names. bin/ondeck runs as a
 // child of the lobby pane whenever the lobby's `n` key creates a session, and
-// the lobby's window is called "claudemux-head" — so a project directory named
-// "claudemux" matched the lobby's window and every bare-target command in the
+// the lobby's window is called "ondeck-head" — so a project directory named
+// "ondeck" matched the lobby's window and every bare-target command in the
 // launcher's tail configured the LOBBY instead of the new session. A target
 // written "NAME:" can only be a session. See
 // docs/superpowers/specs/2026-09-17-tmux-target-resolution-and-lobby-restart.md.
-const launcherPath = "../../bin/claudemux"
+const launcherPath = "../../bin/ondeck"
 
 // bareSessionTarget matches `-t "$session_name"`/`-t "${session_name}"` and
 // `-t "$session"`/`-t "${session}"` without the disambiguating colon — every
@@ -224,9 +224,9 @@ func TestLauncherSyntax(t *testing.T) {
 	}
 }
 
-// `claudemux hook ensure` once fell through to resolve_dir, where `project
+// `ondeck hook ensure` once fell through to resolve_dir, where `project
 // find hook` matched a directory named "hooks" and launched a stray session
-// there. Every claudemux-head subcommand must be claimed by the launcher's
+// there. Every ondeck-head subcommand must be claimed by the launcher's
 // reserved-word case — passed through or refused — before any resolution.
 func TestLauncherReservesHeadSubcommands(t *testing.T) {
 	src, err := os.ReadFile(launcherPath)
@@ -242,13 +242,13 @@ func TestLauncherReservesHeadSubcommands(t *testing.T) {
 	}
 	for _, sub := range knownSubcommands {
 		if !claimed[sub] {
-			t.Errorf("claudemux-head subcommand %q is not reserved in %s", sub, launcherPath)
+			t.Errorf("ondeck-head subcommand %q is not reserved in %s", sub, launcherPath)
 		}
 	}
 
 	stubDir := t.TempDir()
 	stub := "#!/bin/sh\necho \"stub-head $*\"\n"
-	if err := os.WriteFile(stubDir+"/claudemux-head", []byte(stub), 0o755); err != nil {
+	if err := os.WriteFile(stubDir+"/ondeck-head", []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	env := append(os.Environ(), "PATH="+stubDir+":"+os.Getenv("PATH"), "TMUX=", "TMUX_PANE=")
@@ -257,13 +257,13 @@ func TestLauncherReservesHeadSubcommands(t *testing.T) {
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "stub-head hook ensure" {
-		t.Errorf("`claudemux hook ensure` = %q (err %v), want it passed to claudemux-head", out, err)
+		t.Errorf("`claudemux hook ensure` = %q (err %v), want it passed to ondeck-head", out, err)
 	}
 
 	cmd = exec.Command("bash", launcherPath, "statusline")
 	cmd.Env = env
 	out, err = cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "internal claudemux-head subcommand") {
+	if err == nil || !strings.Contains(string(out), "internal ondeck-head subcommand") {
 		t.Errorf("`claudemux statusline` = %q (err %v), want it refused", out, err)
 	}
 }

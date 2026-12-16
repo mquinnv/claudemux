@@ -80,7 +80,7 @@ func TestBinChangedFollowsSymlinkSwap(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	link := filepath.Join(dir, "claudemux-head")
+	link := filepath.Join(dir, "ondeck-head")
 	if err := os.Symlink(old, link); err != nil {
 		t.Fatal(err)
 	}

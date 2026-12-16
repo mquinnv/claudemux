@@ -159,7 +159,7 @@ type Event struct {
 	// lastConversationEvent and genuinePrompt.
 	IsCompactSummary bool
 	// PeerBrief marks a `user` record carrying a request another Claude
-	// session sent (claudemux-handoff, SendMessage to a peer). The harness
+	// session sent (ondeck-handoff, SendMessage to a peer). The harness
 	// writes it isMeta with `origin.kind: "peer"` and `fromMode: "prompting"`,
 	// and wraps the text in a <cross-session-message> envelope plus a
 	// permissions caveat; UserText holds the clean `origin.body` instead. A

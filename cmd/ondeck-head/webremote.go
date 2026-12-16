@@ -28,7 +28,7 @@ import (
 //
 //   - web.control must be true, or none of these routes exist;
 //   - every API call must carry "Authorization: Bearer <token>", where the
-//     token is CLAUDEMUX_REMOTE_TOKEN (environment, then summary.api_key_file).
+//     token is ONDECK_REMOTE_TOKEN (environment, then summary.api_key_file).
 //     Teammates on the tailnet can read the status page; they cannot drive.
 //     The custom header also means a cross-origin page can't forge a request:
 //     it would need a CORS preflight, and nothing here answers one.
@@ -157,7 +157,7 @@ func (t execRemoteTmux) typeText(pane, text string) error {
 		}
 		return t.run(args)
 	}
-	buf := fmt.Sprintf("claudemux-remote-%d", time.Now().UnixNano())
+	buf := fmt.Sprintf("ondeck-remote-%d", time.Now().UnixNano())
 	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancel()
 	loadArgs := []string{"load-buffer", "-b", buf, "-"}
@@ -271,12 +271,12 @@ func (e *remoteTokenError) Public() string { return e.public }
 
 // remoteSetupFallback is the public reason for a tokenErr that is not a
 // *remoteTokenError.
-const remoteSetupFallback = "the remote is not set up; details go to the file named by CLAUDEMUX_TEARDOWN_LOG, if set"
+const remoteSetupFallback = "the remote is not set up; details go to the file named by ONDECK_TEARDOWN_LOG, if set"
 
 // webRemoteToken reads the secret. When it is unset or too short to trust it
 // returns "" and a *remoteTokenError saying why.
 func webRemoteToken(cfg Config) (string, error) {
-	tok := configValue(cfg.Summary.APIKeyFile, remoteTokenKey)
+	tok := configValue(cfg.Summary.APIKeyFile, remoteTokenKey, legacyRemoteTokenKey)
 	if tok == "" {
 		missing := remoteTokenKey + " is not set (looked in the environment and the summary key file)"
 		if cfg.Summary.APIKeyFile != "" {

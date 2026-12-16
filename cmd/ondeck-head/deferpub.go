@@ -22,7 +22,7 @@ import (
 const deferOption = "@claudemux_defer"
 
 // The mark's two set values. deferOnValue is the user's own defer (`d`).
-// deferWaitValue is the claudemux-handoff skill's: the agent handed work to a
+// deferWaitValue is the ondeck-handoff skill's: the agent handed work to a
 // peer session and has nothing to do until it reports, so both surfaces say
 // WAIT rather than DEFER. Nothing else differs — a waiting session is
 // deferred to the conductor, the grouping and restore alike.
@@ -307,7 +307,7 @@ func setDeferReasonCmd(target, reason string) tea.Cmd {
 }
 
 // deferMarkFormat is the format parseDeferMark reads. It has two readers:
-// `claudemux-head defer`'s display-message, and the shared poll's list-panes
+// `ondeck-head defer`'s display-message, and the shared poll's list-panes
 // rows (snapPaneFormat in tmuxsnap.go) that embed it. One definition, so the
 // two can never disagree on the field order.
 func deferMarkFormat() string {

@@ -6,10 +6,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="claudemux">
+<meta name="apple-mobile-web-app-title" content="ondeck">
 <meta name="theme-color" content="#0e1116">
 <meta name="referrer" content="no-referrer">
-<title>claudemux remote</title>
+<title>ondeck remote</title>
 <script>
 /*@@WEBTHEME@@*/
 </script>
@@ -820,7 +820,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 <header>
   <div class="head-row">
     <span class="conn" id="conn" title="connection"></span>
-    <span class="brand">claudemux</span>
+    <span class="brand">ondeck</span>
     <span class="count" id="count">…</span>
     <span class="spacer"></span>
     <button class="hbtn on" id="conductBtn" aria-pressed="true" title="Walk the waiting queue"><span>▶</span><span class="lbl">Conduct</span></button>
@@ -1587,7 +1587,7 @@ function render() {
   const c = $('count');
   c.textContent = S.online ? (waiting ? waiting + ' waiting' : 'all clear') : 'offline';
   c.classList.toggle('hot', S.online && waiting > 0);
-  document.title = (waiting ? '(' + waiting + ') ' : '') + 'claudemux';
+  document.title = (waiting ? '(' + waiting + ') ' : '') + 'ondeck';
   const cb = $('conductBtn');
   cb.classList.toggle('on', S.conduct);
   cb.setAttribute('aria-pressed', String(S.conduct));
@@ -1618,11 +1618,11 @@ function renderSetup(isSetupErr) {
   if (isSetupErr) {
     box.append(el('p', null, 'The lobby isn’t ready for remote control yet:'));
     box.append(el('p', 'mono', S.setupError));
-    box.append(el('p', null, 'Full details go to the file named by CLAUDEMUX_TEARDOWN_LOG, if you set it before starting the lobby.'));
-    box.append(el('p', null, 'Set CLAUDEMUX_REMOTE_TOKEN (16+ bytes, e.g. openssl rand -hex 16) in the lobby’s environment or in its summary.api_key_file, then restart the lobby.'));
+    box.append(el('p', null, 'Full details go to the file named by ONDECK_TEARDOWN_LOG, if you set it before starting the lobby.'));
+    box.append(el('p', null, 'Set ONDECK_REMOTE_TOKEN (16+ bytes, e.g. openssl rand -hex 16) in the lobby’s environment or in its summary.api_key_file, then restart the lobby.'));
     m.append(box); return;
   }
-  box.append(el('p', null, 'Paste the CLAUDEMUX_REMOTE_TOKEN you set for the lobby. It is kept on this phone only.'));
+  box.append(el('p', null, 'Paste the ONDECK_REMOTE_TOKEN you set for the lobby. It is kept on this phone only.'));
   if (S.setupError) box.append(el('p', null, S.setupError));
   if (!S.online) box.append(el('p', null, 'Lobby not reachable yet; you can still save the token.'));
   const input = el('input'); input.type = 'password'; input.placeholder = 'token'; input.autocomplete = 'current-password';
@@ -2150,7 +2150,7 @@ function renderDetail() {
       // or a type with no message, still needs pointing at the log.
       const first = sg.error.indexOf(': ', 'api error 4'.length);
       const detailed = first !== -1 && sg.error.indexOf(': ', first + 2) !== -1;
-      box.append(el('div', 'note bad', 'Suggestions failed (' + sg.error + '): the API refused the request' + (detailed ? '.' : ' (CLAUDEMUX_TEARDOWN_LOG has the details).') + ' Retrying in about 5 minutes.'));
+      box.append(el('div', 'note bad', 'Suggestions failed (' + sg.error + '): the API refused the request' + (detailed ? '.' : ' (ONDECK_TEARDOWN_LOG has the details).') + ' Retrying in about 5 minutes.'));
     } else if (sg.status === 'error' && sg.error === 'busy') {
       box.append(el('div', 'note', 'Suggestions are queued behind other drafts — retrying shortly.'));
     } else if (sg.status === 'error' && sg.error === 'bad response') {
@@ -3000,7 +3000,7 @@ function renderSwitchboard() {
 
   // Title line: the mode badge as swModeBadge, then what is wrong, if anything.
   const mode = swMode();
-  const title = [el('b', null, 'claudemux switchboard'), el('span', 'sw-mode ' + mode, mode.toUpperCase())];
+  const title = [el('b', null, 'ondeck switchboard'), el('span', 'sw-mode ' + mode, mode.toUpperCase())];
   if (!S.online) title.push(el('span', 'sw-warn', 'offline: lobby not reachable, retrying…'));
   else if (S.apiError) title.push(el('span', 'sw-warn', S.apiError));
   SW.title.replaceChildren(...title);
@@ -3027,7 +3027,7 @@ function renderSwitchboard() {
     SW_MODEL_COL_W + 'ch', SW_BADGE_COL_W + 'ch', 'minmax(0, 1fr)'].filter(Boolean).join(' ');
   const y = SW.list.scrollTop;
   const f = document.createDocumentFragment();
-  if (!rows.length) f.append(el('div', 'sw-empty', S.online ? 'no claudemux sessions' : ''));
+  if (!rows.length) f.append(el('div', 'sw-empty', S.online ? 'no ondeck sessions' : ''));
   rows.forEach((s, i) => {
     const div = swDividerAt(rows, i);
     if (div) f.append(el('div', 'sw-divider ' + div, '─ ' + div));
@@ -3213,7 +3213,7 @@ $('sheetClose').onclick = closeSheet;
 
 // ---------- new-session sheet ----------
 // Projects come from launch.project_dirs (GET /api/remote/projects). A tap
-// starts `claudemux -n -d` in that directory. Filter text that isn't exactly
+// starts `ondeck -n -d` in that directory. Filter text that isn't exactly
 // a listed project's name gets its own Start row (after any matches) and is
 // resolved like a command-line query (project name, path, zoxide).
 // Must exceed the server's launch budget (swLaunchTimeout, 30s) plus its 5s
@@ -3337,7 +3337,7 @@ function renderNewSheet() {
   const list = $('newList'); list.textContent = '';
   const q = $('newFilter').value.trim();
   const startFree = r => startNew({ query: q }, q, r);
-  const freeSub = 'resolved like `claudemux ' + q + '`';
+  const freeSub = 'resolved like `ondeck ' + q + '`';
   // While the list loads, a typed name can still be started (Enter clicks it).
   if (newProjects === null) {
     if (q) list.append(pickRow('Start “' + q + '”', freeSub, 'Start', startFree));
@@ -3366,7 +3366,7 @@ function renderNewSheet() {
     const unread = r => newRootErrors.some(m => m.startsWith(r + ':'));
     const readable = newRoots.filter(r => !unread(r));
     if (readable.length) list.append(el('div', 'note', 'No projects found under ' + readable.join(', ') + '.'));
-    else if (!newRoots.length) list.append(el('div', 'note', 'No project roots configured. Set launch.project_dirs in the claudemux config to get a picker; until then, type a name or path above.'));
+    else if (!newRoots.length) list.append(el('div', 'note', 'No project roots configured. Set launch.project_dirs in the ondeck config to get a picker; until then, type a name or path above.'));
     return;
   }
   let group = null;
@@ -3402,7 +3402,7 @@ async function startNew(body, label, row) {
       toast(e.message, { err: true, duration: 8000 });
       pollQueue();
     } else if (e.code === 'launcher_missing') {
-      // The lobby can't run claudemux at all, so no session can exist:
+      // The lobby can't run ondeck at all, so no session can exist:
       // keep the sheet open and don't send the user to the list.
       toast(e.message, { err: true, duration: 8000 });
     } else {

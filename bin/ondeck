@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Launch tmux sessions with a Claude Code environment.
-# Usage: claudemux [-n] [-d] [-w|-W] [-a account] [-N name] [-r session-id] [-C dir] [switch|setup|dir|query ...]
-#        claudemux version|config|project|hook ...   (passed to claudemux-head)
+# Usage: ondeck [-n] [-d] [-w|-W] [-a account] [-N name] [-r session-id] [-C dir] [switch|setup|dir|query ...]
+#        ondeck version|config|project|hook ...   (passed to ondeck-head)
 #
-# Requires: tmux, claudemux-head (on PATH), git. Optional: op (1Password
+# Requires: tmux, ondeck-head (on PATH), git. Optional: op (1Password
 # Environments), zoxide (directory-query resolution), iTerm2 (tab coloring).
 #
 # Each directory gets its own session named after the directory basename (an
 # agent-<hex> worktree is named after its branch instead; see session_base_name).
-# Layout: claudemux-head is always a full-width pane, as many rows tall as its
+# Layout: ondeck-head is always a full-width pane, as many rows tall as its
 # configured context rows need (`head.rows`, 4 by default); `launch.layout`
 # in config.yml then chooses where claude and the optional shell go —
 # shell-right (default), no-shell, shell-bottom, or head-bottom. See
@@ -22,7 +22,7 @@
 #        (appends -2, -3, ... to the session name).
 #   -d   Detached: create (or find) the session, print its name to stdout, and
 #        exit instead of attaching. For callers already inside tmux — the
-#        switchboard's `n` key runs `claudemux -n -d <query>` and then
+#        switchboard's `n` key runs `ondeck -n -d <query>` and then
 #        switch-clients to the printed name. When run from a Claude pane, the
 #        new session is stamped @claudemux_parent (the caller's session name).
 #   -w   Mark this session as wanting a worktree regardless of config or repo
@@ -49,10 +49,10 @@
 #
 # This script does not create worktrees and no longer passes `claude
 # --worktree`. It decides whether a session SHOULD have one and exports
-# CLAUDEMUX_WORKTREE_PENDING; `claudemux-head hook worktree` then asks the model to
+# CLAUDEMUX_WORKTREE_PENDING; `ondeck-head hook worktree` then asks the model to
 # create one named after the task on its first response. Creating it at launch
 # meant naming it before any prompt existed. With launch.auto_worktree enabled
-# in config.yml (or `worktree: true` in .claudemux.yml), a launch on a repo's
+# in config.yml (or `worktree: true` in .ondeck.yml), a launch on a repo's
 # default branch is marked automatically; feature branches, detached HEADs,
 # linked worktrees, and non-repos are left alone.
 #
@@ -65,7 +65,7 @@ DETACHED=false
 WORKTREE_MODE=""   # "" = decide from config; "force"/"skip" from -w/-W
 worktree_mode_set() {
   if [ -n "$WORKTREE_MODE" ] && [ "$WORKTREE_MODE" != "$1" ]; then
-    echo "claudemux: -w and -W are mutually exclusive" >&2
+    echo "ondeck: -w and -W are mutually exclusive" >&2
     exit 1
   fi
   WORKTREE_MODE="$1"
@@ -84,16 +84,16 @@ while getopts "ndwWr:a:N:C:" opt; do
     a) ACCOUNT_FLAG="$OPTARG" ;;
     N) EXACT_NAME="$OPTARG" ;;
     C) CLAUDE_DIR="$OPTARG" ;;
-    *) echo "Usage: claudemux [-n] [-d] [-w|-W] [-a account] [-N name] [-r session-id] [-C dir] [switch|setup|dir|query ...]" >&2; exit 1 ;;
+    *) echo "Usage: ondeck [-n] [-d] [-w|-W] [-a account] [-N name] [-r session-id] [-C dir] [switch|setup|dir|query ...]" >&2; exit 1 ;;
   esac
 done
 shift $((OPTIND - 1))
 
 # The id is spliced into claude's command line unquoted (as the head's `c`
 # restart does), so it must be a plain session id — same alphabet as
-# resumeIDOK in cmd/claudemux-head/claudereboot.go.
+# resumeIDOK in cmd/ondeck-head/claudereboot.go.
 if [ -n "$RESUME_ID" ] && ! [[ "$RESUME_ID" =~ ^[A-Za-z0-9._-]+$ ]]; then
-  echo "claudemux: invalid resume id: $RESUME_ID" >&2
+  echo "ondeck: invalid resume id: $RESUME_ID" >&2
   exit 1
 fi
 
@@ -120,13 +120,32 @@ resolve_self() {
   printf '%s/%s\n' "$(cd "$(dirname "$p")" && pwd)" "$(basename "$p")"
 }
 
+# find_head — print the head binary on PATH: ondeck-head, or ondeck-head
+# from an install that predates the rename to ondeck. Prints nothing when
+# neither is there.
+find_head() {
+  command -v ondeck-head 2>/dev/null || command -v claudemux-head 2>/dev/null || true
+}
+
+# HEAD_BIN is the head every call below runs. With no head installed it is the
+# bare new name, so a call that is not guarded by has_head fails the way it
+# always has: command not found.
+HEAD_BIN="$(find_head)"
+HEAD_BIN="${HEAD_BIN:-ondeck-head}"
+
+# has_head — whether HEAD_BIN is installed.
+has_head() {
+  command -v "$HEAD_BIN" >/dev/null 2>&1
+}
+
 # Register the Claude Code hooks if they are not already there.
 #
 # This is a no-op read when the hooks are present, which is the common case. It
 # lives here rather than only in the installers because Homebrew formulas must
 # not write to ~/.claude — without this, every brew user would silently run with
 # no hooks and get wrong pane binding. It is also what refreshes the copy of
-# claudemux-head in ~/.claude/hooks that the hooks run, after an upgrade.
+# the head in ~/.claude/hooks that the hooks run, after an upgrade. That copy
+# keeps its old name, claudemux-head, so registered hook commands never change.
 #
 # Never fatal: a missing or unhappy hook costs accurate pane binding, not the
 # session. Exit 3 (a settings.json that does not parse) and exit 4 (an I/O
@@ -136,10 +155,10 @@ resolve_self() {
 # that only the shims redirecting already-running sessions' old hook paths
 # could not be written.
 ensure_hook() {
-  command -v claudemux-head >/dev/null 2>&1 || return 0
+  has_head || return 0
   local err rc=0
   err="$(mktemp)"
-  claudemux-head hook ensure >/dev/null 2>"$err" || rc=$?
+  "$HEAD_BIN" hook ensure >/dev/null 2>"$err" || rc=$?
   { [ "$rc" -eq 3 ] || [ "$rc" -eq 4 ]; } && cat "$err" >&2
   rm -f "$err"
   # Explicit: the `{ ... } && cat` above is the last command otherwise, and its
@@ -161,7 +180,7 @@ ensure_hook
 # answer than a name match, so the rest of the project search stays last — the
 # fallback for a repo you just cloned, or one you have only ever visited from
 # an editor. project_find_dir owns talking to the head binary; the matching
-# rules themselves live in cmd/claudemux-head/projectfind.go.
+# rules themselves live in cmd/ondeck-head/projectfind.go.
 resolve_dir() {
   local q="$1"
   # A leading ~ has to be expanded here, not left to the shell: callers that
@@ -218,7 +237,7 @@ resolve_dir() {
 #   1 — nothing matched. The ordinary outcome: the exact pass misses on every
 #       fuzzy query, and the fallback pass only runs after zoxide missed too.
 #       resolve_dir's caller prints its own message once every lookup failed.
-#   2 — an installed claudemux-head older than this script, which has never
+#   2 — an installed ondeck-head older than this script, which has never
 #       heard of `project find` (or of --exact) and says so on stderr.
 #       Reporting that on every unresolved query — including a plain typo from
 #       someone who has not configured project_dirs at all — would be noise, so
@@ -233,10 +252,10 @@ resolve_dir() {
 # launch.layout before we get here) from printing it a second time.
 project_find_dir() {
   PROJECT_FIND_HIT=""
-  command -v claudemux-head >/dev/null 2>&1 || return 0
+  has_head || return 0
   local err out rc=0
   err="$(mktemp)"
-  out="$(claudemux-head project find "$@" 2>"$err")" || rc=$?
+  out="$("$HEAD_BIN" project find "$@" 2>"$err")" || rc=$?
   if [ "$rc" -eq 3 ] && [ -z "$CH_CONFIG_ERR" ]; then
     cat "$err" >&2
     CH_CONFIG_ERR=1
@@ -315,22 +334,26 @@ attach() {
 }
 
 # project_config_file DIR — echo the project config file to read from DIR: the
-# current .claudemux.yml when it exists, else the legacy .project.yml. Always
-# echoes a path; a project with neither gets the current name, which
-# project_field then reads as "no such file", i.e. no declared values.
+# first of .ondeck.yml, .claudemux.yml (its name before the rename) and the
+# older .project.yml that exists. Always echoes a path; a project with none of
+# them gets the current name, which project_field then reads as "no such
+# file", i.e. no declared values.
 #
 # The name preference is duplicated in two other readers — the ancestor walk in
 # bin/project-color-resolve.sh and projectConfigPath in
-# cmd/claudemux-head/projectconfig.go. Deliberate: this launcher stays
+# cmd/ondeck-head/projectconfig.go. Deliberate: this launcher stays
 # self-contained rather than sourcing the resolver at top level, so a broken
 # install that has lost the resolver still reads op_env, name and color instead
 # of silently launching without them. Keep the three in step.
 project_config_file() {
-  if [ -f "$1/.claudemux.yml" ]; then
-    echo "$1/.claudemux.yml"
-  else
-    echo "$1/.project.yml"
-  fi
+  local f
+  for f in .ondeck.yml .claudemux.yml .project.yml; do
+    if [ -f "$1/$f" ]; then
+      echo "$1/$f"
+      return
+    fi
+  done
+  echo "$1/.ondeck.yml"
 }
 
 # project_field DIR KEY — echo the trimmed, unquoted value of a top-level
@@ -351,7 +374,7 @@ project_field() {
 CH_CONFIG_VALUE=""
 CH_CONFIG_ERR=""
 
-# ch_config_get KEY — read claudemux-head's configured value for KEY into
+# ch_config_get KEY — read ondeck-head's configured value for KEY into
 # CH_CONFIG_VALUE (empty when the key is absent or the config is broken).
 #
 # It reports through variables rather than stdout **on purpose**: a caller
@@ -362,13 +385,13 @@ CH_CONFIG_ERR=""
 # subshell; the assignment and the error handling happen here.
 #
 # An absent key (exit 1) is the normal case — an org the user never configured —
-# and stays silent. A malformed config.yml (exit 3) is NOT: re-emit claudemux-head's
+# and stays silent. A malformed config.yml (exit 3) is NOT: re-emit ondeck-head's
 # diagnostic, or a broken config degrades into an indistinguishable secrets-less
 # launch. Always returns 0, so callers need no `|| true` under `set -e`.
 ch_config_get() {
   local err rc=0
   err="$(mktemp)"
-  CH_CONFIG_VALUE="$(claudemux-head config get "$1" 2>"$err")" || rc=$?
+  CH_CONFIG_VALUE="$("$HEAD_BIN" config get "$1" 2>"$err")" || rc=$?
   if [ "$rc" -eq 3 ]; then
     # One broken file is one problem, however many keys we go on to ask for.
     [ -z "$CH_CONFIG_ERR" ] && cat "$err" >&2
@@ -412,7 +435,7 @@ auto_worktree_wanted() {
 
 # worktree_requested DIR — success when this launch should mark the session
 # for a worktree. Precedence, highest first: -w/-W, `worktree:` in
-# DIR/.claudemux.yml, launch.auto_worktree in config.yml. An explicit -w skips
+# DIR/.ondeck.yml, launch.auto_worktree in config.yml. An explicit -w skips
 # the appropriateness heuristic entirely — the user asked, and if DIR turns
 # out not to be a repo, that surfaces later as a failed EnterWorktree
 # mid-session plus a permanent "no worktree" chip, since `claude --worktree`
@@ -435,7 +458,7 @@ worktree_requested() {
 }
 
 # shell_size_for LAYOUT DIR — echo the `-l` argument for LAYOUT's shell split.
-# Precedence, highest first: `shell_size` in DIR/.claudemux.yml,
+# Precedence, highest first: `shell_size` in DIR/.ondeck.yml,
 # launch.shell_size in config.yml, then the layout's own default.
 #
 # ONE setting sizes what is a WIDTH in shell-right and head-bottom but a HEIGHT
@@ -448,9 +471,9 @@ worktree_requested() {
 # short-circuiting to the default is what keeps a typo in one project's file
 # from also throwing away a perfectly good launch.shell_size.
 #
-# claudemux-head rejects a bad launch.shell_size at load (config.go
+# ondeck-head rejects a bad launch.shell_size at load (config.go
 # legalShellSize, same shape), so that source arrives pre-validated; it is
-# re-checked here anyway because .claudemux.yml never passes through it and one
+# re-checked here anyway because .ondeck.yml never passes through it and one
 # pattern serving both is one fewer thing to keep in step. The Go one still
 # has to match this: keep the two together.
 shell_size_for() {
@@ -509,7 +532,7 @@ session_size() {
 }
 
 # shell_command_for DIR — echo the command line the shell pane should run at
-# launch, or "" for a plain shell. `shell_command` in DIR/.claudemux.yml wins
+# launch, or "" for a plain shell. `shell_command` in DIR/.ondeck.yml wins
 # over launch.shell_command in config.yml, so a project can point the pane at
 # its own dashboard without disturbing the global default.
 #
@@ -528,8 +551,8 @@ shell_command_for() {
 }
 
 # op_account_for DIR — the 1Password account for DIR's repo. Precedence:
-#   1. explicit `op_account` in DIR/.claudemux.yml
-#   2. onepassword.accounts.<github-org> from claudemux-head's config.yml
+#   1. explicit `op_account` in DIR/.ondeck.yml
+#   2. onepassword.accounts.<github-org> from ondeck-head's config.yml
 #   3. onepassword.default_account from the same
 # An empty result is valid and expected: `op` then picks its own default account.
 op_account_for() {
@@ -583,17 +606,18 @@ op_account_for() {
 # Environments precedence) still lands. --no-masking matters: op run
 # otherwise rewrites secret values in the child's stdout to a placeholder.
 #
-# CLAUDEMUX_OP_ENV is set to the Environment's id alongside the variables so
+# ONDECK_OP_ENV is set to the Environment's id alongside the variables so
 # that project scripts wrapping commands in `op run --environment <id>` can
 # recognize that THIS environment is already loaded and exec the command
 # directly — skipping op's per-call 1Password authorization prompt — while
-# behaving exactly as before anywhere claudemux didn't inject.
+# behaving exactly as before anywhere ondeck didn't inject. CLAUDEMUX_OP_ENV,
+# its name before the rename, is set too: scripts in other repos read it.
 inject_op_env() {
   local session="$1" work_dir="$2" env_id acct op_bin name entry key val
   env_id="$(project_field "$work_dir" op_env)"
   [ -n "$env_id" ] || return 1
   op_bin="$(command -v op)" || {
-    echo "claudemux: op not found; launching without secrets" >&2
+    echo "ondeck: op not found; launching without secrets" >&2
     return 1
   }
   acct="$(op_account_for "$work_dir")"
@@ -621,9 +645,10 @@ inject_op_env() {
       esac
       tmux set-environment -t "$session:" "$key" "$val"
     done; then
-    echo "claudemux: op run --environment $env_id failed; launching without secrets" >&2
+    echo "ondeck: op run --environment $env_id failed; launching without secrets" >&2
     return 1
   fi
+  tmux set-environment -t "$session:" ONDECK_OP_ENV "$env_id"
   tmux set-environment -t "$session:" CLAUDEMUX_OP_ENV "$env_id"
 }
 
@@ -653,7 +678,7 @@ pane_cmd() {
 # COMMAND is prefixed with exec because tmux runs a pane command as
 # `default-shell -c COMMAND`. Every shell in play execs a single simple command,
 # so today this is belt and braces — but pane_current_command has to name the
-# real program (the pane map claudemux-head follows, deferred_launch's guard
+# real program (the pane map ondeck-head follows, deferred_launch's guard
 # below, and the teardown's exit-wait all read it), and exec makes that a
 # guarantee rather than a shell implementation detail. It also means a COMMAND
 # that ever grows a second statement will NOT report the program: `sh -c 'a; b'`
@@ -769,7 +794,7 @@ run_shell_in_pane() {
   dir="$(tmux display-message -p -t "$1" '#{pane_start_path}' 2>/dev/null || true)"
   dir="${dir//$sq/$rep}"
   tmux respawn-pane -k -t "$1" \
-    "exec /bin/sh -c 'cd \"\$2\" 2>/dev/null; set -m; /bin/sh -c \"\$1\"; exec \"$shell\"' claudemux '$cmd' '$dir'"
+    "exec /bin/sh -c 'cd \"\$2\" 2>/dev/null; set -m; /bin/sh -c \"\$1\"; exec \"$shell\"' ondeck '$cmd' '$dir'"
 }
 
 # deferred_launch SESSION DIR CLAUDE_PANE SHELL_PANE CLAUDE_CMD HOLDER SHELL_CMD
@@ -783,7 +808,7 @@ run_shell_in_pane() {
 # Once the secrets are in the session environment, the shell pane is respawned
 # so its shell inherits them — but only while it is still sitting on the
 # foreground command it spawned with, so a pane the user has already started
-# something in is left alone. The head pane is never respawned: claudemux-head
+# something in is left alone. The head pane is never respawned: ondeck-head
 # deliberately does not read the monitored project's env (see
 # summarizerEnvOptions).
 #
@@ -835,7 +860,7 @@ deferred_launch() {
     injected=1
   else
     tmux display-message -t "$claude_pane" \
-      'claudemux: 1Password environment failed — starting claude without secrets' || true
+      'ondeck: 1Password environment failed — starting claude without secrets' || true
   fi
   # Respawn when there is something to give the pane — the injected variables, a
   # deferred command, or both — and only while it still reports the shell it was
@@ -849,20 +874,24 @@ deferred_launch() {
       tmux respawn-pane -k -t "$shell_pane"
     fi
   fi
-  if [ "$(pane_cmd "$claude_pane")" = "$holder" ]; then
-    tmux respawn-pane -k -t "$claude_pane" "$(pane_cd "$claude_pane")exec $claude_cmd"
-  fi
+  # Either head name counts as the holder: a claudemux-head that is a link to
+  # ondeck-head can report either one.
+  case "$(pane_cmd "$claude_pane")" in
+    "$holder" | ondeck-head | claudemux-head)
+      tmux respawn-pane -k -t "$claude_pane" "$(pane_cd "$claude_pane")exec $claude_cmd"
+      ;;
+  esac
   return 0
 }
 
-# maybe_onboard — run claudemux-head's interactive layout picker, once, when
-# this looks like a first run: `claudemux-head` is on PATH, stdin AND stdout
+# maybe_onboard — run ondeck-head's interactive layout picker, once, when
+# this looks like a first run: `ondeck-head` is on PATH, stdin AND stdout
 # are both TTYs (a non-interactive caller — the switchboard's `n` prompt,
-# which shells out through `claudemux -d`, or any scripted invocation — must
+# which shells out through `ondeck -d`, or any scripted invocation — must
 # never be handed a TUI), $DETACHED is false (same reason: `-d` callers want
 # a session name on stdout, not a picker stealing the terminal), and
 # `launch.layout` reads back empty with exit 0. That last check goes through
-# ch_config_get rather than a raw `claudemux-head config get` call so a
+# ch_config_get rather than a raw `ondeck-head config get` call so a
 # config.yml that fails to parse degrades to "skip onboarding, launch
 # proceeds" — ch_config_get already prints the diagnostic once — instead of
 # this function trying to interpret the failure itself.
@@ -878,21 +907,21 @@ ONBOARD_ATTEMPTED=false
 maybe_onboard() {
   [ "$ONBOARD_ATTEMPTED" = false ] || return 0
   ONBOARD_ATTEMPTED=true
-  command -v claudemux-head >/dev/null 2>&1 || return 0
+  has_head || return 0
   { [ -t 0 ] && [ -t 1 ]; } || return 0
   [ "$DETACHED" = false ] || return 0
   ch_config_get launch.layout
   { [ -z "$CH_CONFIG_ERR" ] && [ -z "$CH_CONFIG_VALUE" ]; } || return 0
-  claudemux-head onboard || true
+  "$HEAD_BIN" onboard || true
   return 0
 }
 
 # session_title_name DECLARED_NAME SESSION_NAME CLONE_SUFFIX — the project's
 # name as the terminal titlebar should show it. It mirrors restoreName
-# (cmd/claudemux-head/tabreset.go) so a titlebar and a tab that has just been
-# reset with `r` agree on what this project is called: the .claudemux.yml
+# (cmd/ondeck-head/tabreset.go) so a titlebar and a tab that has just been
+# reset with `r` agree on what this project is called: the .ondeck.yml
 # `name:` when one is declared, otherwise the session name, which is already
-# unique. Clones (`claudemux -n`) share one .claudemux.yml, so the suffix that
+# unique. Clones (`ondeck -n`) share one .ondeck.yml, so the suffix that
 # made the session name unique rides along onto the declared name — "Remix 2",
 # rather than four titlebars all reading "Remix".
 #
@@ -991,7 +1020,7 @@ create_session() {
     # an attach or a -2 suffix.
     session_name="$EXACT_NAME"
     if tmux has-session -t "=$session_name" 2>/dev/null; then
-      echo "claudemux: session $session_name already exists" >&2
+      echo "ondeck: session $session_name already exists" >&2
       exit 1
     fi
   elif tmux has-session -t "=$session_name" 2>/dev/null; then
@@ -1018,10 +1047,10 @@ create_session() {
   # A failure is fatal, and happens before any tmux session exists.
   local ACCOUNT="" ACCOUNT_DIR="" ACCOUNT_SRC="" acct_out acct_err acct_rc=0 acct_prefix
   acct_err="$(mktemp)"
-  acct_out="$(claudemux-head account resolve --dir "$work_dir" \
+  acct_out="$("$HEAD_BIN" account resolve --dir "$work_dir" \
     ${ACCOUNT_FLAG:+--account "$ACCOUNT_FLAG"} ${RESUME_ID:+--resume "$RESUME_ID"} 2>"$acct_err")" || acct_rc=$?
   if [ "$acct_rc" -ne 0 ]; then
-    sed 's/^/claudemux: /' "$acct_err" >&2
+    sed 's/^/ondeck: /' "$acct_err" >&2
     rm -f "$acct_err"
     exit 1
   fi
@@ -1038,10 +1067,10 @@ create_session() {
   [ -n "$ACCOUNT_DIR" ] && acct_prefix="env $acct_prefix"
   if [ -n "$ACCOUNT_DIR" ]; then
     # Never blocks the launch: a failure only prints.
-    claudemux-head account sync-mcp "$ACCOUNT" >&2 || true
+    "$HEAD_BIN" account sync-mcp "$ACCOUNT" >&2 || true
   fi
 
-  # Project metadata (.claudemux.yml), passed to claude at launch: color as a
+  # Project metadata (.ondeck.yml), passed to claude at launch: color as a
   # "/color X" prompt argument. Claude's own name (-n) is the tmux session name,
   # so SendMessage reaches it under the same name before and after a restore;
   # the project `name:` labels the titlebar only. No post-startup send-keys —
@@ -1072,7 +1101,7 @@ create_session() {
   # yet, gets launch.model. Both empty passes no --model at all.
   local launch_model=""
   if [ -n "$RESUME_ID" ]; then
-    launch_model="$(claudemux-head session model ${ACCOUNT_DIR:+--config-dir "$ACCOUNT_DIR"} "$RESUME_ID" 2>/dev/null || true)"
+    launch_model="$("$HEAD_BIN" session model ${ACCOUNT_DIR:+--config-dir "$ACCOUNT_DIR"} "$RESUME_ID" 2>/dev/null || true)"
   fi
   if [ -z "$launch_model" ]; then
     ch_config_get launch.model
@@ -1080,7 +1109,7 @@ create_session() {
   fi
   claude_cmd="$(claude_base_cmd "${claude_bin:-claude}" "$RESUME_ID" "$session_name" "$proj_color" "$launch_model")"
   # A marked session creates its worktree on its FIRST RESPONSE, not at launch:
-  # `claudemux-head hook worktree` sees this variable, sees a cwd that is not yet a
+  # `ondeck-head hook worktree` sees this variable, sees a cwd that is not yet a
   # worktree, and asks the model to call EnterWorktree with a name derived from
   # the prompt. `claude --worktree` cannot do that — it names the worktree during
   # startup, before any prompt exists, which is why every worktree used to be
@@ -1108,7 +1137,7 @@ create_session() {
   fi
   claude_cmd="${acct_prefix}${worktree_env}${claude_cmd}"
 
-  # claudemux-head (state line, meters, and the context rows below them) is
+  # ondeck-head (state line, meters, and the context rows below them) is
   # ALWAYS full window width and exactly $head_rows tall — the four
   # `launch.layout` values (config.go's legalLayouts; empty/unrecognized here
   # defaults to shell-right, defense only, the head validates) only move it and
@@ -1156,7 +1185,7 @@ create_session() {
   # Derived by the head (HeadConfig.Rows), never written here: this is the same
   # split that legalShellSize has to be maintained on both sides of, and one of
   # those is enough. A broken config (ch_config_get returns "") or a build of
-  # claudemux-head predating the key falls back to 4 — the height every layout
+  # ondeck-head predating the key falls back to 4 — the height every layout
   # has always used, and still the minimum the head draws a full view in.
   ch_config_get head.rows
   head_rows="$CH_CONFIG_VALUE"
@@ -1166,8 +1195,7 @@ create_session() {
   esac
   shell_size="$(shell_size_for "$layout" "$work_dir")"
   shell_cmd="$(shell_command_for "$work_dir")"
-  head_bin="$(command -v claudemux-head || true)"
-  head_bin="${head_bin:-claudemux-head}"
+  head_bin="$HEAD_BIN"
   local -a size_args=()
   sess_size="$(session_size)"
   if [ -n "$sess_size" ]; then
@@ -1206,12 +1234,12 @@ create_session() {
   # of its pane options cannot miss it. A clean exit closes claude's pane
   # (remain-on-exit=failed keeps only failures), taking its option with it;
   # the head's pane outlives it, and `c` recreates claude's pane from this
-  # copy (cmd/claudemux-head/clauderecreate.go). A head that follows the
+  # copy (cmd/ondeck-head/clauderecreate.go). A head that follows the
   # session (the default; not one pinned with --session) keeps it current.
   tmux set -p -t "$head_pane" @claudemux_claude_cmd "$claude_cmd"
   run_in_pane "$head_pane" "${acct_prefix}${worktree_env}$(printf '%q' "$head_bin")"
 
-  # Record claude's exact command on its pane so claudemux-head can respawn
+  # Record claude's exact command on its pane so ondeck-head can respawn
   # it later (the head's `c` key: restart claude, with or without --resume).
   # A pane option rather than a session one: a `-n` clone is its own pane
   # with its own command. Set before anything runs in the pane, so a restart
@@ -1222,7 +1250,7 @@ create_session() {
 
   # With an op_env, claude's launch is handed to a background injector so the
   # attach below happens NOW rather than after the 1Password prompt and read
-  # (see deferred_launch). The pane is held by `claudemux-head boot`, a real TUI
+  # (see deferred_launch). The pane is held by `ondeck-head boot`, a real TUI
   # that says what is being waited on and keeps a clock running. No --expected:
   # the wait is now mostly the user approving the prompt, and a "typical"
   # duration for that would be a guess. deferred_launch
@@ -1234,7 +1262,7 @@ create_session() {
     holder_cmd="$(printf '%q' "$head_bin") boot"
     holder_cmd+=" --project $(printf '%q' "$session_name")"
     holder_cmd+=" --label 'Unlocking 1Password environment'"
-    # LAST: parseBootArgs (cmd/claudemux-head/boot.go) splits `boot`'s argument
+    # LAST: parseBootArgs (cmd/ondeck-head/boot.go) splits `boot`'s argument
     # list at the FIRST "--" it sees, flags before, command after — so
     # everything from here on is what the holder execs, verbatim, and a flag
     # placed after this point would be read as part of that command instead.
@@ -1269,13 +1297,14 @@ create_session() {
   # The "$session_name:" form is required, not stylistic: tmux resolves a bare
   # `-t NAME` by window-name PREFIX in the CALLER's session first, and the
   # lobby — which runs this script for its `n` key — has a window called
-  # "claudemux-head". A project named "claudemux" therefore set this hook on
+  # "ondeck-head" ("claudemux-head" before the rename). A project named
+  # "claudemux" therefore set this hook on
   # the LOBBY, leaving the new session with no re-pin and a head pane scaled to
   # whatever the attach did to it. Same reason for every other session target
   # in this file.
   tmux set-hook -t "$session_name:" window-resized "resize-pane -t $head_pane -y $head_rows"
 
-  # Let the terminal tab track the tmux window name — claudemux-head renames the
+  # Let the terminal tab track the tmux window name — ondeck-head renames the
   # window to the Haiku `tab` label as the session's focus settles. Set here so
   # the user needs no ~/.tmux.conf change.
   #
@@ -1293,32 +1322,31 @@ create_session() {
 }
 
 # open_switchboard — the switchboard: a lobby session whose pane runs
-# `claudemux-head switchboard`, auto-ferrying the attached client to sessions
+# `ondeck-head switchboard`, auto-ferrying the attached client to sessions
 # waiting on input. The pane runs the program directly via exec (no shell),
 # matching the head/claude panes: exiting the switchboard closes the pane, and
-# exec guarantees pane_current_command reads claudemux-head rather than
+# exec guarantees pane_current_command reads ondeck-head rather than
 # relying on sh's exec optimization. A project directory literally named
 # "switchboard" collides with this session name: if a project session named
-# "switchboard" already exists, `claudemux switch` attaches to that project
+# "switchboard" already exists, `ondeck switch` attaches to that project
 # session instead and no switchboard ever runs (first-wins) — see the
 # exact-match guard in create_session for the other half of this hazard.
 #
 # `switch` and `setup` are reserved words in their own right: both are
 # matched against $1 below before any directory or zoxide resolution runs, so
 # a project directory literally named "switch" or "setup" can never be
-# reached by `claudemux switch`/`claudemux setup` — cd into it and run bare
-# `claudemux`, or pass a path (`claudemux ./switch`), instead.
+# reached by `ondeck switch`/`ondeck setup` — cd into it and run bare
+# `ondeck`, or pass a path (`ondeck ./switch`), instead.
 open_switchboard() {
   local head_bin tab_color_helper
-  head_bin="$(command -v claudemux-head || true)"
-  head_bin="${head_bin:-claudemux-head}"
+  head_bin="$HEAD_BIN"
   if ! tmux has-session -t '=switchboard' 2>/dev/null; then
     tmux_new_session -d -s switchboard "exec $head_bin switchboard"
   fi
   # prefix+S is the skip key: returning to the lobby is the switchboard's skip
   # gesture (the conductor snoozes the session you left and advances), so a
   # one-chord jump back to the lobby from anywhere completes the loop. Bound on
-  # every `claudemux switch`, not just session creation, so it survives a tmux
+  # every `ondeck switch`, not just session creation, so it survives a tmux
   # server restart — but never over a binding the user set themselves: once
   # prefix+S is taken (by us or by them), it is left alone.
   #
@@ -1330,7 +1358,7 @@ open_switchboard() {
     tmux bind-key S switch-client -t '=switchboard'
   fi
   # M-S (iTerm sends it for Cmd+Shift+S, see README) opens the session
-  # switcher popup. The binding runs `claudemux-head switcher --open`, which
+  # switcher popup. The binding runs `ondeck-head switcher --open`, which
   # lists the sessions, sizes a popup to fit them (tmux cannot resize one once
   # it is open) and opens it on the client that pressed the key. run-shell
   # expands #{client_name} and #{client_theme} against that client; the theme
@@ -1352,7 +1380,7 @@ open_switchboard() {
   # tty. This is NOT the retired focus-hook repaint (which redrew every tab on
   # each focus change); see apply_tab_color. Global and idempotent; -b so a
   # slow resolver never blocks tmux.
-  tab_color_helper="$(dirname "$(resolve_self "$0")")/claudemux-tab-color"
+  tab_color_helper="$(dirname "$(resolve_self "$0")")/ondeck-tab-color"
   if [ -x "$tab_color_helper" ]; then
     tmux set-hook -g client-session-changed \
       "run-shell -b '$tab_color_helper \"#{client_tty}\" \"#{session_path}\" >/dev/null 2>&1 || true'"
@@ -1362,8 +1390,8 @@ open_switchboard() {
   # attaching" — the switchboard is a session like any other, so it honors
   # that the same way create_session's attach does. This must come before the
   # attach/switch-client below, and after the lobby exists and its hooks are
-  # wired, so `claudemux switch -d` (which reaches open_switchboard the same
-  # way) behaves identically to bare `claudemux -d`.
+  # wired, so `ondeck switch -d` (which reaches open_switchboard the same
+  # way) behaves identically to bare `ondeck -d`.
   if [ "$DETACHED" = true ]; then
     printf '%s\n' switchboard
     exit 0
@@ -1375,56 +1403,56 @@ open_switchboard() {
   exit 0
 }
 
-# `claudemux switch` opens the switchboard directly (see open_switchboard's
+# `ondeck switch` opens the switchboard directly (see open_switchboard's
 # header comment for the reserved-word/directory-collision hazard this and
 # `setup` share).
 if [ "${1:-}" = "switch" ]; then
   open_switchboard
 fi
 
-# `claudemux setup` — claudemux-head's interactive layout picker, run
+# `ondeck setup` — ondeck-head's interactive layout picker, run
 # directly on this terminal with no tmux session involved. Just an exec: the
 # picker's own exit status (0 saved, 1 cancelled, 3 save failure or a broken
-# TUI) becomes claudemux's. Guarded by `command -v` like open_switchboard and
+# TUI) becomes ondeck's. Guarded by `command -v` like open_switchboard and
 # create_session's head_bin resolution — without it, a missing binary would
 # surface as bash's raw "command not found" (127) instead of a
-# claudemux-voiced error.
+# ondeck-voiced error.
 if [ "${1:-}" = "setup" ]; then
-  if ! command -v claudemux-head >/dev/null 2>&1; then
-    echo "claudemux: claudemux-head not found on PATH — install it to run the layout picker" >&2
+  if ! has_head; then
+    echo "ondeck: ondeck-head not found on PATH — install it to run the layout picker" >&2
     exit 1
   fi
-  exec claudemux-head onboard
+  exec "$HEAD_BIN" onboard
 fi
 
-# claudemux-head's own subcommands are reserved words here too, matched before
+# ondeck-head's own subcommands are reserved words here too, matched before
 # any directory or zoxide resolution for the same reason as switch/setup.
-# Without this, `claudemux hook ensure` (an easy slip for `claudemux-head hook
+# Without this, `ondeck hook ensure` (an easy slip for `ondeck-head hook
 # ensure`) fell through to resolve_dir, `project find hook` matched some
 # directory named "hooks", and a stray session was launched there. The
 # user-facing ones are passed through; the internal ones (run by the launcher,
 # tmux or Claude Code, never by hand) are refused rather than guessed at.
 # TestLauncherReservesHeadSubcommands keeps these two lists in step with
-# knownSubcommands in cmd/claudemux-head/main.go.
+# knownSubcommands in cmd/ondeck-head/main.go.
 case "${1:-}" in
   version | config | project | hook)
-    if ! command -v claudemux-head >/dev/null 2>&1; then
-      echo "claudemux: claudemux-head not found on PATH — install it to run '$1'" >&2
+    if ! has_head; then
+      echo "ondeck: ondeck-head not found on PATH — install it to run '$1'" >&2
       exit 1
     fi
-    exec claudemux-head "$@"
+    exec "$HEAD_BIN" "$@"
     ;;
   boot | statusline | switchboard | onboard | banner | switcher | defer)
-    echo "claudemux: '$1' is an internal claudemux-head subcommand, not a launcher command (the lobby is \`claudemux switch\`, the layout picker \`claudemux setup\`)" >&2
+    echo "ondeck: '$1' is an internal ondeck-head subcommand, not a launcher command (the lobby is \`ondeck switch\`, the layout picker \`ondeck setup\`)" >&2
     exit 2
     ;;
 esac
 
-# Bare claudemux ALWAYS means the switchboard now — no attach-sole-session,
+# Bare ondeck ALWAYS means the switchboard now — no attach-sole-session,
 # no create-in-$PWD. maybe_onboard runs first so a first-time user is offered
 # a layout choice before ever landing in the lobby; a cancelled or failed
 # onboard just means every session launched from here on uses the default
-# layout until `claudemux setup` is run by hand.
+# layout until `ondeck setup` is run by hand.
 if [ "$#" -eq 0 ]; then
   maybe_onboard
   open_switchboard
@@ -1432,7 +1460,7 @@ fi
 
 # Each argument becomes (or reattaches to) its own session. maybe_onboard runs
 # once before the loop, for the same first-run reason as the no-args branch
-# above — this is the path a first-time `claudemux <dir>` takes without ever
+# above — this is the path a first-time `ondeck <dir>` takes without ever
 # passing through the switchboard. The first arg that resolves calls
 # create_session, which attaches and never returns; unresolved args are
 # reported and skipped. Falling through the loop means nothing resolved —
@@ -1443,7 +1471,7 @@ for arg in "$@"; do
   if dir="$(resolve_dir "$arg")"; then
     create_session "$dir"
   else
-    echo "claudemux: '$arg' is not a directory and matched nothing in zoxide or launch.project_dirs" >&2
+    echo "ondeck: '$arg' is not a directory and matched nothing in zoxide or launch.project_dirs" >&2
   fi
 done
 exit 1

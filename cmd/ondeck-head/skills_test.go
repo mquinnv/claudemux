@@ -13,12 +13,12 @@ import (
 // skillPath is where hook ensure installs the shipped skill under $HOME.
 func skillPath(t *testing.T) string {
 	t.Helper()
-	return filepath.Join(os.Getenv("HOME"), ".claude", "skills", "claudemux-handoff", "SKILL.md")
+	return filepath.Join(os.Getenv("HOME"), ".claude", "skills", "ondeck-handoff", "SKILL.md")
 }
 
 func shippedSkill(t *testing.T) []byte {
 	t.Helper()
-	b, err := fs.ReadFile(shippedSkills, "skills/claudemux-handoff/SKILL.md")
+	b, err := fs.ReadFile(shippedSkills, "skills/ondeck-handoff/SKILL.md")
 	if err != nil {
 		t.Fatalf("skill not embedded: %v", err)
 	}
@@ -27,7 +27,7 @@ func shippedSkill(t *testing.T) []byte {
 
 func TestHandoffSkillUsesDeferCommand(t *testing.T) {
 	s := string(shippedSkill(t))
-	for _, want := range []string{"claudemux-head defer --wait-on", "claudemux-head defer --clear"} {
+	for _, want := range []string{"ondeck-head defer --wait-on", "ondeck-head defer --clear"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("skill lacks %q", want)
 		}

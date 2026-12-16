@@ -72,7 +72,7 @@ func TestSwitcherPopupSizeFloors(t *testing.T) {
 // The popup uses the terminal's own colors rather than tmux's theme grey, and
 // hands the theme and client to the switcher inside it.
 func TestSwitcherPopupArgs(t *testing.T) {
-	args := switcherPopupArgs("/opt/claude mux/claudemux-head", "/dev/ttys003", "light", 64, 12)
+	args := switcherPopupArgs("/opt/claude mux/ondeck-head", "/dev/ttys003", "light", 64, 12)
 	for _, pair := range [][2]string{
 		{"-c", "/dev/ttys003"},
 		{"-s", "bg=terminal,fg=terminal"},
@@ -89,7 +89,7 @@ func TestSwitcherPopupArgs(t *testing.T) {
 		t.Errorf("args[0] = %q, want display-popup", args[0])
 	}
 	cmd := args[len(args)-1]
-	want := "'/opt/claude mux/claudemux-head' switcher --client '/dev/ttys003' --theme 'light'"
+	want := "'/opt/claude mux/ondeck-head' switcher --client '/dev/ttys003' --theme 'light'"
 	if cmd != want {
 		t.Errorf("popup command = %q, want %q", cmd, want)
 	}

@@ -16,7 +16,7 @@ import (
 // only while the live session of that name was born when the child said it
 // was, so a recycled name never shows up as a stranger's ancestor.
 
-// infoNameOption carries the project's declared `name:` (.claudemux.yml),
+// infoNameOption carries the project's declared `name:` (.ondeck.yml),
 // published once at start like the badge, so a child's head can label its
 // ancestors the way their own heads label themselves. "" when none is
 // declared; the crumb then falls back to the session name.

@@ -54,10 +54,10 @@ func configLookup(cfg Config, dotted string) (string, bool) {
 	}
 }
 
-// runConfigGet implements `claudemux-head config get <dotted.path>` and returns the
+// runConfigGet implements `ondeck-head config get <dotted.path>` and returns the
 // process exit code.
 //
-// The exit codes are a contract with bin/claudemux, which calls this on every
+// The exit codes are a contract with bin/ondeck, which calls this on every
 // launch — via its ch_config_get helper, which inspects the code rather than
 // discarding it:
 //
@@ -74,18 +74,18 @@ func configLookup(cfg Config, dotted string) (string, bool) {
 //	    that bug — no test covers this seam, so it is on you.
 func runConfigGet(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
-		fmt.Fprintln(stderr, "usage: claudemux-head config get <dotted.path>")
+		fmt.Fprintln(stderr, "usage: ondeck-head config get <dotted.path>")
 		return 2
 	}
 
 	cfg, err := loadConfig()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 3
 	}
 
 	// head.rows is DERIVED, not stored: it is how many rows HeadConfig's row
-	// toggles add up to, which is the number bin/claudemux pins the head pane
+	// toggles add up to, which is the number bin/ondeck pins the head pane
 	// to. Answered before configLookup because it is not a path through the
 	// struct at all — there is no `head: rows:` to write in config.yml, and
 	// KnownFields rejects one, so the launcher can only ever get the computed

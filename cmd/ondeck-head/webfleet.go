@@ -269,7 +269,7 @@ type webSession struct {
 }
 
 // defaultWebTitle is the page heading when web.title is unset.
-const defaultWebTitle = "claudemux fleet"
+const defaultWebTitle = "ondeck fleet"
 
 // webModelName is the model as the lobby's rows print it ("opus 5.5"), ""
 // when unknown rather than shortModel's em-dash placeholder.

@@ -31,7 +31,7 @@ func lobbySleepCmd(sess swSession, reason string, typed deferLink, editValue str
 // sleepForgetWindow is how long the first `X` on a sleeper stays armed for
 // the second. The head's direct close has no timed window (it stays armed
 // until another key), so this is the lobby's own, and short: forgetting
-// throws away the only way back into that conversation from claudemux.
+// throws away the only way back into that conversation from ondeck.
 const sleepForgetWindow = 5 * time.Second
 
 // sleepForgetKey is `X` on a sleeper's row. armed/armedAt are the arm the

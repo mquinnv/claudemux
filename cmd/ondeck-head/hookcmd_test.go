@@ -9,12 +9,12 @@ import (
 	"testing"
 )
 
-// These cover `claudemux-head hook <name>` end to end through runHookCommand,
+// These cover `ondeck-head hook <name>` end to end through runHookCommand,
 // and the hooks' failure paths. Claude Code reads exit 2 as "block this prompt
 // / tool call", so the one thing every case here asserts, whatever else it
 // checks, is that nothing exits 2.
 
-// runHookCommandWithEnv runs `claudemux-head hook <args...>` in-process with
+// runHookCommandWithEnv runs `ondeck-head hook <args...>` in-process with
 // stdin payload and ONLY the variables in env ("K=V") visible, and returns
 // its exit code, stdout and stderr. Unlike runHookWithEnv it does not fail on
 // a non-zero exit: the failure paths are what these tests are for.
@@ -85,7 +85,7 @@ func TestHookCommandRoutesMap(t *testing.T) {
 }
 
 // settings.json can name a hook this binary does not have — written by a newer
-// claudemux, run by an older copy. That must fail quietly, not block every
+// ondeck, run by an older copy. That must fail quietly, not block every
 // prompt with exit 2.
 func TestHookCommandUnknownNameIsNotBlocking(t *testing.T) {
 	rc, out, errOut := runHookCommandWithEnv(t, []string{"from-the-future"}, `{}`, nil)
@@ -130,7 +130,7 @@ func TestHookCommandRecoversPanic(t *testing.T) {
 	if out != "" {
 		t.Errorf("stdout %q, want silence", out)
 	}
-	if !strings.Contains(errOut, "claudemux hook boom: internal error: kaboom") {
+	if !strings.Contains(errOut, "ondeck hook boom: internal error: kaboom") {
 		t.Errorf("stderr %q, want the recovered panic", errOut)
 	}
 }

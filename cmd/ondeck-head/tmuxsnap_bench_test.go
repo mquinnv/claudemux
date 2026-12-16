@@ -23,7 +23,7 @@ import (
 //
 // The test counts its own execs; pair it with `sudo eslogger exec` to count
 // them from outside, filtering on a parent whose executable is
-// claudemux-head.test.
+// ondeck-head.test.
 func TestPollExecBench(t *testing.T) {
 	if os.Getenv("CLAUDEMUX_POLL_BENCH") != "1" {
 		t.Skip("set CLAUDEMUX_POLL_BENCH=1 to run")

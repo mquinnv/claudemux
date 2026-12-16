@@ -207,20 +207,20 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// runAccountSyncMCP implements `claudemux-head account sync-mcp <name>`.
+// runAccountSyncMCP implements `ondeck-head account sync-mcp <name>`.
 func runAccountSyncMCP(args []string, stderr io.Writer) int {
 	if len(args) != 1 {
-		fmt.Fprintln(stderr, "usage: claudemux-head account sync-mcp <name>")
+		fmt.Fprintln(stderr, "usage: ondeck-head account sync-mcp <name>")
 		return 2
 	}
 	cfg, err := loadConfig()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 3
 	}
 	dir, err := cfg.Claude.ConfigDir(args[0])
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 1
 	}
 	if dir == "" {
@@ -228,13 +228,13 @@ func runAccountSyncMCP(args []string, stderr io.Writer) int {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 1
 	}
 	state := filepath.Join(home, ".claude", "claudemux", "mcp-sync-"+args[0]+".json")
 	added, removed, err := syncMCP(filepath.Join(home, ".claude.json"), filepath.Join(dir, ".claude.json"), state)
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: sync-mcp %s: %v\n", args[0], err)
+		fmt.Fprintf(stderr, "ondeck-head: sync-mcp %s: %v\n", args[0], err)
 		return 1
 	}
 	if len(added)+len(removed) > 0 {
@@ -245,7 +245,7 @@ func runAccountSyncMCP(args []string, stderr io.Writer) int {
 		for _, n := range removed {
 			parts = append(parts, "-"+n)
 		}
-		fmt.Fprintf(stderr, "claudemux: synced MCP servers into %s: %s\n", args[0], strings.Join(parts, " "))
+		fmt.Fprintf(stderr, "ondeck: synced MCP servers into %s: %s\n", args[0], strings.Join(parts, " "))
 	}
 	return 0
 }

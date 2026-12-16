@@ -23,7 +23,7 @@ func execTmux(args ...string) (string, error) {
 	return string(out), err
 }
 
-// runDefer is `claudemux-head defer`: how an agent marks its own session as
+// runDefer is `ondeck-head defer`: how an agent marks its own session as
 // waiting on another one (and clears it again). It exists so the handoff skill
 // no longer hand-writes tmux option commands: the link needs the blocker's
 // creation stamp, the user's own defer must be left alone, and the session
@@ -39,13 +39,13 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return 2
 	}
 	if fs.NArg() != 0 || *doClear == (*waitOn != "") || (*doClear && *reason != "") {
-		fmt.Fprintln(stderr, "usage: claudemux-head defer --wait-on <session> [--reason <text>] | --clear")
+		fmt.Fprintln(stderr, "usage: ondeck-head defer --wait-on <session> [--reason <text>] | --clear")
 		return 2
 	}
 
 	pane := getenv("TMUX_PANE")
 	if pane == "" {
-		fmt.Fprintln(stderr, "claudemux-head defer: not running in a tmux pane ($TMUX_PANE is empty)")
+		fmt.Fprintln(stderr, "ondeck-head defer: not running in a tmux pane ($TMUX_PANE is empty)")
 		return 1
 	}
 
@@ -53,7 +53,7 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	// defer because tmux hiccuped would be the worst outcome here.
 	out, err := tmux("display-message", "-p", "-t", pane, deferMarkFormat())
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head defer: cannot read this session's mark: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head defer: cannot read this session's mark: %v\n", err)
 		return 1
 	}
 	mark := parseDeferMark(out)
@@ -67,7 +67,7 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 			return 0
 		}
 		if _, err := tmux(deferArgs(pane, false, "")...); err != nil {
-			fmt.Fprintf(stderr, "claudemux-head defer: %v\n", err)
+			fmt.Fprintf(stderr, "ondeck-head defer: %v\n", err)
 			return 1
 		}
 		return 0
@@ -75,16 +75,16 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 
 	self, err := tmux("display-message", "-p", "-t", pane, "#{session_name}")
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head defer: cannot read this session's name: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head defer: cannot read this session's name: %v\n", err)
 		return 1
 	}
 	if strings.TrimSpace(self) == *waitOn {
-		fmt.Fprintln(stderr, "claudemux-head defer: a session cannot wait on itself")
+		fmt.Fprintln(stderr, "ondeck-head defer: a session cannot wait on itself")
 		return 1
 	}
 	fleet, err := tmux("list-sessions", "-F", "#{session_name}\t#{session_created}")
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head defer: cannot list sessions: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head defer: cannot list sessions: %v\n", err)
 		return 1
 	}
 	created := ""
@@ -96,7 +96,7 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	}
 	link := deferLink{On: *waitOn, Created: created}
 	if !link.set() {
-		fmt.Fprintf(stderr, "claudemux-head defer: no live tmux session named %q\n", *waitOn)
+		fmt.Fprintf(stderr, "ondeck-head defer: no live tmux session named %q\n", *waitOn)
 		return 1
 	}
 
@@ -105,7 +105,7 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		why = "waiting on " + *waitOn
 	}
 	if _, err := tmux(deferLinkedArgs(pane, deferWaitValue, why, link)...); err != nil {
-		fmt.Fprintf(stderr, "claudemux-head defer: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head defer: %v\n", err)
 		return 1
 	}
 	return 0

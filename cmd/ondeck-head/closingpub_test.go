@@ -102,9 +102,9 @@ func TestBuildSwSnapshotParsesClosing(t *testing.T) {
 	sessOut := "api\tIdle\t1754700000\t37\t\t\t\t\t\t\t\t\t\tready\n" +
 		"web\tThinking\t1754700000\t37\t\t\t\t\t\t\t\t\t\t\n" +
 		"old\tIdle\t1754700000\t37\t\t\t\t\t\t\t\t\t\n"
-	paneOut := "api\t%1\tclaudemux-head\tt\n" +
-		"web\t%2\tclaudemux-head\tt\n" +
-		"old\t%3\tclaudemux-head\tt\n"
+	paneOut := "api\t%1\tondeck-head\tt\n" +
+		"web\t%2\tondeck-head\tt\n" +
+		"old\t%3\tondeck-head\tt\n"
 	s := buildSwSnapshot(sessOut, paneOut, "", "")
 	if len(s.Sessions) != 3 {
 		t.Fatalf("parsed %d sessions, want 3: %+v", len(s.Sessions), s.Sessions)

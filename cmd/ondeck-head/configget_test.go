@@ -87,7 +87,7 @@ func TestRunConfigGetPrintsValueAndExitsZero(t *testing.T) {
 	}
 }
 
-// claudemux calls this on EVERY launch, for orgs the user has not configured.
+// ondeck calls this on EVERY launch, for orgs the user has not configured.
 // An absent key must be a quiet exit 1, never a crash and never noise on stderr.
 func TestRunConfigGetAbsentKeyExitsOneSilently(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // no config.yml at all
@@ -123,7 +123,7 @@ func TestRunConfigGetWrongArgCount(t *testing.T) {
 }
 
 // A malformed config.yml is fatal for the TUI, and must also be fatal here —
-// but distinguishable from "absent key" (exit 1) so claudemux's `|| true` does
+// but distinguishable from "absent key" (exit 1) so ondeck's `|| true` does
 // not mask a real config error into silence. Exit 3, with an explanation.
 func TestRunConfigGetMalformedConfigExitsThree(t *testing.T) {
 	root := t.TempDir()
@@ -185,7 +185,7 @@ func TestConfigGetLaunchAutoWorktreeDefault(t *testing.T) {
 	}
 }
 
-// This is the launcher's "never chose" probe: bin/claudemux calls `config get
+// This is the launcher's "never chose" probe: bin/ondeck calls `config get
 // launch.layout` on every launch to decide whether to offer onboarding, and
 // needs a quiet exit 0 with nothing on stdout — not exit 1 — because an unset
 // layout is a legal value (empty string), not an absent key.
@@ -228,7 +228,7 @@ func TestConfigGetLaunchLayoutInvalidValueExitsThree(t *testing.T) {
 	}
 }
 
-// head.rows is bin/claudemux's contract for how tall to make the head pane. It
+// head.rows is bin/ondeck's contract for how tall to make the head pane. It
 // is DERIVED from the row toggles, not stored, so it has to answer on a config
 // file that never mentions it — including no config file at all.
 func TestConfigGetHeadRows(t *testing.T) {

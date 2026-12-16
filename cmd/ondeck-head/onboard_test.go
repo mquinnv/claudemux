@@ -325,8 +325,8 @@ func TestOnboardResultCancel(t *testing.T) {
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
-	if !strings.Contains(buf.String(), "claudemux setup") {
-		t.Errorf("stderr = %q, want it to mention claudemux setup", buf.String())
+	if !strings.Contains(buf.String(), "ondeck setup") {
+		t.Errorf("stderr = %q, want it to mention ondeck setup", buf.String())
 	}
 }
 

@@ -10,7 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// The width follows bin/claudemux's shell_size_for: project, then config.yml,
+// The width follows bin/ondeck's shell_size_for: project, then config.yml,
 // then 30% — and an illegal value at either level falls through rather than
 // reaching tmux.
 func TestShellSplitSize(t *testing.T) {

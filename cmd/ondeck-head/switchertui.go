@@ -398,7 +398,7 @@ func runSwitcher(args []string, stderr io.Writer) int {
 		return 2
 	}
 	if *client == "" {
-		fmt.Fprintln(stderr, "claudemux-head switcher: --client NAME is required")
+		fmt.Fprintln(stderr, "ondeck-head switcher: --client NAME is required")
 		return 2
 	}
 	if *open {
@@ -411,7 +411,7 @@ func runSwitcher(args []string, stderr io.Writer) int {
 	switcherStamp(ctx, *client, time.Now())
 	cancel()
 	if _, err := tea.NewProgram(newSwitcherModel(*client, nil)).Run(); err != nil {
-		fmt.Fprintf(stderr, "claudemux-head switcher: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head switcher: %v\n", err)
 		return 1
 	}
 	return 0

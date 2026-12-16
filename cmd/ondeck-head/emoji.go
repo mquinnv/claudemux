@@ -35,7 +35,7 @@ const emojiCellW = 2
 // pair) — valid. A rune count would reject both.
 //
 // A rejected value is treated as "nothing declared" rather than as an error,
-// matching how isHex6 guards `color:`: .claudemux.yml is read leniently, and a
+// matching how isHex6 guards `color:`: .ondeck.yml is read leniently, and a
 // mistyped badge should cost you the badge, not the launch.
 func validProjectEmoji(s string) bool {
 	s = strings.TrimSpace(s)
@@ -81,7 +81,7 @@ func emojiCell(s string) string {
 // gitignored, so worktrees and fresh clones legitimately have none — a missing
 // value, never an error.
 //
-// Unlike `name:` and `color:`, bin/claudemux never reads this field: the badge
+// Unlike `name:` and `color:`, bin/ondeck never reads this field: the badge
 // reaches every surface through the head (window name, state line, and the
 // @claudemux_emoji option the lobby reads), so there is no second parser to
 // keep in step.
@@ -126,7 +126,7 @@ func projectDeclaredDescription(configPath string) string {
 // window renamed to a bare emoji is worse than one left alone, the same reason
 // tabRenameArgs refuses a blank label.
 //
-// The badge lives in the window name only, never in bin/claudemux's
+// The badge lives in the window name only, never in bin/ondeck's
 // set-titles-string prefix: the titlebar is "<project> · #W", so a badge in
 // both would print twice. Here it reaches the tmux window list and the
 // titlebar from one place.

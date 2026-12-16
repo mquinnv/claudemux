@@ -324,7 +324,7 @@ type swWeb struct {
 // host check (weblisten.go); its own failure is not fatal to the page —
 // the guard just falls back to IP literals and localhost, same as a node
 // with no tailscale at all. remote.enabled adds the glasses' routes when
-// CLAUDEMUX_REMOTE_TOKEN is set; without the token the page still starts
+// ONDECK_REMOTE_TOKEN is set; without the token the page still starts
 // and remoteErr says why the remote did not.
 func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusAllow func() (webAllow, error)) (*swWeb, error) {
 	l, on, err := parseWebListen(cfg.Web.Listen)

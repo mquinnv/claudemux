@@ -454,7 +454,7 @@ func TestWebRemoteRequiresToken(t *testing.T) {
 		t.Fatalf("right token: got %d %s", rec.Code, rec.Body)
 	}
 	// The page itself carries no data and loads without one.
-	if rec := remoteDo(t, h, "GET", "/remote", "", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "claudemux remote") {
+	if rec := remoteDo(t, h, "GET", "/remote", "", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ondeck remote") {
 		t.Fatalf("page: got %d", rec.Code)
 	}
 }
@@ -511,8 +511,8 @@ func TestRemoteSetupErrorIsReported(t *testing.T) {
 		// details went.
 		var e remoteErrorBody
 		_ = json.Unmarshal(rec.Body.Bytes(), &e)
-		if e.Message != remoteSetupFallback || !strings.Contains(e.Message, "CLAUDEMUX_TEARDOWN_LOG") {
-			t.Errorf("%s %s: message %q, want the fallback naming CLAUDEMUX_TEARDOWN_LOG", rt.method, rt.path, e.Message)
+		if e.Message != remoteSetupFallback || !strings.Contains(e.Message, "ONDECK_TEARDOWN_LOG") {
+			t.Errorf("%s %s: message %q, want the fallback naming ONDECK_TEARDOWN_LOG", rt.method, rt.path, e.Message)
 		}
 	}
 	if got := ft.log(); len(got) != 0 {
@@ -1832,7 +1832,7 @@ func TestStartSwitchboardWebWithControl(t *testing.T) {
 			t.Fatalf("got %+v, %v", w, err)
 		}
 		defer w.stop()
-		if code, body := get(t, w, "/remote"); code != http.StatusOK || !strings.Contains(body, "claudemux remote") {
+		if code, body := get(t, w, "/remote"); code != http.StatusOK || !strings.Contains(body, "ondeck remote") {
 			t.Fatalf("page: %d", code)
 		}
 		code, body := get(t, w, "/api/remote/queue")
@@ -1924,7 +1924,7 @@ func tmuxRemoteBuffers(t *testing.T) []string {
 	}
 	var names []string
 	for _, l := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(l, "claudemux-remote-") {
+		if strings.HasPrefix(l, "ondeck-remote-") {
 			names = append(names, l)
 		}
 	}
@@ -3394,7 +3394,7 @@ func TestWebRemoteWideHasSwitchboard(t *testing.T) {
 	page := string(webRemoteHTML)
 	for _, want := range []string{
 		"function renderSwitchboard(",
-		"claudemux switchboard",
+		"ondeck switchboard",
 		"? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · s sleep · T theme · R reload",
 		// Drawn on LOBBY, not merely when no session is current.
 		"function swShown() { return WIDE.matches && S.view === WebConductor.LOBBY; }",

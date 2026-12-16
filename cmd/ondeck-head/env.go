@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,21 +24,21 @@ import (
 // waiting on the real 2s production value.
 var envFileTimeout = 2 * time.Second
 
-// claudeHeadEnvPaths lists the files claudemux-head reads its OWN secrets from,
+// claudeHeadEnvPaths lists the files ondeck-head reads its OWN secrets from,
 // highest precedence first. Deliberately not the monitored project's env:
-// claudemux-head watches sessions across many repos and must never inherit their
+// ondeck-head watches sessions across many repos and must never inherit their
 // secrets, nor depend on which repo a pane happened to launch from.
 //
 // keyFile is summary.api_key_file, already resolved to an absolute path by
 // loadConfig. It is passed in rather than re-derived so config.yml stays the
 // single place that decides where the secret comes from.
 //
-// CLAUDEMUX_ENV, when set, is the ONLY path consulted — it overrides both the
-// configured path and the default outright rather than merely being tried first,
-// so a caller can point claudemux-head at a specific file and be certain nothing
-// else is read.
+// ONDECK_ENV (or CLAUDEMUX_ENV), when set, is the ONLY path consulted — it
+// overrides both the configured path and the default outright rather than
+// merely being tried first, so a caller can point ondeck-head at a specific
+// file and be certain nothing else is read.
 func claudeHeadEnvPaths(keyFile string) []string {
-	if p := os.Getenv("CLAUDEMUX_ENV"); p != "" {
+	if p := envCompat("ENV"); p != "" {
 		return []string{p}
 	}
 	if keyFile != "" {
@@ -55,7 +56,7 @@ func claudeHeadEnvPaths(keyFile string) []string {
 // envFileRetryDelays are the backoffs between attempts to read one env file.
 //
 // A FIFO-backed env file (e.g. a mounted 1Password Environment) serves one reader
-// at a time: when several claudemux-head panes start at once they race on the open,
+// at a time: when several ondeck-head panes start at once they race on the open,
 // and the losers see an empty pipe — not an error, just no key, which would
 // silently disable the summarizer for most panes. Contention is transient (a loser
 // succeeds milliseconds later), so retry. The first attempt is immediate; these
@@ -72,10 +73,12 @@ var envFileRetryDelays = []time.Duration{
 	400 * time.Millisecond,
 }
 
-// envFileValue returns key from the first env file that yields it, or "" if no
-// file provides it. Values are unquoted (a FIFO-backed source like a 1Password
-// Environment serves them bare).
-func envFileValue(keyFile, key string) string {
+// envFileValue returns a key from the first env file that yields one, or "" if
+// no file provides it. Several keys are names for one secret, the preferred
+// first; one read finds whichever is there, since a FIFO is costly to open.
+// Values are unquoted (a FIFO-backed source like a 1Password Environment serves
+// them bare).
+func envFileValue(keyFile string, keys ...string) string {
 	for _, path := range claudeHeadEnvPaths(keyFile) {
 		// Retry only a file that EXISTS but yielded nothing — that is the contended
 		// FIFO. A path that simply isn't there will never produce a key, and sleeping
@@ -84,7 +87,7 @@ func envFileValue(keyFile, key string) string {
 			continue
 		}
 		for attempt := 0; ; attempt++ {
-			v, timedOut := readEnvFileValue(path, key, envFileTimeout)
+			v, timedOut := readEnvFileValue(path, keys, envFileTimeout)
 			if v != "" {
 				return v
 			}
@@ -119,14 +122,15 @@ func envFileValue(keyFile, key string) string {
 // TestEnvFileValueRetriesTransientlyEmptyFIFO.
 var envFileReadAttemptDone func()
 
-// readEnvFileValue reads key from path, bounded by timeout. It returns
+// readEnvFileValue reads keys from path, bounded by timeout, and returns the
+// value of the first of keys that the file has. It returns
 // timedOut=true when the bound was hit before the read completed (the path is
 // a FIFO with no writer), and timedOut=false for every other outcome —
 // including "file opened fine but the key isn't in it" and "open failed
 // outright" — so callers can tell "no writer at all" (pointless to retry)
 // apart from "read completed and simply found nothing" (worth retrying, per
 // envFileRetryDelays above).
-func readEnvFileValue(path, key string, timeout time.Duration) (value string, timedOut bool) {
+func readEnvFileValue(path string, keys []string, timeout time.Duration) (value string, timedOut bool) {
 	// The read runs in a goroutine because a FIFO open is uninterruptible: if no
 	// writer ever appears, this goroutine parks for the life of the process. That
 	// leak is bounded: envFileValue stops retrying a path the instant one attempt
@@ -145,6 +149,9 @@ func readEnvFileValue(path, key string, timeout time.Duration) (value string, ti
 			return
 		}
 
+		// found[i] is keys[i]'s value. The scan stops early only at keys[0],
+		// since a later line may still hold a preferred key.
+		found := make([]string, len(keys))
 		sc := bufio.NewScanner(f)
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
@@ -152,26 +159,35 @@ func readEnvFileValue(path, key string, timeout time.Duration) (value string, ti
 				continue
 			}
 			k, v, ok := strings.Cut(line, "=")
-			if !ok || strings.TrimSpace(k) != key {
+			if !ok {
 				continue
 			}
-			// Close before signaling completion (not via defer, which would
-			// only run after this goroutine returns — after the value is
-			// already on the channel and the caller may have moved on). A
-			// caller must be able to rely on the fd being released the
-			// instant it observes this attempt's outcome.
-			f.Close()
-			if envFileReadAttemptDone != nil {
-				envFileReadAttemptDone()
+			i := slices.Index(keys, strings.TrimSpace(k))
+			if i < 0 || found[i] != "" {
+				continue
 			}
-			ch <- strings.TrimSpace(v)
-			return
+			found[i] = strings.TrimSpace(v)
+			if i == 0 {
+				break
+			}
 		}
+		// Close before signaling completion (not via defer, which would only
+		// run after this goroutine returns — after the value is already on the
+		// channel and the caller may have moved on). A caller must be able to
+		// rely on the fd being released the instant it observes this attempt's
+		// outcome.
 		f.Close()
 		if envFileReadAttemptDone != nil {
 			envFileReadAttemptDone()
 		}
-		ch <- ""
+		v := ""
+		for _, val := range found {
+			if val != "" {
+				v = val
+				break
+			}
+		}
+		ch <- v
 	}()
 
 	select {

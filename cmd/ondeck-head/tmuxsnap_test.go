@@ -22,7 +22,7 @@ const snapFixture = "F\ts1\t100\tidle\t1\t\n" +
 	"L\ts2\t200\ts1\t100\t🐻\tbear\n" +
 	"C\tconducting 1796140000\n" +
 	"C\tconducting 1796140000\n" +
-	"P\t%1\t$1\ts1\t0\t@1\tclaudemux-head\t1\twaiting on s2\ts2\t200\t1\tforce 1754700000000000000\t/Users/me/proj\n" +
+	"P\t%1\t$1\ts1\t0\t@1\tondeck-head\t1\twaiting on s2\ts2\t200\t1\tforce 1754700000000000000\t/Users/me/proj\n" +
 	"P\t%2\t$1\ts1\t0\t@1\tclaude\t1\twaiting on s2\ts2\t200\t1\t\t/Users/me/with space\tand tab\n" +
 	"P\t%3\t$1\ts1\t1\t@2\tzsh\t\t\t\t\t\t\t/tmp\n" +
 	"P\t%4\t$2\ts2\t0\t@3\tclaude\t\t\t\t\t\t\t/Users/me/other\n" +
@@ -33,7 +33,7 @@ func TestParseSnapshotAnswersOneHead(t *testing.T) {
 	if !hp.ok {
 		t.Fatal("forPane(%1) not ok")
 	}
-	wantListing := "%1 @1 claudemux-head /Users/me/proj\n%2 @1 claude /Users/me/with space\tand tab\n"
+	wantListing := "%1 @1 ondeck-head /Users/me/proj\n%2 @1 claude /Users/me/with space\tand tab\n"
 	if hp.listing != wantListing {
 		t.Errorf("listing = %q, want %q (own session, live panes only, path intact)", hp.listing, wantListing)
 	}
@@ -336,8 +336,8 @@ func TestSharedPollFollowerReadsSnapshot(t *testing.T) {
 // fallback exec returns in the tests that must tell fresh data from the
 // published snapshot's.
 var snapFixtureUndeferred = strings.Replace(snapFixture,
-	"P\t%1\t$1\ts1\t0\t@1\tclaudemux-head\t1\twaiting on s2\ts2\t200\t1\tforce 1754700000000000000\t",
-	"P\t%1\t$1\ts1\t0\t@1\tclaudemux-head\t\t\t\t\t\t\t", 1)
+	"P\t%1\t$1\ts1\t0\t@1\tondeck-head\t1\twaiting on s2\ts2\t200\t1\tforce 1754700000000000000\t",
+	"P\t%1\t$1\ts1\t0\t@1\tondeck-head\t\t\t\t\t\t\t", 1)
 
 func TestSharedPollFollowerFallsBack(t *testing.T) {
 	if snapFixtureUndeferred == snapFixture {

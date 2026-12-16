@@ -133,7 +133,7 @@ func (m model) sessionRecordFor(now time.Time) sessionRecord {
 // whose Claude project-dir encoding matches where the transcript actually
 // lives. sessionCwd is the transcript's last main-chain cwd, but a tool `cd`
 // during the session can leave it inside a subdirectory of where claude was
-// actually launched (e.g. `cd cmd/claudemux-head` from a worktree root) —
+// actually launched (e.g. `cd cmd/ondeck-head` from a worktree root) —
 // claude looks up --resume ids under the project dir of ITS OWN cwd, so
 // recording the deeper subdirectory makes restore fail "no conversation
 // found" even though the same transcript is one level up. Walk from

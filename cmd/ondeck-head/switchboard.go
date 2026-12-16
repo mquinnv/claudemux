@@ -10,14 +10,13 @@ import (
 )
 
 // The switchboard: a lobby session that ferries the attached tmux client to
-// claudemux sessions waiting on input. This file is the poll side — snapshot
+// ondeck sessions waiting on input. This file is the poll side — snapshot
 // types and parsers for the three tmux listing calls. The conductor that
 // consumes snapshots lives in swconductor.go; the TUI in switchboardtui.go.
 // Design: docs/superpowers/specs/2026-08-09-switchboard-design.md.
 
-// swHeadCommand identifies a claudemux session: some pane runs this binary.
-// pane_current_command reports the executable basename.
-const swHeadCommand = "claudemux-head"
+// A session is ours when some pane runs the head: isHeadCommand matches
+// pane_current_command, the executable basename, under either name.
 
 type swSession struct {
 	Name    string
@@ -48,12 +47,12 @@ type swSession struct {
 	// one left on its head pane would preview the rows the lobby row already
 	// summarizes.
 	ClaudePane string
-	// HeadPane is the session's claudemux-head pane. The fleet-restart key
+	// HeadPane is the session's ondeck-head pane. The fleet-restart key
 	// types `R` into it — and must never type into the claude pane, where
 	// a stray R would land in the user's prompt.
 	HeadPane string
 	// Deferred mirrors @claudemux_defer: the session is blocked on something
-	// outside claudemux, so the conductor must never drive the client here.
+	// outside ondeck, so the conductor must never drive the client here.
 	// See swconductor.go's waitingQueue for what this excludes.
 	Deferred bool
 	// DeferWait marks a Deferred session whose mark a handoff set
@@ -145,7 +144,7 @@ type swSession struct {
 }
 
 type swSnapshot struct {
-	// Sessions holds live claudemux sessions — those with a claudemux-head
+	// Sessions holds live ondeck sessions — those with an ondeck-head
 	// pane — excluding the lobby itself (whose own pane also runs this
 	// binary), in list-sessions order with the closing and then the deferred
 	// ones parked at the end (see swArrangeFamilies).
@@ -157,7 +156,7 @@ type swSnapshot struct {
 	// lobby says where it came from. Absent when tmux reports none.
 	ClientLast map[string]string
 	// Headless names the tmux sessions, other than the lobby, that are in
-	// the listing and have at least one pane but no claudemux-head pane,
+	// the listing and have at least one pane but no ondeck-head pane,
 	// sorted, plus any whose listing row could not be parsed while it does
 	// have panes (head or not). They are not in Sessions. The phone remote
 	// uses it so an end request whose session left Sessions because its head
@@ -225,7 +224,7 @@ var badSwRowsLogged sync.Map
 
 // logBadSwRow writes to the always-on warning log (warnLogf), once per name
 // and field count, a session listing row buildSwSnapshot could not parse (a
-// tab inside a value something other than claudemux wrote, such as one of the
+// tab inside a value something other than ondeck wrote, such as one of the
 // listed @claudemux_ session options set by hand, is the likely cause: it
 // splits the row into extra fields). Such a session is listed as headless, so the remote cannot end or
 // watch it, which is why this is a warning.
@@ -267,7 +266,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 			continue
 		}
 		hasPane[f[0]] = true
-		if f[2] == swHeadCommand {
+		if isHeadCommand(f[2]) {
 			heads[f[0]] = true
 			topics[f[0]] = f[3]
 			if _, ok := headPanes[f[0]]; !ok {
@@ -463,7 +462,7 @@ const (
 	swGroupActive swGroup = iota
 	// swGroupClosing: a teardown is in flight (see closingpub.go).
 	swGroupClosing
-	// swGroupDeferred: blocked on something outside claudemux.
+	// swGroupDeferred: blocked on something outside ondeck.
 	swGroupDeferred
 )
 

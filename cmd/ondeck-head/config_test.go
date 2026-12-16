@@ -121,7 +121,7 @@ func TestLoadConfigAPIKeyFileDefaultsToConfigDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(root, "claudemux", "env")
+	want := filepath.Join(root, "ondeck", "env")
 	if cfg.Summary.APIKeyFile != want {
 		t.Errorf("Summary.APIKeyFile = %q, want %q", cfg.Summary.APIKeyFile, want)
 	}
@@ -196,15 +196,16 @@ func TestConfigDirPrefersXDGConfigHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join("/xdg", "claudemux") {
-		t.Errorf("configDir() = %q, want /xdg/claudemux-head", dir)
+	if dir != filepath.Join("/xdg", "ondeck") {
+		t.Errorf("configDir() = %q, want /xdg/ondeck", dir)
 	}
 }
 
-// os.UserConfigDir() returns ~/Library/Application Support on macOS. claudemux-head
+// os.UserConfigDir() returns ~/Library/Application Support on macOS. ondeck-head
 // must use ~/.config there, so configDir must be hand-rolled.
 func TestConfigDirFallsBackToDotConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", t.TempDir())
 
 	dir, err := configDir()
 	if err != nil {
@@ -214,7 +215,7 @@ func TestConfigDirFallsBackToDotConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(home, ".config", "claudemux")
+	want := filepath.Join(home, ".config", "ondeck")
 	if dir != want {
 		t.Errorf("configDir() = %q, want %q — not os.UserConfigDir(), which is ~/Library/Application Support on macOS", dir, want)
 	}
@@ -356,7 +357,7 @@ func TestLaunchLayoutAllLegalValues(t *testing.T) {
 }
 
 // A layout name outside the fixed set parses fine as YAML but names nothing
-// bin/claudemux knows how to build — reject it the same way an invalid
+// bin/ondeck knows how to build — reject it the same way an invalid
 // min_interval is rejected, rather than letting the launcher fall back to a
 // silent default.
 func TestLaunchLayoutInvalidValueIsFatal(t *testing.T) {
@@ -394,7 +395,7 @@ func TestHeadRowDefaults(t *testing.T) {
 	}
 }
 
-// Rows is the height bin/claudemux pins the pane to, so every combination has
+// Rows is the height bin/ondeck pins the pane to, so every combination has
 // to answer with the height that combination actually draws in — one row short
 // and the bottom row is configured but never visible.
 func TestHeadRowsCountsEnabledRows(t *testing.T) {
@@ -584,7 +585,7 @@ func TestLaunchShellCommandRoundTrips(t *testing.T) {
 	}
 }
 
-// bin/claudemux reads both keys through `config get`, so a value that loads
+// bin/ondeck reads both keys through `config get`, so a value that loads
 // but cannot be resolved by its dotted path never reaches the launcher.
 func TestConfigGetResolvesShellPaneKeys(t *testing.T) {
 	writeConfig(t, "launch:\n  shell_size: 40%\n  shell_command: gh-hud\n")

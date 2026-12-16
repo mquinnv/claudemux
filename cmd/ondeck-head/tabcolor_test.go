@@ -8,11 +8,11 @@ import (
 	"testing"
 )
 
-// runTabColor runs bin/claudemux-tab-color the way the client-session-changed
+// runTabColor runs bin/ondeck-tab-color the way the client-session-changed
 // hook does, returning its exit code, stdout and stderr.
 func runTabColor(t *testing.T, tty, dir string) (int, string, string) {
 	t.Helper()
-	helper, err := filepath.Abs(filepath.Join("..", "..", "bin", "claudemux-tab-color"))
+	helper, err := filepath.Abs(filepath.Join("..", "..", "bin", "ondeck-tab-color"))
 	if err != nil {
 		t.Fatalf("abs: %v", err)
 	}

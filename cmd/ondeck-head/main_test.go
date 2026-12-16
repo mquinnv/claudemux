@@ -8,14 +8,14 @@ import "testing"
 // knownSubcommands but never dispatched — is only a stale error message.
 func TestKnownSubcommandsAreAccepted(t *testing.T) {
 	for _, sub := range knownSubcommands {
-		if got, ok := unknownSubcommand([]string{"claudemux-head", sub}); ok {
+		if got, ok := unknownSubcommand([]string{"ondeck-head", sub}); ok {
 			t.Errorf("unknownSubcommand(%q) = %q, true; want it recognized", sub, got)
 		}
 	}
 }
 
 func TestDeferIsKnownSubcommand(t *testing.T) {
-	if got, ok := unknownSubcommand([]string{"claudemux-head", "defer", "--clear"}); ok {
+	if got, ok := unknownSubcommand([]string{"ondeck-head", "defer", "--clear"}); ok {
 		t.Errorf("defer rejected as %q", got)
 	}
 }
@@ -28,20 +28,20 @@ func TestUnknownSubcommand(t *testing.T) {
 	}{
 		// The head itself: no args at all, or only flags, is the session
 		// monitor and must never be turned into a usage error.
-		{"bare head", []string{"claudemux-head"}, ""},
-		{"pinned session", []string{"claudemux-head", "--session", "abc"}, ""},
-		{"single-dash flag", []string{"claudemux-head", "-session", "abc"}, ""},
-		{"flag terminator", []string{"claudemux-head", "--"}, ""},
+		{"bare head", []string{"ondeck-head"}, ""},
+		{"pinned session", []string{"ondeck-head", "--session", "abc"}, ""},
+		{"single-dash flag", []string{"ondeck-head", "-session", "abc"}, ""},
+		{"flag terminator", []string{"ondeck-head", "--"}, ""},
 		// A subcommand's own arguments are its business, not this guard's.
-		{"subcommand with args", []string{"claudemux-head", "config", "get", "launch.layout"}, ""},
-		{"project find", []string{"claudemux-head", "project", "find", "core"}, ""},
+		{"subcommand with args", []string{"ondeck-head", "config", "get", "launch.layout"}, ""},
+		{"project find", []string{"ondeck-head", "project", "find", "core"}, ""},
 
 		// The case this exists for: an installed binary older than
-		// bin/claudemux, asked for a subcommand it has never heard of.
-		{"unknown word", []string{"claudemux-head", "onboarrd"}, "onboarrd"},
-		{"typo", []string{"claudemux-head", "swtichboard"}, "swtichboard"},
+		// bin/ondeck, asked for a subcommand it has never heard of.
+		{"unknown word", []string{"ondeck-head", "onboarrd"}, "onboarrd"},
+		{"typo", []string{"ondeck-head", "swtichboard"}, "swtichboard"},
 		// An empty first argument is not a subcommand; flag parsing handles it.
-		{"empty arg", []string{"claudemux-head", ""}, ""},
+		{"empty arg", []string{"ondeck-head", ""}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

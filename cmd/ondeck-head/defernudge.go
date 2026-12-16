@@ -253,10 +253,10 @@ func deferNudgeText(blocker string, gone bool, reason string) string {
 		why = " (" + reason + ")"
 	}
 	if gone {
-		return "claudemux: " + blocker + " has closed, so this session is no longer deferred on it" + why +
+		return "ondeck: " + blocker + " has closed, so this session is no longer deferred on it" + why +
 			". Check what it left behind, then pick up where you left off."
 	}
-	return "claudemux: " + blocker + " has stopped, so this session is no longer deferred on it" + why +
+	return "ondeck: " + blocker + " has stopped, so this session is no longer deferred on it" + why +
 		". Check for its report, then pick up where you left off."
 }
 

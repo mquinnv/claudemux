@@ -310,7 +310,7 @@ func TestFirstUserPromptFallsBackToCommand(t *testing.T) {
 	}
 }
 
-// A session started by claudemux-handoff has no human prompt: its first turn
+// A session started by ondeck-handoff has no human prompt: its first turn
 // is the peer's brief, which the harness writes isMeta. Shapes trimmed from a
 // real handed-off session's transcript (2026-10-26). The subagent hand-back
 // carries the same origin kind and must not become the prompt.
@@ -1279,7 +1279,7 @@ func TestNewModelSeedsSummarizingWithSummarizer(t *testing.T) {
 		t.Setenv("ANTHROPIC_API_KEY", "sk-test")
 		// summarizerEnvOptions also looks up ANTHROPIC_BASE_URL, which isn't set
 		// above, so without this configValue falls through to the real
-		// claudemux-head env file on this machine (a 1Password-backed FIFO blocks
+		// ondeck-head env file on this machine (a 1Password-backed FIFO blocks
 		// for envFileTimeout).
 		t.Setenv("CLAUDEMUX_ENV", filepath.Join(t.TempDir(), "absent"))
 		m := newModel(defaultConfig(), path, "sess", false)
@@ -1293,7 +1293,7 @@ func TestNewModelSeedsSummarizingWithSummarizer(t *testing.T) {
 
 	t.Run("without an api key", func(t *testing.T) {
 		t.Setenv("ANTHROPIC_API_KEY", "")
-		// Without this, configValue falls through to the real claudemux-head env
+		// Without this, configValue falls through to the real ondeck-head env
 		// file on this machine (and any FIFO-backed one blocks for envFileTimeout).
 		t.Setenv("CLAUDEMUX_ENV", filepath.Join(t.TempDir(), "absent"))
 		m := newModel(defaultConfig(), path, "sess", false)
@@ -2469,7 +2469,7 @@ func TestStateLineAndStatusbarLeadWithActionEmoji(t *testing.T) {
 
 // A model with just enough set up to exercise teardown transitions.
 // teardownTestModel is a head watching a worktree session, shaped the way
-// bin/claudemux really launches one: the head's OWN cwd is the main checkout
+// bin/ondeck really launches one: the head's OWN cwd is the main checkout
 // (workDir / inWorktree), while the session chdir'd into a linked worktree
 // (sessionCwd). The teardown* target fields are pre-captured as teardownKey
 // would capture them, so tests that start mid-teardown skip the arming press.
@@ -3679,7 +3679,7 @@ func TestPinnedChipUnaffectedWhenIdle(t *testing.T) {
 
 // The gate's worktree half must target the SESSION's directory, not the head's.
 //
-// bin/claudemux starts the head pane with `-c "$work_dir"` (the main checkout)
+// bin/ondeck starts the head pane with `-c "$work_dir"` (the main checkout)
 // and `claude --worktree` chdirs itself into .claude/worktrees/<name>. So for
 // every session launched with -w / launch.auto_worktree / `worktree: true`, the
 // head's own cwd is not a worktree — and arming off it would silently reduce

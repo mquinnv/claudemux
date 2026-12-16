@@ -2,17 +2,18 @@
 # Shared project-color resolver. Source this, then call:
 #     resolve_project_hex "$start_dir"
 # It walks $start_dir and ancestors for the nearest project color, preferring
-# .claudemux.yml (`color: <named|#hex>`), then legacy .project.yml, then legacy
-# .project-color (#hex/named), and echoes a 6-digit hex (no leading #). Returns
-# 1 if nothing is found.
+# .ondeck.yml (`color: <named|#hex>`), then the older names .claudemux.yml and
+# .project.yml, then legacy .project-color (#hex/named), and echoes a 6-digit
+# hex (no leading #). Returns 1 if nothing is found.
 #
 # The walk is by DISTANCE first, name second: a nearer .project.yml beats a
-# farther .claudemux.yml, so a directory that carries its own config is never
-# overruled from above. cmd/claudemux-head/projectconfig.go applies the same
-# name preference when reading a single directory. Keep the two in step.
+# farther .ondeck.yml, so a directory that carries its own config is never
+# overruled from above. cmd/ondeck-head/projectconfig.go applies the same
+# name preference when reading a single directory, and so does
+# project_config_file in bin/ondeck. Keep the three in step.
 #
 # Single source of truth for the named palette — used by the tmux chrome hooks
-# and by claudemux. Tune the hexes here to taste.
+# and by ondeck. Tune the hexes here to taste.
 #
 # Named colors mirror Claude Code's /color set:
 #   red blue green yellow purple orange pink cyan
@@ -48,7 +49,7 @@ name_to_hex() {
 resolve_project_hex() {
     local dir="$1" raw="" f=""
     while [ -n "$dir" ] && [ "$dir" != "/" ]; do
-        for f in "$dir/.claudemux.yml" "$dir/.project.yml"; do
+        for f in "$dir/.ondeck.yml" "$dir/.claudemux.yml" "$dir/.project.yml"; do
             [ -f "$f" ] || continue
             raw=$(sed -n 's/^[[:space:]]*color:[[:space:]]*//p' "$f" \
                   | head -1 | tr -d "\"' \r")
@@ -69,7 +70,7 @@ resolve_project_hex() {
 #
 # The hex is resolve_project_hex's; the foreground is the black/white pick that
 # keeps text legible on it, by the same luminance rule the tmux status bar has
-# always used. Both callers — claudemux at launch and claudemux-head at reset —
+# always used. Both callers — ondeck at launch and ondeck-head at reset —
 # come through here, so a change to the palette or the contrast rule lands in
 # both at once. Returns 1 with no output when there is no project color.
 resolve_project_style() {

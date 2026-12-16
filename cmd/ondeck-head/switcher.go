@@ -14,7 +14,7 @@ import (
 // stealing focus) so the popup is not fought over.
 const switcherOption = "@claudemux_switcher"
 
-// swLobbySession is the lobby's tmux session name. bin/claudemux hardcodes it
+// swLobbySession is the lobby's tmux session name. bin/ondeck hardcodes it
 // when it opens the switchboard, so it is fixed rather than configurable.
 const swLobbySession = "switchboard"
 

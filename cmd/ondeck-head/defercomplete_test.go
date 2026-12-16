@@ -197,7 +197,7 @@ func runDeferCmd(t *testing.T, writes *[][]string, cmd tea.Cmd) []string {
 }
 
 // headCompleteModel is a head whose fleet is completeRows, each publishing a
-// claudemux state as a real session's head does, plus its own session.
+// ondeck state as a real session's head does, plus its own session.
 func headCompleteModel(mark deferMark) model {
 	var fleet []fleetRow
 	for _, r := range append(completeRows(), fleetRow{Name: "beejax", Created: "50"}) {
@@ -209,7 +209,7 @@ func headCompleteModel(mark deferMark) model {
 }
 
 // The head offers and links only what the lobby lists: sessions that publish
-// a claudemux state. The lobby's own session and plain tmux sessions publish
+// an ondeck state. The lobby's own session and plain tmux sessions publish
 // none.
 func TestHeadDeferPromptClaudemuxSessionsOnly(t *testing.T) {
 	writes := captureDeferWrites(t)

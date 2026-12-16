@@ -26,7 +26,7 @@ type hookEvent struct {
 	matcher string
 }
 
-// claudemuxHook is one `claudemux-head hook <name>` subcommand (hookrun.go)
+// claudemuxHook is one `ondeck-head hook <name>` subcommand (hookrun.go)
 // and the Claude Code events it registers on. legacyScript is the bash script
 // it replaced, whose entries hook ensure migrates away from.
 type claudemuxHook struct {
@@ -35,7 +35,7 @@ type claudemuxHook struct {
 	events       []hookEvent
 }
 
-// claudemuxHooks are every hook claudemux registers.
+// claudemuxHooks are every hook ondeck registers.
 //
 // map records which session lives in which tmux pane. SessionStart records the
 // mapping when a pane first opens; UserPromptSubmit keeps it current across
@@ -70,7 +70,7 @@ var claudemuxHooks = []claudemuxHook{
 }
 
 // hookBinaryName is the copy of this binary in ~/.claude/hooks/ that every
-// hook command and the statusLine run. A copy rather than the claudemux-head
+// hook command and the statusLine run. A copy rather than the ondeck-head
 // on PATH: a Homebrew libexec path baked into settings.json would break on the
 // next upgrade, and a `go install` output moves with GOBIN.
 const hookBinaryName = "claudemux-head"
@@ -117,9 +117,9 @@ func siblingOfExecutable(name string) (string, error) {
 	return filepath.Join(filepath.Dir(resolved), name), nil
 }
 
-// runHookEnsure implements `claudemux-head hook ensure`.
+// runHookEnsure implements `ondeck-head hook ensure`.
 //
-// Exit codes are a contract with install.sh and with bin/claudemux, which calls
+// Exit codes are a contract with install.sh and with bin/ondeck, which calls
 // this on every launch:
 //
 //	0 — already present (no write), or installed
@@ -139,15 +139,18 @@ func runHookEnsure(args []string, stdout, stderr io.Writer) int {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux: resolving home dir: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck: resolving home dir: %v\n", err)
 		return 4
 	}
 	if err := installSkills(filepath.Join(home, ".claude")); err != nil {
-		fmt.Fprintf(stderr, "claudemux: installing skills: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck: installing skills: %v\n", err)
+		rc = 4
+	} else if err := removeOldHandoffSkill(filepath.Join(home, ".claude"), stderr); err != nil {
+		fmt.Fprintf(stderr, "ondeck: removing the old claudemux-handoff skill: %v\n", err)
 		rc = 4
 	}
 	if len(shimErrs) > 0 {
-		fmt.Fprintf(stderr, "claudemux: hooks are registered in settings.json, but Claude Code sessions "+
+		fmt.Fprintf(stderr, "ondeck: hooks are registered in settings.json, but Claude Code sessions "+
 			"started before this upgrade still run the old hook files, and these could not be redirected:\n")
 		for _, err := range shimErrs {
 			fmt.Fprintf(stderr, "  %v\n", err)
@@ -180,7 +183,7 @@ func ensureHooks(args []string, stdout, stderr io.Writer) (rc int, shimErrs []er
 
 	home, err := os.UserHomeDir()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux: resolving home dir: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck: resolving home dir: %v\n", err)
 		return 4, nil
 	}
 	claudeDir := filepath.Join(home, ".claude")
@@ -194,18 +197,18 @@ func ensureHooks(args []string, stdout, stderr io.Writer) (rc int, shimErrs []er
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(existing, &settings); err != nil {
-			fmt.Fprintf(stderr, "claudemux: %s does not parse (%v); refusing to touch it\n", settingsPath, err)
+			fmt.Fprintf(stderr, "ondeck: %s does not parse (%v); refusing to touch it\n", settingsPath, err)
 			return 3, nil
 		}
 	case errors.Is(err, os.ErrNotExist):
 		existing = nil
 	default:
-		fmt.Fprintf(stderr, "claudemux: reading %s: %v\n", settingsPath, err)
+		fmt.Fprintf(stderr, "ondeck: reading %s: %v\n", settingsPath, err)
 		return 4, nil
 	}
 
 	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-		fmt.Fprintf(stderr, "claudemux: creating %s: %v\n", hooksDir, err)
+		fmt.Fprintf(stderr, "ondeck: creating %s: %v\n", hooksDir, err)
 		return 4, nil
 	}
 
@@ -214,12 +217,12 @@ func ensureHooks(args []string, stdout, stderr io.Writer) (rc int, shimErrs []er
 		selfExe, err = filepath.EvalSymlinks(selfExe)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux: locating this binary: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck: locating this binary: %v\n", err)
 		return 4, nil
 	}
 	bin := filepath.Join(hooksDir, hookBinaryName)
 	if err := copyExecutableIfChanged(selfExe, bin); err != nil {
-		fmt.Fprintf(stderr, "claudemux: installing %s: %v\n", bin, err)
+		fmt.Fprintf(stderr, "ondeck: installing %s: %v\n", bin, err)
 		return 4, nil
 	}
 
@@ -245,7 +248,7 @@ func ensureHooks(args []string, stdout, stderr io.Writer) (rc int, shimErrs []er
 		// the rename below replaces the real file and leaves the link alone.
 		target, err := settingsWriteTarget(settingsPath)
 		if err != nil {
-			fmt.Fprintf(stderr, "claudemux: %s is a symlink that cannot be followed: %v; leaving it alone\n", settingsPath, err)
+			fmt.Fprintf(stderr, "ondeck: %s is a symlink that cannot be followed: %v; leaving it alone\n", settingsPath, err)
 			return 4, nil
 		}
 		// The file's own mode, for the write and the backup alike: a user who
@@ -258,13 +261,13 @@ func ensureHooks(args []string, stdout, stderr io.Writer) (rc int, shimErrs []er
 		if existing != nil {
 			backup = settingsPath + ".bak-" + strconv.FormatInt(time.Now().Unix(), 10)
 			if err := os.WriteFile(backup, existing, mode); err != nil {
-				fmt.Fprintf(stderr, "claudemux: writing backup %s: %v\n", backup, err)
+				fmt.Fprintf(stderr, "ondeck: writing backup %s: %v\n", backup, err)
 				return 4, nil
 			}
 		}
 		out, err := json.MarshalIndent(settings, "", "  ")
 		if err != nil {
-			fmt.Fprintf(stderr, "claudemux: encoding settings: %v\n", err)
+			fmt.Fprintf(stderr, "ondeck: encoding settings: %v\n", err)
 			return 4, nil
 		}
 		out = append(out, '\n')
@@ -272,13 +275,13 @@ func ensureHooks(args []string, stdout, stderr io.Writer) (rc int, shimErrs []er
 		// Code a truncated settings.json.
 		if err := writeAtomic(target, out, mode); err != nil {
 			if backup != "" {
-				fmt.Fprintf(stderr, "claudemux: writing %s: %v (the previous version is in %s)\n", settingsPath, err, backup)
+				fmt.Fprintf(stderr, "ondeck: writing %s: %v (the previous version is in %s)\n", settingsPath, err, backup)
 			} else {
-				fmt.Fprintf(stderr, "claudemux: writing %s: %v\n", settingsPath, err)
+				fmt.Fprintf(stderr, "ondeck: writing %s: %v\n", settingsPath, err)
 			}
 			return 4, nil
 		}
-		fmt.Fprintf(stdout, "claudemux: registered claudemux hooks in %s\n", settingsPath)
+		fmt.Fprintf(stdout, "ondeck: registered ondeck hooks in %s\n", settingsPath)
 	}
 
 	// After settings.json, so a shim that cannot be written never costs the
@@ -507,7 +510,7 @@ func writeExecutableAtomic(path string, blob []byte) error {
 // copyExecutableIfChanged copies src to dst through writeExecutableAtomic,
 // skipping the write when dst already holds byte-identical content. The
 // installed copy is this whole binary, and hook ensure runs on every launch
-// of bin/claudemux, so an unconditional copy would rewrite a multi-megabyte
+// of bin/ondeck, so an unconditional copy would rewrite a multi-megabyte
 // file on every single launch. Size is compared first via
 // os.Stat since it is cheap and rules out almost every real change (a new
 // build); content is compared only when sizes match. Any error reading dst
@@ -553,8 +556,8 @@ func setStatusLine(settings map[string]any, command string, stderr io.Writer, le
 	case cur == command:
 		return false // already ours
 	case cur != "" && !slices.Contains(legacy, cur) && filepath.Base(cur) != abtopStatuslineName:
-		fmt.Fprintf(stderr, "claudemux: leaving your statusLine (%s) alone; "+
-			"account meters need claudemux's own statusline command, so they will stay unavailable\n", cur)
+		fmt.Fprintf(stderr, "ondeck: leaving your statusLine (%s) alone; "+
+			"account meters need ondeck's own statusline command, so they will stay unavailable\n", cur)
 		return false
 	}
 	existing["type"] = "command"

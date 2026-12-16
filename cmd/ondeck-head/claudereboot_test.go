@@ -25,7 +25,7 @@ func TestClaudeCommandFromStart(t *testing.T) {
 		},
 		{
 			name:  "boot holder still in place: the command after -- is what runs",
-			start: `"exec /Users/x/go/bin/claudemux-head boot --project foo --label 'Unlocking 1Password environment' --expected 25s -- /opt/homebrew/bin/claude --permission-mode auto -n foo"`,
+			start: `"exec /Users/x/go/bin/ondeck-head boot --project foo --label 'Unlocking 1Password environment' --expected 25s -- /opt/homebrew/bin/claude --permission-mode auto -n foo"`,
 			want:  `/opt/homebrew/bin/claude --permission-mode auto -n foo`,
 		},
 		{
@@ -341,7 +341,7 @@ func TestClaudeRestartKeyIgnoredWhileBusy(t *testing.T) {
 func liveClaudeTmux(t *testing.T) string {
 	t.Helper()
 	return restartTmux{
-		listing: `%1 @1 claudemux-head /w\n%2 @1 claude /w\n`,
+		listing: `%1 @1 ondeck-head /w\n%2 @1 claude /w\n`,
 		paneCmd: "claude -n x",
 	}.install(t)
 }

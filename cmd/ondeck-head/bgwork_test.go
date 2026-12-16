@@ -270,7 +270,7 @@ func bgAssertFixtureRegisters(t *testing.T, fixture, wantID string) {
 // record carries no isAsync at all — the harness marks it with
 // `background: true` + `status: "forked"` alongside the same `agentId`, and
 // the agent writes the same subagents/agent-<id>.jsonl liveness file. Missing
-// this shape made claudemux call a session Idle for the entire (often
+// this shape made ondeck call a session Idle for the entire (often
 // hour-long) review the fork was running.
 //
 // launch-agent-resume is the fourth: a SendMessage that RESUMES an agent that
@@ -980,7 +980,7 @@ func TestBgResumedAgentFollowsAgentLiveness(t *testing.T) {
 // recipient's next tool round. This was read as "nothing started", on the
 // reasoning that an agent taking delivery must already be running and so
 // already tracked. The session below is why that reasoning fails — it is the
-// boats-work sequence that made claudemux publish Idle while an agent worked
+// boats-work sequence that made ondeck publish Idle while an agent worked
 // on for twenty minutes:
 //
 //	launch (isAsync)            -> tracked

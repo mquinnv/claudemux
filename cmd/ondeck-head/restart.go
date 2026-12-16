@@ -37,9 +37,9 @@ func restartArgv(exe string, args []string) []string {
 func restartSelf(stderr io.Writer) {
 	exe, err := os.Executable()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: cannot restart: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: cannot restart: %v\n", err)
 		return
 	}
 	err = syscall.Exec(exe, restartArgv(exe, os.Args), os.Environ())
-	fmt.Fprintf(stderr, "claudemux-head: restart failed: %v\n", err)
+	fmt.Fprintf(stderr, "ondeck-head: restart failed: %v\n", err)
 }

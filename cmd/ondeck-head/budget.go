@@ -33,7 +33,7 @@ func contextPercent(model string, u Usage) float64 {
 }
 
 // RateLimits is the in-memory shape of the rate-limit cache file — ours
-// (~/.claude/claudemux/rate-limits.json, written by `claudemux-head
+// (~/.claude/claudemux/rate-limits.json, written by `ondeck-head
 // statusline`) and abtop's older file, which share this schema.
 //
 // Source distinguishes the writer: "claudemux" for ours, "claude" for abtop's.
@@ -359,9 +359,9 @@ func formatBudget(n int) string {
 // when present; abtop's is a migration fallback kept for one release, because
 // an upgrade lands between `hook ensure` registering our statusline command and
 // Claude Code next invoking one — and the meters must not blank in that gap.
-// CLAUDEMUX_RATE_LIMITS_PATH overrides everything.
+// ONDECK_RATE_LIMITS_PATH overrides everything.
 func defaultRateLimitsPath() string {
-	if p := os.Getenv("CLAUDEMUX_RATE_LIMITS_PATH"); p != "" {
+	if p := envCompat("RATE_LIMITS_PATH"); p != "" {
 		return p
 	}
 	ours := defaultStatuslineCachePath()
@@ -393,7 +393,7 @@ func defaultRateLimitsPath() string {
 // confident, for the whole life of the pane. Stale meters are worse than
 // absent ones.
 //
-// Once we are on our own cache (or an explicit CLAUDEMUX_RATE_LIMITS_PATH,
+// Once we are on our own cache (or an explicit ONDECK_RATE_LIMITS_PATH,
 // which resolves to the same string) this is a no-op: there is nowhere better
 // to migrate to, and a stat per tick for the rest of the process would buy
 // nothing. Only a panel still holding the fallback pays for the re-resolve.
@@ -411,7 +411,7 @@ func refreshedRateLimitsPath(cur string) string {
 // account. With several accounts it is that account's own file; otherwise the
 // legacy path with its abtop fallback.
 func sessionRateLimitsPath(account string, multi bool) string {
-	if multi && os.Getenv("CLAUDEMUX_RATE_LIMITS_PATH") == "" {
+	if multi && envCompat("RATE_LIMITS_PATH") == "" {
 		return rateLimitsPathFor(account, true)
 	}
 	return defaultRateLimitsPath()

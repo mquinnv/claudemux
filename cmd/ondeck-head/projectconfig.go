@@ -8,7 +8,7 @@ import (
 
 // projectField returns the trimmed, unquoted value of the first top-level
 // `key: value` line in dir's project config, "" when absent. It is the Go twin
-// of project_field in bin/claudemux (same semantics), which is how op_account
+// of project_field in bin/ondeck (same semantics), which is how op_account
 // and claude_account are read.
 func projectField(dir, key string) string {
 	data, err := os.ReadFile(projectConfigPath(dir))
@@ -28,37 +28,37 @@ func projectField(dir, key string) string {
 	return ""
 }
 
-// The per-project config file claudemux reads from a project's root.
+// The per-project config file ondeck reads from a project's root.
 //
-// projectConfigName is the current, namespaced name. legacyProjectConfigName is
-// what it was called before: an un-namespaced `.project.yml` claimed the generic
-// name in the root of every repo claudemux was launched in. Both are read,
-// current first, so the rename needs no migration step — a project keeps working
-// on its old file until someone renames it.
+// projectConfigName is the current name. The other two are what it was called
+// before: .ondeck.yml from before the rename to ondeck, and before that an
+// un-namespaced .project.yml, which claimed the generic name in the root of
+// every repo it was launched in. All three are read, newest first, so neither
+// rename needs a migration step: a project keeps working on its old file until
+// someone renames it.
 //
-// bin/project-color-resolve.sh applies the same preference while walking
-// ancestors for a color. Keep the two in step.
+// bin/project-color-resolve.sh and project_config_file in bin/ondeck apply the
+// same order. Keep the three in step.
 const (
-	projectConfigName       = ".claudemux.yml"
-	legacyProjectConfigName = ".project.yml"
+	projectConfigName          = ".ondeck.yml"
+	claudemuxProjectConfigName = ".claudemux.yml"
+	legacyProjectConfigName    = ".project.yml"
 )
 
+var projectConfigNames = []string{projectConfigName, claudemuxProjectConfigName, legacyProjectConfigName}
+
 // projectConfigPath returns the project config file to read from dir: the
-// current name when it exists, else the legacy one when THAT exists, else the
-// current name again.
+// first of projectConfigNames that exists, else the current name.
 //
 // The no-file case returns a path rather than "" because every caller reads the
 // result and treats a missing file as "nothing declared" — projectDeclaredName
 // already does exactly that — so there is no second code path to write.
 func projectConfigPath(dir string) string {
-	legacy := filepath.Join(dir, legacyProjectConfigName)
-	current := filepath.Join(dir, projectConfigName)
-
-	if st, err := os.Stat(current); err == nil && !st.IsDir() {
-		return current
+	for _, name := range projectConfigNames {
+		p := filepath.Join(dir, name)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
 	}
-	if st, err := os.Stat(legacy); err == nil && !st.IsDir() {
-		return legacy
-	}
-	return current
+	return filepath.Join(dir, projectConfigName)
 }

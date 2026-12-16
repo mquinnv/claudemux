@@ -208,7 +208,7 @@ func (c *conductor) clearPaused() {
 	c.pausedHandedBack = false
 }
 
-// soleSession reports whether name is the entire fleet — the only claudemux
+// soleSession reports whether name is the entire fleet — the only ondeck
 // session the lobby can see. Conducting away from one is pure churn: the
 // destination lobby lists nothing but the session being left.
 func soleSession(s swSnapshot, name string) bool {

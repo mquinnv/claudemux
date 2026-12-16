@@ -25,7 +25,7 @@ func TestBuildSwSnapshotParsesProject(t *testing.T) {
 	with := strings.Join(append(append([]string{}, base...), "/p/claudemux/.claude/worktrees/x"), "\t")
 	old := append([]string{}, base...)
 	old[0] = "t"
-	paneOut := "s\t%1\tclaudemux-head\ttopic\nt\t%2\tclaudemux-head\ttopic"
+	paneOut := "s\t%1\tondeck-head\ttopic\nt\t%2\tondeck-head\ttopic"
 	snap := buildSwSnapshot(with+"\n"+strings.Join(old, "\t"), paneOut, "", "")
 	if len(snap.Sessions) != 2 {
 		t.Fatalf("sessions = %d, want 2", len(snap.Sessions))

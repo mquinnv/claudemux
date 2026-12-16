@@ -12,7 +12,7 @@ import (
 )
 
 // defaultShellSplitSize is how wide `t`'s shell pane is when neither the
-// project nor config.yml says otherwise — the same 30% bin/claudemux gives the
+// project nor config.yml says otherwise — the same 30% bin/ondeck gives the
 // shell-right layout's shell, so a pane opened later matches one opened at
 // launch.
 const defaultShellSplitSize = "30%"
@@ -20,8 +20,8 @@ const defaultShellSplitSize = "30%"
 // shellSplitMsg reports how a `t` split went, for the chip.
 type shellSplitMsg struct{ note string }
 
-// shellSplitSize resolves the width of `t`'s shell pane with bin/claudemux's
-// shell_size_for precedence: the project's .claudemux.yml shell_size, then
+// shellSplitSize resolves the width of `t`'s shell pane with bin/ondeck's
+// shell_size_for precedence: the project's .ondeck.yml shell_size, then
 // launch.shell_size, then the default. An illegal value at either level is
 // skipped rather than handed to tmux, where it would fail the split.
 func shellSplitSize(configPath, launchSize string) string {

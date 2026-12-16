@@ -202,7 +202,7 @@ type Summarizer struct {
 //
 // The key comes from the process environment, or failing that from the file named
 // by summary.api_key_file (see claudeHeadEnvPaths). It deliberately does not read
-// the monitored project's env: claudemux-head watches sessions across many repos and
+// the monitored project's env: ondeck-head watches sessions across many repos and
 // must not inherit their secrets, nor care which repo a pane was launched from.
 //
 // ANTHROPIC_BASE_URL is honored explicitly because the unconditional
@@ -223,13 +223,16 @@ func summarizerEnvOptions(cfg SummaryConfig) []option.RequestOption {
 }
 
 // configValue prefers the process environment, then the configured key file.
-// The process environment winning is what makes `op run -- claudemux-head` work
-// with no file on disk at all.
-func configValue(keyFile, key string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
+// The process environment winning is what makes `op run -- ondeck-head` work
+// with no file on disk at all. Several keys are names for one secret, the
+// preferred first: any of them in the environment beats the file.
+func configValue(keyFile string, keys ...string) string {
+	for _, key := range keys {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
 	}
-	return strings.TrimSpace(envFileValue(keyFile, key))
+	return strings.TrimSpace(envFileValue(keyFile, keys...))
 }
 
 // newSummarizer returns nil when there is no API key and no explicit options, which

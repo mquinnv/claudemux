@@ -416,7 +416,7 @@ func TestSwModelViewClipsWideRuneNameToColumn(t *testing.T) {
 func TestSwModelViewEmptyFleet(t *testing.T) {
 	m := newSwModel("%9")
 	m.width, m.height = 80, 24
-	if v := m.View(); !strings.Contains(v, "no claudemux sessions") {
+	if v := m.View(); !strings.Contains(v, "no ondeck sessions") {
 		t.Errorf("empty fleet needs a hint, got:\n%s", v)
 	}
 }
@@ -1872,7 +1872,7 @@ func TestSwModelFooterMentionsDefer(t *testing.T) {
 // session's head pane id, never its name. A bare name is a target-PANE to
 // tmux, which tries a window-name prefix match in the caller's own session
 // before it tries session names — and the lobby's own window is called
-// "claudemux-head", so a session named "claudemux" resolved to the lobby's
+// "ondeck-head", so a session named "claudemux" resolved to the lobby's
 // window and the toggle silently landed on the switchboard session.
 func TestSwDeferTargetUsesHeadPane(t *testing.T) {
 	got := swDeferTarget(swSession{Name: "claudemux", HeadPane: "%25"})
@@ -1887,7 +1887,7 @@ func TestSwDeferTargetUsesHeadPane(t *testing.T) {
 	}
 }
 
-// A session name that prefixes the lobby's window name ("claudemux-head")
+// A session name that prefixes the lobby's window name ("ondeck-head")
 // must not be handed to tmux bare — see swDeferTarget's comment and
 // docs/superpowers/specs/2026-09-17-tmux-target-resolution-and-lobby-restart.md.
 func TestSwSwitchTargetIsSessionScoped(t *testing.T) {
@@ -2396,7 +2396,7 @@ func TestSwSessionListFormatMatchesParser(t *testing.T) {
 	}
 	row := make([]string, len(fields))
 	row[0], row[1], row[18], row[19], row[20], row[21] = "api", "Idle", "work", "/tmp/api", "1", "1754700000123456789 refused claude is busy"
-	s := buildSwSnapshot(strings.Join(row, "\t")+"\n", "api\t%1\tclaudemux-head\tt\n", "", "%9")
+	s := buildSwSnapshot(strings.Join(row, "\t")+"\n", "api\t%1\tondeck-head\tt\n", "", "%9")
 	if len(s.Sessions) != 1 || s.Sessions[0].Account != "work" || !s.Sessions[0].Priority || s.Sessions[0].EndResult != row[21] {
 		t.Fatalf("parsed %+v, want account %q, priority and end result %q", s.Sessions, row[18], row[21])
 	}

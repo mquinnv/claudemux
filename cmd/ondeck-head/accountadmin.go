@@ -57,7 +57,7 @@ func accountCheckCmd(dirs map[string]string) tea.Cmd {
 			}
 			probs, err := checkAccountDir(home, dirs[n])
 			if err != nil {
-				warns = append(warns, fmt.Sprintf("account %s: %v - run claudemux-head account setup %s", n, err, n))
+				warns = append(warns, fmt.Sprintf("account %s: %v - run ondeck-head account setup %s", n, err, n))
 				continue
 			}
 			if w := accountWarning(n, probs); w != "" {
@@ -93,12 +93,12 @@ func (m swModel) noticeText() string {
 func accountTarget(name string, stderr io.Writer) (string, bool) {
 	cfg, err := loadConfig()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return "", false
 	}
 	dir, err := cfg.Claude.ConfigDir(name)
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return "", false
 	}
 	return dir, true
@@ -106,7 +106,7 @@ func accountTarget(name string, stderr io.Writer) (string, bool) {
 
 func runAccountSetup(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
-		fmt.Fprintln(stderr, "usage: claudemux-head account setup <name>")
+		fmt.Fprintln(stderr, "usage: ondeck-head account setup <name>")
 		return 2
 	}
 	dir, ok := accountTarget(args[0], stderr)
@@ -120,7 +120,7 @@ func runAccountSetup(args []string, stdout, stderr io.Writer) int {
 	home, _ := os.UserHomeDir()
 	created, err := setupAccountDir(home, dir)
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 1
 	}
 	for _, e := range created {
@@ -129,11 +129,11 @@ func runAccountSetup(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "%s: %d links created\n", dir, len(created))
 	seeded, err := seedAccountClaudeJSON(filepath.Join(home, ".claude.json"), filepath.Join(dir, ".claude.json"))
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: seeding .claude.json: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: seeding .claude.json: %v\n", err)
 		return 1
 	}
 	if seeded {
-		fmt.Fprintf(stdout, "seeded .claude.json from ~/.claude.json (login and account keys left out); run: claudemux account login %s\n", args[0])
+		fmt.Fprintf(stdout, "seeded .claude.json from ~/.claude.json (login and account keys left out); run: ondeck-head account login %s\n", args[0])
 	}
 	return reportAccountProblems(dir, home, stdout)
 }
@@ -157,7 +157,7 @@ func reportAccountProblems(dir, home string, w io.Writer) int {
 func runAccountCheck(args []string, stdout, stderr io.Writer) int {
 	cfg, err := loadConfig()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 3
 	}
 	names := cfg.Claude.Names()
@@ -169,7 +169,7 @@ func runAccountCheck(args []string, stdout, stderr io.Writer) int {
 	for _, n := range names {
 		dir, err := cfg.Claude.ConfigDir(n)
 		if err != nil {
-			fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+			fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 			return 1
 		}
 		if dir == "" {
@@ -193,7 +193,7 @@ func runAccountCheck(args []string, stdout, stderr io.Writer) int {
 
 func runAccountLogin(args []string, stderr io.Writer) int {
 	if len(args) != 1 {
-		fmt.Fprintln(stderr, "usage: claudemux-head account login <name>")
+		fmt.Fprintln(stderr, "usage: ondeck-head account login <name>")
 		return 2
 	}
 	dir, ok := accountTarget(args[0], stderr)
@@ -202,14 +202,14 @@ func runAccountLogin(args []string, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "logging in account %s: run /login, then /exit\n", args[0])
 	err := execAccountLogin(dir)
-	fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+	fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 	return 1
 }
 
 func runAccountList(stdout, stderr io.Writer) int {
 	cfg, err := loadConfig()
 	if err != nil {
-		fmt.Fprintf(stderr, "claudemux-head: %v\n", err)
+		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 3
 	}
 	for _, n := range cfg.Claude.Names() {

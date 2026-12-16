@@ -169,8 +169,8 @@ func TestSwitcherOnlyCurrentSessionIsNoOp(t *testing.T) {
 func TestSwitcherSnapshotHidesLobby(t *testing.T) {
 	sessOut := swLobbySession + "\tIdle\t1754700000\t37\t\t\t\t\t\t\t\t\t\t\n" +
 		"api\tIdle\t1754700000\t37\t\t\t\t\t\t\t\t\t\t\n"
-	paneOut := swLobbySession + "\t%1\tclaudemux-head\tt\n" +
-		"api\t%2\tclaudemux-head\tt\n"
+	paneOut := swLobbySession + "\t%1\tondeck-head\tt\n" +
+		"api\t%2\tondeck-head\tt\n"
 	clientOut := "c1\tapi\t" + swLobbySession + "\n"
 	msg := switcherSnapshotFrom(sessOut, paneOut, clientOut, "c1")
 	if msg.err != nil {

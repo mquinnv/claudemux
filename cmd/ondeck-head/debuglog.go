@@ -12,16 +12,16 @@ import (
 	"time"
 )
 
-// CLAUDEMUX_TEARDOWN_LOG names a file that receives a line per teardown-relevant
-// event. Unset (the default) makes every call here a no-op, so this costs a
-// single env lookup per process and nothing per event.
+// ONDECK_TEARDOWN_LOG (or CLAUDEMUX_TEARDOWN_LOG) names a file that receives a
+// line per teardown-relevant event. Unset (the default) makes every call here a
+// no-op, so this costs a single env lookup per process and nothing per event.
 //
 // This exists because the only user-visible trace of a teardown abort is the
 // status chip, which clears after teardownNoteTTL (5s). A wrap-up that runs for
 // minutes can abort while nobody is looking at the pane, leaving "it gave up at
 // some point" as the entire bug report. The log turns that into a timestamped
 // reason.
-const teardownLogEnv = "CLAUDEMUX_TEARDOWN_LOG"
+const teardownLogEnv = "ONDECK_TEARDOWN_LOG"
 
 var (
 	teardownLogOnce sync.Once
@@ -36,7 +36,7 @@ var (
 // stdout and corrupt the TUI's frame, is worse than no diagnostic at all.
 func teardownLogf(format string, args ...any) {
 	teardownLogOnce.Do(func() {
-		path := os.Getenv(teardownLogEnv)
+		path := envCompat("TEARDOWN_LOG")
 		if path == "" {
 			return
 		}
@@ -55,13 +55,13 @@ func teardownLogf(format string, args ...any) {
 		time.Now().Format("15:04:05.000"), fmt.Sprintf(format, args...))
 }
 
-// warnLogName is the always-on warning log, kept in claudemux's state dir
-// (~/.claude/claudemux, the parent of the session records). warnLogDirEnv
-// overrides that dir; tests point it at a temp dir so they never touch the
-// real home.
+// warnLogName is the always-on warning log, kept in the state dir
+// (~/.claude/claudemux, the parent of the session records). warnLogDirEnv, or
+// CLAUDEMUX_WARN_LOG_DIR, overrides that dir; tests point it at a temp dir so
+// they never touch the real home.
 const (
 	warnLogName   = "warnings.log"
-	warnLogDirEnv = "CLAUDEMUX_WARN_LOG_DIR"
+	warnLogDirEnv = "ONDECK_WARN_LOG_DIR"
 	// warnLogMaxBytes caps the log: once the file is over it, it is renamed
 	// to warnings.log.1 (replacing the previous one) and a fresh file starts,
 	// so the two together stay near 2 MiB however long heads run.
@@ -85,7 +85,7 @@ func warnLogNoteFallback(w io.Writer, path, stamp string, reason error) {
 	if warnLogFallbackNoted {
 		return
 	}
-	note := warnLogFlatten.Replace(fmt.Sprintf("claudemux state dir unresolved (%v); warnings go to %s", reason, path))
+	note := warnLogFlatten.Replace(fmt.Sprintf("ondeck state dir unresolved (%v); warnings go to %s", reason, path))
 	if _, err := fmt.Fprintf(w, "%s pid=%d %s\n", stamp, os.Getpid(), note); err != nil {
 		teardownLogf("warnLogf: writing to %s failed: %v", path, err)
 		return
@@ -106,7 +106,7 @@ func warnLogFallbackName() string {
 // and fallbackReason is why the state dir did not resolve; it is nil
 // otherwise.
 func warnLogPath() (path string, fallbackReason error) {
-	if dir := os.Getenv(warnLogDirEnv); dir != "" {
+	if dir := envCompat("WARN_LOG_DIR"); dir != "" {
 		return filepath.Join(dir, warnLogName), nil
 	}
 	dir, err := claudemuxStateDir()
@@ -122,7 +122,7 @@ var warnLogFlatten = strings.NewReplacer("\r\n", " | ", "\n", " | ", "\r", " | "
 // warnLogf records a failure with lasting or user-visible consequences — a
 // reboot record left behind, a verdict the remote page never sees, a session
 // that would not die — which teardownLogf alone would drop whenever
-// CLAUDEMUX_TEARDOWN_LOG is unset. It appends one dated line to
+// ONDECK_TEARDOWN_LOG is unset. It appends one dated line to
 // ~/.claude/claudemux/warnings.log and mirrors it to teardownLogf. Routine
 // debug lines stay on teardownLogf alone.
 //
@@ -145,7 +145,7 @@ var warnLogFlatten = strings.NewReplacer("\r\n", " | ", "\n", " | ", "\r", " | "
 //     skipped and the failure goes to teardownLogf.
 //   - A failed write or close goes to teardownLogf.
 //
-// teardownLogf is off unless CLAUDEMUX_TEARDOWN_LOG is set, so with it unset
+// teardownLogf is off unless ONDECK_TEARDOWN_LOG is set, so with it unset
 // those failures leave no trace. The file is opened per call because
 // warnings are rare; that also means a rotation done by another head takes
 // effect at once.
@@ -167,7 +167,7 @@ func warnLogf(format string, args ...any) {
 	// it still stays near the cap, and the first line after any fallback
 	// note in the truncated file says why. If the truncate fails too, the
 	// log is left as it is and both failures go to teardownLogf (off unless
-	// CLAUDEMUX_TEARDOWN_LOG is set).
+	// ONDECK_TEARDOWN_LOG is set).
 	rotation := ""
 	if info, err := os.Stat(path); err == nil && info.Size() > warnLogMaxBytes {
 		if err := os.Rename(path, path+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {

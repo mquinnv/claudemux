@@ -184,7 +184,7 @@ func TestWebPrivacyFamiliesFailClosed(t *testing.T) {
 }
 
 func TestRenderWebPageTitle(t *testing.T) {
-	if got := string(renderWebPage("")); !strings.Contains(got, "<h1>claudemux fleet</h1>") {
+	if got := string(renderWebPage("")); !strings.Contains(got, "<h1>ondeck fleet</h1>") {
 		t.Fatal("default title missing")
 	}
 	got := string(renderWebPage(`What <Michael> is Working On`))

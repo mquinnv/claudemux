@@ -42,7 +42,7 @@ func unknownSubcommand(args []string) (string, bool) {
 func main() {
 	// Subcommand dispatch must precede flag.Parse(): `config` is a bare first
 	// arg, not a flag, and flag.Parse() would stop at it and silently ignore the
-	// rest. bin/claudemux depends on this path.
+	// rest. bin/ondeck depends on this path.
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Println(version)
 		os.Exit(0)
@@ -55,11 +55,11 @@ func main() {
 		if len(os.Args) > 2 && os.Args[2] == "set" {
 			os.Exit(runConfigSet(os.Args[3:], os.Stdout, os.Stderr))
 		}
-		fmt.Fprintln(os.Stderr, "usage: claudemux-head config get <dotted.path> | claudemux-head config set <dotted.path> <value>")
+		fmt.Fprintln(os.Stderr, "usage: ondeck-head config get <dotted.path> | ondeck-head config set <dotted.path> <value>")
 		os.Exit(2)
 	}
 
-	// `project find` is how bin/claudemux's resolve_dir searches the user's
+	// `project find` is how bin/ondeck's resolve_dir searches the user's
 	// configured launch.project_dirs: `--exact` before zoxide, the full
 	// exact/prefix/substring search after zoxide misses. Dispatched here for the same reason
 	// `config` is — the launcher calls it as a bare first argument.
@@ -71,16 +71,16 @@ func main() {
 		if len(os.Args) > 2 && os.Args[2] == "find" {
 			os.Exit(runProjectFind(os.Args[3:], os.Stdout, os.Stderr))
 		}
-		fmt.Fprintln(os.Stderr, "usage: claudemux-head project find [--exact] <query>")
+		fmt.Fprintln(os.Stderr, "usage: ondeck-head project find [--exact] <query>")
 		os.Exit(2)
 	}
 
-	// `session model` is how bin/claudemux restores a resumed session's model.
+	// `session model` is how bin/ondeck restores a resumed session's model.
 	if len(os.Args) > 1 && os.Args[1] == "session" {
 		if len(os.Args) > 2 && os.Args[2] == "model" {
 			os.Exit(runSessionModel(os.Args[3:], os.Stdout, os.Stderr))
 		}
-		fmt.Fprintln(os.Stderr, "usage: claudemux-head session model [--config-dir DIR] <session-id>")
+		fmt.Fprintln(os.Stderr, "usage: ondeck-head session model [--config-dir DIR] <session-id>")
 		os.Exit(2)
 	}
 
@@ -110,8 +110,8 @@ func main() {
 		os.Exit(runSwitchboard(os.Stderr))
 	}
 
-	// `onboard` is the layout picker, run by bin/claudemux on a session's
-	// first launch and by `claudemux setup` any time after. Dispatched
+	// `onboard` is the layout picker, run by bin/ondeck on a session's
+	// first launch and by `ondeck setup` any time after. Dispatched
 	// before flag.Parse() alongside every other subcommand here.
 	if len(os.Args) > 1 && os.Args[1] == "onboard" {
 		os.Exit(runOnboard(os.Stderr))
@@ -136,15 +136,15 @@ func main() {
 	// Everything past this point is the session head. A first argument that
 	// looks like a subcommand but reached here is one this binary does not
 	// have, and flag.Parse() would SILENTLY IGNORE it and draw the head
-	// anyway. That is how a stale install presents itself: bin/claudemux is a
+	// anyway. That is how a stale install presents itself: bin/ondeck is a
 	// symlink into the repo, so the launcher is always current while this
-	// binary is whatever was last `go install`ed — and `claudemux-head
+	// binary is whatever was last `go install`ed — and `ondeck-head
 	// onboard` answered by painting a session head on the user's terminal
-	// reads as "claudemux is broken", not "the head binary is old".
+	// reads as "ondeck is broken", not "the head binary is old".
 	if sub, ok := unknownSubcommand(os.Args); ok {
-		fmt.Fprintf(os.Stderr, "claudemux-head: unknown subcommand %q (known: %s)\n",
+		fmt.Fprintf(os.Stderr, "ondeck-head: unknown subcommand %q (known: %s)\n",
 			sub, strings.Join(knownSubcommands, ", "))
-		fmt.Fprintln(os.Stderr, "if you expected this to work, this binary is older than bin/claudemux — reinstall it")
+		fmt.Fprintln(os.Stderr, "if you expected this to work, this binary is older than bin/ondeck — reinstall it")
 		os.Exit(2)
 	}
 
@@ -180,7 +180,7 @@ func main() {
 		jsonlPath = waitingTranscript(filepath.Join(claudeProjectsDir, encodedPath))
 	} else if sessionID, err = resolveSession(claudeProjectsDir, cwd, *sessionFlag); err != nil {
 		// No transcript yet. On a brand-new project this is a startup race,
-		// not an error: claudemux launches this head and the claude pane in
+		// not an error: ondeck launches this head and the claude pane in
 		// the same second, and Claude Code creates its .jsonl only after it
 		// finishes booting. Exiting here killed the head pane on every fresh
 		// project (dead pane, status 1). Start waiting instead — sessionID ""

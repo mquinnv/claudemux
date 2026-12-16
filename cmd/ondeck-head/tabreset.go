@@ -35,17 +35,18 @@ func findShippedScript(name string, dirs []string, exists func(string) bool) (st
 	return "", false
 }
 
-// shippedScriptPath locates a script that ships with claudemux, trying two
+// shippedScriptPath locates a script that ships with ondeck, trying two
 // layouts in order:
 //
 //  1. Beside this binary — what install.sh and the Homebrew formula produce,
 //     every shipped file a sibling in one prefix.
-//  2. Beside the claudemux found on PATH, symlinks resolved — the development
-//     layout, where the head binary is a `go build` output in GOBIN while the
-//     shell scripts stay in the repo and only claudemux is symlinked onto PATH.
+//  2. Beside the launcher found on PATH (ondeck, or claudemux from before the
+//     rename), symlinks resolved — the development layout, where the head
+//     binary is a `go build` output in GOBIN while the shell scripts stay in
+//     the repo and only the launcher is symlinked onto PATH.
 //     This finds project-color-resolve.sh, which lives in the repo's bin/.
 //
-// bin/claudemux already survives the second layout because resolve_self follows
+// bin/ondeck already survives the second layout because resolve_self follows
 // its own symlink back into the repo; this gives the head the same reach.
 func shippedScriptPath(name string) (string, bool) {
 	var dirs []string
@@ -54,9 +55,11 @@ func shippedScriptPath(name string) (string, bool) {
 		dirs = append(dirs, filepath.Dir(p))
 	}
 
-	if cm, err := exec.LookPath("claudemux"); err == nil {
-		if resolved, err := filepath.EvalSymlinks(cm); err == nil {
-			dirs = append(dirs, filepath.Dir(resolved))
+	for _, launcher := range []string{launcherName, legacyLauncher} {
+		if cm, err := exec.LookPath(launcher); err == nil {
+			if resolved, err := filepath.EvalSymlinks(cm); err == nil {
+				dirs = append(dirs, filepath.Dir(resolved))
+			}
 		}
 	}
 
@@ -71,7 +74,7 @@ func shippedScriptPath(name string) (string, bool) {
 // or declares no name. That file is gitignored, so worktrees and fresh clones
 // legitimately have none — this is a missing value, never an error.
 //
-// bin/claudemux reads the same field with sed. The two agree on the simple
+// bin/ondeck reads the same field with sed. The two agree on the simple
 // key: value files this project uses; yaml.v3 is the stricter of the pair.
 func projectDeclaredName(configPath string) string {
 	b, err := os.ReadFile(configPath)
@@ -89,7 +92,7 @@ func projectDeclaredName(configPath string) string {
 
 // restoreName picks the window name a reset restores.
 //
-// The declared name cannot be used bare: `claudemux -n` clones a session as
+// The declared name cannot be used bare: `ondeck -n` clones a session as
 // <dir>-2, <dir>-3, ... while the work directory — and so its config file, and so
 // both the declared name and the project color — stays the same. Four sessions
 // on one project would all restore to one name on four identically colored
@@ -174,7 +177,7 @@ func tabResetTmuxArgs(pane, session, name, hex, fg string) [][]string {
 }
 
 // itermTabColorBytes renders the iTerm2 tab-color escape sequence for hex —
-// byte-for-byte what bin/claudemux:apply_tab_color writes at attach. nil for
+// byte-for-byte what bin/ondeck:apply_tab_color writes at attach. nil for
 // anything that is not a 6-digit hex, so a bad value writes nothing at all.
 func itermTabColorBytes(hex string) []byte {
 	if !isHex6(hex) {
@@ -285,7 +288,7 @@ func resetTabCmd(selfPane, workDir string) tea.Cmd {
 
 		// The iTerm2 sequence goes to the attached client's tty, NOT /dev/tty:
 		// inside a pane /dev/tty is the pane's pty and tmux consumes the
-		// escape. bin/claudemux gets away with /dev/tty only because it writes
+		// escape. bin/ondeck gets away with /dev/tty only because it writes
 		// before attaching, from outside tmux.
 		if b := itermTabColorBytes(hex); b != nil && tty != "" {
 			if f, err := os.OpenFile(tty, os.O_WRONLY, 0); err == nil {

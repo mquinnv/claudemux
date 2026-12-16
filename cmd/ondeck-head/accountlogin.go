@@ -62,6 +62,6 @@ func sharedLoginWarning(home string, dirs map[string]string) string {
 		return ""
 	}
 	sort.Strings(groups)
-	return fmt.Sprintf("accounts %s share one Claude login - re-login the wrong one: claudemux-head account login <name>",
+	return fmt.Sprintf("accounts %s share one Claude login - re-login the wrong one: ondeck-head account login <name>",
 		strings.Join(groups, "; "))
 }

@@ -183,7 +183,7 @@ func TestSwPollParsesAccount(t *testing.T) {
 	withAcct := strings.Join(append(slices.Clone(base), "bespoke"), "\t")
 	old := slices.Clone(base)
 	old[0] = "t"
-	paneOut := "s\t%1\tclaudemux-head\ttopic\nt\t%2\tclaudemux-head\ttopic"
+	paneOut := "s\t%1\tondeck-head\ttopic\nt\t%2\tondeck-head\ttopic"
 	snap := buildSwSnapshot(withAcct+"\n"+strings.Join(old, "\t"), paneOut, "", "")
 	if len(snap.Sessions) != 2 {
 		t.Fatalf("sessions = %d, want 2", len(snap.Sessions))
@@ -202,7 +202,7 @@ func TestSwPollParsesAccount(t *testing.T) {
 	}
 	// tmux options hold anything; a malformed name is no account.
 	bad := strings.Join(append(slices.Clone(base), "Not An Account"), "\t")
-	if s := buildSwSnapshot(bad, "s\t%1\tclaudemux-head\ttopic", "", ""); len(s.Sessions) != 1 || s.Sessions[0].Account != "" {
+	if s := buildSwSnapshot(bad, "s\t%1\tondeck-head\ttopic", "", ""); len(s.Sessions) != 1 || s.Sessions[0].Account != "" {
 		t.Errorf("malformed account parsed: %+v", s.Sessions)
 	}
 }

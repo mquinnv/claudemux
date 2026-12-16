@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// runHookWithEnv runs one `claudemux-head hook <name>` in-process with stdin
+// runHookWithEnv runs one `ondeck-head hook <name>` in-process with stdin
 // payload and ONLY the variables in env ("K=V") visible to it, and returns its
 // stdout. HOME, when given, is also where the hook resolves its state dir. A
 // non-zero exit fails the test: on every path these tests take, the hooks end
@@ -189,7 +189,7 @@ func TestAskHookRejectsPathySessionIDs(t *testing.T) {
 	}
 }
 
-// Outside tmux there is no sibling pane running claudemux-head to read this
+// Outside tmux there is no sibling pane running ondeck-head to read this
 // session's marker, so the hook must not even get as far as parsing the
 // payload — exactly the same reasoning, and the same early exit, as the map
 // hook.

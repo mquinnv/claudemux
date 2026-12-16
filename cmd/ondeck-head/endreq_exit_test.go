@@ -78,9 +78,9 @@ echo "$*" >> "` + log + `"
 case "$1" in
 list-panes)
 	if [ -e "` + paneGone + `" ]; then
-		printf '%%0 @1 claudemux-head /tmp\n'
+		printf '%%0 @1 ondeck-head /tmp\n'
 	else
-		[ -n "$FAKE_NO_PANES" ] || printf '%%0 @1 claudemux-head /tmp\n%%1 @1 claude /tmp\n'
+		[ -n "$FAKE_NO_PANES" ] || printf '%%0 @1 ondeck-head /tmp\n%%1 @1 claude /tmp\n'
 	fi
 	exit 0 ;;
 display-message)
@@ -1854,7 +1854,7 @@ func TestBuildSwSnapshotReadsEndResult(t *testing.T) {
 			"1754600000", "", "", "", "work", "/tmp/api", "1"}
 		return strings.Join(append(f, extra...), "\t") + "\n"
 	}
-	panes := "api\t%1\tclaudemux-head\tt\n"
+	panes := "api\t%1\tondeck-head\tt\n"
 	s := buildSwSnapshot(row("1754700000123456789 refused claude is busy"), panes, "", "%9")
 	if len(s.Sessions) != 1 || s.Sessions[0].EndResult != "1754700000123456789 refused claude is busy" ||
 		s.Sessions[0].Account != "work" || s.Sessions[0].Closing != "ready" || !s.Sessions[0].Priority ||

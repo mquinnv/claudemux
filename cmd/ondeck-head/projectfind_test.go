@@ -189,7 +189,7 @@ func TestFindProjectNoRootsConfigured(t *testing.T) {
 	}
 }
 
-// The exit codes below are a contract with bin/claudemux's resolve_dir, which
+// The exit codes below are a contract with bin/ondeck's resolve_dir, which
 // reads them the same way ch_config_get reads `config get`'s.
 func TestRunProjectFindPrintsPathExitsZero(t *testing.T) {
 	projects := mkProjects(t, "claudemux")

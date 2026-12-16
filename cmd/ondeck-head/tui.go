@@ -279,7 +279,7 @@ type model struct {
 	bg bgTracker
 	// rateLimitsPath is the 5h/wk cache this head reads: ours
 	// (~/.claude/claudemux/rate-limits.json), abtop's file as the migration
-	// fallback while ours does not exist yet, or CLAUDEMUX_RATE_LIMITS_PATH.
+	// fallback while ours does not exist yet, or ONDECK_RATE_LIMITS_PATH.
 	// Re-resolved on every tick while it holds the fallback — see
 	// refreshedRateLimitsPath.
 	rateLimitsPath  string
@@ -433,7 +433,7 @@ type model struct {
 	minSummaryInterval time.Duration
 	tabTitle           bool
 	// showLast/showFirst are head.show_last / head.show_first: the raw-prompt
-	// context rows drawn under the summary pair. bin/claudemux sizes the pane
+	// context rows drawn under the summary pair. bin/ondeck sizes the pane
 	// from the same two values (HeadConfig.Rows), so a row turned on here has
 	// the height to render in — but View still sizes to the pane it actually
 	// has, since nothing stops a user resizing it by hand.
@@ -542,7 +542,7 @@ type model struct {
 	teardownAuto bool
 	// teardownWorkDir / teardownInWorktree are the ready gate's target,
 	// captured from the SESSION's cwd when `x` first arms a teardown — not
-	// from workDir below. The head process is started by bin/claudemux with
+	// from workDir below. The head process is started by bin/ondeck with
 	// `-c "$work_dir"` (the main checkout) while `claude --worktree` chdirs
 	// itself into .claude/worktrees/<name>, so for every worktree session the
 	// head's own cwd is the wrong directory to watch: it is never deleted, and
@@ -716,7 +716,7 @@ type model struct {
 	sessionName string
 	lineage     []crumb
 
-	// worktreePending records that bin/claudemux marked this session as wanting
+	// worktreePending records that bin/ondeck marked this session as wanting
 	// a worktree (CLAUDEMUX_WORKTREE_PENDING). The launcher no longer creates
 	// one; the worktree hook asks the model to — right before its
 	// first change, not before. A marked session is therefore EXPECTED to run
@@ -3023,7 +3023,7 @@ type contextRow struct {
 // the summarizer's account of it — while `first` has stopped changing by the
 // time a session is long enough to need either, so it goes at the bottom where
 // dropping it costs least. View sizes off this list from the top, and
-// bin/claudemux sizes the PANE off the same config (see HeadConfig.Rows), so
+// bin/ondeck sizes the PANE off the same config (see HeadConfig.Rows), so
 // under normal launches the whole list fits.
 //
 // On the keyless fallback the two leading rows already ARE first/last, so the
@@ -3962,7 +3962,7 @@ func (m model) undeferEnter() (model, tea.Cmd) {
 // name. Both are empty until a poll has read the session name and a good
 // listing: without its own name the head would offer itself, and a failed
 // listing would link against sessions that may be gone. Only rows that publish
-// a claudemux state are in scope, matching the lobby's list: the lobby's own
+// an ondeck state are in scope, matching the lobby's list: the lobby's own
 // session and plain tmux sessions are not blockers anyone hands work to. The
 // filter lives here, not in parseFleet, because the watcher needs every row to
 // tell a gone blocker from a present one.

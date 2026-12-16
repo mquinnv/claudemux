@@ -287,7 +287,7 @@ func TestStartSwitchboardWebRemoteWiring(t *testing.T) {
 	if err != nil || w == nil {
 		t.Fatalf("%v %v", w, err)
 	}
-	if w.remote != nil || w.remoteErr != "remote: CLAUDEMUX_REMOTE_TOKEN is not set" {
+	if w.remote != nil || w.remoteErr != "remote: ONDECK_REMOTE_TOKEN is not set" {
 		t.Errorf("no token: remote=%v err=%q", w.remote, w.remoteErr)
 	}
 	if code := get(w.addr(), ""); code != 404 {

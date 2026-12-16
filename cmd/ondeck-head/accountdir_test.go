@@ -142,7 +142,7 @@ func TestAccountCheckCmd(t *testing.T) {
 	dir := filepath.Join(home, "acct")
 	os.MkdirAll(dir, 0o755)
 	msg := accountCheckCmd(map[string]string{"bespoke": dir})().(swAccountWarnMsg)
-	if msg.warn != "account bespoke: 1 setup problems - run claudemux-head account check" {
+	if msg.warn != "account bespoke: 1 setup problems - run ondeck-head account check" {
 		t.Fatalf("warn = %q", msg.warn)
 	}
 	setupAccountDir(home, dir)

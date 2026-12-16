@@ -138,7 +138,7 @@ func TestTildePath(t *testing.T) {
 	}
 }
 
-// fakeLauncher puts a `claudemux` shell script first on PATH. It records its
+// fakeLauncher puts an `ondeck` shell script first on PATH. It records its
 // arguments, one per line, to the returned file and behaves per
 // $FAKE_CLAUDEMUX_MODE. The sleeping modes touch $FAKE_CLAUDEMUX_MARKER once
 // they have printed, so a test can wait for that before cancelling.
@@ -164,7 +164,7 @@ okchild) printf 'noise\nsess-name\n'; sleep 5 & exit 0 ;;
 *) printf 'noise\nsess-name\n' ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(dir, "claudemux"), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, launcherName), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))

@@ -239,7 +239,7 @@ func TestBuildSwSnapshotParsesPR(t *testing.T) {
 	withPR := strings.Join(append(slices.Clone(base), "ameriglide/it-admin#32"), "\t")
 	without := slices.Clone(base)
 	without[0] = "t"
-	paneOut := "s\t%1\tclaudemux-head\ttopic\nt\t%2\tclaudemux-head\ttopic"
+	paneOut := "s\t%1\tondeck-head\ttopic\nt\t%2\tondeck-head\ttopic"
 	snap := buildSwSnapshot(withPR+"\n"+strings.Join(without, "\t"), paneOut, "", "")
 	if len(snap.Sessions) != 2 {
 		t.Fatalf("sessions = %d, want 2", len(snap.Sessions))

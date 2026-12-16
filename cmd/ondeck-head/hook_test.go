@@ -212,7 +212,7 @@ func TestHookEnsureIsIdempotent(t *testing.T) {
 }
 
 // The installed binary is this whole binary (potentially tens of MB), and
-// hook ensure runs on every launch of bin/claudemux — so a second run must
+// hook ensure runs on every launch of bin/ondeck — so a second run must
 // not rewrite it when it is already current. copyExecutableIfChanged must
 // skip the write.
 //
@@ -424,7 +424,7 @@ func TestHookEnsureRegistersAllHooks(t *testing.T) {
 	}
 
 	// The ask hook needs the tool-call events, and must be alone there: no
-	// other claudemux hook has business running on every tool call.
+	// other ondeck hook has business running on every tool call.
 	for _, event := range []string{"PreToolUse", "PostToolUse"} {
 		cmds := hookCommands(t, settings, event)
 		if !sameStrings(cmds, hookCmd(t, "ask")) {
@@ -606,7 +606,7 @@ func TestLegacyShimPassesThrough(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fake := filepath.Join(dir, "claudemux-head")
+	fake := filepath.Join(dir, "ondeck-head")
 	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho \"args:$*\"\ncat\nexit 7\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -708,10 +708,10 @@ func TestSetStatusLineTakesOverLegacy(t *testing.T) {
 		"type": "command", "command": "/h/claudemux-statusline statusline",
 	}}
 	var errBuf bytes.Buffer
-	if !setStatusLine(settings, "/h/claudemux-head statusline", &errBuf, "/h/claudemux-statusline statusline") {
+	if !setStatusLine(settings, "/h/ondeck-head statusline", &errBuf, "/h/claudemux-statusline statusline") {
 		t.Fatal("setStatusLine reported no change, want it to take over the legacy command")
 	}
-	if cmd, _ := statusLineCommand(t, settings); cmd != "/h/claudemux-head statusline" {
+	if cmd, _ := statusLineCommand(t, settings); cmd != "/h/ondeck-head statusline" {
 		t.Errorf("statusLine command = %q, want ours", cmd)
 	}
 	if errBuf.String() != "" {
@@ -726,11 +726,11 @@ func TestSetStatusLineTakeoverKeepsOtherKeys(t *testing.T) {
 		"type": "command", "command": "/h/claudemux-statusline statusline", "padding": 2.0,
 	}}
 	var errBuf bytes.Buffer
-	if !setStatusLine(settings, "/h/claudemux-head statusline", &errBuf, "/h/claudemux-statusline statusline") {
+	if !setStatusLine(settings, "/h/ondeck-head statusline", &errBuf, "/h/claudemux-statusline statusline") {
 		t.Fatal("setStatusLine reported no change, want it to take over the legacy command")
 	}
 	sl := settings["statusLine"].(map[string]any)
-	if sl["command"] != "/h/claudemux-head statusline" || sl["type"] != "command" {
+	if sl["command"] != "/h/ondeck-head statusline" || sl["type"] != "command" {
 		t.Errorf("statusLine = %v, want our command", sl)
 	}
 	if sl["padding"] != 2.0 {

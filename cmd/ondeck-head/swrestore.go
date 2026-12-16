@@ -164,7 +164,7 @@ func liveSessionIDs(dir string, panes []string, cutoff int64) map[string]bool {
 	return ids
 }
 
-// restoreArgs is the launcher argv (after "claudemux") for one session.
+// restoreArgs is the launcher argv (after "ondeck") for one session.
 // -W: the session already has whatever worktree it had. -C only when the
 // recorded cwd still exists and differs from the launch dir.
 //
@@ -220,7 +220,7 @@ func swRestoreOneCmd(l lostSession, cfg ClaudeConfig) tea.Cmd {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "claudemux", args...)
+		cmd := exec.CommandContext(ctx, launcherCommand(), args...)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		if err := cmd.Run(); err != nil {

@@ -215,8 +215,8 @@ func TestBannerForSkipsMovesThatNeedNoAnnouncement(t *testing.T) {
 }
 
 func TestSwBannerCommandPassesFactsAsFlags(t *testing.T) {
-	got := swBannerCommand("/usr/local/bin/claudemux-head", bannerFixture())
-	want := "'/usr/local/bin/claudemux-head' banner " +
+	got := swBannerCommand("/usr/local/bin/ondeck-head", bannerFixture())
+	want := "'/usr/local/bin/ondeck-head' banner " +
 		"--topic 'Fix idle detection' --color 'b34dff' --model 'claude-opus-4-7' " +
 		"--context 42 'remix-2'"
 	if got != want {
@@ -248,7 +248,7 @@ func TestSwBannerCommandKeepsZeroContext(t *testing.T) {
 }
 
 func TestSwBannerPopupArgsTargetsClientAndQuotesCommand(t *testing.T) {
-	args := swBannerPopupArgs("/usr/local/bin/claudemux-head", "client-0", "", "3.8a", bannerCard{Session: "it's", Context: -1})
+	args := swBannerPopupArgs("/usr/local/bin/ondeck-head", "client-0", "", "3.8a", bannerCard{Session: "it's", Context: -1})
 	if args[0] != "display-popup" {
 		t.Fatalf("want display-popup argv, got %q", args)
 	}
@@ -257,7 +257,7 @@ func TestSwBannerPopupArgsTargetsClientAndQuotesCommand(t *testing.T) {
 		t.Errorf("popup must target the driven client, got %q", joined)
 	}
 	shellCmd := args[len(args)-1]
-	if want := `'/usr/local/bin/claudemux-head' banner 'it'\''s'`; shellCmd != want {
+	if want := `'/usr/local/bin/ondeck-head' banner 'it'\''s'`; shellCmd != want {
 		t.Errorf("shell command = %q, want %q", shellCmd, want)
 	}
 }

@@ -55,7 +55,7 @@ type rawConductHandoff struct {
 // (defaultUsageCachePath, defaultStatuslineCachePath), env override included so
 // tests never touch the real one.
 func defaultConductHandoffPath() string {
-	if p := os.Getenv("CLAUDEMUX_CONDUCT_HANDOFF_PATH"); p != "" {
+	if p := envCompat("CONDUCT_HANDOFF_PATH"); p != "" {
 		return p
 	}
 	home, err := os.UserHomeDir()

@@ -24,7 +24,7 @@ import (
 
 // Head-pane options holding the launch record. The command reuses the claude
 // pane's option name: on the head pane it means the same thing, the command
-// that runs this session's claude. bin/claudemux sets it on both panes at
+// that runs this session's claude. bin/ondeck sets it on both panes at
 // launch; the head keeps all three current only while it follows a live
 // claude with a transcript (pollClaude). A head pinned with --session never
 // updates them, and a recreate from such a head runs whatever the launcher or
@@ -279,7 +279,7 @@ func launchRecordSetArgs(selfPane string, prev, next launchRecord) []string {
 // argument ending in ";" is a command separator to tmux (3.8: `set @x 'a;'`
 // stores "a" and runs an empty command after it), and a trailing "\;" is the
 // literal ";". Only the final character matters: a ";" inside a value is
-// kept as it is. bin/claudemux's own `tmux set -p … @claudemux_claude_cmd`
+// kept as it is. bin/ondeck's own `tmux set -p … @claudemux_claude_cmd`
 // at launch does not escape, so a launch command ending in ";" would be
 // stored with its escaping lost on both panes (a %q-quoted `\;` read back as
 // a bare ";"), and mirrored that way. The launcher builds
@@ -473,7 +473,7 @@ func paneStateOf(pane string) paneState {
 
 // claudeCmdPanesFormat lists the head's session for pickClaudePane: each
 // pane's id, window, whether it is dead, and whether it carries the claude
-// command option bin/claudemux (or a recreate) set on claude's pane.
+// command option bin/ondeck (or a recreate) set on claude's pane.
 const claudeCmdPanesFormat = "#{pane_id} #{window_id} #{pane_dead} #{?" + claudeCmdOption + ",1,0}"
 
 // pickClaudePane picks, from a listing in claudeCmdPanesFormat, a pane that
@@ -626,7 +626,7 @@ type headShape struct {
 }
 
 // launchLayout is config.yml's launch.layout: one of the pane arrangements
-// bin/claudemux builds. legalLayouts (config.go) is built from these.
+// bin/ondeck builds. legalLayouts (config.go) is built from these.
 type launchLayout string
 
 const (
@@ -636,7 +636,7 @@ const (
 	layoutHeadBottom  launchLayout = "head-bottom"
 )
 
-// launchLayoutOf normalises config.yml's launch.layout the way bin/claudemux
+// launchLayoutOf normalises config.yml's launch.layout the way bin/ondeck
 // does: anything it does not know how to build (unset included) is
 // shell-right, which is what it then builds.
 func launchLayoutOf(layout string) launchLayout {
@@ -646,10 +646,10 @@ func launchLayoutOf(layout string) launchLayout {
 	return layoutShellRight
 }
 
-// declaredShellSize is the shell size the project (.claudemux.yml's
+// declaredShellSize is the shell size the project (.ondeck.yml's
 // shell_size) or config.yml (launch.shell_size) sets, the project first, with
-// bin/claudemux's shell_size_for precedence: "" when neither sets a legal
-// size, so the caller applies its own default (bin/claudemux gives
+// bin/ondeck's shell_size_for precedence: "" when neither sets a legal
+// size, so the caller applies its own default (bin/ondeck gives
 // shell-bottom 20%, the rest 30%; `t` uses defaultShellSplitSize). Only the
 // shell size has a project override.
 func declaredShellSize(configPath, launchSize string) string {
@@ -777,7 +777,7 @@ func headSplitBefore(head *paneGeom, layout launchLayout) bool {
 // recreateSplitArgs is plan as a split-window. -d leaves focus alone until
 // the pane runs claude. No command: the pane has to exist before
 // remain-on-exit is set on it, or a command that fails instantly takes the
-// pane down first (see run_in_pane in bin/claudemux); the respawn that
+// pane down first (see run_in_pane in bin/ondeck); the respawn that
 // follows clears the shell's screen.
 func recreateSplitArgs(plan recreateSplit, dir string) []string {
 	args := []string{"split-window", "-d"}
@@ -801,7 +801,7 @@ func recreateSplitArgs(plan recreateSplit, dir string) []string {
 
 // recreateRespawnArgs is respawnArgs for the new pane plus an explicit cd: a
 // tmux server whose own cwd was deleted ignores -c (see pane_cd in
-// bin/claudemux). shQuote is POSIX quoting and tmux runs the line with the
+// bin/ondeck). shQuote is POSIX quoting and tmux runs the line with the
 // user's default-shell, so a dir containing a backslash under a fish
 // default-shell is not supported — the same limit as the launcher's %q.
 // respawnArgs has already made the line's end safe for tmux's parser

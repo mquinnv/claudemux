@@ -402,7 +402,7 @@ func TestClaudeGoneCmdOutsideTmux(t *testing.T) {
 // asking "is any claude/node pane left" never went false after claude exited:
 // the wait timed out and the session was left standing.
 func TestPaneExited(t *testing.T) {
-	const listing = "%75 @28 claudemux-head /p\n%76 @28 node /p\n"
+	const listing = "%75 @28 ondeck-head /p\n%76 @28 node /p\n"
 	if !paneExited(listing, "%74") {
 		t.Error("claude pane gone, ops-hud node pane still up: want exited")
 	}

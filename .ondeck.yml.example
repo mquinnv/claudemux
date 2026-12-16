@@ -1,10 +1,10 @@
-# claudemux reads this from the root of a project you launch it in.
-# Copy to .claudemux.yml. NOTE: .claudemux.yml is gitignored on purpose —
+# ondeck reads this from the root of a project you launch it in.
+# Copy to .ondeck.yml. NOTE: .ondeck.yml is gitignored on purpose —
 # op_env is an ID pointing at your secrets, and should not be committed.
 #
-# This file used to be called .project.yml. That name is still read when no
-# .claudemux.yml is present, so existing projects keep working untouched; rename
-# yours whenever you like.
+# This file used to be called .claudemux.yml, and before that .project.yml.
+# Those names are still read, in that order, when no .ondeck.yml is present, so
+# existing projects keep working untouched; rename yours whenever you like.
 
 # Tab/status-bar color for this project's tmux session.
 # One of: red blue green yellow purple orange pink cyan — or a #hex value.
@@ -30,7 +30,7 @@ name: my-project
 
 # How much of the split this project's shell pane takes: a percentage of the
 # space being divided, or an absolute count of columns/rows ("80"). Overrides
-# launch.shell_size in ~/.config/claudemux/config.yml. Omit for the layout's
+# launch.shell_size in ~/.config/ondeck/config.yml. Omit for the layout's
 # own default — 30% beside claude, 20% below it. It sizes a WIDTH in
 # shell-right and head-bottom, a HEIGHT in shell-bottom.
 # shell_size: 40%
@@ -42,19 +42,19 @@ name: my-project
 # than closing the pane. Parsed by sh, not by your login shell.
 # shell_command: gh-hud --repo mquinnv/claudemux
 
-# 1Password Environment ID. When set, claudemux reads that Environment once at
+# 1Password Environment ID. When set, ondeck reads that Environment once at
 # launch and injects its variables into the tmux session environment, so every
 # pane inherits them and Claude never calls `op` itself. Omit to launch without
 # secret injection.
 # op_env: abcdefghijklmnopqrstuvwxyz
 
-# 1Password account for the above. Optional: without it, claudemux maps this
-# repo's GitHub org through `onepassword.accounts` in ~/.config/claudemux/config.yml,
+# 1Password account for the above. Optional: without it, ondeck maps this
+# repo's GitHub org through `onepassword.accounts` in ~/.config/ondeck/config.yml,
 # then falls back to `onepassword.default_account`, then to op's own default.
 # op_account: my.1password.com
 
 # Claude account for this project, one of the names under `claude.accounts` in
-# ~/.config/claudemux/config.yml. Optional: without it the project gets
-# `claude.default_account`; `claudemux -a <name>` overrides both. An unknown
+# ~/.config/ondeck/config.yml. Optional: without it the project gets
+# `claude.default_account`; `ondeck -a <name>` overrides both. An unknown
 # name is an error.
 # claude_account: work

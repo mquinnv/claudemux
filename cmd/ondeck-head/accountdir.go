@@ -128,7 +128,7 @@ func problemHint(dir string, p dirProblem) string {
 	path := filepath.Join(dir, p.Entry)
 	switch p.Got {
 	case "missing":
-		return "run: claudemux-head account setup <name>"
+		return "run: ondeck-head account setup <name>"
 	case "wrong-target":
 		return fmt.Sprintf("remove it (rm %q), then re-run setup", path)
 	default:
@@ -141,7 +141,7 @@ func accountWarning(name string, probs []dirProblem) string {
 	if len(probs) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("account %s: %d setup problems - run claudemux-head account check", name, len(probs))
+	return fmt.Sprintf("account %s: %d setup problems - run ondeck-head account check", name, len(probs))
 }
 
 // accountLoginCommand builds the argv and env for `claude` on an account:

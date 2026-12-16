@@ -1199,7 +1199,7 @@ func clientsOnSession(listing, session string) []string {
 // deferred) or parks there.
 //
 // `-l` stays as the fallback for a client with no lobby running. The "="
-// match on the lobby is exact-name, same as bin/claudemux uses, so a project
+// match on the lobby is exact-name, same as bin/ondeck uses, so a project
 // session merely prefixed "switchboard…" can't be selected by accident.
 func rescueSwitches(client string) [][]string {
 	return [][]string{
