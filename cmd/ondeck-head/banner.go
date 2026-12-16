@@ -301,9 +301,12 @@ func swBannerCommand(self string, c bannerCard) string {
 // swBannerLightStyle and swBannerLightBorder dress the popup for a light
 // client: a user's popup-style is often a dark grey picked for a dark
 // terminal, and the card's faint text and project tints are lost on it.
+// colour231 is the 256-colour cube's pure white. Plain "white" is palette
+// colour 7, which many light themes draw as a mid grey (GitHub Light's is
+// #6e7781), and the project tints are unreadable on that.
 const (
-	swBannerLightStyle  = "bg=white,fg=black"
-	swBannerLightBorder = "bg=white,fg=colour245"
+	swBannerLightStyle  = "bg=colour231,fg=black"
+	swBannerLightBorder = "bg=colour231,fg=colour245"
 )
 
 // swPopupVersion matches the major and minor of a tmux #{version}: "3.2a"
