@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"strings"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -184,7 +183,7 @@ type swPreviewMsg struct {
 // emits no cursor motion or OSC, so the result is safe to embed in a view.
 func swPreviewCmd(pane string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		out, err := swTmux(ctx, "capture-pane", "-e", "-p", "-t", pane)
 		return swPreviewMsg{pane: pane, out: out, err: err}

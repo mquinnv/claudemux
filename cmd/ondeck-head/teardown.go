@@ -583,8 +583,13 @@ var teardownKeySleep = time.Sleep
 
 // teardownTmuxTimeout bounds each tmux subprocess, matching the ceiling used
 // everywhere else in this package. A wedged tmux server must never block the
-// TUI.
-const teardownTmuxTimeout = 2 * time.Second
+// TUI. A variable only so tests can raise it (see tmuxCallTimeout).
+var teardownTmuxTimeout = 2 * time.Second
+
+// tmuxCallTimeout is the same limit for the package's other one-shot tmux
+// calls. Tests raise both: their fake tmux is a new shell script, which can
+// be slow to start on a busy machine.
+var tmuxCallTimeout = 2 * time.Second
 
 // teardownKillTimeout bounds the kill (model.killing): a kill that
 // has neither taken the head down nor reported killFailedMsg this long after

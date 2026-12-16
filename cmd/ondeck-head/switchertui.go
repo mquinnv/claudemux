@@ -304,7 +304,7 @@ func (m switcherModel) renderRow(i int, s swSession, selected bool, now time.Tim
 // switcherSwitch moves the popup's client to the named session. The "="
 // prefix makes tmux match the name exactly rather than by prefix.
 func switcherSwitch(client, target string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	defer cancel()
 	_, err := swTmux(ctx, "switch-client", "-c", client, "-t", "="+target)
 	return switcherExecErr(err)
@@ -330,7 +330,7 @@ func switcherStamp(ctx context.Context, client string, now time.Time) {
 }
 
 func switcherUnstamp() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	defer cancel()
 	_, _ = swTmux(ctx, "set-option", "-gu", switcherOption)
 }
@@ -339,7 +339,7 @@ func switcherUnstamp() {
 // listings the lobby's swPollCmd builds its snapshot from, plus last-attached.
 func switcherPollCmd(client string, now func() time.Time) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		switcherStamp(ctx, client, now())
 		return switcherFetch(ctx, client)
@@ -407,7 +407,7 @@ func runSwitcher(args []string, stderr io.Writer) int {
 	switcherApplyTheme(*theme)
 	// Always release the conductor, however the program ends.
 	defer switcherUnstamp()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	switcherStamp(ctx, *client, time.Now())
 	cancel()
 	if _, err := tea.NewProgram(newSwitcherModel(*client, nil)).Run(); err != nil {

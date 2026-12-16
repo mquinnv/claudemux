@@ -4,7 +4,6 @@ import (
 	"context"
 	"os/exec"
 	"strings"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -62,7 +61,7 @@ func renameTabCmd(selfPane, tab string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		_ = exec.CommandContext(ctx, "tmux", args...).Run()
 		return nil

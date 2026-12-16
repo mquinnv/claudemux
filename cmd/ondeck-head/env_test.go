@@ -37,6 +37,9 @@ func TestMain(m *testing.M) {
 	// swap these must never write or delete the real ~/.claude/claudemux.
 	sleepDirFn = func() string { return filepath.Join(xdg, "sleeping") }
 	heartbeatDirFn = func() string { return filepath.Join(xdg, "sessions") }
+	// The fake tmux gets more time than the real one; see tmuxtimeout_test.go.
+	realTmuxTimeouts = [2]time.Duration{teardownTmuxTimeout, tmuxCallTimeout}
+	giveFakeTmuxMoreTime()
 	code := m.Run()
 	os.RemoveAll(xdg)
 	os.Exit(code)

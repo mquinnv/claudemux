@@ -98,7 +98,7 @@ type trustProbeMsg struct {
 // is on it. Hard deadline, like every other tmux call the head makes.
 func trustProbeCmd(pane string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
 		if err != nil {

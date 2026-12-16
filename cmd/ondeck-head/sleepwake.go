@@ -88,13 +88,13 @@ var (
 		return nil
 	}
 	wakeTmuxOut = func(args ...string) (string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "tmux", args...).Output()
 		return string(out), err
 	}
 	wakeTmuxRun = func(args []string) error {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		err := exec.CommandContext(ctx, "tmux", args...).Run()
 		noteTmuxWrite()

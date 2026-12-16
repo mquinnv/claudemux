@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"os/exec"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -68,7 +67,7 @@ func publishClosingCmd(selfPane, value string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		_ = exec.CommandContext(ctx, "tmux", args...).Run()
 		return nil

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os/exec"
 	"strings"
-	"time"
 )
 
 // tmuxRunner runs one tmux invocation and returns its stdout. runDefer takes
@@ -17,7 +16,7 @@ type tmuxRunner func(args ...string) (string, error)
 // execTmux is the real tmuxRunner, with the usual hard deadline so a wedged
 // tmux cannot hang an agent's shell call.
 func execTmux(args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "tmux", args...).Output()
 	return string(out), err

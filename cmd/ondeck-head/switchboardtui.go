@@ -951,7 +951,7 @@ const swSessionListFormat = "#{session_name}	#{" + statePublishOption + "}	#{" +
 // tmux-error ones.
 func swPollCmd(selfPane string, rlPaths map[string]string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		rls, rlErrs := map[string]RateLimits{}, map[string]error{}
 		for acct, path := range rlPaths {
@@ -1162,7 +1162,7 @@ func runLauncher(ctx context.Context, args []string) (string, error) {
 // move that needs no announcement.
 func swSwitchCmd(client, target string, card *bannerCard) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		if err := exec.CommandContext(ctx, "tmux", "switch-client", "-c", client, "-t", swSwitchTarget(target)).Run(); err != nil || card == nil {
 			return nil
@@ -1228,7 +1228,7 @@ func (m swModel) bannerFor(target string, now time.Time) *bannerCard {
 // simply stays put.
 func swSwitchLastCmd(client string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		_ = exec.CommandContext(ctx, "tmux", "switch-client", "-c", client, "-l").Run()
 		return nil
@@ -1266,7 +1266,7 @@ func swRestartFleetCmd(sessions []swSession) tea.Cmd {
 	argvs := swFleetRestartArgs(sessions)
 	return func() tea.Msg {
 		for _, args := range argvs {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 			_ = exec.CommandContext(ctx, "tmux", args...).Run()
 			cancel()
 		}

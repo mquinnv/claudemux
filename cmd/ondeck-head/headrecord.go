@@ -216,7 +216,7 @@ func parseSessionNamePath(out string) (name, path, parent, account string, ok bo
 // (recordWriteFailed, recordWriteSucceeded), not on every beat.
 func writeRecordCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", selfPane,
 			"#{session_name}\t#{session_path}\t#{"+parentOption+"}\t#{"+accountOption+"}").Output()

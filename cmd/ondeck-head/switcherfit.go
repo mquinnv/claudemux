@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -126,7 +125,7 @@ func runSwitcherOpen(client, theme string, stderr io.Writer) int {
 		return 1
 	}
 	switcherApplyTheme(theme)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	defer cancel()
 	m := newSwitcherModel(client, nil)
 	if msg := switcherFetch(ctx, client); msg.err == nil {

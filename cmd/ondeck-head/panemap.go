@@ -110,7 +110,7 @@ func listPanesErr(self string) (string, error) {
 	// 1 Hz poll does not call this; it rebuilds the same listing from the
 	// shared snapshot (tmuxsnap.go). Bound the subprocess with a hard deadline
 	// and treat a timeout like any other failure to shell out.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "tmux", "list-panes", "-s", "-t", self,
 		"-f", "#{==:#{pane_dead},0}",
@@ -326,7 +326,7 @@ func tmuxServerStart() time.Time {
 	if !serverStart.IsZero() {
 		return serverStart
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "#{start_time}").Output()
 	if err != nil {

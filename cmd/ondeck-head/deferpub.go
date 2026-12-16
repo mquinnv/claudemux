@@ -4,7 +4,6 @@ import (
 	"context"
 	"os/exec"
 	"strings"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -167,7 +166,7 @@ func deferSeenCmd(target string) tea.Cmd {
 // tmux can never block either surface's Update loop. A variable so tests can
 // see the argv a prompt's cmd writes without a tmux server.
 var deferTmuxRun = func(args []string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	defer cancel()
 	_ = exec.CommandContext(ctx, "tmux", args...).Run()
 	noteTmuxWrite()
@@ -282,7 +281,7 @@ func undeferCmd(target, claudePane, name, message string) tea.Cmd {
 		if message != "" && !nudgeClaudePane(claudePane, message) {
 			return undeferDoneMsg{name: name}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		_ = exec.CommandContext(ctx, "tmux", args...).Run()
 		noteTmuxWrite()

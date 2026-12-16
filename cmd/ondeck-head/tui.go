@@ -1409,7 +1409,7 @@ func (m model) pollData() tea.Cmd {
 		// tmuxsnap.go for why it is not six execs of our own.
 		var hp headPoll
 		if selfPane != "" {
-			cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Second)
+			cctx, ccancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 			hp = sharedPoll(cctx, selfPane)
 			ccancel()
 		}

@@ -158,7 +158,7 @@ func swReopenCmd(l loadedRecord, cfg ClaudeConfig, liveNames map[string]bool) te
 func reopenRestamp(rec sessionRecord, liveNames map[string]bool) {
 	name := rec.SessionName
 	if rec.Deferred {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		_ = exec.CommandContext(ctx, "tmux", deferRestoreArgs(name, rec)...).Run()
 		cancel()
 	}

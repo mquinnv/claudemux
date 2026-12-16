@@ -199,7 +199,7 @@ type permitProbeMsg struct {
 // head makes: a wedged tmux must never block the TUI.
 func permitProbeCmd(pane string, at time.Time) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
 		if err != nil {
@@ -455,7 +455,7 @@ var quietCaptureLog quietProbeLog
 // that a dialog has gone.
 func quietProbeCmd(pane string, anchor time.Time) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
 		if err == nil && paneBlank(out) {

@@ -75,7 +75,7 @@ func conductPublishArgs(mode string, now time.Time) []string {
 func publishConductCmd(mode string, now time.Time) tea.Cmd {
 	args := conductPublishArgs(mode, now)
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		_ = exec.CommandContext(ctx, "tmux", args...).Run()
 		return nil
@@ -86,7 +86,7 @@ func publishConductCmd(mode string, now time.Time) tea.Cmd {
 // a lobby quitting for good (not restarting), so heads drop their chip
 // immediately instead of waiting out the staleness window.
 func unsetConductOption() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	defer cancel()
 	_ = exec.CommandContext(ctx, "tmux", "set-option", "-gu", conductOption).Run()
 }
@@ -151,7 +151,7 @@ func conductRequestArgs(now time.Time) []string {
 func requestConductToggleCmd(now time.Time) tea.Cmd {
 	args := conductRequestArgs(now)
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		_ = exec.CommandContext(ctx, "tmux", args...).Run()
 		return nil

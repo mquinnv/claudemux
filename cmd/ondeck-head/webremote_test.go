@@ -3292,6 +3292,7 @@ func TestRemoteEndTmuxTimeoutIsUnconfirmed(t *testing.T) {
 // that wraps context.DeadlineExceeded (exec itself reports only the kill),
 // which handleEnd reads as "may have landed".
 func TestExecRemoteTmuxRunTimeoutWrapsDeadline(t *testing.T) {
+	setTmuxTimeout(t, 200*time.Millisecond)
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)

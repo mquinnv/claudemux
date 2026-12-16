@@ -133,7 +133,7 @@ func publishStateCmd(selfPane string, s State, now time.Time, stay bool) tea.Cmd
 		return nil
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		_ = exec.CommandContext(ctx, "tmux", args...).Run()
 		return nil
@@ -234,7 +234,7 @@ func publishOptionCmd(selfPane, option, value string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		_ = exec.CommandContext(ctx, "tmux", "set-option", "-t", selfPane, option, value).Run()
 		return nil

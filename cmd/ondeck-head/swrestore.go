@@ -121,7 +121,7 @@ func swRestoreScanCmd(sessions []swSession) tea.Cmd {
 		if len(recs) == 0 {
 			return swRestoreScanMsg{}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
 		boot, bootOK := bootTime(ctx)
 		startOut, startErr := exec.CommandContext(ctx, "tmux", "display-message", "-p", "#{start_time}").Output()
@@ -233,7 +233,7 @@ func swRestoreOneCmd(l lostSession, cfg ClaudeConfig) tea.Cmd {
 			// The defer mark died with the old tmux server; put it back on
 			// the relaunched session. The trailing colon makes tmux resolve
 			// a session, as swDeferTarget explains.
-			dctx, dcancel := context.WithTimeout(context.Background(), 2*time.Second)
+			dctx, dcancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 			defer dcancel()
 			args := deferRestoreArgs(name, l.Rec)
 			if err := exec.CommandContext(dctx, "tmux", args...).Run(); err != nil {
