@@ -275,6 +275,7 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		capture = "capture-pane -p -J -t %1 -e"
 		clear   = "send-keys -t %1 C-u"
 		press   = "send-keys -t %1 i"
+		bspace  = "send-keys -t %1 BSpace"
 		exit    = "send-keys -t %1 -l -- /exit"
 		enter   = "send-keys -t %1 Enter"
 	)
@@ -426,11 +427,18 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 		// An EMPTY box with a config-known vim mode gets one "i" first; this
 		// fake never shows INSERT, so after the bounded polls it still refuses.
 		{name: "vim normal mode, INSERT never shows, refuses before typing", kind: StateIdle, screen: normal,
-			wantCalls: []string{capture, press, capture, capture, capture, capture}, wantMsg: teardownSentMsg{note: "prompt is in vim normal mode", keepNote: true}},
+			wantCalls: []string{capture, press, capture, capture, capture, capture}, wantMsg: teardownSentMsg{note: "prompt is in vim normal mode (pressed i, but INSERT mode never showed)", keepNote: true}},
 		{name: "vim normal empty box: i, then exit", kind: StateIdle, screen: normal, afterI: prompt,
 			wantCalls: []string{capture, press, capture, clear, exit, capture, enter}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit"}},
 		{name: "vim normal empty box: failed i refuses", kind: StateIdle, screen: normal, env: []string{"FAKE_FAIL_I"},
 			wantCalls: []string{capture, press}, wantMsg: teardownSentMsg{note: "couldn't leave vim normal mode: tmux send-keys: exit status 1: fake: i refused", keepNote: true}},
+		// After the i the screen is judged again: INSERT but no recognisable
+		// box (a dialog drew over it) types nothing.
+		{name: "vim normal empty box: i, then a dialog: refuses", kind: StateIdle, screen: normal, afterI: dialog + "\n  -- INSERT --\n",
+			wantCalls: []string{capture, press, capture}, wantMsg: teardownSentMsg{note: "the prompt isn't recognised", keepNote: true}},
+		// An i that was typed as text is backspaced away.
+		{name: "vim normal empty box: literal i is backspaced", kind: StateIdle, screen: normal, afterI: "out\n" + strings.Repeat("─", 40) + "\n❯ i\n" + strings.Repeat("─", 40) + "\n  ? for shortcuts\n",
+			wantCalls: []string{capture, press, capture, capture, capture, capture, bspace}, wantMsg: teardownSentMsg{note: "prompt is in vim normal mode (pressed i, but it was typed as text; Backspace removed it)", keepNote: true}},
 		// A NORMAL box holding a draft is never typed over.
 		{name: "vim normal with a draft: no i", kind: StateIdle, screen: normalDraft,
 			wantCalls: []string{capture}, wantMsg: teardownSentMsg{note: "prompt is in vim normal mode", keepNote: true}},
@@ -498,7 +506,7 @@ func TestRemoteExitCmdSequence(t *testing.T) {
 			wantCalls: []string{capture, clear, exit, capture, enter}, wantMsg: teardownSentMsg{pane: "%1", sent: "/exit"}},
 		// After an Escape the refusal says the dialog was closed.
 		{name: "Escape then vim normal mode", kind: StateAsking, screen: dialog, afterEsc: normal,
-			wantCalls: []string{capture, esc, capture, press, capture, capture, capture, capture}, wantMsg: teardownSentMsg{note: "dialog closed, then prompt is in vim normal mode", keepNote: true, dialogClosed: true}},
+			wantCalls: []string{capture, esc, capture, press, capture, capture, capture, capture}, wantMsg: teardownSentMsg{note: "dialog closed, then prompt is in vim normal mode (pressed i, but INSERT mode never showed)", keepNote: true, dialogClosed: true}},
 		// After an Escape, a failed literal send (cleared and read back
 		// clean), a failed Enter (cleared and read back clean), or a failed
 		// Enter whose clear fails too (left typed) still says the dialog was
@@ -2416,7 +2424,7 @@ func TestRemoteExitCmdRefusalAfterEscapeWarnsOnce(t *testing.T) {
 	}
 	t.Setenv("FAKE_AFTER_ESC", after)
 	msg := remoteExitCmd("%0", t.TempDir(), "/tmp/s.jsonl", StateAsking, new(atomic.Bool))()
-	want := teardownSentMsg{note: "dialog closed, then prompt is in vim normal mode", keepNote: true, dialogClosed: true}
+	want := teardownSentMsg{note: "dialog closed, then prompt is in vim normal mode (pressed i, but INSERT mode never showed)", keepNote: true, dialogClosed: true}
 	if msg != want {
 		t.Errorf("msg = %#v, want %#v", msg, want)
 	}

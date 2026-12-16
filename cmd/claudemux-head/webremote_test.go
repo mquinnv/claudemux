@@ -55,6 +55,8 @@ type fakeRemoteTmux struct {
 	// insertScreen, when set, is what the pane shows after an "i" (vim
 	// NORMAL -> INSERT); unset, the "i" changes nothing.
 	insertScreen string
+	// bspaceScreen, when set, is what the pane shows after a BSpace.
+	bspaceScreen string
 	// clearScreen, when set, is what the pane shows after a C-u (default:
 	// the empty prompt). Set it to a draft to model a C-u that cleared
 	// nothing (a multi-line draft, a mode the remote misread).
@@ -151,6 +153,9 @@ func (f *fakeRemoteTmux) keys(pane string, keys ...string) error {
 	}
 	if len(keys) == 1 && keys[0] == "i" && f.insertScreen != "" {
 		f.screens[pane] = f.insertScreen
+	}
+	if len(keys) == 1 && keys[0] == "BSpace" && f.bspaceScreen != "" {
+		f.screens[pane] = f.bspaceScreen
 	}
 	if len(keys) == 1 && keys[0] == "C-u" {
 		f.screens[pane] = idleScreen("")
@@ -328,6 +333,7 @@ func newTestRemoteWith(t *testing.T, fleet *webFleet, gen remoteSuggester, token
 	r.tmux = ft
 	r.vimMode = false
 	r.vimAssumed = false
+	r.vimFresh = func() bool { return true }
 	r.sleep = ft.sleep
 	r.transcript = nil
 	h := webHandlerWith(fleet, webAllow{}, nil, func(mux *http.ServeMux) { r.register(mux, tokenErr) })
@@ -3545,5 +3551,64 @@ func TestRemoteSendDismissedThenInsert(t *testing.T) {
 	want := []string{"keys %1 Escape", "keys %1 i", "type %1 use postgres", "keys %1 Enter"}
 	if got := ft.log(); !reflect.DeepEqual(got, want) {
 		t.Errorf("calls = %q, want %q", got, want)
+	}
+}
+
+// vim mode is re-read before the "i": a config that no longer says vim (turned
+// off by /vim since the head started) or that can't be parsed gets no "i".
+func TestRemoteSendNoIWhenFreshConfigNotVim(t *testing.T) {
+	s := idleSession()
+	r, ft, h := newTestRemote(t, testFleet(s), nil)
+	r.vimMode = true
+	r.vimFresh = func() bool { return false }
+	ft.screens["%1"] = idleScreen("")
+	rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+		remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "go"})
+	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "vim_normal" {
+		t.Fatalf("got %d %s, want 409 vim_normal", rec.Code, rec.Body)
+	}
+	if got := ft.log(); len(got) != 0 {
+		t.Errorf("calls = %q, want none", got)
+	}
+}
+
+// An "i" that was typed as text (vim was off after all) is backspaced away and
+// the refusal says so.
+func TestRemoteSendLiteralIRemoved(t *testing.T) {
+	s := idleSession()
+	r, ft, h := newTestRemote(t, testFleet(s), nil)
+	r.vimMode = true
+	ft.screens["%1"] = idleScreen("")
+	ft.insertScreen = idleScreen("i")
+	ft.bspaceScreen = idleScreen("")
+	rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+		remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "go"})
+	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "vim_normal" {
+		t.Fatalf("got %d %s, want 409 vim_normal", rec.Code, rec.Body)
+	}
+	var e remoteErrorBody
+	_ = json.Unmarshal(rec.Body.Bytes(), &e)
+	if !strings.Contains(e.Message, "Backspace removed it") {
+		t.Errorf("message %q does not say the i was removed", e.Message)
+	}
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"keys %1 i", "keys %1 BSpace"}) {
+		t.Errorf("calls = %q, want i then BSpace", got)
+	}
+}
+
+// After the "i" the screen is judged again: INSERT plus a draft stops the send.
+func TestRemoteSendRevalidatesAfterI(t *testing.T) {
+	s := idleSession()
+	r, ft, h := newTestRemote(t, testFleet(s), nil)
+	r.vimMode = true
+	ft.screens["%1"] = idleScreen("")
+	ft.insertScreen = vimInsertScreen("surprise draft")
+	rec := remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+		remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "go"})
+	if rec.Code != http.StatusConflict || remoteCode(t, rec) != "draft" {
+		t.Fatalf("got %d %s, want 409 draft", rec.Code, rec.Body)
+	}
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"keys %1 i"}) {
+		t.Errorf("calls = %q, want the i only", got)
 	}
 }

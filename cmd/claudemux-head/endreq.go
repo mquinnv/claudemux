@@ -879,12 +879,18 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 		// could submit text nobody on the phone saw.
 		vim, assumed, homeErr := remoteExitVimMode()
 		note = remoteExitPromptNote(raw, vim)
+		// A fresh read: remoteExitVimMode reads the config per call, so vim
+		// mode turned off by /vim since the head started is seen here.
 		if note == remoteExitVimNormalNote && vim && !assumed && vimNormalEmptyBox(raw) {
 			// Known vim mode and an empty box: press "i" instead of refusing.
 			teardownLogf("remote end: prompt on %s is in vim NORMAL mode, pressing i", pane)
-			nraw, entered, ierr := vimEnterInsert(
+			if isCancelled("pressing i") {
+				return cancelledAfterEscape()
+			}
+			nraw, entered, cleaned, ierr := vimEnterInsert(
 				func() error { return (execRemoteTmux{}).run([]string{"send-keys", "-t", pane, "i"}) },
 				func() (string, error) { return execRemoteTmux{}.capture(pane, true, 0) },
+				func() error { return (execRemoteTmux{}).run([]string{"send-keys", "-t", pane, "BSpace"}) },
 				teardownKeySleep)
 			switch {
 			case ierr != nil:
@@ -893,6 +899,8 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 			case entered:
 				raw = nraw
 				note = remoteExitPromptNote(raw, vim)
+			default:
+				note += vimInsertNote(cleaned)
 			}
 		}
 		if note != "" {

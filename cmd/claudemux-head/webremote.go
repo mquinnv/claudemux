@@ -209,6 +209,11 @@ type webRemote struct {
 	// vimAssumed: vimMode is true only because no claude config file parsed
 	// (claudeVimModeDetail's parsed=false), not because editorMode says vim.
 	vimAssumed bool
+	// vimFresh re-reads claude's config and reports whether it positively
+	// says vim mode is on (parsed, not assumed). vimMode is read once at head
+	// start; claude's /vim can change it after, so the "i" is pressed only
+	// if this agrees. Nil is false.
+	vimFresh func() bool
 	// sleep is time.Sleep, swapped out by tests.
 	sleep func(time.Duration)
 	// transcript is a pane's last assistant message and context excerpt,
@@ -334,6 +339,10 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		suggest:    newRemoteSuggestions(gen),
 		vimMode:    vim,
 		vimAssumed: assumed,
+		vimFresh: func() bool {
+			v, a, _ := remoteExitVimMode()
+			return v && !a
+		},
 		sleep:      time.Sleep,
 		answered:   map[string]remoteAnswered{},
 		transcript: webRemoteTranscript(),
@@ -1499,30 +1508,47 @@ func vimNormalEmptyBox(raw string) bool {
 }
 
 // vimEnterInsert presses "i" (press) and polls capture until the footer reads
-// "-- INSERT --". raw is the last capture; entered says INSERT showed up. A
-// failed press or capture is err (the "i" may or may not have landed).
-func vimEnterInsert(press func() error, capture func() (string, error), sleep func(time.Duration)) (raw string, entered bool, err error) {
+// "-- INSERT --". raw is the last capture; entered says INSERT showed up. If
+// it never does and the box then holds exactly "i" (the key was typed as
+// text, so vim mode was off after all), backspace removes it and cleaned is
+// true. A failed press, capture or backspace is err (the "i" may or may not
+// have landed).
+func vimEnterInsert(press func() error, capture func() (string, error), backspace func() error, sleep func(time.Duration)) (raw string, entered, cleaned bool, err error) {
 	if err := press(); err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	for i := 0; i < remoteInsertPolls; i++ {
 		sleep(remoteInsertPoll)
 		raw, err = capture()
 		if err != nil {
-			return "", false, err
+			return "", false, false, err
 		}
 		if strings.Contains(ansi.Strip(raw), "-- INSERT --") {
-			return raw, true, nil
+			return raw, true, false, nil
 		}
 	}
-	return raw, false, nil
+	if text, ok := promptBoxText(raw); ok && text == "i" {
+		if err := backspace(); err != nil {
+			return raw, false, false, err
+		}
+		return raw, false, true, nil
+	}
+	return raw, false, false, nil
+}
+
+// vimInsertNote says what became of a pressed "i" that did not reach INSERT.
+func vimInsertNote(cleaned bool) string {
+	if cleaned {
+		return " (pressed i, but it was typed as text; Backspace removed it)"
+	}
+	return " (pressed i, but INSERT mode never showed)"
 }
 
 // vimInsertable reports whether a vim_normal box may be switched to INSERT
 // with "i": vim mode read from claude's config (never assumed, since then the
 // "i" might be typed literally) and the box empty.
 func (r *webRemote) vimInsertable(raw string) bool {
-	return r.vimMode && !r.vimAssumed && vimNormalEmptyBox(raw)
+	return r.vimMode && !r.vimAssumed && vimNormalEmptyBox(raw) && r.vimFresh != nil && r.vimFresh()
 }
 
 func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
@@ -1660,9 +1686,10 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		// Known vim mode and an empty box: one "i" is harmless, so press it
 		// rather than send the person back to the terminal.
 		teardownLogf("remote: send to %s: prompt in vim NORMAL mode, pressing i", s.Name)
-		nraw, entered, err := vimEnterInsert(
+		nraw, entered, cleaned, err := vimEnterInsert(
 			func() error { return r.tmux.keys(pane, "i") },
 			func() (string, error) { return r.tmux.capture(pane, true, 0) },
+			func() error { return r.tmux.keys(pane, "BSpace") },
 			r.sleep)
 		if err != nil {
 			fail("insert mode", err)
@@ -1672,7 +1699,7 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 			raw = nraw
 			empty, code = remotePromptState(raw, r.vimMode)
 		} else {
-			insertNote = " (pressed i, but INSERT mode never showed)"
+			insertNote = vimInsertNote(cleaned)
 		}
 	}
 	if !empty {
