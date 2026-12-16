@@ -235,17 +235,23 @@ func swRestoreOneCmd(l lostSession, cfg ClaudeConfig) tea.Cmd {
 			// a session, as swDeferTarget explains.
 			dctx, dcancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer dcancel()
-			value := deferOnValue
-			if l.Rec.DeferWait {
-				value = deferWaitValue
-			}
-			args := deferValueArgs(name+":", true, value, l.Rec.DeferReason)
+			args := deferRestoreArgs(name, l.Rec)
 			if err := exec.CommandContext(dctx, "tmux", args...).Run(); err != nil {
 				return swRestoreStepMsg{name: name, err: fmt.Errorf("restored, but defer not reapplied: %w", err), live: true}
 			}
 		}
 		return swRestoreStepMsg{name: name}
 	}
+}
+
+// deferRestoreArgs is the tmux argv that puts a record's defer mark back on the
+// relaunched session name. The trailing colon makes tmux resolve a session.
+func deferRestoreArgs(name string, rec sessionRecord) []string {
+	value := deferOnValue
+	if rec.DeferWait {
+		value = deferWaitValue
+	}
+	return deferValueArgs(name+":", true, value, rec.DeferReason)
 }
 
 // relinkArgs builds one tmux argv per restored child whose recorded parent
@@ -348,6 +354,27 @@ func relinkRestoredSleepRecords(dir string, restored []lostSession, created map[
 	return failed
 }
 
+// tmuxSessionCreated lists every tmux session's creation time by name. ok is
+// false when tmux can't be listed.
+func tmuxSessionCreated(ctx context.Context) (map[string]int64, bool) {
+	out, err := exec.CommandContext(ctx, "tmux", "list-sessions", "-F",
+		"#{session_name}\t#{session_created}").Output()
+	if err != nil {
+		return nil, false
+	}
+	created := map[string]int64{}
+	for _, line := range strings.Split(string(out), "\n") {
+		name, ts, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		if v, err := strconv.ParseInt(strings.TrimSpace(ts), 10, 64); err == nil {
+			created[name] = v
+		}
+	}
+	return created, true
+}
+
 // swRelinkCmd re-stamps handoff parent links and defer links on the
 // relaunched sessions, from one listing of their new creation times, and
 // moves the sleepers linked to a relaunched blocker onto its new stamp.
@@ -357,20 +384,9 @@ func swRelinkCmd(restored []lostSession) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, "tmux", "list-sessions", "-F",
-			"#{session_name}\t#{session_created}").Output()
-		if err != nil {
+		created, ok := tmuxSessionCreated(ctx)
+		if !ok {
 			return nil
-		}
-		created := map[string]int64{}
-		for _, line := range strings.Split(string(out), "\n") {
-			name, ts, ok := strings.Cut(line, "\t")
-			if !ok {
-				continue
-			}
-			if v, err := strconv.ParseInt(strings.TrimSpace(ts), 10, 64); err == nil {
-				created[name] = v
-			}
 		}
 		for _, args := range relinkArgs(restored, created) {
 			_ = exec.CommandContext(ctx, "tmux", args...).Run()

@@ -1078,7 +1078,13 @@ func launchArgs(query, account string) []string {
 // New button (webnewsession.go) both launch
 // through it.
 func launchSession(ctx context.Context, query, account string) (string, error) {
-	cmd := exec.CommandContext(ctx, "claudemux", launchArgs(query, account)...)
+	return runLauncher(ctx, launchArgs(query, account))
+}
+
+// runLauncher runs `claudemux args...` and returns the session name the
+// launcher prints. launchSession and the lobby's reopen share it.
+func runLauncher(ctx context.Context, args []string) (string, error) {
+	cmd := exec.CommandContext(ctx, "claudemux", args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// A child of the launcher that inherited the pipes must not keep Run
