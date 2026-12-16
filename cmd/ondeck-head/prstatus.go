@@ -428,14 +428,16 @@ func prStatusCmd(pr PRLink) tea.Cmd {
 	}
 }
 
+// Adaptive like the lobby's other foregrounds: light values are the web
+// page's light PR colors.
 var (
-	prOpenStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("71"))  // GitHub open green, as the lobby's PR column
-	prDraftStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("245")) // GitHub draft grey
-	prMergedStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("141")) // GitHub merged purple
-	prClosedStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("167")) // GitHub closed red
-	prPassStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("71"))
-	prPendingStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("178"))
-	prFailStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("167"))
+	prOpenStyle    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "71", Light: "#1a7f37"})  // GitHub open green, as the lobby's PR column
+	prDraftStyle   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "245", Light: "#59636e"}) // GitHub draft grey
+	prMergedStyle  = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "141", Light: "#8250df"}) // GitHub merged purple
+	prClosedStyle  = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "167", Light: "#cf222e"}) // GitHub closed red
+	prPassStyle    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "71", Light: "#1a7f37"})
+	prPendingStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "178", Light: "#9a6700"})
+	prFailStyle    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "167", Light: "#cf222e"})
 )
 
 // prChip renders the head's PR chip: "#N" tinted by state, then a word for any

@@ -335,7 +335,7 @@ func parseDeferMark(out string) deferMark {
 // "Thinking" blue already, and defer needs a hue of its own so a deferred row
 // can't be mistaken for a busy one at a glance.
 var (
-	swDeferStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("45"))
+	swDeferStyle      = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "45", Light: "#0e7490"})
 	swBadgeDeferStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("232")).Background(lipgloss.Color("45"))
 )
 

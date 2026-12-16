@@ -161,7 +161,7 @@ func swClosingText(closing, state string) string {
 // swCloseStyle is the closing hue — ANSI 256 "204", a rose that is none of
 // the lobby's other signals: waiting orange (214), busy blue (39), deferred
 // cyan (45), conducting green (35).
-var swCloseStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("204"))
+var swCloseStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "204", Light: "#be123c"})
 
 // The closing badge comes in three looks, one per thing the row is telling
 // the human about the teardown:

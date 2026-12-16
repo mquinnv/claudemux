@@ -137,7 +137,7 @@ func TestSwBannerAccentFallsBackOnJunk(t *testing.T) {
 	// A tmux user option can hold anything; anything but a bare 6-digit hex
 	// would emit a broken escape if passed through.
 	for _, junk := range []string{"", "purple", "#b34dff", "b34df", "zzzzzz"} {
-		if got, want := swBannerAccent(junk), lipgloss.Color(swBannerDefaultAccent); got != want {
+		if got, want := swBannerAccent(junk), (lipgloss.AdaptiveColor{Dark: swBannerDefaultAccent, Light: swBannerDefaultAccentLight}); got != want {
 			t.Errorf("swBannerAccent(%q) = %v, want the default %v", junk, got, want)
 		}
 	}

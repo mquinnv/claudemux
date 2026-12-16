@@ -176,10 +176,14 @@ type swSnapshotMsg struct {
 	liveIDs  map[string]string
 }
 
+// The foreground-only colors below are adaptive: the dark value is the
+// bright ANSI 256 color, the light value the same hue darker, so it reads on
+// white (4.5:1). Where a web page has a light color for the same meaning, the
+// light value is that one.
 var (
 	swTitleStyle   = lipgloss.NewStyle().Bold(true)
-	swWaitStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	swBusyStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("39"))
+	swWaitStyle    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "214", Light: "#9A4D00"})
+	swBusyStyle    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "39", Light: "#0969da"})
 	swUnknownStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	swSelStyle     = lipgloss.NewStyle().Reverse(true)
 	// swSelRowBG is the bar laid under the whole selected row, so the cursor
@@ -202,15 +206,15 @@ var (
 	swTopicStyle = lipgloss.NewStyle().Bold(true)
 	// swPRStyle tints a row's PR number in GitHub's open-PR green, so it reads
 	// as a PR reference rather than one more grey column.
-	swPRStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("71"))
+	swPRStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "71", Light: "#1a7f37"})
 	// Mode badge and status-line tints: conduct-vs-standby must be readable at
 	// a glance from either end of the screen, not inferable from one faint
 	// word at the bottom.
 	swBadgeConductStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("232")).Background(lipgloss.Color("35"))
 	swBadgeStandbyStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("232")).Background(lipgloss.Color("214"))
 	swBadgePausedStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("254")).Background(lipgloss.Color("241"))
-	swStatusConductStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("35"))
-	swStatusStandbyStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	swStatusConductStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "35", Light: "#1a7f37"})
+	swStatusStandbyStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "214", Light: "#9A4D00"})
 )
 
 // swNameStyle picks the style for a session's name cell.

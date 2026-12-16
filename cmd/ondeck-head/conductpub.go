@@ -197,11 +197,11 @@ func conductOn(mode string) bool {
 }
 
 var (
-	conductChipStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#04B575"))
+	conductChipStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "#04B575", Light: "#1a7f37"})
 	// Orange, the same hue the lobby gives its own STANDBY badge and status
 	// line (see swBadgeStandbyStyle), so one mode does not wear two colors
 	// depending on which surface you read it from.
-	stayChipStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	stayChipStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "214", Light: "#9A4D00"})
 )
 
 // conductChip renders the head's conduct-mode chip from the raw option value.

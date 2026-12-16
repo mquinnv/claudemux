@@ -48,6 +48,9 @@ const swBannerGutter = "▌ "
 // the blue the card's name line wore before project colors reached it.
 const swBannerDefaultAccent = "39"
 
+// swBannerDefaultAccentLight is the same blue, darker, for a light terminal.
+const swBannerDefaultAccentLight = "#0969da"
+
 // bannerCard is everything the arrival popup says about the session it landed
 // on. The lobby already polls every field (see swSession) and the popup is a
 // separate process with no tmux of its own, so the facts ride in on argv rather
@@ -92,9 +95,9 @@ var swBannerTrain = []string{
 // a bare 6-digit hex is honored — everything else falls back to the default
 // blue, because handing junk to lipgloss.Color emits a broken escape sequence
 // into the popup. Same rule as swNameStyle applies to the fleet list.
-func swBannerAccent(hex string) lipgloss.Color {
+func swBannerAccent(hex string) lipgloss.TerminalColor {
 	if !isHex6(hex) {
-		return lipgloss.Color(swBannerDefaultAccent)
+		return lipgloss.AdaptiveColor{Dark: swBannerDefaultAccent, Light: swBannerDefaultAccentLight}
 	}
 	return lipgloss.Color("#" + hex)
 }
