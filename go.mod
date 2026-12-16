@@ -1,4 +1,4 @@
-module github.com/mquinnv/claudemux
+module github.com/mquinnv/ondeck
 
 go 1.26.2
 
