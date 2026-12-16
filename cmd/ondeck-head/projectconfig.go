@@ -34,8 +34,7 @@ func projectField(dir, key string) string {
 // needs renaming again, and every released version already reads it.
 // legacyProjectConfigName is the deprecated name from before the rename to
 // ondeck. It is read first, because some projects keep local settings in it
-// beside a committed .project.yml, so it wins when both exist. There is no
-// .project.yml.
+// beside a committed .project.yml, so it wins when both exist.
 //
 // bin/project-color-resolve.sh and project_config_file in bin/ondeck apply the
 // same order. Keep the three in step.
