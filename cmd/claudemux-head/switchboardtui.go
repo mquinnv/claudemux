@@ -407,6 +407,8 @@ type swModel struct {
 	createBusy  bool
 	createErr   string
 	newPick     swNewPicker
+	// reopen is the closed-session picker (`u`, swreopenpicker.go); nil = closed.
+	reopen *swReopenPicker
 	// projectDirs are launch.project_dirs, the roots the picker lists, as
 	// the phone remote's New picker gets them.
 	projectDirs []string
@@ -847,7 +849,7 @@ func (m swModel) webSnapshot() swSnapshot {
 // carries it too.
 func (m *swModel) shouldAutoRestart(now time.Time) bool {
 	restoring := m.restore != nil && (m.restore.busy || m.restore.picking)
-	return !m.creating && !m.finding && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
+	return !m.creating && m.reopen == nil && !m.finding && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
 		m.launchBinOK && binChanged(m.launchBin, now)
 }
 
@@ -1384,7 +1386,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// An enter-wake in flight is about to switch the client itself
 		// (woke): stepping now would move it first, and the wake's switch
 		// would then yank it back.
-		if !m.standby && !m.creating && !m.finding && !m.createBusy && !m.deferring && !m.undeferHeld(now) && !m.switcherHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0 {
+		if !m.standby && !m.creating && m.reopen == nil && !m.finding && !m.createBusy && !m.deferring && !m.undeferHeld(now) && !m.switcherHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0 {
 			if act, ok := m.cond.step(m.snap, now); ok {
 				return m, tea.Batch(swNextTick(),
 					swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target)), pv, pub, restoreScan, creditCmd, wakes)
@@ -1498,6 +1500,17 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Tick(accountRecheckInterval, func(time.Time) tea.Msg { return swAccountRecheckMsg{} })
 	case swAccountRecheckMsg:
 		return m, accountCheckCmd(m.accountDirs)
+	case swReopenMsg:
+		m.createBusy = false
+		if msg.err != nil {
+			m.createErr = "reopen " + msg.name + ": " + msg.err.Error()
+			return m, nil
+		}
+		m.createErr = ""
+		if m.cond.client != "" {
+			return m, swSwitchCmd(m.cond.client, msg.name, nil)
+		}
+		return m, nil
 	case swCreateMsg:
 		m.createBusy = false
 		if msg.err != nil {
@@ -1555,6 +1568,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.creating {
 			return m.newPickKey(msg)
+		}
+		if m.reopen != nil {
+			return m.reopenKey(msg)
 		}
 		if m.finding {
 			return m.findKey(msg)
@@ -1666,6 +1682,10 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// list (swnewpicker.go); with one account it is just n.
 			if !m.createBusy {
 				m.openNewPicker(msg.String() == "N", time.Now())
+			}
+		case "u":
+			if !m.createBusy {
+				m.openReopenPicker(time.Now())
 			}
 		case " ":
 			m.toggleStandby()
@@ -2193,6 +2213,13 @@ func (m swModel) View() string {
 			footer = clipLine(footer, m.width)
 		}
 		b.WriteString("\n" + status + "\n" + footer)
+		return b.String()
+	}
+	if m.reopen != nil {
+		b.WriteString("\n")
+		for _, l := range swReopenLines(m.reopen, now, m.width) {
+			b.WriteString(l + "\n")
+		}
 		return b.String()
 	}
 	if o := m.restore; o != nil {
