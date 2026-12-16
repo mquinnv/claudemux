@@ -232,3 +232,16 @@ func TestWebPageSignedOut(t *testing.T) {
 		"reloaded":     float64(0),
 	})
 }
+
+// body.offline dims the page, but the signed-out bar and its Reload button are
+// the one thing that must stay at full strength. Opacity cannot be undone on a
+// child, so the dimming skips the bar.
+func TestWebPageSignedOutBarNotDimmed(t *testing.T) {
+	page := string(webPageHTML)
+	if strings.Contains(page, "body.offline { opacity") {
+		t.Error("body.offline dims the whole page, signed-out bar included")
+	}
+	if !strings.Contains(page, "body.offline > :not(#signedout) { opacity: .55; }") {
+		t.Error("the offline dimming must leave out #signedout")
+	}
+}
