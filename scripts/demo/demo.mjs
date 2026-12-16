@@ -6,7 +6,7 @@
 //   node scripts/demo/demo.mjs up      build, seed and start the fleet
 //   node scripts/demo/demo.mjs shoot   capture every screenshot (needs up)
 //   node scripts/demo/demo.mjs down    stop everything and delete the demo dir
-//   node scripts/demo/demo.mjs all     down, up, shoot, down
+//   node scripts/demo/demo.mjs all     down, up, shoot, down: once dark, once light
 //
 // Isolation: every process runs under `env -i` with HOME, XDG and PATH
 // pointing into the demo dir, on its own tmux server (-L claudemux-demo).
@@ -21,9 +21,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accounts, defaultAccount, projects, prs, sessions, sleepers } from './fleet.mjs';
+import { accounts, closed, defaultAccount, projects, prs, sessions, sleepers } from './fleet.mjs';
 import { renderScreen, renderShell } from './screens.mjs';
-import { BIN, FAKE, HOME, MARKER, ROOT, SCREENS, SHIMS, SOCK, STUB_PORT, WEB_PORT, demoEnv, tmux, webURL, remoteToken as TOKEN } from './env.mjs';
+import { BIN, FAKE, HOME, LIGHT, MARKER, ROOT, SCREENS, SHIMS, SOCK, STUB_PORT, WEB_PORT, demoEnv, tmux, webURL, remoteToken as TOKEN } from './env.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
@@ -216,6 +216,26 @@ function writeSleepers() {
   }
 }
 
+// Closed records, as a head leaves them when a session is ended on purpose
+// (closedrecord.go); the file is named by session id.
+function writeClosed() {
+  for (const s of closed) {
+    const at = now() - s.closedMin * 60;
+    const id = uuidFor(s.name);
+    write(path.join(HOME, '.claude', 'claudemux', 'closed', `${id}.json`), JSON.stringify({
+      session_name: s.name,
+      launch_dir: projectDir(s.project),
+      session_id: id,
+      claude_cwd: projectDir(s.project),
+      state: 'Idle',
+      topic: s.topic,
+      last_seen: at,
+      account: s.account,
+      closed_at: at,
+    }));
+  }
+}
+
 // The real head's transcript: a short, finished-looking session whose last
 // event is a Bash tool_use still running, so it reads as working.
 function writeTranscript(s) {
@@ -365,6 +385,7 @@ export async function up() {
   writeAccountsAndMeters();
   writePRCache();
   writeSleepers();
+  writeClosed();
   for (const s of sessions) if (s.real) writeTranscript(s);
   startStub();
   write(path.join(ROOT, 'tmux.conf'), [
@@ -374,8 +395,8 @@ export async function up() {
     'set -g history-limit 2000',
     'set -g escape-time 0',
     'set -g pane-border-lines single',
-    'set -g pane-border-style fg=colour238',
-    'set -g pane-active-border-style fg=colour238',
+    `set -g pane-border-style fg=colour${LIGHT ? 250 : 238}`,
+    `set -g pane-active-border-style fg=colour${LIGHT ? 250 : 238}`,
     'setw -g automatic-rename off',
     '',
   ].join('\n'));
@@ -401,10 +422,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     else if (cmd === 'down') down();
     else if (cmd === 'shoot') await (await import('./shoot.mjs')).shoot();
     else if (cmd === 'all') {
-      down({ quiet: true });
-      await up();
-      await (await import('./shoot.mjs')).shoot();
-      down();
+      // One process per theme: the palettes are fixed when modules load.
+      for (const theme of ['dark', 'light']) {
+        for (const step of ['down', 'up', 'shoot', 'down']) {
+          execFileSync(process.execPath, [fileURLToPath(import.meta.url), step], {
+            stdio: 'inherit', env: { ...process.env, CLAUDEMUX_DEMO_THEME: theme },
+          });
+        }
+      }
     } else {
       console.error('usage: demo.mjs up | shoot | down | all');
       process.exit(2);

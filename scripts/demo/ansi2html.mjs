@@ -5,12 +5,21 @@
 // fixed-width box so box drawing, gauges and emoji stay on the column grid
 // whatever font the browser falls back to.
 
-const PALETTE16 = [
+import { LIGHT, TERM_BG, TERM_FG } from './env.mjs';
+
+const PALETTE16 = LIGHT ? [
+  '#24292f', '#cf222e', '#116329', '#7d4e00', '#0969da', '#8250df', '#1b7c83', '#6e7781',
+  '#57606a', '#a40e26', '#1a7f37', '#633c01', '#218bff', '#a475f9', '#3192aa', '#8c959f',
+] : [
   '#1b1f24', '#ff7b72', '#3fb950', '#d29922', '#58a6ff', '#bc8cff', '#39c5cf', '#c9d1d9',
   '#6e7681', '#ffa198', '#56d364', '#e3b341', '#79c0ff', '#d2a8ff', '#56d4dd', '#f0f6fc',
 ];
-const DEFAULT_FG = '#d6dde6';
-export const DEFAULT_BG = '#0f1318';
+const DEFAULT_FG = TERM_FG;
+export const DEFAULT_BG = TERM_BG;
+const BORDER = LIGHT ? '#d0d7de' : '#30363d';
+const CHROME = LIGHT
+  ? { bar: '#f0f2f5', line: '#d8dee4', title: '#57606a', ring: 'rgba(0,0,0,.12)', shadow: 'rgba(0,0,0,.18)' }
+  : { bar: '#1c2128', line: '#2a3038', title: '#9aa4ae', ring: 'rgba(255,255,255,.08)', shadow: 'rgba(0,0,0,.35)' };
 
 function color256(n) {
   if (n < 16) return PALETTE16[n];
@@ -167,7 +176,7 @@ export function trimRows(rows) {
 
 // composite lays panes ({left, top, width, height, text}) into one window
 // grid and draws tmux-style borders in the gaps between them.
-export function composite(panes, width, height, borderColor = '#30363d') {
+export function composite(panes, width, height, borderColor = BORDER) {
   const blank = () => ({ ch: ' ', st: {}, w: 1 });
   const grid = Array.from({ length: height }, () => Array.from({ length: width }, blank));
   const owned = Array.from({ length: height }, () => new Array(width).fill(false));
@@ -205,10 +214,10 @@ export function page(rowsHTML, { title = '', fontSize = 13 } = {}) {
   return `<!doctype html><html><head><meta charset="utf-8"><style>
   html,body{margin:0;background:transparent}
   body{padding:28px;display:inline-block}
-  .win{background:${DEFAULT_BG};border-radius:10px;box-shadow:0 18px 50px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.08);overflow:hidden;display:inline-block}
-  .bar{height:34px;display:flex;align-items:center;padding:0 14px;background:#1c2128;border-bottom:1px solid #2a3038;position:relative}
+  .win{background:${DEFAULT_BG};border-radius:10px;box-shadow:0 18px 50px ${CHROME.shadow},0 0 0 1px ${CHROME.ring};overflow:hidden;display:inline-block}
+  .bar{height:34px;display:flex;align-items:center;padding:0 14px;background:${CHROME.bar};border-bottom:1px solid ${CHROME.line};position:relative}
   .dot{width:12px;height:12px;border-radius:50%;margin-right:8px}
-  .t{position:absolute;left:0;right:0;text-align:center;font:600 12.5px -apple-system,system-ui,sans-serif;color:#9aa4ae;pointer-events:none}
+  .t{position:absolute;left:0;right:0;text-align:center;font:600 12.5px -apple-system,system-ui,sans-serif;color:${CHROME.title};pointer-events:none}
   .term{padding:12px 14px 14px;font-family:Menlo,"SF Mono",ui-monospace,monospace;font-size:${fontSize}px;line-height:1.3;color:${DEFAULT_FG};white-space:pre}
   .ln{height:1.3em}
   .w1,.w2{display:inline-block;text-align:center;overflow:visible;vertical-align:top}

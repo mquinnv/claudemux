@@ -115,6 +115,14 @@ export const sleepers = [
   },
 ];
 
+// Sessions closed on purpose, for the lobby's reopen picker (u).
+export const closed = [
+  { name: 'docs-site-2', project: 'docs-site', account: 'personal', topic: 'search index rebuild', closedMin: 42 },
+  { name: 'auth-service-2', project: 'auth-service', account: 'work', topic: 'session cookie flags', closedMin: 205 },
+  { name: 'mobile-app-2', project: 'mobile-app', account: 'work', topic: 'crash on deep links', closedMin: 1560 },
+  { name: 'infra-2', project: 'infra', account: 'personal', topic: 'CI cache for Go builds', closedMin: 4400 },
+];
+
 // Canned model replies for the localhost stub, keyed by tool name. match is
 // a substring of the request prompt; the first entry that matches wins.
 export const stubReplies = {

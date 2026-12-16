@@ -3,6 +3,8 @@
 // cmd/claudemux-head/testdata (dialog_*_ansi.txt, prompt_*.txt), so the
 // remote's pane parser reads these the way it reads a real claude pane.
 
+import { LIGHT } from './env.mjs';
+
 const ESC = '\x1b[';
 const fg = (n) => `${ESC}38;5;${n}m`;
 const rgb = (r, g, b) => `${ESC}38;2;${r};${g};${b}m`;
@@ -10,12 +12,18 @@ const RESET = `${ESC}0m`;
 const FG0 = `${ESC}39m`;
 const BOLD = `${ESC}1m`;
 const DIM = `${ESC}2m`;
-const GREY = fg(246);
-const WHITE = fg(231);
-const ACCENT = fg(153);
+// Claude Code's light theme on a light terminal, its dark one otherwise.
+const GREY = LIGHT ? fg(241) : fg(246);
+const WHITE = LIGHT ? fg(16) : fg(231);
+const ACCENT = LIGHT ? rgb(87, 105, 247) : fg(153);
 const ORANGE = rgb(215, 119, 87);
-const GREEN = rgb(78, 186, 101);
-const RED = rgb(255, 107, 128);
+const GREEN = LIGHT ? rgb(44, 122, 57) : rgb(78, 186, 101);
+const RED = LIGHT ? rgb(171, 43, 63) : rgb(255, 107, 128);
+const YELLOW = LIGHT ? rgb(150, 108, 30) : fg(220);
+const RULE = LIGHT ? fg(247) : fg(244);
+const DASH = LIGHT ? fg(250) : fg(239);
+const PROMPT_BG = `${ESC}48;5;${LIGHT ? 254 : 237}m`;
+const CHIP = LIGHT ? `${fg(231)}${ESC}48;2;87;105;247m` : `${fg(16)}${ESC}48;5;153m`;
 
 // wrap breaks text into lines of at most width cells (ASCII text only).
 function wrap(text, width) {
@@ -38,7 +46,7 @@ function wrap(text, width) {
 const user = (w, text) => {
   const lines = wrap(text, w - 4);
   return [
-    `${GREY}${ESC}48;5;237m❯ ${WHITE}${lines[0]}${FG0}${ESC}49m`,
+    `${GREY}${PROMPT_BG}❯ ${WHITE}${lines[0]}${FG0}${ESC}49m`,
     ...lines.slice(1).map((l) => `  ${WHITE}${l}${FG0}`),
     '',
   ];
@@ -58,7 +66,7 @@ const spinner = (verb, detail) => [`${ORANGE}✻ ${verb}…${FG0} ${GREY}(${deta
 
 // The idle prompt box, as in prompt_normal.txt.
 function promptBox(w, placeholder) {
-  const rule = `${fg(244)}${'─'.repeat(w)}`;
+  const rule = `${RULE}${'─'.repeat(w)}`;
   const effort = '◐ medium · /effort';
   return [
     `${' '.repeat(Math.max(0, w - effort.length - 2))}${GREY}${effort}${FG0}`,
@@ -66,7 +74,7 @@ function promptBox(w, placeholder) {
     `${FG0}❯ ${placeholder ? `${DIM}${placeholder}${RESET}` : ''}`,
     rule,
     '',
-    `${FG0}  ${fg(220)}⏵⏵ auto mode on${GREY} (shift+tab to cycle) · ← for agents${FG0}`,
+    `${FG0}  ${YELLOW}⏵⏵ auto mode on${GREY} (shift+tab to cycle) · ← for agents${FG0}`,
   ];
 }
 
@@ -76,9 +84,9 @@ function permitBash(w, title, desc, command, options) {
     `${ACCENT}${'─'.repeat(w)}`,
     `${FG0} ${BOLD}${ACCENT}${title}${RESET}`,
     ` ${GREY}${desc}${FG0}`,
-    `${fg(239)}${'╌'.repeat(w)}`,
+    `${DASH}${'╌'.repeat(w)}`,
     `${FG0} ${command}`,
-    `${fg(239)}${'╌'.repeat(w)}`,
+    `${DASH}${'╌'.repeat(w)}`,
     `${FG0} Do you want to proceed?`,
   ];
   options.forEach((o, i) => {
@@ -94,7 +102,7 @@ function permitBash(w, title, desc, command, options) {
 function ask(w, header, question, options) {
   const out = [
     `${GREY}${ESC}49m${'─'.repeat(w)}`,
-    `${fg(16)}${ESC}48;5;153m ☐ ${header} ${FG0}${ESC}49m`,
+    `${CHIP} ☐ ${header} ${FG0}${ESC}49m`,
     '',
     `${BOLD}${WHITE}${question}${RESET}`,
     '',
@@ -252,7 +260,7 @@ const screens = {
   }),
   doneConfirm: (w) => ({
     body: [
-      `${GREY}${ESC}48;5;237m❯ ${WHITE}/done${FG0}${ESC}49m`,
+      `${GREY}${PROMPT_BG}❯ ${WHITE}/done${FG0}${ESC}49m`,
       '',
       ...tool('Bash', 'gh pr view 96 --json state', ['{"state":"MERGED"}']),
       ...say(w, 'PR #96 is merged and the worktree is clean. One thing before I tear the session down:'),
@@ -278,7 +286,7 @@ export function renderScreen(kind, w, h) {
 // renderShell draws the shell pane beside claude: a prompt after a short
 // git status, so the pane reads as a terminal someone has been using.
 export function renderShell(project, branch, w, h) {
-  const p = `${fg(39)}${project}${FG0} ${fg(76)}$${FG0}`;
+  const p = `${LIGHT ? fg(26) : fg(39)}${project}${FG0} ${LIGHT ? fg(28) : fg(76)}$${FG0}`;
   const lines = [
     `${p} git status -sb`,
     `## ${GREEN}${branch}${FG0}`,

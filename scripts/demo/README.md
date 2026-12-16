@@ -8,10 +8,11 @@ remote against an invented fleet, then screenshot them into
 CLAUDEMUX_DEMO_PLAYWRIGHT=/path/to/node_modules/playwright scripts/demo/all.sh
 ```
 
-`all.sh` runs `down`, `up`, `shoot`, `down`. The steps also run on their own
+`all.sh` runs `down`, `up`, `shoot`, `down` twice: once dark, then once light. The light
+run writes `<name>-light.png` beside each `<name>.png`. The steps also run on their own
 (`up.sh`, `shoot.sh`, `down.sh`), and `SHOTS=lobby,remote scripts/demo/shoot.sh`
-retakes only some shots. Run `shoot.sh` with `SHOTS=webnew` once the web new-session
-picker has its account selector.
+retakes only some shots. Set `CLAUDEMUX_DEMO_THEME=light` for both `up.sh` and
+`shoot.sh` to do the light set by hand.
 
 Needs Go, tmux, git, node and Playwright with its Chromium. Playwright is
 looked up in the repo's `node_modules`, then at `CLAUDEMUX_DEMO_PLAYWRIGHT`.
@@ -30,7 +31,7 @@ Nothing is installed.
   captured fixtures in `cmd/claudemux-head/testdata`). Those sessions' state is
   published as the tmux options a head would set.
 - **Seeded files:** per-account rate-limit caches (`work` maxed, `personal` not),
-  the shared PR-status cache, a sleep record, and git repos under `~/Projects`.
+  the shared PR-status cache, a sleep record, closed-session records, and git repos under `~/Projects`.
 - **Model output:** summaries, the fleet headline and suggested replies come from
   `stub-anthropic.mjs`, a 127.0.0.1-only stand-in for the Messages API. It answers
   from the canned replies in `fleet.mjs`. No API key is used and nothing is billed.
@@ -60,6 +61,8 @@ All names, projects, PRs and accounts live in `fleet.mjs`.
 | `lobby.png` | The switchboard: fleet, account meters, preview |
 | `session-head.png` | A session window: head, `claude`, shell |
 | `new-session-picker.png` | `n` in the lobby with the default account maxed |
+| `reopen-picker.png` | `u` in the lobby: recently closed sessions |
+| `switcher.png` | The switcher popup, through a real client attached from a second tmux server |
 | `web-status.png` | The read-only status page |
 | `remote-desktop.png` | The remote in a desktop browser, on an idle session |
 | `remote-phone.png` | The phone remote on a permission prompt |

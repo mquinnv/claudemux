@@ -9,6 +9,13 @@ export const SOCK = process.env.CLAUDEMUX_DEMO_SOCKET || 'claudemux-demo';
 export const WEB_PORT = Number(process.env.CLAUDEMUX_DEMO_WEB_PORT || 47474);
 export const STUB_PORT = Number(process.env.CLAUDEMUX_DEMO_STUB_PORT || 47475);
 export const remoteToken = 'demo0000000000000000000000000000'; // remote token; the server is loopback-only
+// THEME picks the terminal and browser colours of a run: dark or light.
+// demo.mjs all sets it for each half of a full run.
+export const THEME = process.env.CLAUDEMUX_DEMO_THEME === 'light' ? 'light' : 'dark';
+export const LIGHT = THEME === 'light';
+// The terminal's own background and text, as ansi2html.mjs draws them.
+export const TERM_BG = LIGHT ? '#ffffff' : '#0f1318';
+export const TERM_FG = LIGHT ? '#1f2328' : '#d6dde6';
 export const MARKER = '.claudemux-demo';
 
 function demoRoot() {
@@ -37,6 +44,9 @@ export function demoEnv(extra = {}) {
     LC_ALL: 'en_US.UTF-8',
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
+    // The lobby normally takes light or dark from its tmux client. The demo
+    // lobby has no client, so it falls back to this, as iTerm2 sets it.
+    COLORFGBG: LIGHT ? '0;15' : '15;0',
     TZ: process.env.TZ || 'America/New_York',
     XDG_CONFIG_HOME: path.join(HOME, '.config'),
     ANTHROPIC_API_KEY: 'sk-ant-demo-not-a-real-key',

@@ -4,7 +4,10 @@
 each session in its own tmux workspace, watches them all from one lobby, and takes you
 straight to whichever one is waiting on you.
 
-![The switchboard: every session's state, PR, account and context on one screen](docs/screenshots/lobby.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/lobby-light.png">
+  <img src="docs/screenshots/lobby.png" alt="The switchboard: every session's state, PR, account and context on one screen">
+</picture>
 
 ### See every session at a glance
 
@@ -20,9 +23,29 @@ Leave the lobby conducting and it carries your terminal to the next session wait
 input, in order: sessions you marked first, then sessions finishing up, then oldest
 first. Answer, and it moves you on. Switch away yourself and it waits until you come back.
 
+### Jump anywhere, and undo a close
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/switcher-light.png">
+  <img src="docs/screenshots/switcher.png" alt="The session switcher popup over a session, most recently used first">
+</picture>
+
+**Cmd+Shift+S** opens a switcher over whatever you're doing, most recently used first:
+pick with a digit, the arrow keys or a name. The conductor holds still while it is open.
+In the lobby, `/` finds a session by name or PR number, and `u` lists the sessions you
+closed in the last 7 days and reopens one on the same conversation.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/reopen-picker-light.png">
+  <img src="docs/screenshots/reopen-picker.png" alt="The lobby's list of recently closed sessions">
+</picture>
+
 ### Every session has a status bar
 
-![A session: the head above Claude and a shell](docs/screenshots/session-head.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/session-head-light.png">
+  <img src="docs/screenshots/session-head.png" alt="A session: the head above Claude and a shell">
+</picture>
 
 Above each `claude` pane, the head shows the state and how long it has run, the
 handoff parent, the session's PR, the branch, context and rate-limit meters, and a
@@ -38,14 +61,27 @@ deferred session (`s`) to shut its tmux session down entirely: it keeps a row in
 lobby, and comes back on the same conversation when you wake it, or on its own once
 the session it is waiting on finishes.
 
+### A reboot doesn't lose your sessions
+
+Each session keeps a small record of itself. After a crash or an OS update, the first
+lobby you open offers to bring back everything that was running, each on its own
+conversation, directory and account.
+
 ### Answer from your phone, or your glasses
 
-![The remote on a desktop browser: the switchboard's session view, with the live screen, suggested replies and the same keys](docs/screenshots/remote-desktop.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/remote-desktop-light.png">
+  <img src="docs/screenshots/remote-desktop.png" alt="The remote on a desktop browser: the switchboard's session view, with the live screen, suggested replies and the same keys">
+</picture>
 
-<img src="docs/screenshots/remote-phone.png" alt="The phone remote answering a permission prompt" width="300" align="right">
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/remote-phone-light.png">
+  <img src="docs/screenshots/remote-phone.png" alt="The phone remote answering a permission prompt" width="300" align="right">
+</picture>
 
-The lobby can serve a remote over your tailnet: the same waiting queue, a live view of
-each session's screen, answer buttons for questions and permission prompts, and
+The lobby can serve a remote over your tailnet
+([other ways in](#reaching-it-tailscale-and-what-else-works)): the same waiting queue,
+a live view of each session's screen, answer buttons for questions and permission prompts, and
 suggested replies drafted by Haiku. It is laid out for a phone held in one hand. On a desktop browser it shows
 the switchboard itself, with the same keys as the terminal, and announces each conductor
 move with the train. A companion app for Even G2 glasses walks the same
@@ -56,12 +92,26 @@ type into anything.
 
 ### Several Claude accounts, one fleet
 
-![The new-session picker starting on the account that still has headroom](docs/screenshots/new-session-picker.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/new-session-picker-light.png">
+  <img src="docs/screenshots/new-session-picker.png" alt="The new-session picker starting on the account that still has headroom">
+</picture>
 
 Pin each session to an account (say work and personal), see 5-hour and weekly meters
 for every account in the lobby, and start new sessions from the lobby with `n` or from the remote's New picker, whose
 Account row offers the same choice. When the default account is at its limit, either
 picker starts on one that is not.
+
+### Light and dark
+
+The lobby and the switcher follow your terminal's theme, including when the system
+changes it while they are running. The status page and the remote follow the browser,
+with a toggle for auto, light or dark. The screenshots on this page follow your GitHub
+theme. This is the lobby in each:
+
+| Light | Dark |
+|---|---|
+| ![The switchboard on a light terminal](docs/screenshots/lobby-light.png) | ![The switchboard on a dark terminal](docs/screenshots/lobby.png) |
 
 ### Hand work across repos
 
@@ -69,7 +119,10 @@ When a session finds work that belongs in another repo, the bundled `claudemux-h
 skill starts a peer session there with a self-contained brief and, when the first one
 has nothing else to do, defers it until the peer reports back. The lobby shows them as one family.
 
-![The read-only status page a teammate sees](docs/screenshots/web-status.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/web-status-light.png">
+  <img src="docs/screenshots/web-status.png" alt="The read-only status page a teammate sees">
+</picture>
 
 ### Quickstart
 
@@ -315,9 +368,124 @@ it won't carry you off to another session mid-pick.
 sessions you closed in the last 7 days, newest first; `Enter` (or `1`–`9`) reopens one,
 resuming its conversation in its project, and `Esc` backs out.
 
+### The lobby's rows and keys
+
+Under the title, the lobby shows the same account budget meters as the head:
+the 5-hour and weekly rate-limit gauges with their reset times (and an
+"empty in X" projection when usage is climbing), so you can see the account's
+headroom without jumping into a session.
+
+Each session gets two lines: state, timer, a context-usage meter, and its
+live Haiku-generated topic on the first, and a dimmer second line underneath
+with the running summary and last prompt (`summary · prompt`, either half
+omitted if empty, the whole line omitted if both are).
+
+Each session's **name is tinted with its project color** — the same `color:` that
+paints its tmux status bar and terminal tab — so a fleet spanning several projects
+sorts itself visually without you reading a single name. Only the name is tinted:
+the state, timer, context and model columns keep their own meanings in color.
+Sessions whose project declares no color render plain, and the selected row's
+highlight always wins over the tint. Heads started before this existed publish no
+color and render plain too, so a mixed-version fleet degrades one row at a time.
+
+Below the fleet list, a bordered box previews the selected session's `claude`
+pane — the same thing `tmux choose-tree -Zs` does for the session under the
+cursor, so you can see what's actually happening before you jump to it. It
+follows the selection (`j`/`k` refreshes it immediately, not just on the next
+poll) and is read-only — nothing about previewing a session touches it. On a
+pane too short to show both the box and the fleet, the box is dropped and the
+lobby renders exactly as it would with no preview at all. The box also closes
+on its own whenever the fleet grows too long to fit beside it, because seeing
+every session matters more than seeing one. `v` reopens it, and it stays open
+until the fleet fits again. After that, the next time the fleet outgrows the
+box, it closes again.
+
+Press `n` to start a **new session** without leaving the lobby: a project
+picker opens, listing the same projects the phone remote's New picker does
+(everything under `launch.project_dirs`, labelled with its folder). Typing
+filters it (case-insensitive, name-prefix matches first), `↑`/`↓` or
+`Ctrl+P`/`Ctrl+N` move the highlight, and `Enter` runs the equivalent of
+`claudemux -n` on the highlighted project. If nothing listed matches what you
+typed, `Enter` hands the text to the launcher instead — a project directory,
+zoxide query, or project name, the same thing you'd pass to `claudemux` on
+the command line. A leading `~` expands here even though no shell is
+involved. The new session joins the list and you're switched straight to it;
+`Esc` cancels.
+
+With more than one Claude account configured, the picker also shows an
+**account line**: "project default" (no `-a`, so the project's
+`claude_account` or `claude.default_account` applies) or a chosen account,
+with its colour badge and current 5h/weekly usage. `Tab` cycles forward
+through project default and each account, `Shift+Tab` backwards, and the
+launch passes `-a <account>`. When the default account is maxed out (its 5h or
+weekly window at 100% and not yet reset), the picker starts on the first other
+account that isn't, and says "(default maxed)". `N` opens the same picker on
+the account list first: pick one with `↑`/`↓` and `Enter`, then choose the
+project. While the prompt is open (or
+the launch is in flight) the conductor holds off dispatching you, so being
+carried away mid-keystroke isn't a thing. Under the hood this uses
+`claudemux -d`, which creates the session and prints its name instead of
+attaching.
+
+`Space` also works from any session's status pane — see *Toggling conduct mode*
+below — so you can stop the conductor without coming back here first.
+
+Keys in the lobby: `Space` toggles conducting/standby, `j`/`k` select, `Enter`
+jumps to a session (and pauses conducting), `d` defers the selected
+row. On a deferred row it asks why the session is unblocked instead. `D` edits that row's blocker, `p` puts the selected session first (see
+below), `v` hides or shows the preview box, `Esc`
+returns to the session you came from (tmux's per-client last session), `n`
+starts a new session (`N` picks its account first), `u` reopens a recently closed one,
+`/` finds a session by name or PR number, `R` restarts the lobby in place (to pick up
+a new binary), `Ctrl+R` restarts every session's status pane and then the lobby, `?`
+lists every key, `q` quits.
+
+`s` puts the selected session to sleep: it asks for the blocker as `d` does,
+defers the session, then shuts its tmux session down (only while Claude is idle;
+otherwise the prompt stays open and says why). `S` does the same with the blocker
+pre-filled. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes it
+(relaunched on the same conversation, still deferred) and then jumps to it; `s`
+asks what unblocked it, wakes it, and once its prompt is ready sends the note and
+clears the defer (an empty line wakes it and clears the defer silently); `S` edits
+its blocker without waking it; `X` twice (within five seconds) forgets it, deleting
+its sleep record, for a sleeper that can no longer wake (its launch directory is
+gone, say). Sessions deferred on a sleeper keep waiting, and follow it when it
+wakes. When a sleeper's blocker finishes, the lobby wakes it on its own; if that
+wake fails to launch, the lobby stops retrying it until you wake it by hand.
+
+`p` marks the selected session **first**: whenever it is waiting, the conductor
+takes you there before any other waiting session, including ones about to close.
+The row wears a `FIRST` badge. The mark stays through every turn until you press
+`p` on the row again. It only changes the order: a first session that is busy,
+deferred, or one you just walked away from is still skipped. It lives on the tmux
+session as `@claudemux_priority`, so it survives lobby and head restarts, and the
+phone remote's queue follows it too.
+
+`/` opens a find prompt on the status line. As you type, the selection jumps to
+the session whose name matches best (a prefix first, then the start of a later
+word, then any substring, then the letters in order, so `wbp` finds `webapp`),
+or whose PR number matches (`412` or `#412` exactly, `#41` as a prefix; a bare
+`#` matches every session with a PR), and rows that don't match dim. `↑`/`↓` (or `Tab`) step through the matches,
+`Enter` jumps to the selected one, and `Esc` puts the cursor back where it was.
+The conductor holds off while the prompt is open.
+
+A session that owns a pull request shows its number (`#123`) right after its
+name. The head collects the PRs named by the `pr-link` records Claude Code
+writes to the transcript, but Claude Code writes one for any PR a `gh` command
+in the session prints the URL of (`gh pr edit` on someone else's PR included),
+so a link alone is not ownership: the head asks `gh` for each linked PR's head
+branch and shows the newest PR whose head branch is the branch the session is
+on. A coordinator on the default branch that only labelled or queued a PR
+shows nothing. The PR is published as `@claudemux_pr`; the web status page
+links it to GitHub.
+
+A fleet longer than the pane scrolls: the list follows the selection, and a
+`↑ N more · ↓ N more` line says how many sessions are off screen in each
+direction. Hiding the preview with `v` gives its rows to the list.
+
 ### Keyboard shortcuts in your terminal
 
-tmux only sees what your terminal sends, so the two shortcuts above need a one-time
+tmux only sees what your terminal sends, so **Cmd+S** and **Cmd+Shift+S** need a one-time
 mapping on macOS, where `⌘` never reaches the terminal program. Map **Cmd+S** to send
 your tmux prefix followed by `S` (`\x02S` for the default `C-b` prefix; use `\x01S` for
 `C-a`), and **Cmd+Shift+S** to send `Esc S`, which tmux reads as `M-S`:
@@ -335,6 +503,8 @@ send `Esc S` for **Alt+Shift+S**, so that opens the switcher as-is, and `prefix 
 to the lobby. If your terminal binds Alt+Shift+S to something of its own, unbind it there.
 On macOS, Option+Shift+S works the same way when the terminal treats Option as Meta
 (iTerm2: Profiles → Keys → Left Option key → Esc+).
+
+### Deferring, sleeping and closing sessions
 
 **Deferring a session** is different from a snooze: it says this session is waiting on
 something — a review, a build, another person, or another session — and the conductor
@@ -452,6 +622,18 @@ The offer is made once per boot: whatever you choose, the records move to
 never offered, and neither are sessions you closed well before the reboot —
 only the ones that stopped together, within ten minutes of the last.
 
+Restore uses four launcher options (see
+**Configuration** for the rest of the flags):
+
+- `-N name` — reuse the tmux session name instead of the directory basename;
+  fails rather than attach if a session by that name already exists, since
+  restore must never merge into another session.
+- `-r session-id` — resume this claude conversation (`claude --resume`).
+- `-a account` — launch on this Claude account (see **Multiple Claude accounts**).
+- `-C dir` — start the claude pane in this directory instead of the launch
+  dir. Ignored if the directory no longer exists (a worktree since
+  removed) — claude starts in the launch dir instead.
+
 ### Sharing the fleet on the tailnet
 
 With `web.listen` set, the lobby also serves a **web status page**: a read-only
@@ -512,6 +694,87 @@ The lobby also refuses requests from outside the tailnet's address ranges and
 from Host names it doesn't recognize, whatever address it's actually bound to
 — so a stray port-forward, or a hostile page that rebinds its own DNS to the
 node's Tailscale address, gets a 403 rather than a look at your prompts.
+
+The headline is a billable call on your key, gated the way the per-session
+summary is: it only fires when a session's state, topic, summary or blocker
+changes, and never more often than `web.headline_interval` (default `2m`). Timers
+and context percentages ticking never trigger it. The raw prompt line is shown
+on the page but never sent to the model. A call that fails keeps the previous
+headline on the page, marked as out of date until the next one succeeds.
+
+If the address can't be bound — the port is taken, or `tailscale ip -4` has
+nothing to say because tailscale is down — the lobby starts anyway and puts the
+reason in its title row where the URL would be. Fix it and restart the lobby
+(`R`).
+
+### Reaching it: Tailscale, and what else works
+
+The server is built for a private network. The status page has no login, and it shows
+your prompts, so the network has to decide who gets in. The phone and glasses remotes
+also need a token, but the token does not cover the status page on the same port.
+
+**Tailscale (recommended).** Nothing is exposed to the internet, and it works from
+anywhere your phone has a connection.
+
+1. Install [Tailscale](https://tailscale.com/download) on the machine that runs the lobby
+   and on your phone, signed in to the same tailnet. With MagicDNS on, you can use the
+   node's name instead of its IP.
+2. Set `web.listen: tailscale:7474` and restart the lobby (`R`). Its title row shows the URL.
+3. Open that URL on the phone, or `/remote` on it once you have set up
+   **Answering from your phone**.
+
+Everyone your tailnet's access rules let reach that port can read the status page. On a
+shared tailnet, limit the port in those rules if that is too many people.
+[Headscale](https://headscale.net) works the same way.
+
+For HTTPS, bind loopback and let `tailscale serve` hold the certificate (it needs
+MagicDNS and HTTPS certificates enabled on the tailnet):
+
+```sh
+# config.yml has web.listen: 127.0.0.1:7474
+tailscale serve --bg 7474      # https://<node>.<tailnet>.ts.net/
+```
+
+> [!CAUTION]
+> Don't use `tailscale funnel` for this port. Funnel is public, and its requests arrive
+> under your node's own tailnet name, so claudemux can't tell them from `serve`. Anyone
+> with the URL could read the status page.
+
+**SSH.** With `web.listen: 127.0.0.1:7474`, `ssh -L 7474:127.0.0.1:7474 <host>` puts the
+page on `http://localhost:7474/` of the machine you connect from. No Tailscale needed.
+
+**ngrok, Cloudflare Tunnel and other public tunnels** are refused out of the box: their
+hostname isn't one claudemux recognizes, so every request gets a 403. Rewriting the Host
+header (`--host-header=rewrite` in ngrok) gets past that check, and then the status page is
+public to anyone who finds the URL. Only do it with a login in front of the tunnel. With
+ngrok, a traffic policy can require a Google sign-in from your address:
+
+```yaml
+# policy.yml
+on_http_request:
+  - actions:
+      - type: oauth
+        config:
+          provider: google
+  - expressions:
+      - "!(actions.ngrok.oauth.identity.email in ['you@example.com'])"
+    actions:
+      - type: deny
+```
+
+```sh
+# config.yml has web.listen: 127.0.0.1:7474
+ngrok http 7474 --host-header=rewrite --traffic-policy-file policy.yml
+```
+
+Cloudflare Access does the same job for a Cloudflare Tunnel. Either way the tunnel
+provider decrypts the traffic, your prompts and screens included, and the glasses app
+can't get through a sign-in page. Don't use basic auth for
+that login: the remotes need the `Authorization` header for their own token.
+
+**Other VPNs and the LAN** don't work directly: only loopback and Tailscale's address
+ranges (`100.64.0.0/10` and `fd7a:115c:a1e0::/48`) are accepted, whatever address
+`web.listen` binds. Use the SSH forward there.
 
 ### Glasses remote
 
@@ -578,18 +841,6 @@ key and no Enter; a reply is typed only into a provably empty prompt. Suggested
 replies are filtered in code before they are offered: nothing with control
 characters, nothing ending in a question mark, nothing starting with `!` or `/`,
 nothing granting standing permission.
-
-The headline is a billable call on your key, gated the way the per-session
-summary is: it only fires when a session's state, topic, summary or blocker
-changes, and never more often than `web.headline_interval` (default `2m`). Timers
-and context percentages ticking never trigger it. The raw prompt line is shown
-on the page but never sent to the model. A call that fails keeps the previous
-headline on the page, marked as out of date until the next one succeeds.
-
-If the address can't be bound — the port is taken, or `tailscale ip -4` has
-nothing to say because tailscale is down — the lobby starts anyway and puts the
-reason in its title row where the URL would be. Fix it and restart the lobby
-(`R`).
 
 ### Answering from your phone
 
@@ -674,6 +925,20 @@ For each waiting session it shows:
   its last stderr line), 504 `timeout` (the lobby did not finish: 5 seconds
   for a sleep or edit, the launcher's 30 seconds plus 10 for a wake; a wake
   carries on) and 503 `nolobby` before the lobby is up.
+
+**On a wide screen** the same page is the switchboard instead: the lobby's rows, meters
+and preview, and a session view with the live screen. The browser runs its own conductor
+by the lobby's rules, and the train announces each move. The keys are the lobby's
+(`Space`, `j`/`k`, `Enter`, `d`/`D`, `s`/`S`, `p`, `v`, `/`, `n`/`N`). In a session view,
+`1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc` dismisses an
+open dialog or else skips, `j`/`k` step through the sessions, `p` opens the parent
+session, `o` its pull request, `x` wraps up (again to close once ready), `X` twice closes
+directly, and `c` restarts Claude. `?` lists the keys for the view you are in.
+
+**Light and dark.** The remote and the status page follow the system's color scheme. `T`
+on a wide screen, the ◐ button on a phone and the `theme:` link at the foot of the status
+page step through auto, light and dark. The choice is kept in that browser and shared by
+both pages. The remote's live screen uses a light palette too.
 
 Tap **＋** to start a new session. The picker lists the projects under
 `launch.project_dirs`: each root's directories, and one level further down
@@ -779,128 +1044,6 @@ default; set it in the lobby's environment before starting the lobby.
 Teammates who can see the status page can't drive anything without it. The remote shows *all* your sessions, including
 any that `hide_private_orgs` keeps off the status page, and drafts replies for
 them too, so their screens go to the summary model.
-
-Under the title, the lobby shows the same account budget meters as the head:
-the 5-hour and weekly rate-limit gauges with their reset times (and an
-"empty in X" projection when usage is climbing), so you can see the account's
-headroom without jumping into a session.
-
-Each session gets two lines: state, timer, a context-usage meter, and its
-live Haiku-generated topic on the first, and a dimmer second line underneath
-with the running summary and last prompt (`summary · prompt`, either half
-omitted if empty, the whole line omitted if both are).
-
-Each session's **name is tinted with its project color** — the same `color:` that
-paints its tmux status bar and terminal tab — so a fleet spanning several projects
-sorts itself visually without you reading a single name. Only the name is tinted:
-the state, timer, context and model columns keep their own meanings in color.
-Sessions whose project declares no color render plain, and the selected row's
-highlight always wins over the tint. Heads started before this existed publish no
-color and render plain too, so a mixed-version fleet degrades one row at a time.
-
-Below the fleet list, a bordered box previews the selected session's `claude`
-pane — the same thing `tmux choose-tree -Zs` does for the session under the
-cursor, so you can see what's actually happening before you jump to it. It
-follows the selection (`j`/`k` refreshes it immediately, not just on the next
-poll) and is read-only — nothing about previewing a session touches it. On a
-pane too short to show both the box and the fleet, the box is dropped and the
-lobby renders exactly as it would with no preview at all. The box also closes
-on its own whenever the fleet grows too long to fit beside it, because seeing
-every session matters more than seeing one. `p` reopens it, and it stays open
-until the fleet fits again. After that, the next time the fleet outgrows the
-box, it closes again.
-
-Press `n` to start a **new session** without leaving the lobby: a project
-picker opens, listing the same projects the phone remote's New picker does
-(everything under `launch.project_dirs`, labelled with its folder). Typing
-filters it (case-insensitive, name-prefix matches first), `↑`/`↓` or
-`Ctrl+P`/`Ctrl+N` move the highlight, and `Enter` runs the equivalent of
-`claudemux -n` on the highlighted project. If nothing listed matches what you
-typed, `Enter` hands the text to the launcher instead — a project directory,
-zoxide query, or project name, the same thing you'd pass to `claudemux` on
-the command line. A leading `~` expands here even though no shell is
-involved. The new session joins the list and you're switched straight to it;
-`Esc` cancels.
-
-With more than one Claude account configured, the picker also shows an
-**account line**: "project default" (no `-a`, so the project's
-`claude_account` or `claude.default_account` applies) or a chosen account,
-with its colour badge and current 5h/weekly usage. `Tab` cycles forward
-through project default and each account, `Shift+Tab` backwards, and the
-launch passes `-a <account>`. When the default account is maxed out (its 5h or
-weekly window at 100% and not yet reset), the picker starts on the first other
-account that isn't, and says "(default maxed)". `N` opens the same picker on
-the account list first: pick one with `↑`/`↓` and `Enter`, then choose the
-project. While the prompt is open (or
-the launch is in flight) the conductor holds off dispatching you, so being
-carried away mid-keystroke isn't a thing. Under the hood this uses
-`claudemux -d`, which creates the session and prints its name instead of
-attaching.
-
-`Space` also works from any session's status pane — see *Toggling conduct mode*
-below — so you can stop the conductor without coming back here first.
-
-Keys in the lobby: `Space` toggles conducting/standby, `j`/`k` select, `Enter`
-jumps to a session (and pauses conducting), `d` defers the selected
-row. On a deferred row it asks why the session is unblocked instead. `D` edits that row's blocker, `p` puts the selected session first (see
-below), `v` hides or shows the preview box, `Esc`
-returns to the session you came from (tmux's per-client last session), `n`
-starts a new session (`N` picks its account first), `/` finds a session by name or PR number, `q` quits.
-
-`s` puts the selected session to sleep: it asks for the blocker as `d` does,
-defers the session, then shuts its tmux session down (only while Claude is idle;
-otherwise the prompt stays open and says why). `S` does the same with the blocker
-pre-filled. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes it
-(relaunched on the same conversation, still deferred) and then jumps to it; `s`
-asks what unblocked it, wakes it, and once its prompt is ready sends the note and
-clears the defer (an empty line wakes it and clears the defer silently); `S` edits
-its blocker without waking it; `X` twice (within five seconds) forgets it, deleting
-its sleep record, for a sleeper that can no longer wake (its launch directory is
-gone, say). Sessions deferred on a sleeper keep waiting, and follow it when it
-wakes. When a sleeper's blocker finishes, the lobby wakes it on its own; if that
-wake fails to launch, the lobby stops retrying it until you wake it by hand.
-
-`p` marks the selected session **first**: whenever it is waiting, the conductor
-takes you there before any other waiting session, including ones about to close.
-The row wears a `FIRST` badge. The mark stays through every turn until you press
-`p` on the row again. It only changes the order: a first session that is busy,
-deferred, or one you just walked away from is still skipped. It lives on the tmux
-session as `@claudemux_priority`, so it survives lobby and head restarts, and the
-phone remote's queue follows it too.
-
-`/` opens a find prompt on the status line. As you type, the selection jumps to
-the session whose name matches best (a prefix first, then the start of a later
-word, then any substring, then the letters in order, so `wbp` finds `webapp`),
-or whose PR number matches (`412` or `#412` exactly, `#41` as a prefix; a bare
-`#` matches every session with a PR), and rows that don't match dim. `↑`/`↓` (or `Tab`) step through the matches,
-`Enter` jumps to the selected one, and `Esc` puts the cursor back where it was.
-The conductor holds off while the prompt is open.
-
-A session that owns a pull request shows its number (`#123`) right after its
-name. The head collects the PRs named by the `pr-link` records Claude Code
-writes to the transcript, but Claude Code writes one for any PR a `gh` command
-in the session prints the URL of (`gh pr edit` on someone else's PR included),
-so a link alone is not ownership: the head asks `gh` for each linked PR's head
-branch and shows the newest PR whose head branch is the branch the session is
-on. A coordinator on the default branch that only labelled or queued a PR
-shows nothing. The PR is published as `@claudemux_pr`; the web status page
-links it to GitHub.
-
-A fleet longer than the pane scrolls: the list follows the selection, and a
-`↑ N more · ↓ N more` line says how many sessions are off screen in each
-direction. Hiding the preview with `v` gives its rows to the list.
-
-Restore uses three launcher options `claudemux` gained for this (see
-**Configuration** for the rest of the flags):
-
-- `-N name` — reuse the tmux session name instead of the directory basename;
-  fails rather than attach if a session by that name already exists, since
-  restore must never merge into another session.
-- `-r session-id` — resume this claude conversation (`claude --resume`).
-- `-a account` — launch on this Claude account (see **Multiple Claude accounts**).
-- `-C dir` — start the claude pane in this directory instead of the launch
-  dir. Ignored if the directory no longer exists (a worktree since
-  removed) — claude starts in the launch dir instead.
 
 ## Install
 
@@ -1519,6 +1662,14 @@ step — rename yours whenever you get to it. Both names are gitignored. When a 
 somehow has both, `.claudemux.yml` wins; when they sit at different depths, the nearer
 file wins regardless of name, so a subdirectory that carries its own config is never
 overruled from above.
+
+## Appearance: light and dark
+
+There is nothing to set. The lobby asks tmux for its client's theme (`#{client_theme}`) on
+every poll, so it follows a system that switches at sunset without a restart. The switcher
+popup and the conductor's arrival card read it when they open. Where tmux can't tell (an
+older tmux, or a terminal that doesn't report it), claudemux goes by the terminal's
+background as it was at startup. For the web pages, see **Answering from your phone**.
 
 ## Appearance: project colors
 
