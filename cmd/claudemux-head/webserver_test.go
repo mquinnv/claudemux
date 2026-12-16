@@ -380,3 +380,34 @@ func TestStartSwitchboardWebControlSuggestOn(t *testing.T) {
 		t.Errorf("suggest = %v, want true with summaries enabled and a key set", raw["suggest"])
 	}
 }
+
+// Tailscale Funnel is public, but its requests come from loopback under the
+// node's own MagicDNS name, so only tailscaled's marker header tells them
+// from `tailscale serve`.
+func TestWebGuardRefusesFunnel(t *testing.T) {
+	allow := webAllow{Suffix: "example.ts.net", ShortName: "my-mac"}
+	for _, c := range []struct {
+		name, header string
+		want         int
+	}{
+		{"serve, no marker", "", 200},
+		{"funnel", "?1", 403},
+		{"any marker value is refused", "1", 403},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newWebFleet()
+			f.publish(webTestSnapshot(), RateLimits{}, false, nil, time.Now())
+			req := httptest.NewRequest("GET", "/api/fleet", nil)
+			req.RemoteAddr = "127.0.0.1:5555"
+			req.Host = "my-mac.example.ts.net"
+			if c.header != "" {
+				req.Header.Set("Tailscale-Funnel-Request", c.header)
+			}
+			rec := httptest.NewRecorder()
+			webHandler(f, allow, nil).ServeHTTP(rec, req)
+			if rec.Code != c.want {
+				t.Errorf("status = %d, want %d (body %s)", rec.Code, c.want, rec.Body)
+			}
+		})
+	}
+}

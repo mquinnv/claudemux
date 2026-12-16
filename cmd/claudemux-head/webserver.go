@@ -123,10 +123,17 @@ func mustParseCIDR(s string) *net.IPNet {
 	return n
 }
 
+// webFunnelHeader is set by tailscaled on requests its HTTP proxy received
+// through Funnel (tailscale serve strips any copy a client sends). Funnel is
+// open to the internet, yet its requests pass the other two checks: they come
+// from loopback, under this node's own MagicDNS name. A raw TCP funnel
+// (tailscale funnel --tcp) carries no marker and cannot be recognised here.
+const webFunnelHeader = "Tailscale-Funnel-Request"
+
 // webGuard is the tailnet-only gate the design promises ("reachable on the
 // tailnet only"): it is the only thing standing between a hostile page's
 // DNS-rebinding request (or a stray port-forward) and /api/fleet, which
-// carries raw prompts. Two independent checks, both must pass, regardless
+// carries raw prompts. Independent checks, all of which must pass, regardless
 // of what address the server is bound to — LAN exposure is a spec
 // non-goal, not something the guard assumes away.
 func webGuard(next http.Handler, allow webAllow) http.Handler {
@@ -134,6 +141,11 @@ func webGuard(next http.Handler, allow webAllow) http.Handler {
 		if !webAllowedRemote(r.RemoteAddr) {
 			teardownLogf("web: refused %s %s: remote %q is not on the tailnet", r.Method, r.URL.Path, r.RemoteAddr)
 			http.Error(w, "forbidden: not on the tailnet", http.StatusForbidden)
+			return
+		}
+		if len(r.Header.Values(webFunnelHeader)) > 0 {
+			teardownLogf("web: refused %s %s: it came through Tailscale Funnel, which is public", r.Method, r.URL.Path)
+			http.Error(w, "forbidden: Tailscale Funnel is public; use tailscale serve", http.StatusForbidden)
 			return
 		}
 		if !webAllowedHost(r.Host, allow) {

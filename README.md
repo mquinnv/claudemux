@@ -736,9 +736,10 @@ tailscale serve --bg 7474      # https://<node>.<tailnet>.ts.net/
 ```
 
 > [!CAUTION]
-> Don't use `tailscale funnel` for this port. Funnel is public, and its requests arrive
-> under your node's own tailnet name, so claudemux can't tell them from `serve`. Anyone
-> with the URL could read the status page.
+> Don't use `tailscale funnel` for this port: Funnel is open to the internet, and the
+> status page has no login. claudemux refuses requests that Tailscale marks as coming
+> through Funnel, but a raw TCP funnel (`--tcp` or `--tls-terminated-tcp`) carries no mark
+> and would get through.
 
 **SSH.** With `web.listen: 127.0.0.1:7474`, `ssh -L 7474:127.0.0.1:7474 <host>` puts the
 page on `http://localhost:7474/` of the machine you connect from. No Tailscale needed.
