@@ -1179,6 +1179,10 @@ func TestTeardownArmSendFailureAborts(t *testing.T) {
 // it types: the account-dialog check.
 const deskSendLook = "capture-pane -p -t %1"
 
+// deskVimLook is the escapes-kept capture that follows it when vim mode is
+// on (fakeEndTmux pins it on): the vim NORMAL check (teardownVimGate).
+const deskVimLook = "capture-pane -p -J -t %1 -e"
+
 // A wrap-up send whose Enter fails clears the typed text and reads the box
 // back; when that clear fails too, or the box still holds the text every
 // time it is read back, the note says the text was left in the prompt.
@@ -1214,7 +1218,7 @@ func TestTeardownSendCmdEnterFailure(t *testing.T) {
 				t.Errorf("msg = %#v, want %#v", got, c.msg)
 			}
 			// The send looks at the pane first (the account-dialog check).
-			if got, want := tmuxCalls(t, log), append([]string{deskSendLook}, c.calls...); !reflect.DeepEqual(got, want) {
+			if got, want := tmuxCalls(t, log), append([]string{deskSendLook, deskVimLook}, c.calls...); !reflect.DeepEqual(got, want) {
 				t.Errorf("tmux calls = %q, want %q", got, want)
 			}
 		})
@@ -1258,7 +1262,7 @@ func TestTeardownSendCmdTextFailure(t *testing.T) {
 			if got := teardownSendCmd("%0", t.TempDir(), "/done", nil)(); got != c.msg {
 				t.Errorf("msg = %#v, want %#v", got, c.msg)
 			}
-			if got, want := tmuxCalls(t, log), append([]string{deskSendLook}, c.calls...); !reflect.DeepEqual(got, want) {
+			if got, want := tmuxCalls(t, log), append([]string{deskSendLook, deskVimLook}, c.calls...); !reflect.DeepEqual(got, want) {
 				t.Errorf("tmux calls = %q, want %q", got, want)
 			}
 		})
@@ -1306,7 +1310,7 @@ func TestTeardownSendCmdExitNotTyped(t *testing.T) {
 			if got != want {
 				t.Fatalf("msg = %#v, want %#v", got, want)
 			}
-			if calls, want := tmuxCalls(t, log), append([]string{deskSendLook}, c.calls...); !reflect.DeepEqual(calls, want) {
+			if calls, want := tmuxCalls(t, log), append([]string{deskSendLook, deskVimLook}, c.calls...); !reflect.DeepEqual(calls, want) {
 				t.Errorf("tmux calls = %q, want %q", calls, want)
 			}
 			m := teardownTestModel()
@@ -1662,7 +1666,7 @@ func TestDeskCommitCancelledBeforeEnter(t *testing.T) {
 			if got, ok := msg.(teardownSentMsg); !ok || got != c.want {
 				t.Errorf("msg = %#v, want %#v", msg, c.want)
 			}
-			if got, want := tmuxCalls(t, log), append([]string{deskSendLook}, c.calls...); !reflect.DeepEqual(got, want) {
+			if got, want := tmuxCalls(t, log), append([]string{deskSendLook, deskVimLook}, c.calls...); !reflect.DeepEqual(got, want) {
 				t.Errorf("tmux calls = %q, want %q (no Enter, then a clear)", got, want)
 			}
 			w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))

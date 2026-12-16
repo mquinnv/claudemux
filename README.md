@@ -1760,6 +1760,10 @@ clears the `claude` prompt first (a `ctrl+u`, which is a no-op on an empty line)
 keypress that lands a beat before focus reaches the status pane goes into the `claude`
 input instead, and without the clear it would have been submitted as `x/exit` — a prompt
 to the model, not a command. The same goes for a half-typed draft left in the prompt.
+With Claude Code's vim mode on and the prompt in NORMAL mode, typing would run the text as
+vim commands (`/exit` would end up submitting a stray `t`), so the status pane presses `i`
+first when the box is empty and waits for `-- INSERT --`; a NORMAL box holding a draft is
+refused with `prompt is in vim normal mode; press i in claude and try again`.
 
 The worktree the gate watches is the one **the session's working directory is in** — the
 cwd from its transcript. `claudemux -w` (or `launch.auto_worktree`, or `worktree: true`

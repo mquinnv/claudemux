@@ -1019,6 +1019,13 @@ func teardownSend(selfPane, paneDir, text string, mustRead bool, cancelled *atom
 		case accountDialogUp(out) && !accountExitSelected(out):
 			return teardownSentMsg{note: exitBlockedNote, blocked: true}
 		}
+		// A readable pane whose prompt is in vim NORMAL mode would run the
+		// text as vim commands (teardownvim.go): press i first, or refuse.
+		if err == nil {
+			if note := teardownVimGate(pane); note != "" {
+				return teardownSentMsg{note: note, keepNote: true, blocked: true}
+			}
+		}
 		var beforeEnter func() bool
 		if cancelled != nil {
 			beforeEnter = func() bool { return !cancelled.Load() }
