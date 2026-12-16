@@ -646,10 +646,10 @@ func TestConductHandoffRestoredEscortSurvivesFirstTick(t *testing.T) {
 		snoozed:  map[string]swSnooze{},
 	}
 	path := filepath.Join(t.TempDir(), "handoff.json")
-	if err := writeConductHandoff(path, c, now); err != nil {
+	if err := writeConductHandoff(path, c, false, now); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	restored, ok := readConductHandoff(path, now)
+	restored, _, ok := readConductHandoff(path, now)
 	if !ok {
 		t.Fatal("handoff not readable")
 	}
@@ -684,10 +684,10 @@ func TestConductHandoffRestoredEscortWalkAwayStillSnoozes(t *testing.T) {
 		snoozed:  map[string]swSnooze{},
 	}
 	path := filepath.Join(t.TempDir(), "handoff.json")
-	if err := writeConductHandoff(path, c, now); err != nil {
+	if err := writeConductHandoff(path, c, false, now); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	restored, ok := readConductHandoff(path, now)
+	restored, _, ok := readConductHandoff(path, now)
 	if !ok {
 		t.Fatal("handoff not readable")
 	}
@@ -725,10 +725,10 @@ func TestConductHandoffRestoredPausedObservationSurvives(t *testing.T) {
 		pausedCurWaiting: true,
 	}
 	path := filepath.Join(t.TempDir(), "handoff.json")
-	if err := writeConductHandoff(path, c, now); err != nil {
+	if err := writeConductHandoff(path, c, false, now); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	restored, ok := readConductHandoff(path, now)
+	restored, _, ok := readConductHandoff(path, now)
 	if !ok {
 		t.Fatal("handoff not readable")
 	}
@@ -758,10 +758,10 @@ func TestConductHandoffRestoredPreexistingDeferDoesNotYank(t *testing.T) {
 		pausedCurDeferred: true,
 	}
 	path := filepath.Join(t.TempDir(), "handoff.json")
-	if err := writeConductHandoff(path, c, now); err != nil {
+	if err := writeConductHandoff(path, c, false, now); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	restored, ok := readConductHandoff(path, now)
+	restored, _, ok := readConductHandoff(path, now)
 	if !ok {
 		t.Fatal("handoff not readable")
 	}
@@ -790,10 +790,10 @@ func TestConductHandoffRestoredStaleClientReadopts(t *testing.T) {
 		snoozed:  map[string]swSnooze{},
 	}
 	path := filepath.Join(t.TempDir(), "handoff.json")
-	if err := writeConductHandoff(path, c, now); err != nil {
+	if err := writeConductHandoff(path, c, false, now); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	restored, ok := readConductHandoff(path, now)
+	restored, _, ok := readConductHandoff(path, now)
 	if !ok {
 		t.Fatal("handoff not readable")
 	}

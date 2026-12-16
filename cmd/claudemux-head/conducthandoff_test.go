@@ -24,10 +24,10 @@ func handoffFixture(now time.Time) conductor {
 func TestConductHandoffRoundTrip(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	path := filepath.Join(t.TempDir(), "handoff.json")
-	if err := writeConductHandoff(path, handoffFixture(now), now); err != nil {
+	if err := writeConductHandoff(path, handoffFixture(now), false, now); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	got, ok := readConductHandoff(path, now.Add(time.Second))
+	got, _, ok := readConductHandoff(path, now.Add(time.Second))
 	if !ok {
 		t.Fatal("read: ok=false, want true")
 	}
@@ -56,16 +56,16 @@ func TestConductHandoffRoundTrip(t *testing.T) {
 func TestConductHandoffIsOneShot(t *testing.T) {
 	now := time.Now()
 	path := filepath.Join(t.TempDir(), "handoff.json")
-	if err := writeConductHandoff(path, handoffFixture(now), now); err != nil {
+	if err := writeConductHandoff(path, handoffFixture(now), false, now); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if _, ok := readConductHandoff(path, now); !ok {
+	if _, _, ok := readConductHandoff(path, now); !ok {
 		t.Fatal("first read: ok=false, want true")
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("file still present after read: err=%v", err)
 	}
-	if _, ok := readConductHandoff(path, now); ok {
+	if _, _, ok := readConductHandoff(path, now); ok {
 		t.Error("second read: ok=true, want false")
 	}
 }
@@ -75,10 +75,10 @@ func TestConductHandoffIsOneShot(t *testing.T) {
 func TestConductHandoffExpires(t *testing.T) {
 	now := time.Now()
 	path := filepath.Join(t.TempDir(), "handoff.json")
-	if err := writeConductHandoff(path, handoffFixture(now), now); err != nil {
+	if err := writeConductHandoff(path, handoffFixture(now), false, now); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if _, ok := readConductHandoff(path, now.Add(conductHandoffTTL+time.Second)); ok {
+	if _, _, ok := readConductHandoff(path, now.Add(conductHandoffTTL+time.Second)); ok {
 		t.Error("expired handoff: ok=true, want false")
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -87,7 +87,7 @@ func TestConductHandoffExpires(t *testing.T) {
 }
 
 func TestConductHandoffMissing(t *testing.T) {
-	if _, ok := readConductHandoff(filepath.Join(t.TempDir(), "nope.json"), time.Now()); ok {
+	if _, _, ok := readConductHandoff(filepath.Join(t.TempDir(), "nope.json"), time.Now()); ok {
 		t.Error("missing handoff: ok=true, want false")
 	}
 }
@@ -104,5 +104,21 @@ func TestConductorFieldsAreAccountedForInHandoff(t *testing.T) {
 	const accountedFor = 8
 	if got := reflect.TypeOf(conductor{}).NumField(); got != accountedFor {
 		t.Fatalf("conductor has %d fields, the handoff accounts for %d — decide whether the new field belongs in writeConductHandoff/readConductHandoff (and in this count) before changing this number", got, accountedFor)
+	}
+}
+
+// Standby rides the handoff, so a lobby left in standby can take a rebuilt
+// binary without coming back up conducting.
+func TestConductHandoffCarriesStandby(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	for _, want := range []bool{true, false} {
+		path := filepath.Join(t.TempDir(), "handoff.json")
+		if err := writeConductHandoff(path, handoffFixture(now), want, now); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		_, got, ok := readConductHandoff(path, now)
+		if !ok || got != want {
+			t.Errorf("standby %v: read back %v (ok=%v)", want, got, ok)
+		}
 	}
 }

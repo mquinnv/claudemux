@@ -990,7 +990,6 @@ func TestSwitchboardShouldAutoRestart(t *testing.T) {
 		t.Error("replaced binary must restart a parked lobby")
 	}
 	for _, tweak := range []func(*swModel){
-		func(m *swModel) { m.standby = true },
 		func(m *swModel) { m.creating = true },
 		func(m *swModel) { m.createBusy = true },
 		func(m *swModel) { m.deferring = true },
@@ -1018,6 +1017,14 @@ func TestSwitchboardShouldAutoRestart(t *testing.T) {
 		if !mm.shouldAutoRestart(now) {
 			t.Errorf("phase %v must not block a rebuilt binary", phase)
 		}
+	}
+	// Nor is standby: the handoff carries it. Gating on it left a lobby in
+	// standby on a days-old binary, web remote included.
+	mm := newSwModel("%1")
+	mm.launchBin, mm.launchBinOK = stamp, true
+	mm.standby = true
+	if !mm.shouldAutoRestart(now) {
+		t.Error("standby must not block a rebuilt binary")
 	}
 }
 
@@ -1054,10 +1061,10 @@ func TestSwitchboardShouldAutoRestartLiveSnooze(t *testing.T) {
 	// And the snooze must actually survive the trip, or the escort the old gate
 	// was protecting against happens anyway.
 	path := filepath.Join(t.TempDir(), "handoff.json")
-	if err := writeConductHandoff(path, m.cond, now); err != nil {
+	if err := writeConductHandoff(path, m.cond, false, now); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	got, ok := readConductHandoff(path, now)
+	got, _, ok := readConductHandoff(path, now)
 	if !ok {
 		t.Fatal("handoff not readable")
 	}

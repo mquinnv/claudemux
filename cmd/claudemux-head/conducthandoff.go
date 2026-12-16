@@ -42,6 +42,13 @@ type rawConductHandoff struct {
 	// it a session the user walked into already deferred would read as a
 	// fresh defer on the replacement's first tick, and move them on.
 	PausedCurDeferred bool `json:"paused_cur_deferred"`
+	// Standby is the lobby's conduct/standby mode. It lives on swModel, not
+	// the conductor, but it has to survive the exec the same way: a restart
+	// that dropped it turned a deliberately standing-by lobby back into a
+	// conducting one, so shouldAutoRestart waited for standby to end — and a
+	// lobby left in standby ran a days-old binary (and served a days-old web
+	// remote) indefinitely.
+	Standby bool `json:"standby"`
 }
 
 // defaultConductHandoffPath matches the other head state files
@@ -61,7 +68,7 @@ func defaultConductHandoffPath() string {
 // writeConductHandoff records c for the process about to replace this one.
 // Best effort by contract: a failure costs the snoozes, not the restart, so
 // callers ignore the error.
-func writeConductHandoff(path string, c conductor, now time.Time) error {
+func writeConductHandoff(path string, c conductor, standby bool, now time.Time) error {
 	if path == "" {
 		return nil
 	}
@@ -75,6 +82,7 @@ func writeConductHandoff(path string, c conductor, now time.Time) error {
 		PausedCurWaiting:  c.pausedCurWaiting,
 		PausedHandedBack:  c.pausedHandedBack,
 		PausedCurDeferred: c.pausedCurDeferred,
+		Standby:           standby,
 	}
 	for name, sn := range c.snoozed {
 		raw.Snoozed[name] = rawSnooze{Since: sn.since.Unix(), At: sn.at.Unix()}
@@ -104,23 +112,23 @@ func writeConductHandoff(path string, c conductor, now time.Time) error {
 // snoozing, so the user could skip that session and be escorted straight
 // back into it. Carrying the client keeps resolveClient's first tick a no-op
 // when the client is still live, so the restored escort survives intact.
-func readConductHandoff(path string, now time.Time) (conductor, bool) {
+func readConductHandoff(path string, now time.Time) (c conductor, standby bool, ok bool) {
 	if path == "" {
-		return conductor{}, false
+		return conductor{}, false, false
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return conductor{}, false
+		return conductor{}, false, false
 	}
 	_ = os.Remove(path)
 	var raw rawConductHandoff
 	if err := json.Unmarshal(b, &raw); err != nil {
-		return conductor{}, false
+		return conductor{}, false, false
 	}
 	if at := time.Unix(raw.At, 0); now.Sub(at) > conductHandoffTTL || now.Before(at) {
-		return conductor{}, false
+		return conductor{}, false, false
 	}
-	c := newConductor()
+	c = newConductor()
 	c.phase = swPhase(raw.Phase)
 	c.client = raw.Client
 	c.escortee = raw.Escortee
@@ -131,5 +139,5 @@ func readConductHandoff(path string, now time.Time) (conductor, bool) {
 	for name, sn := range raw.Snoozed {
 		c.snoozed[name] = swSnooze{since: time.Unix(sn.Since, 0), at: time.Unix(sn.At, 0)}
 	}
-	return c, true
+	return c, raw.Standby, true
 }

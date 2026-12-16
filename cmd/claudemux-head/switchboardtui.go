@@ -815,7 +815,7 @@ func (m swModel) webSnapshot() swSnapshot {
 
 // shouldAutoRestart reports whether this poll may re-exec into a rebuilt
 // binary. The in-memory state that cannot survive a re-exec is the transient
-// UI: standby, the create prompt, an in-flight create, the defer prompt, a
+// UI: the create prompt, an in-flight create, the defer prompt, a
 // fleet-restart sweep whose sends run in a goroutine outside this model, and
 // a restore offer being picked or actively launching sessions. Those still
 // hold the gate shut — startRestore archives every offered record before the
@@ -831,10 +831,12 @@ func (m swModel) webSnapshot() swSnapshot {
 // snoozes live indefinitely, so the gate never opened and the lobby ran a
 // binary eight days older than the fleet's heads. writeConductHandoff carries
 // phase, the driven client, escortee, snoozes and the paused observation
-// across the exec instead.
+// across the exec instead. Standby went the same way, for the same reason: a
+// lobby left in standby never upgraded (nor its web remote); the handoff now
+// carries it too.
 func (m *swModel) shouldAutoRestart(now time.Time) bool {
 	restoring := m.restore != nil && (m.restore.busy || m.restore.picking)
-	return !m.standby && !m.creating && !m.finding && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
+	return !m.creating && !m.finding && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
 		m.launchBinOK && binChanged(m.launchBin, now)
 }
 
@@ -2656,8 +2658,9 @@ func runSwitchboard(stderr io.Writer) int {
 	// conductor state on the way out, seconds ago. Adopt it so the snoozes and
 	// the escort survive an upgrade; anything stale is ignored and removed by
 	// readConductHandoff itself.
-	if c, ok := readConductHandoff(defaultConductHandoffPath(), time.Now()); ok {
+	if c, standby, ok := readConductHandoff(defaultConductHandoffPath(), time.Now()); ok {
 		m.cond = c
+		m.standby = standby
 	}
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	// A defer from the glasses goes through Update like the lobby's own key;
@@ -2676,7 +2679,7 @@ func runSwitchboard(stderr io.Writer) int {
 	// terminal is restored before the replacement starts, and a failed
 	// exec leaves the pane open with the reason visible.
 	if fm, ok := final.(swModel); ok && fm.restart {
-		_ = writeConductHandoff(defaultConductHandoffPath(), fm.cond, time.Now())
+		_ = writeConductHandoff(defaultConductHandoffPath(), fm.cond, fm.standby, time.Now())
 		web.stop()
 		restartSelf(stderr)
 		return 1
