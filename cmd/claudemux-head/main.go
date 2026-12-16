@@ -17,7 +17,7 @@ var version = "dev"
 // must be kept in step with the dispatch chain at the top of main — a
 // subcommand added there but not here becomes a usage error, which
 // TestKnownSubcommandsAreAccepted is what catches.
-var knownSubcommands = []string{"version", "config", "boot", "hook", "switchboard", "onboard", "banner", "project", "statusline", "defer"}
+var knownSubcommands = []string{"version", "config", "boot", "hook", "switchboard", "onboard", "banner", "switcher", "project", "statusline", "defer"}
 
 // unknownSubcommand reports a first argument that reads as a subcommand — a
 // bare word, not a flag — that this binary does not implement. Anything
@@ -120,6 +120,11 @@ func main() {
 	// `banner` runs inside the switchboard's display-popup (see banner.go).
 	if len(os.Args) > 1 && os.Args[1] == "banner" {
 		os.Exit(runBanner(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
+	// `switcher` is the Cmd+Shift+S session-picker popup (see switchertui.go).
+	if len(os.Args) > 1 && os.Args[1] == "switcher" {
+		os.Exit(runSwitcher(os.Args[2:], os.Stderr))
 	}
 
 	// `defer` is run by agents (the handoff skill) to mark their own session
