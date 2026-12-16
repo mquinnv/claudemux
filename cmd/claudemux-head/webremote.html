@@ -629,6 +629,22 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   body.sv main { padding-top: 14px; }
+  /* The window is the terminal: the head pinned at the top, the answers,
+     composer and key footer pinned at the bottom, and the screen takes all
+     the height between them. main is exactly the room above the fixed
+     composer; only a window too short for it scrolls (the head stays). */
+  body.sv main {
+    display: flex; flex-direction: column; align-items: stretch;
+    height: 100vh; height: 100dvh; min-height: 0;
+  }
+  body.sv main > * { flex: none; }
+  body.sv main > .screen-card { flex: 1 1 0; min-height: 160px; display: flex; flex-direction: column; }
+  body.sv main > .screen-card > .screen-bar { flex: none; }
+  body.sv main > .screen-card > .screen, body.sv main > .screen-card > .screen.tall {
+    flex: 1 1 0; min-height: 0; max-height: none;
+  }
+  body.sv .sv-answers { max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; }
+  body.sv .sv-answers > .section-label:first-child { margin-top: .75em; }
   /* The session view is the terminal: its column takes the whole window,
      as the switchboard does, so a pane as wide as the terminal it lives in
      fits without wrapping (a 1200px column wrapped tables into a mess). */
@@ -642,6 +658,13 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
     padding: 2px 1ch; margin: 0 0 .75em; font-size: inherit;
   }
   body.sv .next-bar button { border-radius: 0; background: var(--sw-wait); color: var(--sw-ink); padding: 0 1ch; font: inherit; font-weight: 700; }
+  /* Pinned to the window's top: the page scrolls under it. The negative
+     margin takes in main's top padding so nothing shows above it. */
+  body.sv .sv-top {
+    position: sticky; top: 0; z-index: 6; display: flow-root;
+    background: var(--sw-bg); margin-top: -14px; padding-top: 14px;
+  }
+  body.sv .sv-top .next-bar { position: static; }
   .sv-head { white-space: pre; padding: 0 1ch .5em; border-bottom: 1px solid var(--sw-border); margin-bottom: .75em; }
   .sv-head[style*="--proj"] { background: color-mix(in srgb, var(--proj) 38%, var(--sw-bg)); border-bottom: 2px solid var(--proj); padding-top: .4em; }
   .sv-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
@@ -696,7 +719,10 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   body.sv .keynum {
     width: auto; height: auto; border-radius: 0; padding: 0 1ch; background: var(--sw-wait); color: var(--sw-ink); font-weight: 700;
   }
-  body.sv .suggestions { gap: 2px; }
+  /* Side by side as the width allows, so a handful fits without a scroll. */
+  body.sv .suggestions { display: grid; grid-template-columns: repeat(auto-fill, minmax(48ch, 1fr)); gap: 2px 2ch; }
+  body.sv .suggestions > :not(.sugg) { grid-column: 1 / -1; }
+  body.sv .sugg { min-width: 0; }
   body.sv .sugg-send { min-height: 0; display: grid; grid-template-columns: auto 1fr; column-gap: 1ch; }
   body.sv .sugg-send > .keynum { grid-row: span 2; align-self: start; }
   body.sv .sugg-send > :not(.keynum) { grid-column: 2; }
@@ -1815,10 +1841,11 @@ function renderAnsi(pre, text) {
 // ways out, Wake, Undefer and Edit blocker.
 function renderSleeper(s) {
   const m = document.createDocumentFragment();
-  apiBanner(m);
-  nextBar(m, s);
   const wide = WIDE.matches;
-  if (wide) m.append(svHead(s));
+  const top = wide ? el('div', 'sv-top') : m;
+  apiBanner(top);
+  nextBar(top, s);
+  if (wide) { top.append(svHead(s)); m.append(top); }
   const card = el('div', 'card');
   const head = el('div', 'sess-head');
   head.append(swatch(s.color));
@@ -1883,18 +1910,21 @@ function renderDetail() {
   // m goes above the screen, after below it.
   const m = document.createDocumentFragment();
   const after = document.createDocumentFragment();
-  apiBanner(m);
+  const wide = WIDE.matches;
+  // Wide: the banners, the next-waiting bar and the session head stay
+  // pinned to the top of the window (.sv-top) while the rest scrolls.
+  const top = wide ? el('div', 'sv-top') : m;
+  apiBanner(top);
   // A failed refresh is always shown: with an older payload on screen it
   // says how old; with none it says we're retrying.
   if (S.detailError) {
     const when = d && S.detailAt ? new Date(S.detailAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
-    m.append(el('div', 'banner', 'Refresh failed: ' + S.detailError + (when ? ' — showing the screen from ' + when : ' — retrying')));
+    top.append(el('div', 'banner', 'Refresh failed: ' + S.detailError + (when ? ' — showing the screen from ' + when : ' — retrying')));
   }
   const detailErr = !d && !!S.detailError;
-  nextBar(m, s);
-  const wide = WIDE.matches;
+  nextBar(top, s);
   // Wide: the session head's lines over the screen, in place of the card.
-  if (wide) m.append(svHead(ds));
+  if (wide) { top.append(svHead(ds)); m.append(top); }
 
   const card = el('div', 'card');
   const head = el('div', 'sess-head');
@@ -2121,7 +2151,10 @@ function renderDetail() {
   // around it, then hold the window where it was.
   Array.from(main.childNodes).forEach(n => { if (n !== keep) n.remove(); });
   main.insertBefore(m, keep);
-  main.append(after);
+  // Wide: the answers sit in one block pinned under the screen, scrolling
+  // inside itself when they outgrow it (see body.sv .sv-answers).
+  if (wide) { const ans = el('div', 'sv-answers'); ans.append(after); main.append(ans); }
+  else main.append(after);
   if (window.scrollY !== winY) window.scrollTo(0, winY);
 
   renderComposer(ds);
