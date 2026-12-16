@@ -17,7 +17,7 @@ Names a person types or reads change. Each old name keeps working.
 | Launcher | `ondeck` | `claudemux` (symlink) |
 | Head binary | `ondeck-head` | `claudemux-head` (symlink) |
 | Config directory | `~/.config/ondeck` | `~/.config/claudemux` |
-| Project file | `.ondeck.yml` | `.claudemux.yml`, then `.project.yml` |
+| Project file | `.project.yml` | `.claudemux.yml`, which wins when a directory has both |
 | Documented env vars | `ONDECK_*` | `CLAUDEMUX_*` |
 | Handoff skill | `ondeck-handoff` | removed when it is our own copy |
 | Go module, command directory | `github.com/mquinnv/ondeck`, `cmd/ondeck-head` | none |
@@ -26,6 +26,12 @@ Names a person types or reads change. Each old name keeps working.
 **Nothing on disk is moved or copied.** The new location is used when it exists,
 otherwise the old one when that exists, otherwise the new one. `env` in the
 config directory can be a 1Password-mounted pipe, which cannot be moved.
+
+**The project file goes back to `.project.yml`** (user decision, 2026-12-16,
+reversing c11e129). The name carries no brand, so it never needs renaming again,
+and every released version already reads it. `.claudemux.yml` is deprecated but
+still read first, because some projects keep local settings in it beside a
+committed `.project.yml`. There is no `.ondeck.yml`.
 
 ## Rename: what stays
 
