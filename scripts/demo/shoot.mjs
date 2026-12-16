@@ -13,7 +13,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { BIN, LIGHT, ROOT, SOCK, THEME, demoEnv, demoSetting, remoteToken, tmux, webURL } from './env.mjs';
+import { BIN, LIGHT, ROOT, SOCK, TERM_BG, TERM_FG, THEME, demoEnv, demoSetting, remoteToken, tmux, webURL } from './env.mjs';
 import { composite, page, parse, rowsToHTML, trimRows } from './ansi2html.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -68,6 +68,40 @@ async function waitForPane(target, needle, ms = 8000) {
     await sleep(150);
   }
   throw new Error(`timed out waiting for "${needle}" in ${target}`);
+}
+
+// attachOuter starts a second, outer tmux server whose only pane is a real
+// client of the demo server, attached to target and sized w by h. tmux draws
+// popups only on a client, so this is how the popup shots see them. It
+// returns a runner for the outer server; call outer('kill-server') when done.
+function attachOuter(target, w, h) {
+  const outer = (...args) => execFileSync(path.join(BIN, 'tmux'), ['-L', `${SOCK}-outer`, ...args], { encoding: 'utf8', env: demoEnv() }).replace(/\n$/, '');
+  // The outer pane takes the run's terminal colours, so the inner client
+  // reads the theme (#{client_theme}) a real light or dark terminal gives it.
+  outer('-f', path.join(ROOT, 'tmux.conf'), 'start-server', ';',
+    'set-option', '-g', 'window-style', `bg=${TERM_BG},fg=${TERM_FG}`, ';',
+    'new-session', '-d', '-s', 'client', '-x', String(w), '-y', String(h),
+    `TMUX= exec ${path.join(BIN, 'tmux')} -L ${SOCK} attach -t ${target}`);
+  return outer;
+}
+
+// firstClient waits for the outer server's client to show up on the demo server.
+async function firstClient() {
+  for (let i = 0; i < 40; i++) {
+    const c = tmux('list-clients', '-F', '#{client_name}');
+    if (c) return c.split('\n')[0];
+    await sleep(150);
+  }
+  throw new Error('no client attached for a popup shot');
+}
+
+// waitForOuter polls the outer client's screen for needle.
+async function waitForOuter(outer, needle, failure, ms = 8000) {
+  const end = Date.now() + ms;
+  while (!outer('capture-pane', '-p', '-t', '=client:').includes(needle)) {
+    if (Date.now() > end) throw new Error(failure);
+    await sleep(150);
+  }
 }
 
 const shots = {
@@ -174,21 +208,12 @@ const shots = {
   },
   // The session switcher popup over a session. capture-pane never sees a
   // popup, so a real client attaches from a pane of a second, outer tmux
-  // server and the shot is that pane. Last, because it attaches a client.
+  // server and the shot is that pane. Near the end, because it attaches a client.
   async switcher(browser) {
-    const outer = (...args) => execFileSync(path.join(BIN, 'tmux'), ['-L', `${SOCK}-outer`, ...args], { encoding: 'utf8', env: demoEnv() }).replace(/\n$/, '');
     const [w, h] = tmux('display-message', '-p', '-t', '=billing-service:', '#{window_width} #{window_height}').split(' ').map(Number);
-    outer('-f', path.join(ROOT, 'tmux.conf'), 'new-session', '-d', '-s', 'client', '-x', String(w), '-y', String(h),
-      `TMUX= exec ${path.join(BIN, 'tmux')} -L ${SOCK} attach -t =docs-site`);
+    const outer = attachOuter('=docs-site', w, h);
     try {
-      const client = await (async () => {
-        for (let i = 0; i < 40; i++) {
-          const c = tmux('list-clients', '-F', '#{client_name}');
-          if (c) return c.split('\n')[0];
-          await sleep(150);
-        }
-        throw new Error('no client attached for the switcher shot');
-      })();
+      const client = await firstClient();
       // Visit a few sessions so the list has a most-recent-first order.
       for (const s of ['infra', 'docs-site', 'mobile-app', 'acme-api', 'billing-service']) {
         tmux('switch-client', '-c', client, '-t', `=${s}`);
@@ -201,14 +226,32 @@ const shots = {
       if (e.code !== 'ETIMEDOUT') { outer('kill-server'); throw e; }
     }
     try {
-      const end = Date.now() + 8000;
-      while (!outer('capture-pane', '-p', '-t', '=client:').includes('Switch session')) {
-        if (Date.now() > end) throw new Error('the switcher popup never drew');
-        await sleep(150);
-      }
+      await waitForOuter(outer, 'Switch session', 'the switcher popup never drew');
       await sleep(500);
       const text = outer('capture-pane', '-p', '-e', '-N', '-t', '=client:');
       await shootHTML(browser, page(rowsToHTML(parse(text, w, h)), { title: 'ondeck — billing-service', fontSize: 12.5 }), 'switcher.png');
+    } finally {
+      outer('kill-server');
+    }
+  },
+  // The arrival card. A client that comes to the lobby is the one the
+  // conductor drives: it carries it to the head of the queue (acme-api) and
+  // shows the scoreboard popup there for two seconds. The popup needs a real
+  // client, attached the same way as for the switcher. Last, because from
+  // then on the conductor drives that client.
+  async arrival(browser) {
+    const [w, h] = tmux('display-message', '-p', '-t', '=acme-api:', '#{window_width} #{window_height}').split(' ').map(Number);
+    const outer = attachOuter('=switchboard', w, h);
+    try {
+      // The card's stats line ("% context") is the last thing it prints.
+      await waitForOuter(outer, '% context', 'the arrival card never drew', 15000);
+      await sleep(300);
+      const text = outer('capture-pane', '-p', '-e', '-N', '-t', '=client:');
+      if (!text.includes('NOW UP')) throw new Error('the arrival card closed before the shot');
+      // acme-api's head is a stand-in that draws nothing, so the shot starts
+      // below it: Claude and the shell, with the card over them.
+      const below = Math.min(...tmux('list-panes', '-t', '=acme-api:', '-F', '#{pane_top}').split('\n').map(Number).filter((t) => t > 0));
+      await shootHTML(browser, page(rowsToHTML(parse(text, w, h).slice(below)), { title: 'ondeck — acme-api', fontSize: 12.5 }), 'arrival.png');
     } finally {
       outer('kill-server');
     }

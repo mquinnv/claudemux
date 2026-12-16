@@ -122,10 +122,14 @@ function css(st) {
   let bgc = st.bg || '';
   if (st.reverse) { [fgc, bgc] = [bgc || DEFAULT_BG, fgc]; }
   const out = [];
-  if (fgc !== DEFAULT_FG) out.push(`color:${fgc}`);
-  if (bgc) out.push(`background:${bgc}`);
+  // Faint text fades its colour only. Opacity would fade the cell's
+  // background too, and a faint run on a popup would show as a lighter patch.
+  if (st.dim) out.push(`color:color-mix(in srgb,${fgc} 60%,transparent)`);
+  else if (fgc !== DEFAULT_FG) out.push(`color:${fgc}`);
+  // background-color, not the shorthand: a vertical rule's line is its
+  // background-image (.vb), which the shorthand would erase.
+  if (bgc) out.push(`background-color:${bgc}`);
   if (st.bold) out.push('font-weight:700');
-  if (st.dim) out.push('opacity:.6');
   if (st.italic) out.push('font-style:italic');
   if (st.underline || st.strike) out.push(`text-decoration:${st.underline ? 'underline' : ''} ${st.strike ? 'line-through' : ''}`);
   return out.join(';');
@@ -220,6 +224,8 @@ export function page(rowsHTML, { title = '', fontSize = 13 } = {}) {
   .t{position:absolute;left:0;right:0;text-align:center;font:600 12.5px -apple-system,system-ui,sans-serif;color:${CHROME.title};pointer-events:none}
   .term{padding:12px 14px 14px;font-family:Menlo,"SF Mono",ui-monospace,monospace;font-size:${fontSize}px;line-height:1.3;color:${DEFAULT_FG};white-space:pre}
   .ln{height:1.3em}
+  /* Full-height cells, so a background fills the line spacing too. */
+  .ln>span{display:inline-block;height:1.3em;vertical-align:top}
   .w1,.w2{display:inline-block;text-align:center;overflow:visible;vertical-align:top}
   .w1{width:1ch}.w2{width:2ch}
   .vb{height:1.3em;background:linear-gradient(currentColor,currentColor) center/1px 100% no-repeat}

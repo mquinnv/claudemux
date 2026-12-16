@@ -1,13 +1,34 @@
 # ondeck
 
-**Run ten Claude Code sessions without losing track of any of them.** ondeck puts
-each session in its own tmux workspace, watches them all from one lobby, and takes you
-straight to whichever one is waiting on you.
+Most tools for running many Claude Code sessions show you a list, and you go and look.
+ondeck takes you there. When a session needs you, your terminal moves to it. Answer,
+and it moves to the next.
+
+Each session runs in its own tmux workspace: Claude, a shell, and a status bar above
+them. One lobby watches them all and keeps the queue.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/lobby-light.png">
   <img src="docs/screenshots/lobby.png" alt="The switchboard: every session's state, PR, account and context on one screen">
 </picture>
+
+### Why this one
+
+The popular tools I checked notify you or give you a key to press. ondeck moves your
+terminal for you, in a fixed order: marked sessions first, then ones finishing up,
+then the longest waiting. Move yourself and it stops until you return to the lobby.
+
+Defer takes a blocked session out of your queue. A defer linked to another session ends
+by itself when that one is done, nudges Claude and wakes the session if it was asleep.
+
+The terminal, a phone, a desktop browser and Even G2 glasses all walk the same queue,
+served by the lobby over your tailnet with no relay.
+
+The lobby shows every account's 5-hour and weekly meters side by side.
+
+For a few sessions and no setup, Claude Code's own agent view may be enough. For agents
+besides Claude, native Windows, or a phone app with push notifications, other tools
+fit better.
 
 ### See every session at a glance
 
@@ -19,9 +40,16 @@ the bottom previews the selected session's screen.
 
 ### The conductor brings you to whoever needs you next
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/arrival-light.png">
+  <img src="docs/screenshots/arrival.png" alt="The arrival card over a session the conductor just brought you to: the session now up, the one on deck, its topic, model and context">
+</picture>
+
 Leave the lobby conducting and it carries your terminal to the next session waiting on
 input, in order: sessions you marked first, then sessions finishing up, then oldest
 first. Answer, and it moves you on. Switch away yourself and it waits until you come back.
+Each arrival shows a card for two seconds: the session you landed in, the one on deck
+after it, and what it is working on.
 
 ### Jump anywhere, and undo a close
 
@@ -84,7 +112,7 @@ The lobby can serve a remote over your tailnet
 a live view of each session's screen, answer buttons for questions and permission prompts, and
 suggested replies drafted by Haiku. It is laid out for a phone held in one hand. On a desktop browser it shows
 the switchboard itself, with the same keys as the terminal, and announces each conductor
-move with the train. A companion app for Even G2 glasses walks the same
+move with the same arrival card. A companion app for Even G2 glasses walks the same
 queue with a ring tap. Teammates can get a read-only status page instead, which cannot
 type into anything.
 
@@ -959,8 +987,8 @@ For each waiting session it shows:
 
 **On a wide screen** the same page is the switchboard instead: the lobby's rows, meters
 and preview, and a session view with the live screen. The browser runs its own conductor
-by the lobby's rules, and the train announces each move. The keys are the lobby's
-(`Space`, `j`/`k`, `Enter`, `d`/`D`, `s`/`S`, `p`, `v`, `/`, `n`/`N`). In a session view,
+by the lobby's rules, and the arrival card (`conductor.banner`) announces each move.
+The keys are the lobby's (`Space`, `j`/`k`, `Enter`, `d`/`D`, `s`/`S`, `p`, `v`, `/`, `n`/`N`). In a session view,
 `1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc` dismisses an
 open dialog or else skips, `j`/`k` step through the sessions, `p` opens the parent
 session, `o` its pull request, `x` wraps up (again to close once ready), `X` twice closes

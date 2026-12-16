@@ -68,3 +68,4 @@ All names, projects, PRs and accounts live in `fleet.mjs`.
 | `remote-desktop.png` | The remote in a desktop browser, on an idle session |
 | `remote-phone.png` | The phone remote on a permission prompt |
 | `web-new-session.png` | The remote's new-session picker |
+| `arrival.png` | The arrival card: a client that comes to the lobby is carried to the head of the queue, and the scoreboard popup names where it landed and who is on deck. Attached from a second tmux server, like the switcher. The stand-in head draws nothing, so the shot starts below it |
