@@ -134,6 +134,9 @@ func TestWebGuardCloudflareAccess(t *testing.T) {
 	}
 	valid := with(func(map[string]any) {})
 	other := newAccessTestKey(t, "k1") // same kid, different key
+	rayWith := func(tok string) map[string]string {
+		return map[string]string{"Cf-Ray": "8f00-IAD", "Cf-Access-Jwt-Assertion": tok}
+	}
 
 	for _, c := range []struct {
 		name   string
@@ -158,6 +161,18 @@ func TestWebGuardCloudflareAccess(t *testing.T) {
 		})}, want: 403},
 		{name: "signed by another key", host: accessTestHost, hdr: map[string]string{"Cf-Access-Jwt-Assertion": signAccessToken(t, other, accessClaims(srv.URL))}, want: 403},
 		{name: "alg none", host: accessTestHost, hdr: map[string]string{"Cf-Access-Jwt-Assertion": unsignedAccessToken(accessClaims(srv.URL))}, want: 403},
+		{name: "rewritten host, garbage token", host: "localhost:7474", hdr: rayWith("not.a.jwt"), want: 403},
+		{name: "rewritten host, expired", host: "localhost:7474", hdr: rayWith(with(func(c map[string]any) {
+			c["exp"] = time.Now().Add(-time.Minute).Unix()
+		})), want: 403},
+		{name: "rewritten host, wrong aud", host: "localhost:7474", hdr: rayWith(with(func(c map[string]any) {
+			c["aud"] = []string{"some-other-app"}
+		})), want: 403},
+		{name: "rewritten host, wrong iss", host: "localhost:7474", hdr: rayWith(with(func(c map[string]any) {
+			c["iss"] = "https://other-team.cloudflareaccess.com"
+		})), want: 403},
+		{name: "rewritten host, signed by another key", host: "localhost:7474", hdr: rayWith(signAccessToken(t, other, accessClaims(srv.URL))), want: 403},
+		{name: "rewritten host, alg none", host: "localhost:7474", hdr: rayWith(unsignedAccessToken(accessClaims(srv.URL))), want: 403},
 		{name: "rewritten host, Cf-Ray, no token", host: "localhost:7474", hdr: map[string]string{"Cf-Ray": "8f00-IAD"}, want: 403},
 		{name: "rewritten host, Cf-Connecting-Ip, no token", host: "localhost:7474", hdr: map[string]string{"Cf-Connecting-Ip": "203.0.113.9"}, want: 403},
 		{name: "rewritten host, Cf-Ray, valid token", host: "localhost:7474", hdr: map[string]string{"Cf-Ray": "8f00-IAD", "Cf-Access-Jwt-Assertion": valid}, want: 200},
@@ -223,12 +238,11 @@ func TestWebGuardCloudflareAccessBody(t *testing.T) {
 }
 
 func TestAccessVerifierKeys(t *testing.T) {
-	k1 := newAccessTestKey(t, "k1")
-	srv := newAccessKeyServer(t, k1)
-	v := newAccessVerifier(accessTestConfig(), srv.URL)
-	tok := signAccessToken(t, k1, accessClaims(srv.URL))
-
 	t.Run("key server down, then up", func(t *testing.T) {
+		k1 := newAccessTestKey(t, "k1")
+		srv := newAccessKeyServer(t, k1)
+		v := newAccessVerifier(accessTestConfig(), srv.URL)
+		tok := signAccessToken(t, k1, accessClaims(srv.URL))
 		srv.down.Store(true)
 		start := time.Now()
 		if err := v.verify(context.Background(), tok); err == nil {
@@ -244,13 +258,43 @@ func TestAccessVerifierKeys(t *testing.T) {
 	})
 
 	t.Run("key added after the first verification", func(t *testing.T) {
-		if err := v.verify(context.Background(), tok); err != nil {
+		k1 := newAccessTestKey(t, "k1")
+		srv := newAccessKeyServer(t, k1)
+		v := newAccessVerifier(accessTestConfig(), srv.URL)
+		if err := v.verify(context.Background(), signAccessToken(t, k1, accessClaims(srv.URL))); err != nil {
 			t.Fatalf("first verify: %v", err)
 		}
 		k2 := newAccessTestKey(t, "k2")
 		srv.add(k2)
 		if err := v.verify(context.Background(), signAccessToken(t, k2, accessClaims(srv.URL))); err != nil {
 			t.Fatalf("verify with the rotated key: %v", err)
+		}
+	})
+
+	// A key server that accepts the connection and never answers must
+	// still give a refusal within the deadline.
+	t.Run("key server hangs", func(t *testing.T) {
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}))
+		t.Cleanup(srv.Close)
+		t.Cleanup(func() { close(release) }) // runs before srv.Close
+		v := newAccessVerifier(accessTestConfig(), srv.URL)
+		if v.timeout != accessVerifyTimeout || v.timeout >= 5*time.Second {
+			t.Fatalf("default timeout = %s, want accessVerifyTimeout, under 5s", v.timeout)
+		}
+		v.timeout = 200 * time.Millisecond
+		k := newAccessTestKey(t, "k1")
+		start := time.Now()
+		if err := v.verify(context.Background(), signAccessToken(t, k, accessClaims(srv.URL))); err == nil {
+			t.Fatal("verify succeeded with a hanging key server")
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("verify took %s with a hanging key server, want about the 200ms deadline", d)
 		}
 	})
 }

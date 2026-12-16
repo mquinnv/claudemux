@@ -35,6 +35,9 @@ func (c CloudflareAccessConfig) validate() error {
 		if strings.TrimSpace(k.val) == "" {
 			return fmt.Errorf("web.cloudflare_access.%s is missing: hostname, team and aud go together", k.name)
 		}
+		if strings.TrimSpace(k.val) != k.val {
+			return fmt.Errorf("web.cloudflare_access.%s is %q: remove the spaces around it", k.name, k.val)
+		}
 	}
 	if strings.ContainsAny(c.Team, "./") {
 		return fmt.Errorf("web.cloudflare_access.team is %q: give the team name only, like \"my-team\" for https://my-team.cloudflareaccess.com", c.Team)
@@ -48,6 +51,10 @@ func (c CloudflareAccessConfig) validate() error {
 // accessKeyTimeout bounds one fetch of the team's signing keys.
 const accessKeyTimeout = 5 * time.Second
 
+// accessVerifyTimeout bounds one verify, so a key server that hangs still
+// gets a refusal back within 5 seconds.
+const accessVerifyTimeout = 4500 * time.Millisecond
+
 // accessJWTHeader carries the token Access adds to each request it lets through.
 const accessJWTHeader = "Cf-Access-Jwt-Assertion"
 
@@ -58,6 +65,7 @@ type accessVerifier struct {
 	hostname string
 	issuer   string
 	verifier *oidc.IDTokenVerifier
+	timeout  time.Duration
 }
 
 // newAccessVerifier returns nil for an empty block. issuer "" means the
@@ -76,6 +84,7 @@ func newAccessVerifier(c CloudflareAccessConfig, issuer string) *accessVerifier 
 	return &accessVerifier{
 		hostname: c.Hostname,
 		issuer:   issuer,
+		timeout:  accessVerifyTimeout,
 		verifier: oidc.NewVerifier(issuer, keys, &oidc.Config{
 			ClientID:             c.Aud,
 			SupportedSigningAlgs: []string{oidc.RS256},
@@ -92,6 +101,8 @@ func (v *accessVerifier) verify(ctx context.Context, token string) error {
 	if token == "" {
 		return errors.New("no " + accessJWTHeader + " header")
 	}
+	ctx, cancel := context.WithTimeout(ctx, v.timeout)
+	defer cancel()
 	_, err := v.verifier.Verify(ctx, token)
 	return err
 }
@@ -108,8 +119,7 @@ func cameThroughCloudflare(r *http.Request, v *accessVerifier) bool {
 	if v == nil {
 		return false
 	}
-	host := strings.ToLower(strings.TrimSuffix(webHostWithoutPort(r.Host), "."))
-	return host == strings.ToLower(strings.TrimSuffix(v.hostname, "."))
+	return webNormalHost(r.Host) == webNormalHost(v.hostname)
 }
 
 // switchboardWebAllow is the guard's allow list: the Tailscale lookup's

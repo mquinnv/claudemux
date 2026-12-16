@@ -192,7 +192,7 @@ func webAllowedRemote(remoteAddr string) bool {
 // a plain 127.0.0.1 bind) means that form of match never succeeds — the
 // design's explicitly acceptable fallback.
 func webAllowedHost(host string, allow webAllow) bool {
-	h := strings.ToLower(strings.TrimSuffix(webHostWithoutPort(host), "."))
+	h := webNormalHost(host)
 	if h == "" {
 		return false
 	}
@@ -207,6 +207,12 @@ func webAllowedHost(host string, allow webAllow) bool {
 		return false
 	}
 	return h == suffix || strings.HasSuffix(h, "."+suffix)
+}
+
+// webNormalHost is a Host value without its port, in lower case, with a
+// trailing dot dropped.
+func webNormalHost(host string) string {
+	return strings.ToLower(strings.TrimSuffix(webHostWithoutPort(host), "."))
 }
 
 // webHostWithoutPort strips a ":port" from a Host or RemoteAddr value,

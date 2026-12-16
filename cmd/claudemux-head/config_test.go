@@ -878,6 +878,9 @@ func TestLoadConfigCloudflareAccess(t *testing.T) {
 		{"hostname", "https://fleet.example.com"},
 		{"hostname", "fleet.example.com/x"},
 		{"hostname", "fleet.example.com:443"},
+		{"hostname", " fleet.example.com"},
+		{"team", "my-team "},
+		{"aud", " abc123"},
 	} {
 		kv := map[string]string{}
 		for k, v := range full {
