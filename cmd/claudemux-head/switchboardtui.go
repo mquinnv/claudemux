@@ -521,6 +521,8 @@ type swModel struct {
 	// as the head reads it: whether that watch's wake also types a nudge.
 	sleepWatch     map[string]*deferWatch
 	deferAutoNudge bool
+	// banner is conductor.banner: which arrival card the conductor shows.
+	banner string
 	// sleeping names the sleeps in flight (sleepStart), cleared by their
 	// sleptMsg or sleepFailedMsg, so a second sleep of the same session
 	// cannot race the first.
@@ -565,6 +567,7 @@ func newSwModelFor(selfPane string, cc ClaudeConfig) swModel {
 	m := swModel{
 		selfPane:        selfPane,
 		cond:            newConductor(),
+		banner:          bannerScoreboard,
 		claude:          cc,
 		swAccountMeters: meters(cc.Default()),
 	}
@@ -1186,11 +1189,23 @@ func swSwitchCmd(client, target string, card *bannerCard) tea.Cmd {
 // Topic falls back to the summary for the same reason the fleet rows show both:
 // a head that has not yet named its tab has usually still published what it is
 // doing right now, and that beats a blank line.
-func (m swModel) bannerFor(target string) *bannerCard {
-	if !swWantsBanner(target, m.snap.Lobby) {
+//
+// Next is the head of the conductor's own queue, with its snoozes, leaving out
+// the session just arrived at. conductor.banner none shows no card.
+func (m swModel) bannerFor(target string, now time.Time) *bannerCard {
+	if m.banner == bannerNone || !swWantsBanner(target, m.snap.Lobby) {
 		return nil
 	}
-	card := bannerCard{Session: target, Context: -1}
+	card := bannerCard{Style: m.banner, Session: target, Context: -1}
+	var queue []string
+	for _, s := range m.snap.waitingQueue(m.cond.snoozed, now) {
+		if s.Name != target {
+			queue = append(queue, s.Name)
+		}
+	}
+	if len(queue) > 0 {
+		card.Next, card.More = queue[0], len(queue)-1
+	}
 	if sess, ok := m.snap.session(target); ok {
 		card.Topic = sess.Topic
 		if card.Topic == "" {
@@ -1396,7 +1411,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.standby && !m.creating && m.reopen == nil && !m.finding && !m.createBusy && !m.deferring && !m.undeferHeld(now) && !m.switcherHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0 {
 			if act, ok := m.cond.step(m.snap, now); ok {
 				return m, tea.Batch(swNextTick(),
-					swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target)), pv, pub, restoreScan, creditCmd, wakes)
+					swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target, now)), pv, pub, restoreScan, creditCmd, wakes)
 			}
 		} else if m.standby {
 			// step() is what keeps the driven client current, and in standby
@@ -2750,6 +2765,7 @@ func runSwitchboard(stderr io.Writer) int {
 	m := newSwModel(selfPane)
 	m.accountDirs = accountDirsOf(cfg.Claude)
 	m.deferAutoNudge = cfg.Defer.AutoNudge
+	m.banner = cfg.Conductor.Banner
 	m.projectDirs = slices.Clone(cfg.Launch.ProjectDirs)
 	web, werr := startSwitchboardWeb(cfg, tailscaleIPv4, tailscaleStatusAllow)
 	if werr != nil {

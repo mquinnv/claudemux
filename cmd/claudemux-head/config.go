@@ -54,6 +54,13 @@ type Config struct {
 	Web         WebConfig         `yaml:"web"`
 	Remote      RemoteConfig      `yaml:"remote"`
 	Claude      ClaudeConfig      `yaml:"claude"`
+	Conductor   ConductorConfig   `yaml:"conductor"`
+}
+
+// ConductorConfig configures the conductor. Banner is the card shown on
+// arrival: scoreboard (the default), train, or none.
+type ConductorConfig struct {
+	Banner string `yaml:"banner"`
 }
 
 // HeadConfig picks which context rows the status pane draws under its state and
@@ -325,6 +332,9 @@ func defaultConfig() Config {
 		Web: WebConfig{
 			HeadlineInterval: Duration{2 * time.Minute},
 		},
+		Conductor: ConductorConfig{
+			Banner: bannerScoreboard,
+		},
 		Remote: RemoteConfig{
 			Suggest: true,
 			Replies: []string{"Yes, go ahead", "Continue", "No, stop and wait for me"},
@@ -481,6 +491,10 @@ func (c Config) validate() error {
 	if c.Launch.Layout != "" && !slices.Contains(legalLayouts, c.Launch.Layout) {
 		return fmt.Errorf("launch.layout is %q: must be one of %s",
 			c.Launch.Layout, strings.Join(legalLayouts, ", "))
+	}
+	if !slices.Contains(bannerStyles, c.Conductor.Banner) {
+		return fmt.Errorf("conductor.banner is %q: must be one of %s",
+			c.Conductor.Banner, strings.Join(bannerStyles, ", "))
 	}
 	// Empty is legal (use the layout's default size). Anything else reaches
 	// `tmux split-window -l` verbatim, where a bad value fails at launch with

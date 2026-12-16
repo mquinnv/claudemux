@@ -35,7 +35,7 @@ var (
 
 // swBannerEscort is the text that trails the session name on the card's name
 // line. The name's truncation budget is swBannerMaxW minus this suffix.
-const swBannerEscort = " · escorted by claudemux"
+const swBannerEscort = " · escorted by ondeck"
 
 // swBannerGutter marks the topic line. The bar carries the project color and
 // the topic beside it is the only bold text on the card, so the one fact the
@@ -52,12 +52,24 @@ const swBannerDefaultAccent = "39"
 // separate process with no tmux of its own, so the facts ride in on argv rather
 // than being looked up again inside the popup's two-second life.
 type bannerCard struct {
+	Style   string // bannerScoreboard or bannerTrain; "" from an older lobby, which means the train
 	Session string
 	Topic   string // what the session is working on; "" when it has published none
 	Color   string // bare 6-digit project hex; "" when the project declares none
 	Model   string // raw model id; "" when unpublished
 	Context int    // context used, in percent; -1 when unknown
+	Next    string // the next session in the conductor's queue; "" when no one is waiting
+	More    int    // how many wait behind Next
 }
+
+// The conductor.banner choices. The default is the scoreboard.
+const (
+	bannerScoreboard = "scoreboard"
+	bannerTrain      = "train"
+	bannerNone       = "none"
+)
+
+var bannerStyles = []string{bannerScoreboard, bannerTrain, bannerNone}
 
 // swBannerTrain is the fixed locomotive art, engine and tender, pulling in
 // toward the left. The art no longer stretches around the session name — the
@@ -101,27 +113,55 @@ func bannerStats(c bannerCard) string {
 	return strings.Join(parts, " · ")
 }
 
-// renderBannerCard is the popup's content: the locomotive above, and a caption
-// block naming what the session is doing, what it is called, and what is driving
-// it. Pure, so the popup geometry below can be derived from the same lines the
-// banner subcommand will actually print. The train and the caption block are
-// centered on each other, the caption lines are left-aligned within the block,
-// and every line is truncated so none exceeds swBannerMaxW.
-func renderBannerCard(c bannerCard) []string {
+// bannerTopicLine is the card's topic line, gutter and all, or "" when the
+// session has published no topic.
+func bannerTopicLine(c bannerCard) string {
+	topic := strings.TrimSpace(c.Topic)
+	if topic == "" {
+		return ""
+	}
 	accent := swBannerAccent(c.Color)
-	gutterStyle := lipgloss.NewStyle().Foreground(accent)
-	topicStyle := lipgloss.NewStyle().Bold(true).Foreground(accent)
-	nameStyle := lipgloss.NewStyle().Foreground(accent)
+	topic = ansi.Truncate(topic, swBannerMaxW-lipgloss.Width(swBannerGutter), "…")
+	return lipgloss.NewStyle().Foreground(accent).Render(swBannerGutter) +
+		lipgloss.NewStyle().Bold(true).Foreground(accent).Render(topic)
+}
+
+// bannerStatsLine is the faint model and context line, or "" when neither is
+// published.
+func bannerStatsLine(c bannerCard) string {
+	stats := bannerStats(c)
+	if stats == "" {
+		return ""
+	}
+	return swBannerStatStyle.Render(ansi.Truncate(stats, swBannerMaxW, "…"))
+}
+
+// renderBannerCard is the popup's content, in the style the card asks for.
+// Pure, so the popup geometry below is derived from the same lines the banner
+// subcommand prints.
+func renderBannerCard(c bannerCard) []string {
+	if c.Style == bannerScoreboard {
+		return renderScoreboard(c)
+	}
+	return renderTrain(c)
+}
+
+// renderTrain is the locomotive card: the train above, and a caption
+// block naming what the session is doing, what it is called, and what is driving
+// it. The train and the caption block are centered on each other, the caption
+// lines are left-aligned within the block, and every line is truncated so none
+// exceeds swBannerMaxW.
+func renderTrain(c bannerCard) []string {
+	nameStyle := lipgloss.NewStyle().Foreground(swBannerAccent(c.Color))
 
 	var caption []string
-	if topic := strings.TrimSpace(c.Topic); topic != "" {
-		topic = ansi.Truncate(topic, swBannerMaxW-lipgloss.Width(swBannerGutter), "…")
-		caption = append(caption, gutterStyle.Render(swBannerGutter)+topicStyle.Render(topic))
+	if topic := bannerTopicLine(c); topic != "" {
+		caption = append(caption, topic)
 	}
 	name := ansi.Truncate(c.Session, swBannerMaxW-lipgloss.Width(swBannerEscort), "…")
 	caption = append(caption, nameStyle.Render(name)+swBannerEscortStyle.Render(swBannerEscort))
-	if stats := bannerStats(c); stats != "" {
-		caption = append(caption, swBannerStatStyle.Render(ansi.Truncate(stats, swBannerMaxW, "…")))
+	if stats := bannerStatsLine(c); stats != "" {
+		caption = append(caption, stats)
 	}
 
 	// Widths ignore the styling: lipgloss.Width measures cells, not bytes, so a
@@ -158,6 +198,62 @@ func renderBannerCard(c bannerCard) []string {
 	return lines
 }
 
+// The scoreboard's parts. Each row is an indent, a label padded to one column,
+// and a value; the box adds a two-cell margin on the right and its border.
+const (
+	swBoardIndent = "  "
+	swBoardLabelW = 10 // "ON DECK" and three spaces
+	swBoardMargin = 2
+	swBoardChrome = 2 + len(swBoardIndent) + swBoardLabelW + swBoardMargin
+)
+
+// swBoardDimStyle is for the frame, the labels, the count and "no one
+// waiting": everything but the two names.
+var swBoardDimStyle = lipgloss.NewStyle().Faint(true)
+
+// renderScoreboard is the scoreboard card: a box naming the session just
+// arrived at and the one on deck, then the train card's topic and stats lines.
+// Every line fits swBannerMaxW, and every box line is the same width.
+func renderScoreboard(c bannerCard) []string {
+	room := swBannerMaxW - swBoardChrome
+	nowName := ansi.Truncate(c.Session, room, "…")
+	now := lipgloss.NewStyle().Bold(true).Foreground(swBannerAccent(c.Color)).Render(nowName)
+
+	var deck string
+	switch {
+	case c.Next == "":
+		deck = swBoardDimStyle.Render("no one waiting")
+	case c.More > 0:
+		more := fmt.Sprintf("   +%d more", c.More)
+		deck = ansi.Truncate(c.Next, room-lipgloss.Width(more), "…") + swBoardDimStyle.Render(more)
+	default:
+		deck = ansi.Truncate(c.Next, room, "…")
+	}
+
+	rows := []string{
+		swBoardIndent + swBoardDimStyle.Render(fmt.Sprintf("%-*s", swBoardLabelW, "NOW UP")) + now,
+		swBoardIndent + swBoardDimStyle.Render(fmt.Sprintf("%-*s", swBoardLabelW, "ON DECK")) + deck,
+	}
+	inner := 0
+	for _, r := range rows {
+		inner = max(inner, lipgloss.Width(r)+swBoardMargin)
+	}
+	bar := strings.Repeat("─", inner)
+	lines := []string{swBoardDimStyle.Render("╭" + bar + "╮")}
+	for _, r := range rows {
+		pad := strings.Repeat(" ", inner-lipgloss.Width(r))
+		lines = append(lines, swBoardDimStyle.Render("│")+r+pad+swBoardDimStyle.Render("│"))
+	}
+	lines = append(lines, swBoardDimStyle.Render("╰"+bar+"╯"))
+	if topic := bannerTopicLine(c); topic != "" {
+		lines = append(lines, topic)
+	}
+	if stats := bannerStatsLine(c); stats != "" {
+		lines = append(lines, stats)
+	}
+	return lines
+}
+
 // swWantsBanner: announce arrivals at sessions, not the return to the lobby —
 // the lobby is self-identifying — and never for an empty target.
 func swWantsBanner(target, lobby string) bool {
@@ -179,9 +275,11 @@ func swShellQuote(s string) string {
 func swBannerCommand(self string, c bannerCard) string {
 	parts := []string{swShellQuote(self), "banner"}
 	for _, f := range []struct{ name, value string }{
+		{"style", c.Style},
 		{"topic", c.Topic},
 		{"color", c.Color},
 		{"model", c.Model},
+		{"next", c.Next},
 	} {
 		if f.value != "" {
 			parts = append(parts, "--"+f.name, swShellQuote(f.value))
@@ -189,6 +287,9 @@ func swBannerCommand(self string, c bannerCard) string {
 	}
 	if c.Context >= 0 {
 		parts = append(parts, "--context", strconv.Itoa(c.Context))
+	}
+	if c.More > 0 {
+		parts = append(parts, "--more", strconv.Itoa(c.More))
 	}
 	return strings.Join(append(parts, swShellQuote(c.Session)), " ")
 }
@@ -202,7 +303,9 @@ const (
 )
 
 // swBannerPopupArgs builds the tmux argv that shows the arrival banner on the
-// driven client, sized to exactly fit the card plus the popup border. theme
+// driven client, sized to exactly fit the card plus the popup border. The
+// scoreboard draws its own box, so its popup has no border (-B) and is exactly
+// the card's size: a tmux border around the box would be a doubled frame. theme
 // is the client's #{client_theme}: "light" gets a white popup; anything else
 // ("dark", or "" from a tmux too old to know) keeps the user's popup-style.
 func swBannerPopupArgs(self, client, theme string, c bannerCard) []string {
@@ -213,10 +316,13 @@ func swBannerPopupArgs(self, client, theme string, c bannerCard) []string {
 			w = lw
 		}
 	}
-	args := []string{
-		"display-popup", "-c", client,
-		"-w", strconv.Itoa(w + 2), "-h", strconv.Itoa(len(lines) + 2),
+	border := 2
+	args := []string{"display-popup", "-c", client}
+	if c.Style == bannerScoreboard {
+		border = 0
+		args = append(args, "-B")
 	}
+	args = append(args, "-w", strconv.Itoa(w+border), "-h", strconv.Itoa(len(lines)+border))
 	if theme == "light" {
 		args = append(args, "-s", swBannerLightStyle, "-S", swBannerLightBorder)
 	}
@@ -233,19 +339,25 @@ func parseBannerArgs(args []string, stderr io.Writer) (bannerCard, bool) {
 	color := fs.String("color", "", "project color, as a bare 6-digit hex")
 	model := fs.String("model", "", "raw model id, e.g. claude-opus-4-7")
 	contextPct := fs.Int("context", -1, "context used, in percent; -1 when unknown")
+	style := fs.String("style", "", "scoreboard or train; none given means train")
+	next := fs.String("next", "", "the next session in the conductor's queue")
+	more := fs.Int("more", 0, "how many sessions wait behind --next")
 	if err := fs.Parse(args); err != nil {
 		return bannerCard{}, false
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: claudemux-head banner [--topic T] [--color HEX] [--model ID] [--context N] <session>")
+		fmt.Fprintln(stderr, "usage: claudemux-head banner [--style S] [--topic T] [--color HEX] [--model ID] [--context N] [--next NAME] [--more N] <session>")
 		return bannerCard{}, false
 	}
 	return bannerCard{
+		Style:   *style,
 		Session: fs.Arg(0),
 		Topic:   *topic,
 		Color:   *color,
 		Model:   *model,
 		Context: *contextPct,
+		Next:    *next,
+		More:    *more,
 	}, true
 }
 
@@ -257,7 +369,7 @@ func runBanner(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	// The popup's inner viewport is exactly len(lines) rows
-	// (swBannerPopupArgs asks for len+2, borders included), so the card is
+	// (swBannerPopupArgs adds the border, if any), so the card is
 	// written as newline-JOINED lines: a final newline would move the
 	// cursor to a row that doesn't fit, scrolling the card up and leaving
 	// a blank bottom line. The cursor itself is hidden for the popup's

@@ -2,11 +2,15 @@ package main
 
 import (
 	"io"
+	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // bannerFixture is a fully-populated card: a session the lobby knows everything
@@ -45,7 +49,7 @@ func TestRenderBannerCardShowsSessionTopicAndStats(t *testing.T) {
 	if !strings.Contains(caption[1], "remix-2") {
 		t.Errorf("caption must name the session, got %q", caption[1])
 	}
-	if !strings.Contains(caption[1], "escorted by claudemux") {
+	if !strings.Contains(caption[1], "escorted by ondeck") {
 		t.Errorf("caption must say who moved the client, got %q", caption[1])
 	}
 	if !strings.Contains(caption[2], "opus 4.7") {
@@ -163,7 +167,7 @@ func TestBannerForCarriesTheSnapshotsFacts(t *testing.T) {
 			Model: "claude-opus-4-7", Context: 42, Summary: "reading banner.go",
 		}},
 	}}
-	card := m.bannerFor("remix-2")
+	card := m.bannerFor("remix-2", time.Now())
 	if card == nil {
 		t.Fatal("bannerFor returned no card for a real session")
 	}
@@ -179,7 +183,7 @@ func TestBannerForFallsBackToSummary(t *testing.T) {
 		Lobby:    "switchboard",
 		Sessions: []swSession{{Name: "api", Summary: "reading banner.go", Context: -1}},
 	}}
-	card := m.bannerFor("api")
+	card := m.bannerFor("api", time.Now())
 	if card == nil {
 		t.Fatal("bannerFor returned no card")
 	}
@@ -192,7 +196,7 @@ func TestBannerForFallsBackToSummary(t *testing.T) {
 // still worth announcing: its name is the one fact that is certainly true.
 func TestBannerForUnknownSessionKeepsTheName(t *testing.T) {
 	m := swModel{snap: swSnapshot{Lobby: "switchboard"}}
-	card := m.bannerFor("vanished")
+	card := m.bannerFor("vanished", time.Now())
 	if card == nil {
 		t.Fatal("bannerFor returned no card for an unknown session")
 	}
@@ -204,7 +208,7 @@ func TestBannerForUnknownSessionKeepsTheName(t *testing.T) {
 func TestBannerForSkipsMovesThatNeedNoAnnouncement(t *testing.T) {
 	m := swModel{snap: swSnapshot{Lobby: "switchboard"}}
 	for _, target := range []string{"switchboard", ""} {
-		if card := m.bannerFor(target); card != nil {
+		if card := m.bannerFor(target, time.Now()); card != nil {
 			t.Errorf("bannerFor(%q) = %+v, want no card", target, *card)
 		}
 	}
@@ -359,5 +363,220 @@ func TestRunBannerOutputFitsPopupViewport(t *testing.T) {
 	want := len(renderBannerCard(bannerCard{Session: "api", Topic: "Fix idle detection", Context: -1})) - 1
 	if got := strings.Count(body, "\n"); got != want {
 		t.Errorf("body has %d newlines, want %d (N lines joined, not terminated)", got, want)
+	}
+}
+
+// scoreboardFixture is the spec's example card.
+func scoreboardFixture() bannerCard {
+	return bannerCard{
+		Style:   bannerScoreboard,
+		Session: "acme-api",
+		Topic:   "backfill account regions",
+		Color:   "b34dff",
+		Model:   "claude-opus-5",
+		Context: 38,
+		Next:    "mobile-app",
+		More:    2,
+	}
+}
+
+func plainLines(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = ansi.Strip(l)
+	}
+	return out
+}
+
+func TestRenderScoreboardMatchesTheSpec(t *testing.T) {
+	got := plainLines(renderBannerCard(scoreboardFixture()))
+	want := []string{
+		"╭──────────────────────────────────╮",
+		"│  NOW UP    acme-api              │",
+		"│  ON DECK   mobile-app   +2 more  │",
+		"╰──────────────────────────────────╯",
+		"▌ backfill account regions",
+		"opus 5 · 38% context",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("scoreboard =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestRenderScoreboardLeavesOutZeroMore(t *testing.T) {
+	c := scoreboardFixture()
+	c.More = 0
+	got := plainLines(renderBannerCard(c))
+	if strings.Contains(strings.Join(got, "\n"), "+") {
+		t.Errorf("More 0 must not show a count: %q", got)
+	}
+	if !strings.Contains(got[2], "ON DECK   mobile-app  ") {
+		t.Errorf("on-deck row = %q", got[2])
+	}
+}
+
+func TestRenderScoreboardEmptyQueue(t *testing.T) {
+	c := scoreboardFixture()
+	c.Next, c.More = "", 0
+	got := plainLines(renderBannerCard(c))
+	if !strings.Contains(got[2], "ON DECK   no one waiting") {
+		t.Errorf("on-deck row = %q, want no one waiting", got[2])
+	}
+}
+
+// The scoreboard has no train: the facts below the box are the train card's
+// own topic and stats lines.
+func TestRenderScoreboardOmitsUnpublishedFacts(t *testing.T) {
+	got := plainLines(renderBannerCard(bannerCard{Style: bannerScoreboard, Session: "api", Context: -1}))
+	if len(got) != 4 {
+		t.Fatalf("want the box alone, got %d lines: %q", len(got), got)
+	}
+}
+
+func TestRenderScoreboardFitsAndStaysAligned(t *testing.T) {
+	long := strings.Repeat("x", 200)
+	wide := strings.Repeat("漢", 100)
+	for _, c := range []bannerCard{
+		{Style: bannerScoreboard, Session: long, Topic: long, Model: long, Context: 100, Next: long, More: 1234},
+		{Style: bannerScoreboard, Session: wide, Topic: wide, Context: -1, Next: wide, More: 7},
+		{Style: bannerScoreboard, Session: "a", Context: -1, Next: wide},
+		scoreboardFixture(),
+	} {
+		lines := renderBannerCard(c)
+		for i, l := range lines {
+			if w := lipgloss.Width(l); w > swBannerMaxW {
+				t.Errorf("%.10q line %d is %d cells, exceeds %d", c.Session, i, w, swBannerMaxW)
+			}
+		}
+		boxW := lipgloss.Width(lines[0])
+		for i := 1; i < 4; i++ {
+			if w := lipgloss.Width(lines[i]); w != boxW {
+				t.Errorf("%.10q box line %d is %d cells, top edge is %d: %q", c.Session, i, w, boxW, ansi.Strip(lines[i]))
+			}
+		}
+		if p := plainLines(lines); !strings.HasSuffix(p[1], "│") || !strings.HasSuffix(p[2], "│") {
+			t.Errorf("%.10q right edge missing: %q", c.Session, p[1:3])
+		}
+		if c.More > 0 && !strings.Contains(ansi.Strip(lines[2]), "more") {
+			t.Errorf("%.10q truncation ate the count: %q", c.Session, ansi.Strip(lines[2]))
+		}
+	}
+}
+
+// An older lobby sends no --style at all, and gets the card it always had.
+func TestRenderBannerCardWithoutStyleIsTheTrain(t *testing.T) {
+	lines := renderBannerCard(bannerCard{Session: "api", Context: -1, Next: "web"})
+	if strings.TrimLeft(lines[0], " ") != strings.TrimLeft(swBannerSmokeStyle.Render(swBannerTrain[0]), " ") {
+		t.Errorf("no style must render the train, got %q", plainLines(lines))
+	}
+	if got := renderBannerCard(bannerCard{Style: bannerTrain, Session: "api", Context: -1}); len(got) != len(lines) {
+		t.Errorf("style train = %q, want the same train", plainLines(got))
+	}
+}
+
+// shellWords runs cmd through sh with the binary replaced by a function that
+// prints its arguments, so the test sees exactly what the popup's shell passes.
+func shellWords(t *testing.T, cmd string) []string {
+	t.Helper()
+	out, err := exec.Command("sh", "-c", `f() { shift; printf '%s\0' "$@"; }; `+cmd).Output()
+	if err != nil {
+		t.Fatalf("sh: %v", err)
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+}
+
+func TestScoreboardFlagsRoundTrip(t *testing.T) {
+	c := scoreboardFixture()
+	c.Session, c.Next, c.Topic = "it's", "bob's \"app\"", "a 'quoted' topic"
+	got, ok := parseBannerArgs(shellWords(t, swBannerCommand("f", c)), io.Discard)
+	if !ok {
+		t.Fatal("parseBannerArgs rejected the lobby's own command")
+	}
+	if got != c {
+		t.Errorf("round trip = %+v, want %+v", got, c)
+	}
+}
+
+func TestSwBannerCommandOmitsZeroMore(t *testing.T) {
+	c := scoreboardFixture()
+	c.Next, c.More = "", 0
+	if got := swBannerCommand("/bin/self", c); strings.Contains(got, "--more") || strings.Contains(got, "--next") {
+		t.Errorf("swBannerCommand = %q, want no --next or --more", got)
+	}
+}
+
+func popupFlag(args []string, name string) string {
+	for i, a := range args {
+		if a == name && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// The scoreboard draws its own box, so the popup drops tmux's border and is
+// exactly the card's size.
+func TestSwBannerPopupArgsSizesScoreboard(t *testing.T) {
+	c := scoreboardFixture()
+	args := swBannerPopupArgs("/bin/self", "c", "", c)
+	lines := renderBannerCard(c)
+	widest := 0
+	for _, l := range lines {
+		widest = max(widest, lipgloss.Width(l))
+	}
+	if w, h := popupFlag(args, "-w"), popupFlag(args, "-h"); w != strconv.Itoa(widest) || h != strconv.Itoa(len(lines)) {
+		t.Errorf("popup = %sx%s, want %dx%d", w, h, widest, len(lines))
+	}
+	if !slices.Contains(args, "-B") {
+		t.Errorf("scoreboard popup must drop its border: %q", args)
+	}
+	if slices.Contains(swBannerPopupArgs("/bin/self", "c", "", bannerFixture()), "-B") {
+		t.Error("the train keeps the popup border")
+	}
+}
+
+func TestBannerForNamesTheNextInLine(t *testing.T) {
+	now := time.Now()
+	at := func(min int) time.Time { return now.Add(time.Duration(-min) * time.Minute) }
+	m := swModel{banner: bannerScoreboard, cond: newConductor(), snap: swSnapshot{
+		Lobby: "switchboard",
+		Sessions: []swSession{
+			{Name: "target", State: "Idle", Since: at(50), Context: -1},
+			{Name: "snoozed", State: "Idle", Since: at(40), Context: -1},
+			{Name: "busy", State: "Working", Since: at(35), Context: -1},
+			{Name: "young", State: "Idle", Since: at(5), Context: -1},
+			{Name: "old", State: "Idle", Since: at(30), Context: -1},
+			{Name: "older", State: "Idle", Since: at(20), Context: -1},
+		},
+	}}
+	m.cond.snoozed["snoozed"] = swSnooze{since: at(40), at: now}
+	card := m.bannerFor("target", now)
+	if card == nil {
+		t.Fatal("no card")
+	}
+	if card.Style != bannerScoreboard || card.Next != "old" || card.More != 2 {
+		t.Errorf("card = style %q next %q more %d, want scoreboard old 2", card.Style, card.Next, card.More)
+	}
+	// Arriving somewhere off the queue: the head of the queue is next.
+	if card := m.bannerFor("busy", now); card.Next != "target" || card.More != 3 {
+		t.Errorf("off-queue arrival: next %q more %d, want target 3", card.Next, card.More)
+	}
+}
+
+func TestBannerForAloneHasNoOneOnDeck(t *testing.T) {
+	now := time.Now()
+	m := swModel{banner: bannerScoreboard, cond: newConductor(), snap: swSnapshot{
+		Lobby:    "switchboard",
+		Sessions: []swSession{{Name: "target", State: "Idle", Since: now, Context: -1}},
+	}}
+	if card := m.bannerFor("target", now); card.Next != "" || card.More != 0 {
+		t.Errorf("next %q more %d, want no one", card.Next, card.More)
+	}
+}
+
+func TestBannerForNoneShowsNothing(t *testing.T) {
+	m := swModel{banner: bannerNone, cond: newConductor(), snap: swSnapshot{Lobby: "switchboard"}}
+	if card := m.bannerFor("api", time.Now()); card != nil {
+		t.Errorf("banner none = %+v, want no card", *card)
 	}
 }

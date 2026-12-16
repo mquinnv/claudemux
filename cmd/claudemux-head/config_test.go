@@ -897,3 +897,40 @@ func TestLoadConfigCloudflareAccess(t *testing.T) {
 		t.Errorf("no block: %v", err)
 	}
 }
+
+func TestConductorBannerDefaultsToScoreboard(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Conductor.Banner != bannerScoreboard {
+		t.Errorf("conductor.banner = %q, want %q", cfg.Conductor.Banner, bannerScoreboard)
+	}
+}
+
+func TestConductorBannerAcceptsTheThreeChoices(t *testing.T) {
+	for _, v := range []string{bannerScoreboard, bannerTrain, bannerNone} {
+		writeConfig(t, "conductor:\n  banner: "+v+"\n")
+		cfg, err := loadConfig()
+		if err != nil {
+			t.Fatalf("banner %s: %v", v, err)
+		}
+		if cfg.Conductor.Banner != v {
+			t.Errorf("conductor.banner = %q, want %q", cfg.Conductor.Banner, v)
+		}
+	}
+}
+
+func TestConductorBannerRejectsATypo(t *testing.T) {
+	writeConfig(t, "conductor:\n  banner: trian\n")
+	_, err := loadConfig()
+	if err == nil {
+		t.Fatal("banner: trian loaded without an error")
+	}
+	for _, want := range []string{"conductor.banner", "trian", "scoreboard", "train", "none"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %q", err, want)
+		}
+	}
+}

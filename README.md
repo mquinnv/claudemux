@@ -321,27 +321,30 @@ something, and Claude replies to the output, so the session does go busy for a
 moment — but that turn is a `#stay` turn too, and you're still there to read what
 the command printed. Again, your next prompt hands the session back.
 
-Every escorted arrival is announced: a small popup pulls in a locomotive and
-introduces the session you just landed in — what it's working on, its name, and
-which model is driving at what context — closing after two seconds or on your
-first keypress, so a switch is never a silent teleport.
+Every escorted arrival is announced: a small popup names the session you just
+landed in and the one on deck after it, with what it's working on and which model
+is driving at what context. It closes after two seconds or on your first keypress,
+so a switch is never a silent teleport.
 
 ```
-      o  O
-     o
-    o       _____
-   .][__n_n_|DD[  ====____
-  >(________|__|_[_______]|
-  _/oo OOOOO oo`  ooo  ooo
-▌ Fix idle detection in background agents
-webapp-2 · escorted by claudemux
-opus 4.7 · 42% context
+╭──────────────────────────────────╮
+│  NOW UP    acme-api              │
+│  ON DECK   mobile-app   +2 more  │
+╰──────────────────────────────────╯
+▌ backfill account regions
+opus 5 · 38% context
 ```
 
-The topic and the session name wear the project's color, so you recognize where
-you've landed before you've read a word of it. Facts the session hasn't
-published yet are left out rather than shown blank. Manual jumps (`Enter` on the
-lobby) skip the banner — you chose where you were going.
+ON DECK is the next session in the conductor's queue, and `+2 more` counts the
+ones after it. With no one else waiting it reads `no one waiting`. The session
+name and topic wear the project's color, so you recognize where you've landed
+before you've read a word of it. Facts the session hasn't published yet are left
+out rather than shown blank. Manual jumps (`Enter` on the lobby) skip the card —
+you chose where you were going.
+
+`conductor.banner: train` brings back the older card, a locomotive pulling in
+over the topic, `acme-api · escorted by ondeck` and the stats line.
+`conductor.banner: none` shows no card at all.
 
 The iTerm2 tab color follows you as you're carried between sessions — each
 session paints its project color, and sessions without one (the lobby included)
@@ -1411,6 +1414,9 @@ teardown:
 defer:
   auto_nudge: true
 
+conductor:
+  banner: scoreboard   # scoreboard (default), train, or none
+
 web:
   listen: ""
   headline_interval: 2m
@@ -1560,6 +1566,9 @@ web:
 - `defer.auto_nudge` — when a linked defer's blocking session stops or closes, the head
   clears the defer and, if this is on (the default), also types a prompt into the
   session's `claude` pane; set it to `false` to clear the defer without typing anything.
+- `conductor.banner` — the card shown when the conductor brings you to a session:
+  `scoreboard` (the default), `train`, or `none` (see **The switchboard** above).
+  Any other value is a config error.
 - `web.listen` — where the switchboard serves its web status page (see **Sharing
   the fleet on the tailnet** above). `""` (the default) serves nothing.
   `tailscale:7474` binds this node's Tailscale IPv4 on port 7474; any other
