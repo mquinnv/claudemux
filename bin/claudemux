@@ -1329,6 +1329,17 @@ open_switchboard() {
       | grep -qE '^bind-key([[:space:]]+-r)?[[:space:]]+-T[[:space:]]+prefix[[:space:]]+S([[:space:]]|$)'; then
     tmux bind-key S switch-client -t '=switchboard'
   fi
+  # M-S (iTerm sends it for Cmd+Shift+S, see README) opens the session
+  # switcher popup: `claudemux-head switcher` lists sessions most-recently-used
+  # first and switch-clients to the pick. run-shell expands #{client_name} in
+  # its command, and display-popup run from run-shell has no implicit client,
+  # so the client is passed with -c; the same name is handed to the switcher so
+  # it knows which client to switch. Same never-override rule as prefix+S, but
+  # against the root table (-n).
+  if ! tmux list-keys -T root 2>/dev/null \
+      | grep -qE '^bind-key([[:space:]]+-r)?[[:space:]]+-T[[:space:]]+root[[:space:]]+M-S([[:space:]]|$)'; then
+    tmux bind-key -n M-S run-shell -b "tmux display-popup -c '#{client_name}' -E -w 80% -h 60% -T ' sessions ' '$head_bin switcher --client #{client_name}'"
+  fi
   # Follow the client with the iTerm2 tab color: client-session-changed fires
   # once per client switch — conductor escort, prefix+S skip, and manual
   # prefix+s alike — and the helper paints only that client's tab, via its
