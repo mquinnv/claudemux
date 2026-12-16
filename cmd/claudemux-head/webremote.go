@@ -247,6 +247,8 @@ type webRemote struct {
 	// doneCommand is teardown.command when it is a slash command, else "":
 	// what the page's /done button types (empty hides the button).
 	doneCommand string
+	// banner is conductor.banner, sent with every queue poll.
+	banner string
 	// sleepFn and wakeFn are the lobby's sleep and wake paths
 	// (sleepremote.go), installed by setLobbyFns once the tea.Program
 	// exists; nil until then, when the endpoints answer 503 nolobby.
@@ -351,6 +353,7 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		claude:      cfg.Claude,
 		launch:      launchSession,
 		doneCommand: remoteDoneCommand(cfg.Teardown.Command),
+		banner:      cfg.Conductor.Banner,
 	}
 }
 
@@ -737,6 +740,9 @@ type remoteQueueView struct {
 	Queue    []string `json:"queue"`
 	Replies  []string `json:"replies"`
 	Suggest  bool     `json:"suggest"`
+	// Banner is conductor.banner: scoreboard, train or none. The page's own
+	// conductor shows the arrival card it names.
+	Banner string `json:"banner"`
 	// DoneCommand is the session wrap-up command the page's /done button
 	// sends (teardown.command); empty hides the button.
 	DoneCommand string `json:"done_command,omitempty"`
@@ -758,7 +764,7 @@ func (r *webRemote) queueView() remoteQueueView {
 	all := r.fleet.rawSessions()
 	q := conductQueue(all)
 	pos := map[string]int{}
-	v := remoteQueueView{Sessions: []remoteSession{}, Queue: []string{}, Replies: r.replies, Suggest: r.suggest.enabled(), DoneCommand: r.doneCommand}
+	v := remoteQueueView{Sessions: []remoteSession{}, Queue: []string{}, Replies: r.replies, Suggest: r.suggest.enabled(), Banner: r.banner, DoneCommand: r.doneCommand}
 	v.Budget, v.Accounts = r.fleet.budgetView()
 	v.Headless = r.fleet.headless()
 	for i, s := range q {

@@ -3446,7 +3446,7 @@ func TestWebRemoteArrivalCardUsesBannerTrain(t *testing.T) {
 			t.Errorf("page lacks banner train line %q", l)
 		}
 	}
-	for _, want := range []string{"escorted by claudemux", "ARRIVAL_HOLD_MS = 2000"} {
+	for _, want := range []string{"escorted by ondeck", "ARRIVAL_HOLD_MS = 2000"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}

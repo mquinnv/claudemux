@@ -503,6 +503,30 @@ test('wantsBanner: sessions yes, lobby and empty no', () => {
   assert.equal(WC.wantsBanner(''), false);
 });
 
+// onDeck is the scoreboard's second row: the head of the conductor's queue,
+// never the session just arrived at (bannerFor in switchboardtui.go).
+test('onDeck skips the target and counts the rest', () => {
+  assert.deepEqual(WC.onDeck(['a', 'b', 'c', 'd'], 'a'), { next: 'b', more: 2 });
+  assert.deepEqual(WC.onDeck(['b', 'a', 'c'], 'a'), { next: 'b', more: 1 });
+  assert.deepEqual(WC.onDeck(['b', 'a'], 'a'), { next: 'b', more: 0 });
+});
+
+test('onDeck with no one else waiting', () => {
+  assert.deepEqual(WC.onDeck([], 'a'), { next: '', more: 0 });
+  assert.deepEqual(WC.onDeck(['a'], 'a'), { next: '', more: 0 });
+  assert.deepEqual(WC.onDeck(null, 'a'), { next: '', more: 0 });
+});
+
+// An unknown or missing conductor.banner reads as the default, so an older
+// lobby that sends none gets the scoreboard.
+test('bannerStyle: three choices, anything else is the scoreboard', () => {
+  assert.equal(WC.bannerStyle('train'), 'train');
+  assert.equal(WC.bannerStyle('none'), 'none');
+  assert.equal(WC.bannerStyle('scoreboard'), 'scoreboard');
+  assert.equal(WC.bannerStyle(undefined), 'scoreboard');
+  assert.equal(WC.bannerStyle('confetti'), 'scoreboard');
+});
+
 // shortModel mirrors tui.go shortModel for the arrival card's stats line.
 test('shortModel mirrors the Go display form', () => {
   assert.equal(WC.shortModel('claude-opus-4-5'), 'opus 4.5');

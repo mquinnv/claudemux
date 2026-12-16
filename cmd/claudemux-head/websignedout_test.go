@@ -108,7 +108,7 @@ async function attempt(fn) { try { await fn(); return null; } catch (e) { return
 
 func TestWebRemoteSignedOut(t *testing.T) {
 	page := string(webRemoteHTML)
-	src := pageSlice(t, page, "class ApiError", "// ---------- conduction") + "\n" +
+	src := string(webConductorJS) + "\n" + pageSlice(t, page, "class ApiError", "// ---------- conduction") + "\n" +
 		pageSlice(t, page, "const OFF_MSG", "// With no token yet") + "\n" +
 		jsFunction(t, page, "setSignedOut") + "\n" +
 		// jsFunction stops at the {} default in doSend's signature.

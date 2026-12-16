@@ -433,6 +433,18 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 .arrival-cap > div { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .arrival-cap .ar-dim { opacity: .55; }
 .arrival-cap .ar-topic { font-weight: 700; }
+/* The scoreboard: the box is CSS borders, not box characters, so a long name
+   is cut with an ellipsis while the label and "+N more" stay. */
+.arrival-card.board { align-items: flex-start; width: max-content; max-width: min(100%, 68ch); }
+.arrival-card.board .arrival-cap { margin: 0; }
+.ar-board { border: 1px solid var(--scr-dim); padding: 6px 2ch; margin-bottom: 10px; max-width: 100%; }
+.ar-row { display: flex; align-items: baseline; min-width: 0; }
+.ar-label { flex: none; width: 10ch; opacity: .55; }
+.ar-val { display: flex; flex: 1 1 auto; min-width: 0; }
+.ar-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-now { font-weight: 700; }
+.ar-more { flex: none; margin-left: 3ch; opacity: .55; white-space: nowrap; }
+.ar-dim { opacity: .55; }
 
 @media (min-width: 1200px) {
   :root {
@@ -872,8 +884,9 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 </div>
 
 <div id="arrival" class="arrival hidden" aria-live="polite">
-  <div class="arrival-card">
-<pre class="ar-train"><span class="ar-smoke">      o  O</span>
+  <div class="arrival-card" id="arrivalCard">
+    <div class="ar-board hidden" id="arrivalBoard"></div>
+<pre class="ar-train" id="arrivalTrain"><span class="ar-smoke">      o  O</span>
 <span class="ar-smoke">     o</span>
 <span class="ar-smoke">    o       _____</span>
    .][__n_n_|DD[  ====____
@@ -937,7 +950,7 @@ const WIDE = window.matchMedia('(min-width: 1200px)');
 
 // ---------- state ----------
 const S = {
-  sessions: [], queue: [], replies: [], suggestOn: true,
+  sessions: [], queue: [], replies: [], suggestOn: true, banner: 'scoreboard',
   headless: [],       // tmux sessions with no head pane or an unreadable listing row (left out of sessions), from the last queue poll
   conduct: true,      // true = CONDUCTING, false = standby
   cond: WebConductor.create(), // the browser's own conductor (the lobby's rules); never moves a tmux client
@@ -1091,12 +1104,17 @@ function conductTick() {
   const to = WebConductor.settle(S.cond, snap, S.view, Date.now());
   if (to === null) return;
   goView(to, { byConductor: true });
-  if (WebConductor.wantsBanner(to)) showArrival(to);
+  if (S.banner !== 'none' && WebConductor.wantsBanner(to)) {
+    // ON DECK comes from the queue the conductor itself works from: no
+    // snoozed or answered session, and never the one just arrived at.
+    showArrival(to, WebConductor.onDeck(WebConductor.queue(S.cond, snap, Date.now()), to));
+  }
   if (to !== WebConductor.LOBBY && draft.trim() !== '') toast('Your draft is kept; it will now go to ' + to, { err: true, duration: 5000 });
 }
 
-// The arrival card: banner.go's train for a conductor move, so the web
-// makes the same announcement the terminal does. ARRIVAL_HOLD_MS is
+// The arrival card: banner.go's card for a conductor move, so the web
+// makes the same announcement the terminal does: the scoreboard (NOW UP, ON
+// DECK) or the train, as conductor.banner says; none never gets here. ARRIVAL_HOLD_MS is
 // swBannerHold. The first key while it shows only dismisses it (swallowed
 // in the capture phase, so it never reaches onShortcut or the composer).
 // A bare modifier is not that key: it neither dismisses nor acts, so the
@@ -1111,9 +1129,27 @@ function hideArrival() {
   clearTimeout(arrivalTimer); arrivalTimer = null;
   $('arrival').classList.add('hidden');
 }
-function showArrival(name) {
+function showArrival(name, deck) {
   const s = byName(name);
   const accent = s && /^#[0-9a-fA-F]{6}$/.test(s.color || '') ? s.color : ARRIVAL_DEFAULT_ACCENT;
+  const board = S.banner !== 'train';
+  $('arrivalCard').classList.toggle('board', board);
+  $('arrivalBoard').classList.toggle('hidden', !board);
+  $('arrivalTrain').classList.toggle('hidden', board);
+  const bd = $('arrivalBoard');
+  bd.textContent = '';
+  if (board) {
+    const row = (label, ...val) => {
+      const v = el('span', 'ar-val'); v.append(...val);
+      const r = el('div', 'ar-row'); r.append(el('span', 'ar-label', label), v);
+      bd.append(r);
+    };
+    const now = el('span', 'ar-name ar-now', name); now.style.color = accent;
+    row('NOW UP', now);
+    const d = deck || { next: '', more: 0 };
+    if (!d.next) row('ON DECK', el('span', 'ar-name ar-dim', 'no one waiting'));
+    else row('ON DECK', el('span', 'ar-name', d.next), ...(d.more > 0 ? [el('span', 'ar-more', '+' + d.more + ' more')] : []));
+  }
   const cap = $('arrivalCap');
   cap.textContent = '';
   const topic = s && s.topic ? s.topic.trim() : '';
@@ -1123,10 +1159,12 @@ function showArrival(name) {
     const t = el('span', 'ar-topic', topic); t.style.color = accent;
     l.append(g, t); cap.append(l);
   }
-  const nl = el('div');
-  const n = el('span', null, name); n.style.color = accent;
-  nl.append(n, el('span', 'ar-dim', ' · escorted by claudemux'));
-  cap.append(nl);
+  if (!board) {
+    const nl = el('div');
+    const n = el('span', null, name); n.style.color = accent;
+    nl.append(n, el('span', 'ar-dim', ' · escorted by ondeck'));
+    cap.append(nl);
+  }
   const stats = [];
   if (s && s.model) stats.push(WebConductor.shortModel(s.model));
   if (s && s.context_pct != null) stats.push(s.context_pct + '% context');
@@ -1271,7 +1309,7 @@ async function pollQueue() {
   // Applying and rendering sit outside the fetch's try: a bug here is a
   // page error, not a failed refresh.
   try {
-    S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest;
+    S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest; S.banner = WebConductor.bannerStyle(q.banner);
     applyPriorityHolds();
     S.headless = q.headless || [];
     S.doneCommand = q.done_command || '';

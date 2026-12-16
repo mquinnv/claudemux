@@ -350,6 +350,20 @@ const WebConductor = (() => {
     return target !== '' && target != null && target !== LOBBY;
   }
 
+  // onDeck is the scoreboard's second row, as bannerFor builds it: the head
+  // of the conductor's queue, leaving out the session just arrived at, and how
+  // many wait behind it. The queue is the browser's own (queue above).
+  function onDeck(q, target) {
+    const rest = (q || []).filter((n) => n !== target);
+    return { next: rest.length ? rest[0] : '', more: Math.max(0, rest.length - 1) };
+  }
+
+  // bannerStyle is conductor.banner as the page reads it: an unknown or
+  // missing value means the scoreboard, the default.
+  function bannerStyle(v) {
+    return v === 'train' || v === 'none' ? v : 'scoreboard';
+  }
+
   // shortModel mirrors shortModel in tui.go: the card's display form of a raw
   // model id ("claude-sonnet-4-5[1m]" -> "sonnet 4.5 1M").
   function shortModel(m) {
@@ -366,7 +380,7 @@ const WebConductor = (() => {
   }
 
   return {
-    wantsBanner, shortModel,
+    wantsBanner, shortModel, onDeck, bannerStyle,
     LOBBY, SNOOZE_TTL_MS, create, step, queue, statusLine, isSnoozed, snooze,
     settle, snapFor, shouldTick, afterVanish, onStandbyToggle,
   };
