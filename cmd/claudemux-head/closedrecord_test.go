@@ -61,3 +61,29 @@ func TestReadClosedRecordsOrderCapPrune(t *testing.T) {
 		t.Fatalf("stale record not pruned: %v", err)
 	}
 }
+
+// Two sessions sharing a name but not an id are both kept; closing the same
+// conversation twice leaves one entry.
+func TestCloseSessionRecordKeyedBySessionID(t *testing.T) {
+	hb, closed := t.TempDir(), t.TempDir()
+	closeOne := func(id string, at int64) {
+		t.Helper()
+		if err := writeSessionRecord(hb, sessionRecord{SessionName: "claudemux", SessionID: id, LaunchDir: "/x"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := closeSessionRecord(hb, closed, "claudemux", time.Unix(at, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closeOne("id-morning", 1000)
+	closeOne("id-afternoon", 2000)
+	got := readClosedRecords(closed, time.Unix(3000, 0))
+	if len(got) != 2 || got[0].Rec.SessionID != "id-afternoon" || got[1].Rec.SessionID != "id-morning" {
+		t.Fatalf("closed records = %+v", got)
+	}
+	closeOne("id-morning", 2500)
+	got = readClosedRecords(closed, time.Unix(3000, 0))
+	if len(got) != 2 || got[0].Rec.ClosedAt != 2500 {
+		t.Fatalf("after re-close of same id: %+v", got)
+	}
+}

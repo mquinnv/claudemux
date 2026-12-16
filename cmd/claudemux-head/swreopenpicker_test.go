@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // reopenModel is a lobby whose closed dir holds recs, with no pane map.
@@ -133,5 +135,22 @@ func TestAutoRestartHeldWhileReopenOpen(t *testing.T) {
 	m.reopen = &swReopenPicker{}
 	if m.shouldAutoRestart(time.Now()) {
 		t.Error("restart not held while reopen picker open")
+	}
+}
+
+func TestSwModelReopenStatusWording(t *testing.T) {
+	m := swTestModel()
+	m.createBusy, m.reopenBusy = true, true
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "reopening session") || strings.Contains(view, "creating session") {
+		t.Errorf("reopen in flight:\n%s", view)
+	}
+	next, _ := m.Update(swReopenMsg{name: "api", err: errors.New("boom")})
+	got := next.(swModel)
+	if got.reopenBusy || got.createBusy {
+		t.Error("busy flags must clear")
+	}
+	view := ansi.Strip(got.View())
+	if !strings.Contains(view, "reopen api failed: boom") || strings.Contains(view, "create failed") {
+		t.Errorf("reopen failure wording:\n%s", view)
 	}
 }

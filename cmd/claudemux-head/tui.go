@@ -4605,7 +4605,7 @@ const killFailedNote = "couldn't close the tmux session"
 // for a close whose kill failed and left the session standing. The path is
 // resolved now so the func is safe to run from a tea.Cmd.
 func (m model) dropClosedRecordFn() func() {
-	path := sessionRecordFile(closedDirFn(), m.recordName)
+	path := closedRecordFile(closedDirFn(), m.sessionID)
 	return func() { removeClosedRecord(path) }
 }
 

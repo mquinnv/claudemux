@@ -406,7 +406,12 @@ type swModel struct {
 	createInput string
 	createBusy  bool
 	createErr   string
-	newPick     swNewPicker
+	// reopenBusy marks the launch in flight as a reopen (u picker), and
+	// createErrReopen that createErr holds a complete reopen failure line;
+	// both only change the wording.
+	reopenBusy      bool
+	createErrReopen bool
+	newPick         swNewPicker
 	// reopen is the closed-session picker (`u`, swreopenpicker.go); nil = closed.
 	reopen *swReopenPicker
 	// projectDirs are launch.project_dirs, the roots the picker lists, as
@@ -1502,11 +1507,14 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, accountCheckCmd(m.accountDirs)
 	case swReopenMsg:
 		m.createBusy = false
+		m.reopenBusy = false
 		if msg.err != nil {
-			m.createErr = "reopen " + msg.name + ": " + msg.err.Error()
+			m.createErr = "reopen " + msg.name + " failed: " + msg.err.Error()
+			m.createErrReopen = true
 			return m, nil
 		}
 		m.createErr = ""
+		m.createErrReopen = false
 		if m.cond.client != "" {
 			return m, swSwitchCmd(m.cond.client, msg.name, nil)
 		}
@@ -1515,9 +1523,11 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.createBusy = false
 		if msg.err != nil {
 			m.createErr = msg.err.Error()
+			m.createErrReopen = false
 			return m, nil
 		}
 		m.createErr = ""
+		m.createErrReopen = false
 		// Jump straight to the new session; the next poll adds it to the
 		// list. Same shape as an enter-jump: the conductor sees the client
 		// moved and pauses until the user returns to the lobby — and like an
@@ -2475,9 +2485,15 @@ func (m swModel) View() string {
 		statusStyled = false
 	case m.createBusy:
 		status = "creating session…"
+		if m.reopenBusy {
+			status = "reopening session…"
+		}
 		statusStyle = swStatusStyle
 	case m.createErr != "":
 		status = "create failed: " + m.createErr
+		if m.createErrReopen {
+			status = m.createErr
+		}
 		statusStyle = swStatusStyle
 	case m.undeferNote != "":
 		status = swDeferStyle.Render(m.undeferNote)

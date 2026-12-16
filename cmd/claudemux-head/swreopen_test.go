@@ -120,3 +120,28 @@ func TestSwReopenCmdKeepsRecordOnFailure(t *testing.T) {
 		t.Fatalf("record should stay: %v", err)
 	}
 }
+
+// A launch dir that is gone fails the reopen before any transcript is copied.
+func TestSwReopenCmdNoCopyWhenLaunchDirGone(t *testing.T) {
+	stubReopenLaunch(t, "api", nil)
+	cfgDir := t.TempDir()
+	cfg := reopenTestConfig(cfgDir)
+	gone := filepath.Join(t.TempDir(), "nope")
+	wt := filepath.Join(gone, ".claude", "worktrees", "w")
+	src := filepath.Join(cfgDir, "projects", claudeProjectDirName(wt), reopenTestID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("transcript"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := sessionRecord{SessionName: "api", SessionID: reopenTestID, LaunchDir: gone, ClaudeCwd: wt, Account: "a"}
+	msg := swReopenCmd(loadedRecord{Rec: rec, Path: filepath.Join(t.TempDir(), "x.json")}, cfg, nil)().(swReopenMsg)
+	if msg.err == nil {
+		t.Fatal("want an error for a missing launch dir")
+	}
+	dst := filepath.Join(cfgDir, "projects", claudeProjectDirName(gone), reopenTestID+".jsonl")
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatalf("transcript was copied despite the failed reopen: %v", err)
+	}
+}

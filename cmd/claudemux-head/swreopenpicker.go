@@ -70,6 +70,9 @@ func (m swModel) reopenKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		}
 		m.reopen = nil
 		m.createBusy = true
+		m.reopenBusy = true
+		m.createErr = ""
+		m.createErrReopen = false
 		return m, swReopenCmd(rec, m.claude, live)
 	}
 	return m, nil

@@ -160,6 +160,7 @@ func (m *swModel) openNewPicker(accountsFirst bool, now time.Time) {
 	m.creating = true
 	m.createInput = ""
 	m.createErr = ""
+	m.createErrReopen = false
 	p := swNewPicker{projects: listRemoteProjects(m.projectDirs)}
 	p.account, p.defaultMaxed = m.swPreselectAccount(now)
 	if accountsFirst && m.claude.Multi() {
@@ -246,6 +247,7 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		}
 		m.createBusy = true
 		m.createErr = ""
+		m.createErrReopen = false
 		return m, swCreateCmd(target, account)
 	case "up", "ctrl+p":
 		if p.cursor > 0 {

@@ -4012,6 +4012,7 @@ func TestKillFailedDropsClosedRecord(t *testing.T) {
 	for _, late := range []bool{false, true} {
 		hb, closed := t.TempDir(), t.TempDir()
 		oldHB, oldClosed := heartbeatDirFn, closedDirFn
+		t.Cleanup(func() { heartbeatDirFn, closedDirFn = oldHB, oldClosed })
 		heartbeatDirFn = func() string { return hb }
 		closedDirFn = func() string { return closed }
 		m := teardownTestModel()
@@ -4038,6 +4039,5 @@ func TestKillFailedDropsClosedRecord(t *testing.T) {
 		if got := readSessionRecords(closed); len(got) != 0 {
 			t.Errorf("late=%v: closed records after failed kill = %+v", late, got)
 		}
-		heartbeatDirFn, closedDirFn = oldHB, oldClosed
 	}
 }

@@ -130,11 +130,13 @@ func swReopenCmd(l loadedRecord, cfg ClaudeConfig, liveNames map[string]bool) te
 	return func() tea.Msg {
 		rec := l.Rec
 		fail := func(err error) tea.Msg { return swReopenMsg{name: rec.SessionName, path: l.Path, err: err} }
-		if err := ensureResumable(rec, cfg, dirExists); err != nil {
-			return fail(err)
-		}
+		// Args first: a vanished launch dir must fail before any transcript
+		// is copied.
 		args, err := reopenArgs(rec, cfg, liveNames, dirExists)
 		if err != nil {
+			return fail(err)
+		}
+		if err := ensureResumable(rec, cfg, dirExists); err != nil {
 			return fail(err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), swLaunchTimeout)

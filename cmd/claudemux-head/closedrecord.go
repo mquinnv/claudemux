@@ -33,6 +33,13 @@ func closedRecordDir() string {
 	return filepath.Join(home, ".claude", "claudemux", "closed")
 }
 
+// closedRecordFile is the closed/ path for a session id. Keyed by id, not
+// name, so closing two sessions that shared a name keeps both, while closing
+// the same conversation twice still overwrites.
+func closedRecordFile(dir, id string) string {
+	return sessionRecordFile(dir, id)
+}
+
 // closeSessionRecord moves a session's heartbeat record into closedDir,
 // stamped with now. A missing or unparseable heartbeat just gets removed:
 // there is nothing worth reopening. The heartbeat is removed even when the
@@ -52,7 +59,7 @@ func closeSessionRecord(hbDir, closedDir, name string, now time.Time) error {
 		return nil
 	}
 	rec.ClosedAt = now.Unix()
-	err := writeSessionRecord(closedDir, rec)
+	err := writeSessionRecordAt(closedDir, closedRecordFile(closedDir, rec.SessionID), rec)
 	removeSessionRecord(hbDir, name)
 	return err
 }

@@ -97,6 +97,12 @@ func sessionRecordFile(dir, name string) string {
 // pattern as the pane-map hook) so a reader never sees half a record —
 // and a reboot mid-write leaves the previous record, not a truncated one.
 func writeSessionRecord(dir string, r sessionRecord) error {
+	return writeSessionRecordAt(dir, sessionRecordFile(dir, r.SessionName), r)
+}
+
+// writeSessionRecordAt is writeSessionRecord with the destination path chosen
+// by the caller (the closed/ copies are keyed by session id, not name).
+func writeSessionRecordAt(dir, path string, r sessionRecord) error {
 	if dir == "" {
 		return fmt.Errorf("no session record dir")
 	}
@@ -107,7 +113,6 @@ func writeSessionRecord(dir string, r sessionRecord) error {
 	if err != nil {
 		return err
 	}
-	path := sessionRecordFile(dir, r.SessionName)
 	// A unique temp per write: the heartbeat and a teardown's rewrite can
 	// run concurrently in one process, and a shared path.tmp.<pid> would let
 	// one write's rename publish the other's half-written bytes. The name
