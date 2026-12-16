@@ -248,7 +248,7 @@ func TestSwBannerCommandKeepsZeroContext(t *testing.T) {
 }
 
 func TestSwBannerPopupArgsTargetsClientAndQuotesCommand(t *testing.T) {
-	args := swBannerPopupArgs("/usr/local/bin/claudemux-head", "client-0", "", bannerCard{Session: "it's", Context: -1})
+	args := swBannerPopupArgs("/usr/local/bin/claudemux-head", "client-0", "", "3.8a", bannerCard{Session: "it's", Context: -1})
 	if args[0] != "display-popup" {
 		t.Fatalf("want display-popup argv, got %q", args)
 	}
@@ -264,7 +264,7 @@ func TestSwBannerPopupArgsTargetsClientAndQuotesCommand(t *testing.T) {
 
 func TestSwBannerPopupArgsSizesToCard(t *testing.T) {
 	card := bannerFixture()
-	args := swBannerPopupArgs("/bin/self", "c", "", card)
+	args := swBannerPopupArgs("/bin/self", "c", "", "3.8a", card)
 	var w, h string
 	for i, a := range args {
 		if a == "-w" && i+1 < len(args) {
@@ -518,7 +518,7 @@ func popupFlag(args []string, name string) string {
 // exactly the card's size.
 func TestSwBannerPopupArgsSizesScoreboard(t *testing.T) {
 	c := scoreboardFixture()
-	args := swBannerPopupArgs("/bin/self", "c", "", c)
+	args := swBannerPopupArgs("/bin/self", "c", "", "3.8a", c)
 	lines := renderBannerCard(c)
 	widest := 0
 	for _, l := range lines {
@@ -530,7 +530,7 @@ func TestSwBannerPopupArgsSizesScoreboard(t *testing.T) {
 	if !slices.Contains(args, "-B") {
 		t.Errorf("scoreboard popup must drop its border: %q", args)
 	}
-	if slices.Contains(swBannerPopupArgs("/bin/self", "c", "", bannerFixture()), "-B") {
+	if slices.Contains(swBannerPopupArgs("/bin/self", "c", "", "3.8a", bannerFixture()), "-B") {
 		t.Error("the train keeps the popup border")
 	}
 }
@@ -578,5 +578,86 @@ func TestBannerForNoneShowsNothing(t *testing.T) {
 	m := swModel{banner: bannerNone, cond: newConductor(), snap: swSnapshot{Lobby: "switchboard"}}
 	if card := m.bannerFor("api", time.Now()); card != nil {
 		t.Errorf("banner none = %+v, want no card", *card)
+	}
+}
+
+func TestTmuxPopupHasNoBorderFlag(t *testing.T) {
+	for _, c := range []struct {
+		version string
+		want    bool
+	}{
+		{"3.2", false}, {"3.2a", false}, {"3.1c", false}, {"2.9", false},
+		{"3.3", true}, {"3.3a", true}, {"3.8a", true}, {"3.10", true}, {"4.0", true},
+		// Anything that does not parse counts as new enough.
+		{"", true}, {"master", true}, {"next-3.4", true}, {"openbsd-7.5", true},
+	} {
+		if got := tmuxPopupNoBorder(c.version); got != c.want {
+			t.Errorf("tmuxPopupNoBorder(%q) = %v, want %v", c.version, got, c.want)
+		}
+	}
+}
+
+// The theme and the version come back from one display-message call.
+func TestSplitThemeVersion(t *testing.T) {
+	for _, c := range []struct{ out, theme, version string }{
+		{"light\t3.8a\n", "light", "3.8a"},
+		{"dark\t3.3\n", "dark", "3.3"},
+		{"\t3.2a\n", "", "3.2a"}, // tmux 3.2 has no client_theme
+		{"\t\n", "", ""},
+		{"", "", ""},
+	} {
+		theme, version := splitThemeVersion(c.out)
+		if theme != c.theme || version != c.version {
+			t.Errorf("splitThemeVersion(%q) = %q, %q; want %q, %q", c.out, theme, version, c.theme, c.version)
+		}
+	}
+}
+
+// On tmux older than 3.3 the scoreboard keeps the popup's border, sized to
+// match; on newer tmux it drops it.
+func TestSwBannerPopupArgsByTmuxVersion(t *testing.T) {
+	c := scoreboardFixture()
+	lines := renderBannerCard(c)
+	widest := 0
+	for _, l := range lines {
+		widest = max(widest, lipgloss.Width(l))
+	}
+	for _, v := range []struct {
+		version  string
+		noBorder bool
+	}{{"3.2", false}, {"3.2a", false}, {"3.3", true}, {"3.8a", true}, {"", true}} {
+		for _, theme := range []string{"", "light"} {
+			args := swBannerPopupArgs("/bin/self", "c", theme, v.version, c)
+			border := 2
+			if v.noBorder {
+				border = 0
+			}
+			if got := slices.Contains(args, "-B"); got != v.noBorder {
+				t.Errorf("tmux %q theme %q: -B = %v, want %v", v.version, theme, got, v.noBorder)
+			}
+			if w, h := popupFlag(args, "-w"), popupFlag(args, "-h"); w != strconv.Itoa(widest+border) || h != strconv.Itoa(len(lines)+border) {
+				t.Errorf("tmux %q theme %q: popup %sx%s, want %dx%d", v.version, theme, w, h, widest+border, len(lines)+border)
+			}
+			if got := slices.Contains(args, swBannerLightStyle); got != (theme == "light") {
+				t.Errorf("tmux %q theme %q: light style = %v", v.version, theme, got)
+			}
+		}
+	}
+}
+
+func TestRenderScoreboardEmojiKeepsTheRightEdge(t *testing.T) {
+	for _, name := range []string{"🚀-launch", "❤️-api", "ship-☀️-it", "👩‍💻 dev"} {
+		for _, c := range []bannerCard{
+			{Style: bannerScoreboard, Session: name, Context: -1, Next: "web", More: 1},
+			{Style: bannerScoreboard, Session: "api", Context: -1, Next: name},
+		} {
+			lines := renderBannerCard(c)
+			top := lipgloss.Width(lines[0])
+			for i := 1; i < 4; i++ {
+				if w := lipgloss.Width(lines[i]); w != top {
+					t.Errorf("%q: box line %d is %d cells, top edge is %d: %q", name, i, w, top, ansi.Strip(lines[i]))
+				}
+			}
+		}
 	}
 }

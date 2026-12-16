@@ -1171,8 +1171,9 @@ func swSwitchCmd(client, target string, card *bannerCard) tea.Cmd {
 		// timeout with headroom rather than sharing the switch's 2s budget.
 		bctx, bcancel := context.WithTimeout(context.Background(), swBannerHold+3*time.Second)
 		defer bcancel()
-		theme, _ := swTmux(bctx, "display-message", "-p", "-c", client, "#{client_theme}")
-		_ = exec.CommandContext(bctx, "tmux", swBannerPopupArgs(self, client, strings.TrimSpace(theme), *card)...).Run()
+		out, _ := swTmux(bctx, "display-message", "-p", "-c", client, swThemeVersionFormat)
+		theme, version := splitThemeVersion(out)
+		_ = exec.CommandContext(bctx, "tmux", swBannerPopupArgs(self, client, theme, version, *card)...).Run()
 		return nil
 	}
 }

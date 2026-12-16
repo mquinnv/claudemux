@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -302,13 +303,42 @@ const (
 	swBannerLightBorder = "bg=white,fg=colour245"
 )
 
+// swPopupVersion matches the major and minor of a tmux #{version}: "3.2a"
+// is 3.2.
+var swPopupVersion = regexp.MustCompile(`^([0-9]+)\.([0-9]+)`)
+
+// tmuxPopupNoBorder reports whether this tmux has display-popup -B, which
+// came in 3.3. A version that does not parse ("", "master", "next-3.4",
+// "openbsd-7.5") counts as new enough.
+func tmuxPopupNoBorder(version string) bool {
+	m := swPopupVersion.FindStringSubmatch(version)
+	if m == nil {
+		return true
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	return major > 3 || (major == 3 && minor >= 3)
+}
+
+// swThemeVersionFormat reads the client's theme and the tmux version in one
+// display-message call. A tab separates them, since the theme can be empty.
+const swThemeVersionFormat = "#{client_theme}\t#{version}"
+
+// splitThemeVersion splits what swThemeVersionFormat printed.
+func splitThemeVersion(out string) (theme, version string) {
+	theme, version, _ = strings.Cut(strings.TrimRight(out, "\n"), "\t")
+	return strings.TrimSpace(theme), strings.TrimSpace(version)
+}
+
 // swBannerPopupArgs builds the tmux argv that shows the arrival banner on the
 // driven client, sized to exactly fit the card plus the popup border. The
 // scoreboard draws its own box, so its popup has no border (-B) and is exactly
-// the card's size: a tmux border around the box would be a doubled frame. theme
+// the card's size: a tmux border around the box would be a doubled frame.
+// tmux before 3.3 has no -B, and there the scoreboard keeps the border. theme
 // is the client's #{client_theme}: "light" gets a white popup; anything else
 // ("dark", or "" from a tmux too old to know) keeps the user's popup-style.
-func swBannerPopupArgs(self, client, theme string, c bannerCard) []string {
+// version is the client's #{version}.
+func swBannerPopupArgs(self, client, theme, version string, c bannerCard) []string {
 	lines := renderBannerCard(c)
 	w := 0
 	for _, l := range lines {
@@ -318,7 +348,7 @@ func swBannerPopupArgs(self, client, theme string, c bannerCard) []string {
 	}
 	border := 2
 	args := []string{"display-popup", "-c", client}
-	if c.Style == bannerScoreboard {
+	if c.Style == bannerScoreboard && tmuxPopupNoBorder(version) {
 		border = 0
 		args = append(args, "-B")
 	}
