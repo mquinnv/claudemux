@@ -2,18 +2,18 @@
 Before posting, check:
 - The link works: the GitHub repo is still mquinnv/claudemux until it is renamed to
   mquinnv/ondeck at release.
-- The numbers, which are from `git log` on 2026-12-16: first commit 2026-07-14, 853
-  commits, 658 with a Claude Co-Authored-By line, 37 specs and 42 plans in
-  docs/superpowers, 30 of the 42 plans asking for the failing test first, and about 90
-  commits that fix review findings (76 are titled "address PR review findings", "apply
-  selected review suggestions" or "address scoped review findings"). They will have
-  moved by the time you post.
+- The numbers, from `git log` on 2026-12-16: first commit 2026-07-14, 863 commits,
+  668 with a Claude Co-Authored-By line, 38 specs and 42 plans in docs/superpowers,
+  and 76 commits titled "address PR review findings", "apply selected review
+  suggestions" or "address scoped review findings". The post says "more than" a
+  round number below each, so more commits keep it true. Recheck only if history
+  is rewritten.
 - That the review rounds were all run by separate Claude agents (pr-loop and the
   subagent-driven reviews). The commit messages say "review findings", not who reviewed.
 - The [square brackets]: fill them in or cut them.
 - Post with the arrival screenshot (docs/screenshots/arrival.png) if the subreddit
   allows an image.
-- The word limit (350) counts everything from the title down. It is 343 words now.
+- The word limit (350) counts everything from the title down. It is 348 words now.
 -->
 
 # ondeck for Claude Code (it was claudemux): your terminal goes to the next session that needs you
@@ -38,11 +38,12 @@ enough. ondeck needs tmux on macOS, Linux or WSL2, it only runs Claude, and ther
 native phone app or push notification.
 
 How Claude helped: I built it with Claude Code, and I pretty much never run Claude Code
-outside it anymore. The first commit was July 14. There have been 853 commits since, and
-Claude is co-author on 658 of them. Bigger features started as a design written with
-Claude (37 specs and 42 plans are in the repo), then a plan carried out task by task.
-Most plans have Claude write the failing test first, and separate Claude agents review
-the work: about 90 commits fix what those reviews found. My part was [what you did
+outside it anymore. Since the first commit on July 14 there have been more than 850
+commits, and Claude is co-author on more than 650. Bigger features started as a
+design written with Claude (more than 35 specs and 40 plans are in the repo), then a
+plan carried out task by task. Most plans have Claude write the failing test first, and
+separate Claude agents review the work: more than 75 commits fix what those reviews
+found. My part was [what you did
 yourself, in a sentence].
 
 It is free and open source (MIT). The optional one-line summaries call the Anthropic API
