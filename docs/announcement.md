@@ -12,10 +12,10 @@ Before posting, check:
 - The [square brackets]: fill them in or cut them.
 - Post with the arrival screenshot (docs/screenshots/arrival.png) if the subreddit
   allows an image.
-- The word limit (350) counts everything from the title down. It is 348 words now.
+- The word limit (350) counts everything from the title down. It is 345 words now.
 -->
 
-# ondeck for Claude Code (it was claudemux): your terminal goes to the next session that needs you
+# ondeck for Claude Code: your terminal goes to the next session that needs you
 
 Most tools for running many Claude Code sessions show you a list, and you go and look.
 The popular ones I checked notify you or give you a key to press. ondeck moves your
