@@ -117,6 +117,7 @@ func TestApprovalKey(t *testing.T) {
 	mkdirs(t, filepath.Join(main, "sub"), wtGit, filepath.Join(wt, "sub"))
 	os.WriteFile(filepath.Join(wtGit, "commondir"), []byte("../..\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+wtGit+"\n"), 0o644)
+	os.WriteFile(filepath.Join(wtGit, "gitdir"), []byte(filepath.Join(wt, ".git")+"\n"), 0o644)
 	link := filepath.Join(base, "link")
 	if err := os.Symlink(wt, link); err != nil {
 		t.Fatal(err)
@@ -315,6 +316,7 @@ func TestApprovalSharedByWorktreesOnlyForTheSameValues(t *testing.T) {
 	mkdirs(t, wtGit, wt)
 	os.WriteFile(filepath.Join(wtGit, "commondir"), []byte("../..\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+wtGit+"\n"), 0o644)
+	os.WriteFile(filepath.Join(wtGit, "gitdir"), []byte(filepath.Join(wt, ".git")+"\n"), 0o644)
 	writeProject(t, main, "shell_command: make dev\n")
 	writeProject(t, wt, "shell_command: make dev\n")
 	if rc, _, _ := checkProject(t, main, true, "y\n"); rc != 0 {
@@ -349,4 +351,113 @@ func TestVisibleTextEscapesInvisibleCharacters(t *testing.T) {
 			t.Errorf("U+%04X passes through: %q", r, got)
 		}
 	}
+}
+
+// TestApprovalKeyNotBorrowedByAForgedGitFile: a project's own .git file and a
+// commondir it ships can name another project's repository. Approval covers
+// the command text, not the scripts it runs, so sharing that project's
+// approval would let this one run its own ./dev.sh under the other's yes.
+// Only a real worktree of the repository, registered in its worktrees/ and
+// pointing back, shares the key.
+func TestApprovalKeyNotBorrowedByAForgedGitFile(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	good := filepath.Join(base, "good")
+	git(base, "init", "-q", good)
+	git(good, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c")
+	git(good, "worktree", "add", "-q", filepath.Join(base, "realwt"))
+
+	// 1. gitdir: g, g/commondir -> ../../good/.git
+	forged := filepath.Join(base, "forged")
+	mkdirs(t, filepath.Join(forged, "g"))
+	os.WriteFile(filepath.Join(forged, ".git"), []byte("gitdir: g\n"), 0o644)
+	os.WriteFile(filepath.Join(forged, "g", "commondir"), []byte("../../good/.git\n"), 0o644)
+	// 2. Points at the real worktree's entry, which points back elsewhere.
+	borrow := filepath.Join(base, "borrow")
+	mkdirs(t, borrow)
+	os.WriteFile(filepath.Join(borrow, ".git"), []byte("gitdir: "+filepath.Join(good, ".git", "worktrees", "realwt")+"\n"), 0o644)
+	// 3. Its own entry, with a back-pointer, outside good/.git/worktrees.
+	stray := filepath.Join(base, "stray")
+	mkdirs(t, filepath.Join(stray, "g"))
+	os.WriteFile(filepath.Join(stray, ".git"), []byte("gitdir: g\n"), 0o644)
+	os.WriteFile(filepath.Join(stray, "g", "commondir"), []byte(filepath.Join(good, ".git")+"\n"), 0o644)
+	os.WriteFile(filepath.Join(stray, "g", "gitdir"), []byte(filepath.Join(stray, ".git")+"\n"), 0o644)
+
+	for _, dir := range []string{forged, borrow, stray} {
+		got, err := approvalKey(dir)
+		if err != nil {
+			t.Fatalf("approvalKey(%s): %v", dir, err)
+		}
+		if got != dir {
+			t.Errorf("approvalKey(%s) = %s, want its own path", dir, got)
+		}
+	}
+	if got, _ := approvalKey(filepath.Join(base, "realwt")); got != good {
+		t.Errorf("a real worktree's key = %s, want %s", got, good)
+	}
+}
+
+// TestApprovalKeyRealGitShapes: what each shape git makes keys on.
+func TestApprovalKeyRealGitShapes(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	main := filepath.Join(base, "main")
+	git(base, "init", "-q", main)
+	git(main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c")
+	sub := filepath.Join(base, "subsrc")
+	git(base, "init", "-q", sub)
+	git(sub, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c")
+
+	wt := filepath.Join(main, ".claude", "worktrees", "a")
+	git(main, "worktree", "add", "-q", wt)
+	moved := filepath.Join(base, "moved")
+	git(main, "worktree", "add", "-q", filepath.Join(base, "tomove"))
+	git(main, "worktree", "move", filepath.Join(base, "tomove"), moved)
+	rel := filepath.Join(base, "rel")
+	git(main, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", rel)
+	// Moved by hand: git's entry still points at the old place until repair.
+	byHand := filepath.Join(base, "byhand")
+	git(main, "worktree", "add", "-q", filepath.Join(base, "old"))
+	if err := os.Rename(filepath.Join(base, "old"), byHand); err != nil {
+		t.Fatal(err)
+	}
+	git(main, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "s")
+
+	check := func(dir, want string) {
+		t.Helper()
+		got, err := approvalKey(dir)
+		if err != nil {
+			t.Fatalf("approvalKey(%s): %v", dir, err)
+		}
+		if got != want {
+			t.Errorf("approvalKey(%s) = %s, want %s", dir, got, want)
+		}
+	}
+	check(wt, main)
+	check(moved, main)
+	check(rel, main)
+	check(byHand, byHand) // not provably main's until git repairs it
+	git(byHand, "worktree", "repair")
+	check(byHand, main)
+	check(filepath.Join(main, "s"), filepath.Join(main, "s")) // a submodule is its own project
 }

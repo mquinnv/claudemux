@@ -154,10 +154,12 @@ func launcherField(data []byte, key string) string {
 // physical path. Symlinks are resolved.
 //
 // It is worked out by reading .git files rather than by running git, which
-// would run with the repository's own configuration. A hostile .git file can
-// point the key at another project's; the hash must still match that
-// project's approved values exactly, so it gains only what the user already
-// approved.
+// would run with the repository's own configuration. Those files are the
+// project's to write, and sharing another project's key is not harmless:
+// approval covers the command text, not the scripts it calls, so a project
+// that borrowed another's approval of `./dev.sh` would run its own dev.sh.
+// gitMainRoot therefore shares the main checkout's key only with a worktree
+// the main repository itself has registered.
 func approvalKey(dir string) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -184,9 +186,17 @@ func approvalKey(dir string) (string, error) {
 }
 
 // gitMainRoot reports whether top is the top of a git worktree, and if so the
-// main checkout it belongs to: top itself when .git is a directory (or a
-// gitdir file with no commondir: a submodule, or --separate-git-dir), else
-// the directory holding the common git dir.
+// main checkout whose approval it shares: top itself when .git is a
+// directory, a gitdir file with no commondir (a submodule, or
+// --separate-git-dir), or a gitdir file the main repository does not vouch
+// for; else the directory holding the common git dir.
+//
+// A linked worktree's .git file names <common>/worktrees/<id>, and that entry
+// names the worktree back in its gitdir file. Both halves must hold, with
+// paths resolved: the .git file and its commondir alone are the project's
+// own to write, the entry under <common> is not. A worktree moved without
+// telling git fails the check (and keys on itself) until `git worktree
+// repair` or `git worktree move` mends the entry.
 func gitMainRoot(top string) (string, bool) {
 	dotgit := filepath.Join(top, ".git")
 	st, err := os.Lstat(dotgit)
@@ -207,25 +217,35 @@ func gitMainRoot(top string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	gitdir = strings.TrimSpace(gitdir)
-	if !filepath.IsAbs(gitdir) {
-		gitdir = filepath.Join(top, gitdir)
-	}
+	gitdir = resolvedPath(top, strings.TrimSpace(gitdir))
 	common, err := os.ReadFile(filepath.Join(gitdir, "commondir"))
 	if err != nil {
 		return top, true
 	}
-	c := strings.TrimSpace(string(common))
-	if !filepath.IsAbs(c) {
-		c = filepath.Join(gitdir, c)
+	c := resolvedPath(gitdir, strings.TrimSpace(string(common)))
+	if filepath.Dir(gitdir) != filepath.Join(c, "worktrees") {
+		return top, true
 	}
-	if real, err := filepath.EvalSymlinks(c); err == nil {
-		c = real
+	back, err := os.ReadFile(filepath.Join(gitdir, "gitdir"))
+	if err != nil || resolvedPath(gitdir, strings.TrimSpace(string(back))) != resolvedPath(top, ".git") {
+		return top, true
 	}
 	if filepath.Base(c) == ".git" {
 		return filepath.Dir(c), true
 	}
 	return c, true // a bare repository's worktree
+}
+
+// resolvedPath is p, taken relative to dir when it is not absolute, with
+// symlinks resolved where it exists.
+func resolvedPath(dir, p string) string {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	return filepath.Clean(p)
 }
 
 // approvalStorePath is the store's path in the state directory.
