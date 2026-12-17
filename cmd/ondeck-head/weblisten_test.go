@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -93,6 +94,11 @@ func TestParseTailscaleStatus(t *testing.T) {
 			want: webAllow{Suffix: "nodes.headscale.mage.net", ShortName: "michaels-claudes"},
 		},
 		{
+			name: "this node's tailnet addresses, junk skipped",
+			out:  `{"MagicDNSSuffix":"example.ts.net","Self":{"DNSName":"my-mac.example.ts.net.","TailscaleIPs":["100.64.0.15","fd7a:115c:a1e0::f","not-an-ip"]}}`,
+			want: webAllow{Suffix: "example.ts.net", ShortName: "my-mac", TailnetIPs: webTestIPs("100.64.0.15", "fd7a:115c:a1e0::f")},
+		},
+		{
 			name: "missing Self entirely, suffix-only JSON still parses",
 			out:  `{"MagicDNSSuffix":"nodes.headscale.mage.net"}`,
 			want: webAllow{Suffix: "nodes.headscale.mage.net"},
@@ -107,7 +113,7 @@ func TestParseTailscaleStatus(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got != c.want {
+			if err != nil || !reflect.DeepEqual(got, c.want) {
 				t.Errorf("parseTailscaleStatus(%q) = %+v, %v; want %+v", c.out, got, err, c.want)
 			}
 		})

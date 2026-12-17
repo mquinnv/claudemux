@@ -88,18 +88,34 @@ func parseTailscaleIP(out string) (string, error) {
 	return "", errors.New("tailscale ip -4 printed nothing: is tailscale up?")
 }
 
-// webAllow is what webGuard accepts as a request Host beyond IP literals
-// and localhost: names under Suffix, and the bare ShortName — the first
+// webAllow is what webGuard accepts as a request Host beyond loopback and
+// localhost: names under Suffix, and the bare ShortName — the first
 // label of this node's own MagicDNS name, which a tailnet peer types
 // because the suffix is a search domain. Either may be "" (MagicDNS off,
-// or tailscale not running), which allows nothing extra. Access checks
-// requests that came through a Cloudflare Tunnel (webaccess.go); nil refuses
-// them all. It is set apart from the Tailscale lookup, so it survives that
-// lookup failing.
+// or tailscale not running), which allows nothing extra. TailnetIPs are
+// this node's own tailnet addresses, the IP literals a Host may be besides
+// loopback, Bound and the connection's own local address; nil when the
+// lookup failed. Bound is the IP web.listen resolved to, nil for a wildcard
+// or a name (webBoundIP). Access checks requests that came through a
+// Cloudflare Tunnel (webaccess.go); nil refuses them all. Bound and Access
+// are set apart from the Tailscale lookup, so they survive that lookup
+// failing.
 type webAllow struct {
-	Suffix    string
-	ShortName string
-	Access    *accessVerifier
+	Suffix     string
+	ShortName  string
+	TailnetIPs []net.IP
+	Bound      net.IP
+	Access     *accessVerifier
+}
+
+// webBoundIP is the IP a resolved listen address names, or nil when it
+// names every interface or a host name rather than an address.
+func webBoundIP(addr string) net.IP {
+	ip := net.ParseIP(webHostWithoutPort(addr))
+	if ip == nil || ip.IsUnspecified() {
+		return nil
+	}
+	return ip
 }
 
 // tailscaleStatusAllow asks the tailscale CLI for this node's MagicDNS
@@ -120,22 +136,30 @@ func tailscaleStatusAllow() (webAllow, error) {
 	return parseTailscaleStatus(string(out))
 }
 
-// parseTailscaleStatus pulls MagicDNSSuffix and this node's own DNS short
-// name (the first label of Self.DNSName) out of `tailscale status --json`.
-// Both are optional — MagicDNS can be off, or Self.DNSName can be absent —
-// in which case webGuard's host check falls back to IP literals and
-// localhost only, the same as when tailscale is not running at all.
+// parseTailscaleStatus pulls MagicDNSSuffix, this node's own DNS short
+// name (the first label of Self.DNSName) and its tailnet addresses
+// (Self.TailscaleIPs) out of `tailscale status --json`. All are optional —
+// MagicDNS can be off, or Self can be absent — in which case webGuard's
+// host check falls back to loopback, localhost, the bound address and the
+// address a connection came in on, the same as when tailscale is not
+// running at all.
 func parseTailscaleStatus(jsonOut string) (webAllow, error) {
 	var v struct {
 		MagicDNSSuffix string `json:"MagicDNSSuffix"`
 		Self           struct {
-			DNSName string `json:"DNSName"`
+			DNSName      string   `json:"DNSName"`
+			TailscaleIPs []string `json:"TailscaleIPs"`
 		} `json:"Self"`
 	}
 	if err := json.Unmarshal([]byte(jsonOut), &v); err != nil {
 		return webAllow{}, fmt.Errorf("tailscale status --json: %w", err)
 	}
 	allow := webAllow{Suffix: strings.ToLower(strings.Trim(v.MagicDNSSuffix, "."))}
+	for _, s := range v.Self.TailscaleIPs {
+		if ip := net.ParseIP(s); ip != nil {
+			allow.TailnetIPs = append(allow.TailnetIPs, ip)
+		}
+	}
 	name := strings.ToLower(strings.Trim(v.Self.DNSName, "."))
 	if name != "" {
 		if i := strings.Index(name, "."); i >= 0 {

@@ -132,12 +132,23 @@ func mustParseCIDR(s string) *net.IPNet {
 // (tailscale funnel --tcp) carries no marker and cannot be recognised here.
 const webFunnelHeader = "Tailscale-Funnel-Request"
 
+// webLocalRefusal and webHostRefusal are the guard's answers to a
+// connection that came in on the wrong interface and to a Host it does not
+// know; each says what to use instead.
+const (
+	webLocalRefusal = "forbidden: this page answers on loopback and the tailnet only; open it by this machine's tailnet name or address, or set web.listen to tailscale:PORT or 127.0.0.1:PORT"
+	webHostRefusal  = "forbidden: unrecognised host; open the page as localhost, by this machine's tailnet name, or by its tailnet address"
+)
+
 // webGuard is the tailnet-only gate the design promises ("reachable on the
 // tailnet only"): it is the only thing standing between a hostile page's
 // DNS-rebinding request (or a stray port-forward) and /api/fleet, which
 // carries raw prompts. It runs whatever address the server is bound to —
 // LAN exposure is a spec non-goal, not something the guard assumes away.
-// The checks run in order: source address, Funnel, Cloudflare, Host. A
+// The checks run in order: source address, local address, Funnel,
+// Cloudflare, Host. The local address matters on a wildcard bind, where a
+// LAN interface accepts connections too: a LAN peer whose address happens to
+// fall in the Tailscale range would pass the source check alone. A
 // request that came through Cloudflare needs a valid Access token and then
 // skips the Host check, since its Host is the tunnel's. Any other request
 // needs a recognised Host. Only the Cloudflare path sets an identity: the
@@ -147,6 +158,12 @@ func webGuard(next http.Handler, allow webAllow) http.Handler {
 		if !webAllowedRemote(r.RemoteAddr) {
 			teardownLogf("web: refused %s %s: remote %q is not on the tailnet", r.Method, r.URL.Path, r.RemoteAddr)
 			http.Error(w, "forbidden: not on the tailnet", http.StatusForbidden)
+			return
+		}
+		local := webLocalIP(r)
+		if local != nil && !webAllowedLocal(local, allow) {
+			teardownLogf("web: refused %s %s: it came in on %s, which is neither loopback nor this machine's tailnet address", r.Method, r.URL.Path, local)
+			http.Error(w, webLocalRefusal, http.StatusForbidden)
 			return
 		}
 		if len(r.Header.Values(webFunnelHeader)) > 0 {
@@ -165,9 +182,9 @@ func webGuard(next http.Handler, allow webAllow) http.Handler {
 			next.ServeHTTP(w, withAccessIdentity(r, email))
 			return
 		}
-		if !webAllowedHost(r.Host, allow) {
+		if !webAllowedHost(r.Host, allow, local) {
 			teardownLogf("web: refused %s %s: host %q not recognised", r.Method, r.URL.Path, r.Host)
-			http.Error(w, "forbidden: unrecognised host", http.StatusForbidden)
+			http.Error(w, webHostRefusal, http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -187,8 +204,64 @@ func webAllowedRemote(remoteAddr string) bool {
 	return ip.IsLoopback() || webTailscaleCGNAT.Contains(ip) || webTailscaleULA.Contains(ip)
 }
 
-// webAllowedHost checks the request's Host header: an IP literal or
-// "localhost" always passes; a name passes when it equals, or ends with,
+// webLocalIP is the address of this machine the request's connection came
+// in on, from the context net/http fills for every connection; nil when
+// there is none (a handler test's httptest request).
+func webLocalIP(r *http.Request) net.IP {
+	a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok || a == nil {
+		return nil
+	}
+	if t, ok := a.(*net.TCPAddr); ok {
+		return t.IP
+	}
+	return webAddrIP(a.String())
+}
+
+// webAllowedLocal says whether a connection that came in on local may go on:
+// loopback, or one of this node's tailnet addresses. When the tailnet lookup
+// failed (no TailnetIPs) any address in the Tailscale ranges stands in for
+// them, so a node without the CLI keeps working.
+func webAllowedLocal(local net.IP, allow webAllow) bool {
+	if local.IsLoopback() {
+		return true
+	}
+	if len(allow.TailnetIPs) == 0 {
+		return webTailscaleCGNAT.Contains(local) || webTailscaleULA.Contains(local)
+	}
+	return webIPIn(local, allow.TailnetIPs)
+}
+
+func webIPIn(ip net.IP, set []net.IP) bool {
+	for _, s := range set {
+		if s.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// webAllowedIPHost says whether an IP-literal Host names this machine:
+// loopback, one of its tailnet addresses, the bound address, or the address
+// the connection came in on (local, already vetted by webAllowedLocal; nil
+// when unknown). Any other address, a LAN or public one or another tailnet
+// node's, is refused.
+func webAllowedIPHost(ip net.IP, allow webAllow, local net.IP) bool {
+	if ip.IsUnspecified() {
+		return false
+	}
+	if ip.IsLoopback() || webIPIn(ip, allow.TailnetIPs) {
+		return true
+	}
+	if allow.Bound != nil && allow.Bound.Equal(ip) {
+		return true
+	}
+	return local != nil && local.Equal(ip)
+}
+
+// webAllowedHost checks the request's Host header: "localhost" always
+// passes, an IP literal passes when webAllowedIPHost says it names this
+// machine; a name passes when it equals, or ends with,
 // "." + allow.Suffix (case-insensitive, a trailing dot on the request host
 // tolerated); and a single-label host (no dots) passes when it equals
 // allow.ShortName — the bare node name a teammate types because the
@@ -196,13 +269,16 @@ func webAllowedRemote(remoteAddr string) bool {
 // name passes. An empty allow.Suffix or allow.ShortName (no tailscale, or
 // a plain 127.0.0.1 bind) means that form of match never succeeds — the
 // design's explicitly acceptable fallback.
-func webAllowedHost(host string, allow webAllow) bool {
+func webAllowedHost(host string, allow webAllow, local net.IP) bool {
 	h := webNormalHost(host)
 	if h == "" {
 		return false
 	}
-	if h == "localhost" || net.ParseIP(h) != nil {
+	if h == "localhost" {
 		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return webAllowedIPHost(ip, allow, local)
 	}
 	if !strings.Contains(h, ".") && allow.ShortName != "" && h == allow.ShortName {
 		return true
@@ -344,6 +420,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 		return nil, err
 	}
 	allow := switchboardWebAllow(cfg, statusAllow)
+	allow.Bound = webBoundIP(addr)
 	fleet := newWebFleet()
 	if t := strings.TrimSpace(cfg.Web.Title); t != "" {
 		fleet.title = t

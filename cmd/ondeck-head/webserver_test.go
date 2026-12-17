@@ -318,7 +318,7 @@ func TestWebAllowedHost(t *testing.T) {
 		{"michaels-claudes.nodes.headscale.mage.net", webAllow{Suffix: "nodes.headscale.mage.net", ShortName: "michaels-claudes"}, true},
 	}
 	for _, c := range cases {
-		if got := webAllowedHost(c.host, c.allow); got != c.want {
+		if got := webAllowedHost(c.host, c.allow, nil); got != c.want {
 			t.Errorf("webAllowedHost(%q, %+v) = %v, want %v", c.host, c.allow, got, c.want)
 		}
 	}
