@@ -161,7 +161,6 @@ ondeck                              # the switchboard
 ```
 
 See [Install](#install) for the shell installer, Linux and WSL, and building from source.
-Used it when it was called claudemux? See [Coming from claudemux](#coming-from-claudemux).
 The screenshots are generated from an invented demo fleet by
 [`scripts/demo`](scripts/demo/README.md).
 
