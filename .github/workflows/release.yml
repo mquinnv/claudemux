@@ -34,14 +34,14 @@ jobs:
               -ldflags "-s -w -X main.version=${version}" \
               -o "$stage/ondeck-head" ./cmd/ondeck-head
 
-            # All three files land as SIBLINGS: ondeck finds the colour
-            # resolver by looking next to itself. The Claude Code hooks are
+            # All four files land as SIBLINGS: ondeck finds the colour
+            # resolver and the tab-colour helper by looking next to itself. The Claude Code hooks are
             # ondeck-head subcommands, so there are no hook scripts to ship.
             # The old names (claudemux, claudemux-head) are links that
             # install.sh and the formula make; the tarball has only real files.
-            cp bin/ondeck bin/project-color-resolve.sh "$stage/"
+            cp bin/ondeck bin/ondeck-tab-color bin/project-color-resolve.sh "$stage/"
             cp LICENSE README.md "$stage/"
-            chmod +x "$stage/ondeck" "$stage/project-color-resolve.sh"
+            chmod +x "$stage/ondeck" "$stage/ondeck-tab-color" "$stage/project-color-resolve.sh"
 
             tar -czf "dist/ondeck_${version}_${os}_${arch}.tar.gz" -C "$stage" .
           done

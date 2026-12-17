@@ -31,15 +31,15 @@ class Ondeck < Formula
   end
 
   def install
-    # All three files must stay SIBLINGS: ondeck locates
-    # project-color-resolve.sh by looking next to its own resolved path. The
-    # Claude Code hooks are ondeck-head subcommands, so there are no hook
-    # scripts to ship. Keep the real files together in libexec and put only
-    # symlinks on PATH.
+    # All four files must stay SIBLINGS: ondeck locates
+    # project-color-resolve.sh and ondeck-tab-color by looking next to its
+    # own resolved path. The Claude Code hooks are ondeck-head subcommands,
+    # so there are no hook scripts to ship. Keep the real files together in
+    # libexec and put only symlinks on PATH.
     #
     # Keep this list in sync with install.sh and .github/workflows/release.yml
     # in mquinnv/ondeck: naming a file the tarball lacks fails the install.
-    libexec.install "ondeck-head", "ondeck", "project-color-resolve.sh"
+    libexec.install "ondeck-head", "ondeck", "ondeck-tab-color", "project-color-resolve.sh"
 
     # The old names are links, in libexec and on PATH. A head started as
     # claudemux-head watches that file and restarts itself when it changes,
@@ -67,5 +67,6 @@ class Ondeck < Formula
   test do
     assert_match version.to_s, shell_output("#{bin}/ondeck-head version")
     assert_match version.to_s, shell_output("#{bin}/claudemux-head version")
+    assert_predicate libexec/"ondeck-tab-color", :executable?
   end
 end

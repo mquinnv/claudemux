@@ -39,6 +39,7 @@ func releaseServer(t *testing.T, name string) *httptest.Server {
 	files := map[string]string{
 		"ondeck-head":              "#!/bin/sh\necho \"new head $*\"\n",
 		"ondeck":                   "#!/bin/sh\necho new launcher\n",
+		"ondeck-tab-color":         "#!/bin/sh\n",
 		"project-color-resolve.sh": "#!/bin/sh\n",
 	}
 	var buf bytes.Buffer
@@ -115,7 +116,7 @@ func TestInstallScript(t *testing.T) {
 		t.Skip("install.sh supports amd64 and arm64 only")
 	}
 	srv := releaseServer(t, "ondeck")
-	linked := "claudemux -> ondeck|claudemux-head -> ondeck-head|ondeck|ondeck-head|project-color-resolve.sh"
+	linked := "claudemux -> ondeck|claudemux-head -> ondeck-head|ondeck|ondeck-head|ondeck-tab-color|project-color-resolve.sh"
 
 	for _, tc := range []struct {
 		name     string
@@ -144,14 +145,14 @@ func TestInstallScript(t *testing.T) {
 		{
 			name:     "over unrelated files",
 			existing: map[string]string{"claudemux": "#!/bin/sh\necho mine\n", "claudemux-head": "#!/bin/sh\necho mine\n"},
-			want:     "claudemux|claudemux-head|ondeck|ondeck-head|project-color-resolve.sh",
+			want:     "claudemux|claudemux-head|ondeck|ondeck-head|ondeck-tab-color|project-color-resolve.sh",
 			wantMsg:  "left PREFIX/claudemux alone: it is not a claudemux or ondeck file",
 		},
 		{
 			// Naming the module path is not enough: the head must be a binary.
 			name:     "over a wrapper script",
 			existing: map[string]string{"claudemux-head": "#!/bin/sh\n# go install github.com/mquinnv/claudemux/cmd/claudemux-head\nexec ~/src/claudemux-head \"$@\"\n"},
-			want:     "claudemux -> ondeck|claudemux-head|ondeck|ondeck-head|project-color-resolve.sh",
+			want:     "claudemux -> ondeck|claudemux-head|ondeck|ondeck-head|ondeck-tab-color|project-color-resolve.sh",
 			wantMsg:  "left PREFIX/claudemux-head alone",
 		},
 	} {
@@ -247,6 +248,29 @@ func TestInstallScriptPreRenameRelease(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(home, ".claude")); err == nil {
 			t.Errorf("version %s: hook ensure ran", version)
+		}
+	}
+}
+
+// Every shipped file is named in all three places that list them: the
+// release workflow, install.sh and the formula. A file the tarball lacks
+// fails the formula; a file install.sh skips is silently missing.
+func TestShippedFilesListedEverywhere(t *testing.T) {
+	read := func(p string) string {
+		b, err := os.ReadFile(filepath.Join("..", "..", p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	lines := map[string]string{
+		".github/workflows/release.yml": `cp bin/ondeck bin/ondeck-tab-color bin/project-color-resolve.sh "$stage/"`,
+		"install.sh":                    "for f in ondeck-head ondeck ondeck-tab-color project-color-resolve.sh; do",
+		"packaging/homebrew/ondeck.rb":  `libexec.install "ondeck-head", "ondeck", "ondeck-tab-color", "project-color-resolve.sh"`,
+	}
+	for file, want := range lines {
+		if !strings.Contains(read(file), want) {
+			t.Errorf("%s lacks\n  %s", file, want)
 		}
 	}
 }

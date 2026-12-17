@@ -96,9 +96,10 @@ echo "ondeck: checksum OK"
 mkdir -p "$PREFIX"
 tar -xzf "$tmp/$tarball" -C "$tmp"
 
-# All three files stay siblings: ondeck resolves project-color-resolve.sh by
-# looking next to itself. The Claude Code hooks are ondeck-head subcommands.
-for f in ondeck-head ondeck project-color-resolve.sh; do
+# All four files stay siblings: ondeck finds project-color-resolve.sh and
+# ondeck-tab-color by looking next to itself. The Claude Code hooks are
+# ondeck-head subcommands.
+for f in ondeck-head ondeck ondeck-tab-color project-color-resolve.sh; do
   install -m 0755 "$tmp/$f" "$PREFIX/$f"
 done
 

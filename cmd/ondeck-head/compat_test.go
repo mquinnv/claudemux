@@ -453,3 +453,14 @@ inject_op_env sess /tmp`
 		}
 	}
 }
+
+// A 1.6 launcher run from a checkout set tmux's client-session-changed hook
+// to <checkout>/bin/claudemux-tab-color, and a tmux server keeps that hook
+// until the new launcher replaces it. No release shipped the helper, so only
+// a checkout can be named; there the old name must stay a link to the new.
+func TestOldTabColorNameInCheckout(t *testing.T) {
+	target, err := os.Readlink(filepath.Join("..", "..", "bin", "claudemux-tab-color"))
+	if err != nil || target != "ondeck-tab-color" {
+		t.Fatalf("bin/claudemux-tab-color -> %q (%v), want a link to ondeck-tab-color", target, err)
+	}
+}
