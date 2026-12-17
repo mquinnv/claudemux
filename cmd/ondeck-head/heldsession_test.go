@@ -406,3 +406,30 @@ func TestLiveHolderOnARealServer(t *testing.T) {
 		t.Errorf("map from before the server: liveHolder = %q, %v; want nothing held", h, err)
 	}
 }
+
+// The fallback's held set, like holderIn, skips pane maps from before the
+// tmux server started: after a reboot such a file names a conversation no
+// live pane runs, and with hooks off it kept a restored session from ever
+// adopting its own transcript.
+func TestHeldByOthersIgnoresPaneMapsFromBeforeTheServer(t *testing.T) {
+	f := newHeldFixture(t)
+	f.mapPane(t, "%9", "before-reboot")
+	f.mapPane(t, "%8", "current")
+	start := time.Now().Add(-time.Minute)
+	old := start.Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(f.panes, "9.json"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	serverStartMu.Lock()
+	prev := serverStart
+	serverStart = start
+	serverStartMu.Unlock()
+	t.Cleanup(func() { serverStartMu.Lock(); serverStart = prev; serverStartMu.Unlock() })
+	held := heldByOthersFn(f.panes, f.records, map[string]bool{}, "me")()
+	if held["before-reboot"] {
+		t.Error("a map file from before the server counts as held")
+	}
+	if !held["current"] {
+		t.Error("a current map does not count as held")
+	}
+}

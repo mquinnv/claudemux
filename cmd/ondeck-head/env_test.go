@@ -37,6 +37,10 @@ func TestMain(m *testing.M) {
 	// swap these must never write or delete the real ~/.claude/claudemux.
 	sleepDirFn = func() string { return filepath.Join(xdg, "sleeping") }
 	heartbeatDirFn = func() string { return filepath.Join(xdg, "sessions") }
+	// tmuxServerStart would ask the tmux server the suite runs under (often
+	// the developer's own). A start long past accepts every pane map, which
+	// is what "no answer" meant; a test that needs a start sets its own.
+	serverStart = time.Unix(1, 0)
 	// The usage probe's empty directory too.
 	usageProbeDirFn = func() string { return filepath.Join(xdg, "usage-probe") }
 	// The summary model's shared fallback record.

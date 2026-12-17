@@ -42,16 +42,20 @@ type fallbackGuard struct {
 
 // heldByOthersFn returns a func that lists, once and only when called, the
 // session ids claimed by anything but this session: the pane map of every
-// pane not in own (this session's panes), and every session record not named
-// ownSession. Live or not: a dead session's conversation is no more this
-// head's than a live one's, and the answer needs no tmux, so a failed read
-// does not open the fallback up. A transcript nobody has claimed (this
+// pane not in own (this session's panes) written since the tmux server
+// started, and every session record not named ownSession. Live or not: a
+// dead session's conversation is no more this head's than a live one's, and
+// the answer needs no pane listing, so a failed read does not open the
+// fallback up. A map from before the server (a reboot) is not a claim: no
+// pane of this server wrote it, and with hooks off it kept a restored
+// session from adopting its own transcript. A transcript nobody has claimed (this
 // session's own new one on a setup without the hook) is still adoptable.
 func heldByOthersFn(panesDir, recordDir string, own map[string]bool, ownSession string) func() map[string]bool {
 	return func() map[string]bool {
 		ids := map[string]bool{}
 		if panesDir != "" {
 			if entries, err := os.ReadDir(panesDir); err == nil {
+				start := tmuxServerStart()
 				for _, e := range entries {
 					num, ok := strings.CutSuffix(e.Name(), ".json")
 					if !ok || e.IsDir() {
@@ -61,7 +65,7 @@ func heldByOthersFn(panesDir, recordDir string, own map[string]bool, ownSession 
 					if own[pane] {
 						continue
 					}
-					if m, ok := readPaneRecord(panesDir, pane); ok {
+					if m, ok := paneRecordSince(panesDir, pane, start); ok {
 						ids[m.SessionID] = true
 					}
 				}
