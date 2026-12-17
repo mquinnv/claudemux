@@ -15,7 +15,7 @@
 - `XDG_CONFIG_HOME` *replaces* the `~/.config` default; it is not the first entry of a search path.
 - Process environment beats the env file for `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL`. This precedence is existing behavior and must not change.
 - A missing `config.yml` is **not** an error (defaults). A malformed one **is** fatal.
-- No tracked file may contain: `michael`, `ameriglide`, `phenixcrm`, `inetalliance`, `whiteleaf`, `remix`, `crm-427`, or `z2flv6tntbjgjxs7ooys3o3s6i`. Task 7 enforces this with a grep gate.
+- No tracked file may contain: `michael`, `ameriglide`, `phenixcrm`, `inetalliance`, `whiteleaf`, `remix`, `crm-427`, or `<op-env-id>`. Task 7 enforces this with a grep gate.
 - Every task ends green: `go build ./... && go vet ./... && go test ./...`.
 
 ---
@@ -1178,7 +1178,7 @@ git commit -m "feat(claude-env): vendor the tmux launcher, de-hardcode the 1Pass
 
 - [ ] **Step 1: Stop tracking the personal/process files**
 
-`.project.yml` holds a live 1Password Environment UUID (`op_env: z2flv6tntbjgjxs7ooys3o3s6i`). `docs/superpowers/` is process exhaust full of absolute paths and internal ticket names, describing a predecessor tool ("plan-monitor").
+`.project.yml` holds a live 1Password Environment UUID (`op_env: <op-env-id>`). `docs/superpowers/` is process exhaust full of absolute paths and internal ticket names, describing a predecessor tool ("plan-monitor").
 
 ```bash
 git rm --cached .project.yml
@@ -1209,7 +1209,7 @@ docs/superpowers/
 - [ ] **Step 3: Verify nothing personal is still tracked**
 
 ```bash
-git ls-files | xargs grep -rniE 'michael|ameriglide|phenixcrm|inetalliance|whiteleaf|remix|crm-427|z2flv6tntbjgjxs7ooys3o3s6i' || echo "CLEAN"
+git ls-files | xargs grep -rniE 'michael|ameriglide|phenixcrm|inetalliance|whiteleaf|remix|crm-427|<op-env-id>' || echo "CLEAN"
 ```
 Expected: hits remain **only** in `tui_test.go`, `session_test.go`, and `events_test.go`. Fix those in Steps 4–6. Anything else is a miss — investigate before continuing.
 
@@ -1285,7 +1285,7 @@ Expected: PASS. A failure here means a substitution broke a length- or encoding-
 - [ ] **Step 9: Re-run the leak grep**
 
 ```bash
-git ls-files | xargs grep -rniE 'michael|ameriglide|phenixcrm|inetalliance|whiteleaf|remix|crm-427|z2flv6tntbjgjxs7ooys3o3s6i' && echo "LEAK FOUND — fix before committing" || echo "CLEAN"
+git ls-files | xargs grep -rniE 'michael|ameriglide|phenixcrm|inetalliance|whiteleaf|remix|crm-427|<op-env-id>' && echo "LEAK FOUND — fix before committing" || echo "CLEAN"
 ```
 Expected: `CLEAN`.
 
@@ -1415,7 +1415,7 @@ Expected: prints `false`. Fix the README if any snippet is wrong; a README whose
 
 ```bash
 go build ./... && go vet ./... && go test ./... && bash -n bin/claude-env
-git ls-files | xargs grep -rniE 'michael|ameriglide|phenixcrm|inetalliance|whiteleaf|remix|crm-427|z2flv6tntbjgjxs7ooys3o3s6i' && echo "LEAK" || echo "CLEAN"
+git ls-files | xargs grep -rniE 'michael|ameriglide|phenixcrm|inetalliance|whiteleaf|remix|crm-427|<op-env-id>' && echo "LEAK" || echo "CLEAN"
 ```
 Expected: tests PASS, `CLEAN`. (`LICENSE` legitimately contains "Michael Ventura" — exclude it from the grep or accept that one hit knowingly.)
 
@@ -1436,11 +1436,11 @@ These are **not** agent tasks — they need Michael's own credentials and judgme
 
 ```yaml
 onepassword:
-  default_account: whiteleaf.1password.com
+  default_account: personal.1password.com
   accounts:
-    ameriglide: ameriglide.1password.com
-    phenixcrm: ameriglide.1password.com
-    inetalliance: team-iai.1password.com
+    ameriglide: work.1password.com
+    phenixcrm: work.1password.com
+    inetalliance: team.1password.com
 ```
 
 2. **Migrate the env file.** `~/Projects/claude-head/.env` is no longer read. Point the 1Password mount at `~/.config/claude-head/env` instead.
@@ -1449,4 +1449,4 @@ onepassword:
 
 4. **Create the GitHub repo** `mquinnv/claude-head` and push. `go install github.com/mquinnv/claude-head@latest` cannot work until the module path resolves.
 
-5. **Rotate `op_env: z2flv6tntbjgjxs7ooys3o3s6i`** if the repo's git *history* will be public. This plan stops the file being tracked going forward, but the UUID remains in every prior commit. It is an identifier rather than a credential — reading the Environment still requires 1Password auth — so this is a judgment call, not an emergency.
+5. **Rotate `op_env: <op-env-id>`** if the repo's git *history* will be public. This plan stops the file being tracked going forward, but the UUID remains in every prior commit. It is an identifier rather than a credential — reading the Environment still requires 1Password auth — so this is a judgment call, not an emergency.

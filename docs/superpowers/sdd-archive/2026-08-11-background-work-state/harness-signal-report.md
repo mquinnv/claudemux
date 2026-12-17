@@ -164,7 +164,7 @@ wording, `backgroundTaskId` / `timedOutAfterMs` / `backgroundedByUser`, the abse
 
 Replaced with neutral placeholders:
 
-- **commands** — `op signin --account ameriglide.1password.com`, a `kubectl -n beejax scale
+- **commands** — `op signin --account work.1password.com`, a `kubectl -n beejax scale
   deploy/ag` rollout, and a jar-hunting `find` became `sleep 60`, `sleep 600` and
   `find / -name '*.jar' …`; the `description` "Restore ag to 3 replicas" became "Run a long
   task"

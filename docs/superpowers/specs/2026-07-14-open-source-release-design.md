@@ -110,7 +110,7 @@ Recognized keys: `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`.
 
 | Path | Why |
 |---|---|
-| `.project.yml` | This repo's *own* instance of claude-env's per-project config. Contains `op_env: z2flv6tntbjgjxs7ooys3o3s6i`, a live 1Password environment UUID. The **format** is documented in the README; this **file** is one user's values and must not ship. |
+| `.project.yml` | This repo's *own* instance of claude-env's per-project config. Contains `op_env: <op-env-id>`, a live 1Password environment UUID. The **format** is documented in the README; this **file** is one user's values and must not ship. |
 | `docs/superpowers/` (7 tracked files) | Process artifacts. Contain `/Users/michael/...` paths, internal ticket names, and describe a predecessor tool ("plan-monitor"). |
 
 Both are deleted from tracking and added to `.gitignore`, alongside `.superpowers/` (already untracked) and `.claude/settings.local.json` (untracked but unignored — one `git add -A` from being committed).
@@ -137,9 +137,9 @@ The script moves from `~/.local/bin/claude-env` to `bin/claude-env`, with these 
 
 ```bash
 case "$org" in
-  ameriglide|phenixcrm) echo "ameriglide.1password.com" ;;
-  inetalliance)         echo "team-iai.1password.com" ;;
-  *)                    echo "whiteleaf.1password.com" ;;
+  ameriglide|phenixcrm) echo "work.1password.com" ;;
+  inetalliance)         echo "team.1password.com" ;;
+  *)                    echo "personal.1password.com" ;;
 esac
 ```
 
