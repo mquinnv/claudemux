@@ -62,11 +62,6 @@ func TestUsageProbeRefusesADirectoryItCannotTrust(t *testing.T) {
 			mkdirs(t, other)
 			os.Symlink(other, probe)
 		},
-		"not empty": func(probe, base string) {
-			mkdirs(t, probe)
-			os.Chmod(probe, 0o700)
-			os.WriteFile(filepath.Join(probe, ".mcp.json"), []byte("{}"), 0o600)
-		},
 		"open to others": func(probe, base string) {
 			mkdirs(t, probe)
 			os.Chmod(probe, 0o777)
@@ -87,5 +82,47 @@ func TestUsageProbeRefusesADirectoryItCannotTrust(t *testing.T) {
 		if _, statErr := os.Stat(out); statErr == nil {
 			t.Errorf("%s: claude ran anyway", name)
 		}
+	}
+}
+
+// The probe directory is ondeck's own, so whatever is left in it (by an
+// earlier claude, or by anyone) is cleared before a run rather than locking
+// the meters out for good. Clearing never follows a link out of it.
+func TestUsageProbeEmptiesItsDirectoryFirst(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	probe := filepath.Join(base, "probe")
+	withProbeDir(t, probe)
+	mkdirs(t, filepath.Join(probe, ".claude", "deep"))
+	os.Chmod(probe, 0o700)
+	os.WriteFile(filepath.Join(probe, ".mcp.json"), []byte("{}"), 0o600)
+	os.WriteFile(filepath.Join(probe, ".claude", "settings.json"), []byte("{}"), 0o600)
+	// Links to things outside, at the top and further down: the links go,
+	// what they point at stays.
+	outside := filepath.Join(base, "outside")
+	mkdirs(t, outside)
+	keep := filepath.Join(outside, "keep")
+	os.WriteFile(keep, []byte("x"), 0o600)
+	os.Symlink(outside, filepath.Join(probe, "link-dir"))
+	os.Symlink(keep, filepath.Join(probe, "link-file"))
+	os.Symlink(outside, filepath.Join(probe, ".claude", "deep", "link"))
+	// A directory claude cannot write into still goes.
+	locked := filepath.Join(probe, "locked")
+	mkdirs(t, locked)
+	os.WriteFile(filepath.Join(locked, "f"), nil, 0o600)
+	os.Chmod(locked, 0o500)
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+
+	out := filepath.Join(base, "cwd")
+	if _, err := fetchPlanUsage(context.Background(), cwdClaude(t, out), "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatal("claude did not run")
+	}
+	if ents, _ := os.ReadDir(probe); len(ents) != 0 {
+		t.Errorf("probe dir still holds %v", ents)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("emptying followed a link out of the probe dir: %v", err)
 	}
 }

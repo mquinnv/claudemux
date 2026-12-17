@@ -206,10 +206,13 @@ var usageProbeDirFn = func() string {
 }
 
 // prepareUsageProbeDir makes dir if it is missing, then checks it is fit to
-// start claude in: a real directory (not a symlink), owned by this user, open
-// to no one else, and empty, so there are no settings, hooks or MCP servers
-// in it for claude to load. Anything else is refused rather than repaired:
-// someone made it that way, and the meters can wait.
+// start claude in: a real directory (not a symlink), owned by this user and
+// open to no one else. Any of those wrong is refused rather than repaired:
+// someone made it that way, and the meters can wait. Then it is emptied, so
+// there are no settings, hooks or MCP servers in it for claude to load. The
+// directory is ondeck's alone, so whatever is in it is not the user's, and
+// refusing on it would lock the meters out for good the first time anything
+// was left behind.
 func prepareUsageProbeDir(dir string) (string, error) {
 	if dir == "" {
 		return "", errors.New("usage probe: no state directory")
@@ -233,6 +236,9 @@ func prepareUsageProbeDir(dir string) (string, error) {
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok && int(sys.Uid) != os.Getuid() {
 		return "", fmt.Errorf("usage probe: %s is not owned by this user", dir)
 	}
+	if err := emptyDirNoFollow(dir); err != nil {
+		return "", fmt.Errorf("usage probe: %w", err)
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", fmt.Errorf("usage probe: %w", err)
@@ -241,6 +247,35 @@ func prepareUsageProbeDir(dir string) (string, error) {
 		return "", fmt.Errorf("usage probe: %s is not empty", dir)
 	}
 	return dir, nil
+}
+
+// emptyDirNoFollow removes everything inside dir and leaves dir. A symlink is
+// removed as a link, never followed, at any depth. A directory inside is made
+// writable first so its own entries can go.
+func emptyDirNoFollow(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		path := filepath.Join(dir, e.Name())
+		st, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if st.IsDir() {
+			if err := os.Chmod(path, 0o700); err != nil {
+				return err
+			}
+			if err := emptyDirNoFollow(path); err != nil {
+				return err
+			}
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // filterEnv returns environ minus any entry whose name is key.
