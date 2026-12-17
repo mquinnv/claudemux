@@ -299,13 +299,22 @@ func webRemoteToken(cfg Config) (string, error) {
 			public: missing,
 		}
 	}
-	if len(tok) < remoteTokenMinLen {
-		return "", &remoteTokenError{
-			detail: fmt.Sprintf("%s is %d bytes: use at least %d", remoteTokenKey, len(tok), remoteTokenMinLen),
-			public: fmt.Sprintf("%s is too short (%d bytes; it needs at least %d)", remoteTokenKey, len(tok), remoteTokenMinLen),
-		}
+	if err := remoteTokenTooShort(tok); err != nil {
+		return "", err
 	}
 	return tok, nil
+}
+
+// remoteTokenTooShort is the length rule both remotes share: nil for a token
+// of at least remoteTokenMinLen bytes, else a *remoteTokenError saying so.
+func remoteTokenTooShort(tok string) *remoteTokenError {
+	if len(tok) >= remoteTokenMinLen {
+		return nil
+	}
+	return &remoteTokenError{
+		detail: fmt.Sprintf("%s is %d bytes: use at least %d", remoteTokenKey, len(tok), remoteTokenMinLen),
+		public: fmt.Sprintf("%s is too short (%d bytes; it needs at least %d)", remoteTokenKey, len(tok), remoteTokenMinLen),
+	}
 }
 
 // remoteSetupReason is the path-free reason the setup 503 carries.

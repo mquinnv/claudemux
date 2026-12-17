@@ -295,8 +295,28 @@ func TestStartSwitchboardWebRemoteWiring(t *testing.T) {
 	}
 	w.stop()
 
-	// Enabled with a token from the env file.
+	// Enabled with a token too short to resist guessing: off, with the
+	// phone remote's reason, and the short token opens nothing.
 	if err := os.WriteFile(envFile, []byte(remoteTokenKey+"=filetoken\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err = startSwitchboardWeb(cfg, noIP, noAllow)
+	if err != nil || w == nil {
+		t.Fatalf("%v %v", w, err)
+	}
+	wantShort := "remote: " + remoteTokenKey + " is too short (9 bytes; it needs at least 16)"
+	if w.remote != nil || w.remoteErr != wantShort {
+		t.Errorf("short token: remote=%v err=%q, want %q", w.remote, w.remoteErr, wantShort)
+	}
+	if code := get(w.addr(), "filetoken"); code != 404 {
+		t.Errorf("short token: /remote/next = %d, want 404", code)
+	}
+	w.stop()
+
+	// Enabled with a token of the minimum length from the env file: the
+	// setup that works today keeps working.
+	const fileToken = "filetoken-012345" // 16 bytes
+	if err := os.WriteFile(envFile, []byte(remoteTokenKey+"="+fileToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	w, err = startSwitchboardWeb(cfg, noIP, noAllow)
@@ -307,7 +327,7 @@ func TestStartSwitchboardWebRemoteWiring(t *testing.T) {
 	if code := get(w.addr(), ""); code != 401 {
 		t.Errorf("no auth: %d", code)
 	}
-	if code := get(w.addr(), "filetoken"); code != 200 {
+	if code := get(w.addr(), fileToken); code != 200 {
 		t.Errorf("auth: %d", code)
 	}
 

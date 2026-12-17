@@ -329,8 +329,8 @@ type swWeb struct {
 // host check (weblisten.go); its own failure is not fatal to the page —
 // the guard just falls back to IP literals and localhost, same as a node
 // with no tailscale at all. remote.enabled adds the glasses' routes when
-// ONDECK_REMOTE_TOKEN is set; without the token the page still starts
-// and remoteErr says why the remote did not.
+// ONDECK_REMOTE_TOKEN is set and at least remoteTokenMinLen bytes; without
+// it the page still starts and remoteErr says why the remote did not.
 func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusAllow func() (webAllow, error)) (*swWeb, error) {
 	l, on, err := parseWebListen(cfg.Web.Listen)
 	if err == nil && !on && cfg.Remote.Enabled {
@@ -353,10 +353,17 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 	var hub *remoteHub
 	remoteErr := ""
 	if cfg.Remote.Enabled {
-		if token := remoteToken(cfg); token != "" {
-			hub = newRemoteHub(fleet, cfg.Remote, token, sum)
-		} else {
+		token := remoteToken(cfg)
+		switch short := remoteTokenTooShort(token); {
+		case token == "":
 			remoteErr = "remote: " + remoteTokenKey + " is not set"
+		case short != nil:
+			// The phone remote's rule and wording (webRemoteToken): a
+			// short token is guessable over the tailnet, so the glasses'
+			// routes stay off rather than run on it.
+			remoteErr = "remote: " + short.Public()
+		default:
+			hub = newRemoteHub(fleet, cfg.Remote, token, sum)
 		}
 	}
 	var extra func(*http.ServeMux)
