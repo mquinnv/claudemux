@@ -65,6 +65,7 @@ func webHandlerWith(f *webFleet, allow webAllow, remote *remoteHub, extra func(*
 		extra(mux)
 	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		f.noteViewed(time.Now())
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -73,6 +74,7 @@ func webHandlerWith(f *webFleet, allow webAllow, remote *remoteHub, extra func(*
 		_, _ = w.Write(page)
 	})
 	mux.HandleFunc("GET /api/fleet", func(w http.ResponseWriter, r *http.Request) {
+		f.noteViewed(time.Now())
 		// Headers go on before the marshal so an error response still
 		// carries Cache-Control: no-store; http.Error overwrites
 		// Content-Type itself, which is fine.

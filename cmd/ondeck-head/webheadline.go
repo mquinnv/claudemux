@@ -155,8 +155,10 @@ func (g *headlineGate) onFailure() {
 }
 
 // webHeadlineWorker is the goroutine that turns fleet changes into
-// headline calls. The lobby pokes it after every publish; it decides, via
-// the gate, whether that beat is worth a call. One goroutine, one call at a
+// headline calls. The lobby pokes it after every publish, and the page's
+// first request after a quiet spell does too; it decides, via the gate,
+// whether that beat is worth a call, and makes none while nobody has
+// requested the page or its API within headlineViewWindow. One goroutine, one call at a
 // time: a slow API stretches the interval rather than stacking requests.
 type webHeadlineWorker struct {
 	fleet    *webFleet
@@ -185,6 +187,7 @@ func startHeadlineWorker(f *webFleet, s *Summarizer, interval time.Duration) *we
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
+	f.setHeadlineWake(w.poke)
 	go w.run()
 	return w
 }
@@ -222,6 +225,11 @@ func (w *webHeadlineWorker) run() {
 		case <-w.ctx.Done():
 			return
 		case <-w.wake:
+		}
+		// Nobody is looking: the call would be paid for and unread. The
+		// first request after this wakes the worker (noteViewed).
+		if !w.fleet.viewedRecently(time.Now()) {
+			continue
 		}
 		sessions := w.fleet.sessions()
 		if len(sessions) == 0 {

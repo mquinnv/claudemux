@@ -37,6 +37,12 @@ type webFleet struct {
 	samples  []pctSample
 	taken    time.Time
 	headline webHeadline
+	// viewedAt is when the page or its API was last requested; the headline
+	// is only written while someone looked within headlineViewWindow.
+	// wakeHeadline is the headline worker's poke, called on the first request
+	// after a quiet spell. Both are under mu.
+	viewedAt     time.Time
+	wakeHeadline func()
 
 	// title is the page's heading (web.title); privacy drops sessions the
 	// page must not show (web.hide_private_orgs). Both are set once at
@@ -484,4 +490,38 @@ func webFingerprint(sessions []swSession) string {
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:8])
+}
+
+// headlineViewWindow is how long after the page or its API was last requested
+// the headline is still kept current. A headline costs a model call, and the
+// lobby publishes every few seconds whether or not anyone is looking.
+const headlineViewWindow = 5 * time.Minute
+
+// noteViewed records a request for the page or its API. The first one after a
+// quiet spell wakes the headline worker, so the headline catches up at once
+// rather than at the next publish.
+func (w *webFleet) noteViewed(now time.Time) {
+	w.mu.Lock()
+	quiet := w.viewedAt.IsZero() || now.Sub(w.viewedAt) >= headlineViewWindow
+	w.viewedAt = now
+	wake := w.wakeHeadline
+	w.mu.Unlock()
+	if quiet && wake != nil {
+		wake()
+	}
+}
+
+// viewedRecently reports whether the page or its API was requested within
+// headlineViewWindow of now.
+func (w *webFleet) viewedRecently(now time.Time) bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return !w.viewedAt.IsZero() && now.Sub(w.viewedAt) < headlineViewWindow
+}
+
+// setHeadlineWake sets the call noteViewed makes after a quiet spell.
+func (w *webFleet) setHeadlineWake(wake func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.wakeHeadline = wake
 }

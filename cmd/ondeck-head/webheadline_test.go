@@ -135,6 +135,7 @@ func TestHeadlineWorkerWritesHeadlineOnPoke(t *testing.T) {
 	f := newWebFleet()
 	f.publish(webTestSnapshot(), RateLimits{}, false, nil, time.Now())
 	d := &fakeDoer{body: headlineResponse("Fixing the build.")}
+	f.noteViewed(time.Now()) // the page is open
 	w := startHeadlineWorker(f, testSummarizer(d), 0)
 	defer w.stop()
 	w.poke()
@@ -154,6 +155,7 @@ func TestHeadlineWorkerKeepsPreviousOnError(t *testing.T) {
 	f := newWebFleet()
 	f.publish(webTestSnapshot(), RateLimits{}, false, nil, time.Now())
 	d := &fakeDoer{body: headlineResponse("First.")}
+	f.noteViewed(time.Now()) // the page is open
 	w := startHeadlineWorker(f, testSummarizer(d), 0)
 	defer w.stop()
 	w.poke()
@@ -177,6 +179,7 @@ func TestHeadlineWorkerKeepsPreviousOnError(t *testing.T) {
 func TestHeadlineWorkerSkipsEmptyFleet(t *testing.T) {
 	f := newWebFleet()
 	d := &fakeDoer{body: headlineResponse("Nothing.")}
+	f.noteViewed(time.Now()) // the page is open
 	w := startHeadlineWorker(f, testSummarizer(d), 0)
 	defer w.stop()
 	w.poke()
@@ -197,6 +200,7 @@ func TestHeadlineWorkerNilSummarizerIsInert(t *testing.T) {
 
 func TestHeadlineWorkerStopIsIdempotent(t *testing.T) {
 	f := newWebFleet()
+	f.noteViewed(time.Now()) // the page is open
 	w := startHeadlineWorker(f, testSummarizer(&fakeDoer{body: headlineResponse("x")}), 0)
 	w.stop()
 	w.stop() // the lobby stops the page from both its quit and restart paths
@@ -223,6 +227,7 @@ func TestHeadlineWorkerRetriesAfterFailure(t *testing.T) {
 	d := &fakeDoer{body: headlineResponse("Recovered."), err: errors.New("api down")}
 	// A small nonzero interval keeps this deterministic without a fake
 	// clock: the backoff after a failure is exactly the interval.
+	f.noteViewed(time.Now()) // the page is open
 	w := startHeadlineWorker(f, testSummarizer(d), 30*time.Millisecond)
 	defer w.stop()
 
@@ -259,6 +264,7 @@ func TestHeadlineWorkerStopCancelsInFlightCall(t *testing.T) {
 	f := newWebFleet()
 	f.publish(webTestSnapshot(), RateLimits{}, false, nil, time.Now())
 	d := &fakeDoer{block: true}
+	f.noteViewed(time.Now()) // the page is open
 	w := startHeadlineWorker(f, testSummarizer(d), 0)
 	w.poke()
 	waitForCalls(t, d, 1) // the call is now blocked inside Do, waiting on its context
