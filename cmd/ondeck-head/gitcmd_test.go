@@ -16,7 +16,8 @@ import (
 // stranding .git/index.lock in a user's checkout.
 func TestGitCmdIsLockFree(t *testing.T) {
 	cmd := gitCmd(context.Background(), "/some/dir", "status", "--porcelain")
-	want := []string{"git", "--no-optional-locks", "-C", "/some/dir", "status", "--porcelain"}
+	want := append([]string{"git", "--no-optional-locks"}, gitSafetyArgs...)
+	want = append(want, "-C", "/some/dir", "status", "--porcelain")
 	if !slices.Equal(cmd.Args, want) {
 		t.Errorf("args = %q, want %q", cmd.Args, want)
 	}

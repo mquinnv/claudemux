@@ -33,7 +33,7 @@ const gitStatusClockSkew = time.Second
 // old and new heads run side by side, and a head comparing its baseline with
 // an answer of the other shape would see every line as new and latch a false
 // warning.
-const gitStatusFormatVersion = "1"
+const gitStatusFormatVersion = "2"
 
 type gitStatusEntry struct {
 	At     time.Time `json:"at"`

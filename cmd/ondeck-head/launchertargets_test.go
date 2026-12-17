@@ -185,6 +185,10 @@ func TestLauncherSessionBaseNameUsesBranchForAgentWorktrees(t *testing.T) {
 	if !ok {
 		t.Fatal("session_base_name not found")
 	}
+	gitBody, ok := shellFuncBody(string(src), "project_git")
+	if !ok {
+		t.Fatal("project_git not found")
+	}
 	repo := t.TempDir()
 	git := func(args ...string) {
 		t.Helper()
@@ -207,7 +211,7 @@ func TestLauncherSessionBaseNameUsesBranchForAgentWorktrees(t *testing.T) {
 		wt + "lead-visibility":         "lead-visibility",
 		repo + "/not-a-repo-agent":     "not-a-repo-agent",
 	} {
-		script := "session_base_name() {\n" + body + "\n}\nsession_base_name \"$1\""
+		script := "project_git() {\n" + gitBody + "\n}\nsession_base_name() {\n" + body + "\n}\nsession_base_name \"$1\""
 		out, err := exec.Command("bash", "-c", script, "bash", dir).CombinedOutput()
 		if err != nil {
 			t.Fatalf("session_base_name %s: %v\n%s", dir, err, out)

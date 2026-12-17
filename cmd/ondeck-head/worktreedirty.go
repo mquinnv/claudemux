@@ -52,7 +52,11 @@ func mainStatusSnapshot(ctx context.Context, dir string) (status string, ok bool
 	if dir == "" {
 		return "", false
 	}
-	out, err := gitCmd(ctx, dir, "status", "--porcelain").Output()
+	cmd, err := gitStatusCmd(ctx, dir)
+	if err != nil {
+		return "", false
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		return "", false
 	}

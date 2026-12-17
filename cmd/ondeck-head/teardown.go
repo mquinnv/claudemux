@@ -184,7 +184,11 @@ func gitCleanReason(ctx context.Context, dir string) string {
 		// wrong repository.
 		return "probe failed"
 	}
-	status, err := gitCmd(ctx, dir, "status", "--porcelain").Output()
+	cmd, err := gitStatusCmd(ctx, dir)
+	if err != nil {
+		return "probe failed"
+	}
+	status, err := cmd.Output()
 	if err != nil {
 		return "probe failed"
 	}

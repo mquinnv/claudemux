@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"os"
 	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -21,14 +27,126 @@ const gitWaitDelay = 1 * time.Second
 // since status still exits 0 when it skips the optional write, nothing noticed
 // until the user's next real write failed with "index.lock exists".
 //
+// The project directory may be a repository someone else wrote, .git and all
+// (an unpacked archive, a download). Its config can name commands that git
+// runs on its own, so every call also carries gitSafetyArgs; `git status`,
+// which is the one command here that reads file content, goes through
+// gitStatusCmd for the rest.
+//
 // Cancel sends SIGTERM rather than exec's default SIGKILL, so a timed-out git
 // that does hold a lockfile can remove it on the way out; WaitDelay still
 // bounds the wait if it ignores the signal.
 func gitCmd(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-C", dir}, args...)...)
+	full := append([]string{"--no-optional-locks"}, gitSafetyArgs...)
+	full = append(full, "-C", dir)
+	cmd := exec.CommandContext(ctx, "git", append(full, args...)...)
 	cmd.Cancel = func() error {
 		return cmd.Process.Signal(syscall.SIGTERM)
 	}
 	cmd.WaitDelay = gitWaitDelay
 	return cmd
+}
+
+// gitSafetyArgs turn off what a repository's own config could make the head's
+// git commands run. Command-line config outranks every config file, includes
+// too, and reaches the git processes git starts itself.
+//
+//   - core.fsmonitor: status and anything that reads the index run it.
+//   - safe.bareRepository=explicit: a bare repository lying inside a project
+//     is not picked up by walking up from a directory in it, so its config is
+//     never read at all.
+//   - core.hooksPath: none of the commands here should run a hook; this makes
+//     sure none can (post-index-change, reference-transaction).
+//
+// bin/ondeck has the same list in its git() function. Keep the two in step.
+var gitSafetyArgs = []string{
+	"-c", "core.fsmonitor=false",
+	"-c", "safe.bareRepository=explicit",
+	"-c", "core.hooksPath=" + os.DevNull,
+}
+
+// gitStatusCmd is `git status --porcelain` for a directory that may be
+// hostile. On top of gitSafetyArgs:
+//
+//   - Filter drivers. Status hashes a file whose stat no longer matches the
+//     index, and runs the file's clean or process filter to do it. Attributes
+//     come from the working tree and .git/info/attributes and the drivers from
+//     the repository's config, so both are the repository's to choose. Driver
+//     names are free text, so there is no one option that turns them off:
+//     repoFilterOverrides reads the names first and empties each one.
+//   - Submodules. Status runs a `git status` inside each submodule, with that
+//     submodule's own config and attributes, which the overrides above do not
+//     cover. --ignore-submodules=dirty keeps the check that a submodule's
+//     commit moved and drops the look inside it.
+//
+// It fails if the driver names cannot be read: a caller must then treat status
+// as unknown.
+func gitStatusCmd(ctx context.Context, dir string) (*exec.Cmd, error) {
+	env, err := repoFilterOverrides(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	cmd := gitCmd(ctx, dir, "status", "--porcelain", "--ignore-submodules=dirty")
+	if len(env) > 0 {
+		cmd.Env = append(cmd.Environ(), env...)
+	}
+	return cmd, nil
+}
+
+// trustedConfigScopes are the config files that are the user's own. A filter
+// driver defined only there (git-lfs, usually) keeps working.
+var trustedConfigScopes = map[string]bool{"system": true, "global": true, "command": true}
+
+// repoFilterOverrides returns GIT_CONFIG_COUNT/KEY/VALUE entries that empty
+// every filter driver the repository's own config defines (local, worktree or
+// anything included from them). The environment form takes any key, where -c
+// would split a driver name that contains "=". Entries already in the
+// environment are kept; ours are numbered after them.
+func repoFilterOverrides(ctx context.Context, dir string) ([]string, error) {
+	out, err := gitCmd(ctx, dir, "config", "-z", "--show-scope", "--name-only",
+		"--get-regexp", `^filter\.`).Output()
+	if err != nil {
+		var exit *exec.ExitError
+		// 1 is "nothing matched".
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || len(out) > 0 {
+			return nil, err
+		}
+		return nil, nil
+	}
+	fields := bytes.Split(bytes.TrimSuffix(out, []byte{0}), []byte{0})
+	if len(fields)%2 != 0 {
+		return nil, errors.New("git config: odd -z output")
+	}
+	var names []string
+	for i := 0; i < len(fields); i += 2 {
+		scope, key := string(fields[i]), string(fields[i+1])
+		if trustedConfigScopes[scope] {
+			continue
+		}
+		rest, ok := strings.CutPrefix(key, "filter.")
+		dot := strings.LastIndexByte(rest, '.')
+		if !ok || dot <= 0 {
+			continue
+		}
+		if name := rest[:dot]; !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	base := 0
+	if n, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT")); err == nil && n > 0 {
+		base = n
+	}
+	var env []string
+	i := base
+	for _, name := range names {
+		for _, v := range [][2]string{{"clean", ""}, {"smudge", ""}, {"process", ""}, {"required", "false"}} {
+			n := strconv.Itoa(i)
+			env = append(env, "GIT_CONFIG_KEY_"+n+"=filter."+name+"."+v[0], "GIT_CONFIG_VALUE_"+n+"="+v[1])
+			i++
+		}
+	}
+	return append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(i)), nil
 }
