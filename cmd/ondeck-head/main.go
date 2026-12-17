@@ -224,7 +224,7 @@ func main() {
 	// else for the moment needs the pane, so it is not called gone. See
 	// seedLaunchState.
 	m = startupLaunchState(m)
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m, statusProgramOptions()...)
 
 	final, err := p.Run()
 	if err != nil {
@@ -241,4 +241,15 @@ func main() {
 		restartSelf(os.Stderr)
 		os.Exit(1)
 	}
+}
+
+// statusFPS is the frame rate the head and the lobby render at. Bubbletea's
+// default is 60; a status pane changes a few times a second at most, and a
+// fleet of heads each ticking a 60 Hz renderer costs CPU for nothing. The
+// switcher popup, which is typed into, keeps the default.
+const statusFPS = 10
+
+// statusProgramOptions are the program options of the head and the lobby.
+func statusProgramOptions() []tea.ProgramOption {
+	return []tea.ProgramOption{tea.WithAltScreen(), tea.WithFPS(statusFPS)}
 }

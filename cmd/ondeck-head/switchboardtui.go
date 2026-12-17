@@ -2791,7 +2791,7 @@ func runSwitchboard(stderr io.Writer) int {
 		m.cond = c
 		m.standby = standby
 	}
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m, statusProgramOptions()...)
 	// A defer from the glasses goes through Update like the lobby's own key;
 	// answers do not (they run in the request goroutine, see serveAnswer).
 	// The phone's sleep and wake go through Update the same way.
