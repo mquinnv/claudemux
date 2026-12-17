@@ -1521,7 +1521,7 @@ default:
 summary:
   enabled: true
   tab_title: true
-  model: claude-haiku-4-5
+  model: haiku
   min_interval: 20s
   api_key_file: ~/.config/ondeck/env
 
@@ -1567,7 +1567,11 @@ web:
 ```
 
 - `summary.enabled` — turn the LLM summary off entirely (see **Billing** below).
-- `summary.model` — the Anthropic model used for summaries.
+- `summary.model` — the model for summaries, the status page headline and suggested
+  replies. `haiku` (the default), `sonnet` or `opus` means the version this ondeck
+  release was tested with; a full id such as `claude-haiku-5-5` pins that version. See
+  **Billing** below for what each costs and what happens when Anthropic shuts a
+  version down.
 - `summary.api_key_file` — where the Anthropic credential is read from. A *path*, not
   the key itself: the file is read as a stream, so it can be a FIFO your secret manager
   mounts and the key never touches disk (see **Secrets** below). Point it anywhere;
@@ -2194,22 +2198,68 @@ for you; see [Dependencies](#dependencies)).
 
 ## Billing
 
-Summaries are **calls to the Anthropic API made with your own `ANTHROPIC_API_KEY`,
-billed to your account.** Roughly one Haiku call per `summary.min_interval` (20s by
-default) of *active* session — none while the session is idle.
+Three things in ondeck are **calls to the Anthropic API, made with your own
+`ANTHROPIC_API_KEY` and billed to your account**. Nothing else ondeck does is billed:
+the `claude` process behind the per-model weekly meters sends no message and runs no
+inference (it does cost ~2.2s and one firing of your `SessionStart` hooks per poll; see
+**The statusline command and the account meters**).
 
-- Set `summary.enabled: false` in `config.yml` to turn this off entirely.
-- If no API key is configured at all, the feature is simply off: `ondeck-head` falls
-  back to showing the raw first/last prompt instead of a generated summary. Nothing is
-  billed.
-- **If you already have `ANTHROPIC_API_KEY` exported in your shell for other tools,
-  ondeck-head will pick it up and start billing you without any separate opt-in.** Set
-  `summary.enabled: false` if you don't want that.
+| Call | When it runs | How often, at most | How to turn it off |
+|---|---|---|---|
+| Session summaries (the `topic`/`now` rows and the tab title) | while a session is working | one per session per `summary.min_interval` (default 20s); none while it is idle | `summary.enabled: false` |
+| Status page headline | while someone has had the page open in the last 5 minutes and a session's state, topic, summary or blocker changed | one per `web.headline_interval` (default 2m) | leave `web.listen` empty, or `summary.enabled: false` |
+| Suggested replies, phone remote | when a session waits on you and the remote is open | one successful call per screen; a failure waits 30s to 10m before the next try | leave `web.control` off, or `summary.enabled: false` |
+| Suggested replies, glasses | when a session waits on you | one per waiting spell | `remote.suggest: false`, or `summary.enabled: false` |
 
-Summaries are the only thing ondeck spends. The `claude` process behind the per-model
-weekly meters sends no message and runs no inference — no tokens, nothing billed, and
-none of the limit it reports consumed — though it does cost ~2.2s and one firing of your
-`SessionStart` hooks per poll. See **The statusline command and the account meters**.
+`summary.enabled: false` turns all of them off at once. With no API key at all they are
+off too: the status pane shows the raw first and last prompts instead, and nothing is
+billed. **If you already have `ANTHROPIC_API_KEY` exported in your shell for other
+tools, ondeck picks it up and starts billing you without a separate opt-in.** Set
+`summary.enabled: false` if you don't want that.
+
+### What it costs
+
+All four use `summary.model`. The default, Claude Haiku 5.5, costs **$0.10 per million
+input tokens and $0.50 per million output tokens** for prompts up to 100K tokens (every
+ondeck prompt is far shorter). Checked 2026-12-17; see Anthropic's
+[pricing page](https://platform.claude.com/docs/en/about-claude/pricing) for current
+prices. Claude Haiku 4.5, the default before ondeck 2.0.1, costs $1 and $5.
+
+<!-- TODO(controller): fill in from the comparison's measured numbers before release;
+this must not ship. Run scripts/compare-summary-models and copy the "per busy hour"
+line for claude-haiku-5-5 here. -->
+A busy hour, one session working all hour with the status page open, costs about
+**TODO** on Haiku 5.5 (measured on real sessions with `scripts/compare-summary-models`,
+which also shows what the same hour costs on Haiku 4.5).
+
+### Which model: `haiku`, or a pinned version
+
+```yaml
+summary:
+  model: haiku               # the default
+```
+
+`haiku` means the Haiku version this ondeck release was tested with (Claude Haiku 5.5 in
+2.0.1). It moves up when you install an ondeck release that was tested with a newer
+one. It also moves by itself in one case: if Anthropic shuts that version down, ondeck
+asks the API for the newest Haiku your key can use and switches to it, so summaries keep
+working. It never moves to Sonnet or Opus. `sonnet` and `opus` work the same way, at
+their own prices.
+
+```yaml
+summary:
+  model: claude-haiku-5-5    # pinned
+```
+
+A full model id is used exactly as written and never changes by itself, not even at a
+shutdown. When Anthropic shuts that version down, summaries stop, and the status pane
+and the phone remote show a notice naming the model and the fix (`summary.model:
+haiku`). A config that names `claude-haiku-4-5` keeps Haiku 4.5 until you change it.
+
+To see how two models compare on your own sessions before you switch, run
+`scripts/compare-summary-models` from a checkout (it needs Go). It sends parts of your
+20 most recent sessions through both, shows the answers side by side with tokens, cost
+and speed, and asks before it spends anything.
 
 ## Secrets and secret managers
 
