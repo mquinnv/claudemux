@@ -11,7 +11,7 @@ Before posting, check:
   subagent-driven reviews). The commit messages say "review findings", not who reviewed.
 - Post with the arrival screenshot (docs/screenshots/arrival.png) if the subreddit
   allows an image.
-- The word limit (350) counts everything from the title down. It is 351 words now.
+- The word limit (350) counts everything from the title down. It is 350 words now.
 -->
 
 # ondeck for Claude Code: your terminal goes to the next session that needs you
@@ -41,8 +41,7 @@ commits, and Claude is co-author on more than 650. Bigger features started as a
 design written with Claude (more than 35 specs and 40 plans are in the repo), then a
 plan carried out task by task. Most plans have Claude write the failing test first, and
 separate Claude agents review the work: more than 75 commits fix what those reviews
-found. The whole idea was mine, and
-I have directed what it does as it has grown.
+found. The idea was mine, and I have directed what it does as it has grown.
 
 It is free and open source (MIT). The optional one-line summaries call the Anthropic API
 with your own key, so those bill your account.
