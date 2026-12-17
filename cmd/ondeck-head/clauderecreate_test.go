@@ -2298,6 +2298,8 @@ func TestModelClaudePollIn(t *testing.T) {
 	m.restartGen = 3
 	m.launchRecUnread = true
 	m.claudePaneUnfound = true
+	m.teardown = teardownExiting
+	m.sessionName = "sess"
 	in := m.claudePollIn()
 	got := in
 	got.readRecord, got.findPane = nil, nil
@@ -2314,6 +2316,8 @@ func TestModelClaudePollIn(t *testing.T) {
 		launchRecPane: m.launchRecPane,
 		cmdMissPane:   "%7",
 		restartGen:    3,
+		exiting:       true,
+		sessionName:   "sess",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("claudePollIn = %+v\nwant %+v", got, want)
@@ -2333,7 +2337,7 @@ func TestModelClaudePollIn(t *testing.T) {
 		t.Error("retries handed to the poll with nothing to retry")
 	}
 	// Every field is covered above: a new one must be added here too.
-	if n := reflect.TypeOf(claudePollIn{}).NumField(); n != 14 {
+	if n := reflect.TypeOf(claudePollIn{}).NumField(); n != 16 {
 		t.Errorf("claudePollIn has %d fields; check model.claudePollIn copies the new one and update this test", n)
 	}
 }

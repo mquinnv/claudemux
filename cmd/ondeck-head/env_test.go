@@ -53,6 +53,11 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Setenv("PATH", guard+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// The restart's check that no other live session holds the conversation
+	// asks tmux for every pane; the restart tests' fake tmux answers only
+	// what each one scripts. Nothing is held unless a test says so
+	// (heldsession_test.go tests the real one).
+	liveHolderFn = func(string, string) (string, error) { return "", nil }
 	// The fake tmux gets more time than the real one; see tmuxtimeout_test.go.
 	realTmuxTimeouts = [2]time.Duration{teardownTmuxTimeout, tmuxCallTimeout}
 	giveFakeTmuxMoreTime()

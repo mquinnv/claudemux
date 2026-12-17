@@ -88,7 +88,12 @@ func main() {
 		if len(os.Args) > 2 && os.Args[2] == "model" {
 			os.Exit(runSessionModel(os.Args[3:], os.Stdout, os.Stderr))
 		}
-		fmt.Fprintln(os.Stderr, "usage: ondeck-head session model [--config-dir DIR] <session-id>")
+		// `session held` is how bin/ondeck refuses a -r launch of a
+		// conversation another live session is running (heldsession.go).
+		if len(os.Args) > 2 && os.Args[2] == "held" {
+			os.Exit(runSessionHeld(os.Args[3:], os.Stdout, os.Stderr))
+		}
+		fmt.Fprintln(os.Stderr, "usage: ondeck-head session model [--config-dir DIR] <session-id> | session held <session-id>")
 		os.Exit(2)
 	}
 

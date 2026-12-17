@@ -166,7 +166,17 @@ func launchWaits(followActive bool, selfPane string) bool {
 // dir is shared by every session launched from that repo, so the fallback
 // adopted whichever sibling wrote last, and the orphaned head showed another
 // session's topic and state.
+//
+// The fallback is guarded when the caller passes a fallbackGuard
+// (followTargetWith, heldsession.go): never while an exit is in flight, and
+// never onto a transcript another pane or session has claimed. followTarget
+// itself is the unguarded rule. The mapped route is the session's own pane
+// speaking and is never second-guessed.
 func followTarget(mapped string, haveClaudePane, claudeGone bool, jsonlPath string, waitingSince time.Time, superseded map[string]string, projectsDir string) (string, string) {
+	return followTargetWith(mapped, haveClaudePane, claudeGone, jsonlPath, waitingSince, superseded, projectsDir, fallbackGuard{})
+}
+
+func followTargetWith(mapped string, haveClaudePane, claudeGone bool, jsonlPath string, waitingSince time.Time, superseded map[string]string, projectsDir string, g fallbackGuard) (string, string) {
 	// claudeGone already implies !haveClaudePane (claudeGoneFrom requires no
 	// live candidate); the override is defensive.
 	if claudeGone {
@@ -187,14 +197,14 @@ func followTarget(mapped string, haveClaudePane, claudeGone bool, jsonlPath stri
 		// is safe with no pane at all — a transcript written after the wait
 		// began can only be the session being waited for — and without it
 		// a hook-less head would sit on Starting forever.
-		if mapped == "" && !waitingSince.IsZero() {
-			if mra := followFallback(jsonlPath, waitingSince); mra != "" {
+		if mapped == "" && !waitingSince.IsZero() && !g.exiting {
+			if mra := followFallbackHeld(jsonlPath, waitingSince, g.held); mra != "" {
 				return mra, "mru-fallback"
 			}
 		}
-	} else if claudeGone {
-		// No fallback: see claudeGone above.
-	} else if mra := followFallback(jsonlPath, waitingSince); mra != "" {
+	} else if claudeGone || g.exiting {
+		// No fallback: see claudeGone above, and fallbackGuard.
+	} else if mra := followFallbackHeld(jsonlPath, waitingSince, g.held); mra != "" {
 		// No claude pane seen, and not claudeGone: reached when tmux failed
 		// to answer (a wedged or slow tmux; the shared poll read has a 2s
 		// deadline), before any claude has run here (a shell or the boot holder in its
@@ -229,17 +239,48 @@ func followTarget(mapped string, haveClaudePane, claudeGone bool, jsonlPath stri
 // brand-new project has nothing older to adopt, so it is unaffected. Zero
 // waitingSince is the plain MRA rotation.
 func followFallback(jsonlPath string, waitingSince time.Time) string {
-	mra, ok := mostRecentlyActiveSession(filepath.Dir(jsonlPath))
-	if !ok || mra == jsonlPath {
+	return followFallbackHeld(jsonlPath, waitingSince, nil)
+}
+
+// followFallbackHeld is followFallback passing over every transcript whose
+// session id held reports claimed by someone else (see heldByOthersFn): the
+// newest one left wins, under the same rules. held is called at most once,
+// and only when there is a candidate to judge. nil held passes over nothing.
+func followFallbackHeld(jsonlPath string, waitingSince time.Time, held func() map[string]bool) string {
+	matches, err := filepath.Glob(filepath.Join(filepath.Dir(jsonlPath), "*.jsonl"))
+	if err != nil || len(matches) == 0 {
 		return ""
 	}
-	if !waitingSince.IsZero() {
-		fi, err := os.Stat(mra)
-		if err != nil || fi.ModTime().Before(waitingSince) {
-			return ""
+	type cand struct {
+		path string
+		mod  time.Time
+	}
+	var cands []cand
+	for _, p := range matches {
+		if fi, err := os.Stat(p); err == nil {
+			cands = append(cands, cand{p, fi.ModTime()})
 		}
 	}
-	return mra
+	sort.SliceStable(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
+	var heldIDs map[string]bool
+	for _, c := range cands {
+		if c.path == jsonlPath {
+			return ""
+		}
+		if !waitingSince.IsZero() && c.mod.Before(waitingSince) {
+			return ""
+		}
+		if held != nil {
+			if heldIDs == nil {
+				heldIDs = held()
+			}
+			if heldIDs[transcriptSessionID(c.path)] {
+				continue
+			}
+		}
+		return c.path
+	}
+	return ""
 }
 
 func resolveSession(claudeProjectsDir string, cwd string, explicitSession string) (string, error) {

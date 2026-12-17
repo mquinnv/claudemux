@@ -302,6 +302,20 @@ func restartClaudeCmd(req restartRequest) tea.Cmd {
 		if selfPane == "" {
 			return claudeRestartMsg{note: "no claude pane"}
 		}
+		// A conversation another live session's claude is running is not
+		// resumed here as well: two claudes would write one transcript (see
+		// heldsession.go). A fresh start (`n`) is always allowed.
+		if resumeID != "" {
+			holder, err := liveHolderFn(resumeID, selfPane)
+			if err != nil {
+				teardownLogf("claude-restart holder check session=%s err=%v stderr=%q", resumeID, err, tmuxStderr(err))
+				return claudeRestartMsg{note: "tmux not answering"}
+			}
+			if holder != "" {
+				teardownLogf("claude-restart session=%s is open in %s; not resumed", resumeID, holder)
+				return claudeRestartMsg{note: "that conversation is open in " + holder + " — n starts a new one"}
+			}
+		}
 		// listPanes always lists the head itself, so empty is a failed read.
 		listing, err := listPanesErr(selfPane)
 		if listing == "" {

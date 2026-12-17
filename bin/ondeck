@@ -1242,6 +1242,29 @@ create_session() {
     fi
   fi
 
+  # A conversation another live session's claude is running is not resumed a
+  # second time: two claudes would write one transcript. Every -r launch comes
+  # through here (reboot restore, wake, reopen, a hand-typed -r). The head
+  # answers from tmux, the pane maps and the session records: 0 and the
+  # holder's name when it is held, 1 when it is not, 3 when tmux did not
+  # answer, which refuses too. 2 is an older head that does not know the
+  # question; that launch goes on as it always did.
+  if [ -n "$RESUME_ID" ] && has_head; then
+    local holder held_rc=0
+    holder="$("$HEAD_BIN" session held "$RESUME_ID" 2>/dev/null)" || held_rc=$?
+    case "$held_rc" in
+      0)
+        echo "ondeck: conversation $RESUME_ID is open in session ${holder:-another session}; not resuming it a second time" >&2
+        exit 1
+        ;;
+      1 | 2) ;;
+      *)
+        echo "ondeck: couldn't check whether conversation $RESUME_ID is open in another session (tmux did not answer); not resuming it" >&2
+        exit 1
+        ;;
+    esac
+  fi
+
   # Which Claude account this session runs on, decided by the head (flag, then a
   # resumed session's account, then the project's claude_account, then the
   # default). Resolved after the attach-to-existing branch above: switching to a

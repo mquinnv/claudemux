@@ -1466,6 +1466,10 @@ func (m model) claudePollIn() claudePollIn {
 		launchRecPane: m.launchRecPane,
 		cmdMissPane:   m.cmdMissPane,
 		restartGen:    m.restartGen,
+		// An exit in flight: no MRU fallback (fallbackGuard). The kill is
+		// part of it.
+		exiting:     m.teardown == teardownExiting,
+		sessionName: m.sessionName,
 	}
 	if m.launchRecUnread {
 		in.readRecord = pollReadLaunchRecord
@@ -1501,6 +1505,12 @@ type claudePollIn struct {
 	// is what keeps claudeGoneFrom from relying on the record alone.
 	findPane   func(self string) (id string, dead, ok bool)
 	restartGen int // the model's restartGen when the poll started; echoed back
+	// exiting: this session's /exit is in flight (see fallbackGuard).
+	exiting bool
+	// sessionName is the tmux session's name as the model last read it,
+	// for when this poll's read has none: whose session record is the
+	// head's own (heldByOthersFn).
+	sessionName string
 }
 
 // claudePollOut is pollClaude's answer, the claude half of a dataMsg.
@@ -1578,7 +1588,15 @@ func pollClaude(hp headPoll, in claudePollIn, mirror mirrorFunc) claudePollOut {
 	mapped, cwd, pane, ok := mappedTranscriptFrom(hp.listing, in.selfPane, in.paneDir)
 	out.claudePane = pane
 	out.unmapped = ok && mapped == ""
-	if next, via := followTarget(mapped, ok, out.claudeGone, in.jsonlPath, in.waitingSince, in.superseded, in.projectsDir); next != "" {
+	own := in.sessionName
+	if hp.sessionName != "" {
+		own = hp.sessionName
+	}
+	guard := fallbackGuard{
+		exiting: in.exiting,
+		held:    heldByOthersFn(in.paneDir, heartbeatDirFn(), ownPanes(hp.listing, in.selfPane, in.lastPane, pane), own),
+	}
+	if next, via := followTargetWith(mapped, ok, out.claudeGone, in.jsonlPath, in.waitingSince, in.superseded, in.projectsDir, guard); next != "" {
 		teardownLogf("rotate via=%s pane=%s cwd=%s from=%s to=%s", via, pane, cwd, in.jsonlPath, next)
 		out.activeJSONL = next
 	}
