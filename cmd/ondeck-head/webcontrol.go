@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Control by sign-in. The people in web.control_users may use the phone
@@ -136,12 +138,16 @@ func (r *webRemote) admit(req *http.Request) (int, string, string) {
 		return http.StatusUnauthorized, "token", "missing or wrong remote token"
 	}
 	if !r.controlUsers[asciiLower(email)] {
-		teardownLogf("remote: refused %s %s: %q is signed in but not in web.control_users", req.Method, req.URL.Path, email)
+		if r.refusals.allow(email, "not_allowed") {
+			teardownLogf("remote: refused %s %s: %q is signed in but not in web.control_users", req.Method, req.URL.Path, email)
+		}
 		return http.StatusForbidden, "not_allowed", "You are signed in as " + email + ", which may not control sessions here. Ask the owner to add you, or enter the remote token."
 	}
 	if !fromRemotePage(req, r.accessHost) {
-		teardownLogf("remote: refused %s %s for %q: not from the remote page (Origin %q, Sec-Fetch-Site %q)",
-			req.Method, req.URL.Path, email, req.Header.Get("Origin"), req.Header.Get("Sec-Fetch-Site"))
+		if r.refusals.allow(email, "origin") {
+			teardownLogf("remote: refused %s %s for %q: not from the remote page (Origin %q, Sec-Fetch-Site %q)",
+				req.Method, req.URL.Path, email, req.Header.Get("Origin"), req.Header.Get("Sec-Fetch-Site"))
+		}
 		return http.StatusForbidden, "origin", "This request did not come from the remote page."
 	}
 	return 0, "", ""
@@ -160,5 +166,46 @@ func fromRemotePage(req *http.Request, hostname string) bool {
 	if v := req.Header.Values("Origin"); len(v) > 0 && (len(v) != 1 || v[0] != "https://"+asciiLower(hostname)) {
 		return false
 	}
+	return true
+}
+
+// refusalLogMax bounds refusalLog's map.
+const refusalLogMax = 256
+
+// refusalLog lets a refusal be logged once per address and reason per
+// minute, so a page that keeps polling does not fill the log. The zero
+// value is ready to use.
+type refusalLog struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+	now  func() time.Time // time.Now; tests replace it
+}
+
+// allow says whether to log this refusal now, and records it if so.
+func (l *refusalLog) allow(email, reason string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if l.now != nil {
+		now = l.now()
+	}
+	key := asciiLower(email) + " " + reason
+	if t, ok := l.last[key]; ok && now.Sub(t) < time.Minute {
+		return false
+	}
+	if l.last == nil {
+		l.last = make(map[string]time.Time)
+	}
+	if _, ok := l.last[key]; !ok && len(l.last) >= refusalLogMax {
+		for k, t := range l.last {
+			if now.Sub(t) >= time.Minute {
+				delete(l.last, k)
+			}
+		}
+		if len(l.last) >= refusalLogMax {
+			return false
+		}
+	}
+	l.last[key] = now
 	return true
 }

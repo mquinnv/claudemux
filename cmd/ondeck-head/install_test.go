@@ -26,7 +26,7 @@ const (
 	oldLauncherHeader = "#!/usr/bin/env bash\n# Launch tmux sessions with a Claude Code environment.\n# Usage: claudemux [-n] [dir|query ...]\n"
 	// A Go binary carries its module path; these files stand in for heads
 	// built as claudemux, as ondeck before /v2, and as ondeck/v2.
-	oldHeadBody = "\x7fELF....path\tgithub.com/mquinnv/claudemux/cmd/claudemux-head\x00...."
+	oldHeadBody  = "\x7fELF....path\tgithub.com/mquinnv/claudemux/cmd/claudemux-head\x00...."
 	ondeckHeadV1 = "\xcf\xfa\xed\xfe....path\tgithub.com/mquinnv/ondeck/cmd/ondeck-head\x00...."
 	ondeckHeadV2 = "\xcf\xfa\xed\xfe....path\tgithub.com/mquinnv/ondeck/v2/cmd/ondeck-head\x00...."
 )

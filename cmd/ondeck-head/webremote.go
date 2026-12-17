@@ -209,10 +209,12 @@ type webRemote struct {
 	// check on requests let in by sign-in.
 	controlUsers map[string]bool
 	accessHost   string
-	replies      []string
-	tmux         remoteTmux
-	suggest      *remoteSuggestions
-	vimMode      bool
+	// refusals limits the sign-in refusal log lines (webcontrol.go).
+	refusals refusalLog
+	replies  []string
+	tmux     remoteTmux
+	suggest  *remoteSuggestions
+	vimMode  bool
 	// vimAssumed: vimMode is true only because no claude config file parsed
 	// (claudeVimModeDetail's parsed=false), not because editorMode says vim.
 	vimAssumed bool

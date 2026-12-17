@@ -51,6 +51,7 @@ const json = (status, body) => ({ type: 'basic', ok: status < 300, status, json:
 const ok = () => json(200, { sessions: [], queue: [] });
 const noToken = () => json(401, { code: 'token', message: 'missing or wrong remote token' });
 const notAllowed = () => json(403, { code: 'not_allowed', message: 'You are signed in as Other@example.com, which may not control sessions here.' });
+const originRefused = () => json(403, { code: 'origin', message: 'This request did not come from the remote page.' });
 const redirected = () => ({ type: 'opaqueredirect', ok: false, status: 0, json: () => Promise.reject(new Error('no body')) });
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(r => realSetTimeout(r, 0)); };
 function reset(tok) {
@@ -102,6 +103,17 @@ async function start() { if (inside) pollQueue(); else probeSetup(); await flush
   await start();
   out.signedOut = { shown: !els.signedout.hidden, box: views.includes('box') };
 
+  // A request refused as not from the page, while asking: the server's
+  // message, not the "remote control is off" text.
+  reset(''); lobby = () => originRefused();
+  await start();
+  out.originProbe = { inside, msg: S.setupError };
+
+  // The same refusal on a poll after getting in.
+  reset(''); let polls = 0; lobby = () => polls++ === 0 ? ok() : originRefused();
+  await start(); pollQueue(); await flush();
+  out.originPoll = { inside, msg: S.apiError };
+
   console.log(JSON.stringify(out));
 })();
 `
@@ -113,6 +125,7 @@ func TestWebRemotePageSignIn(t *testing.T) {
 		jsFunction(t, page, "pollQueue")
 	got := runPageHarness(t, strings.Replace(signInHarness, "@@SRC@@", src, 1))
 	msg := "You are signed in as Other@example.com, which may not control sessions here."
+	originMsg := "This request did not come from the remote page."
 	wantHarness(t, got, map[string]any{
 		"listed":        map[string]any{"inside": true, "box": false, "bearerSent": false, "allPage": true, "opened": float64(1)},
 		"unlisted":      map[string]any{"inside": false, "last": "box", "msg": msg},
@@ -122,6 +135,8 @@ func TestWebRemotePageSignIn(t *testing.T) {
 		"staleUnlisted": map[string]any{"inside": false, "token": "", "last": "box", "msg": "That token was refused. " + msg},
 		"good":          map[string]any{"inside": true, "token": "good", "box": false, "bearer": "good", "page": "1"},
 		"signedOut":     map[string]any{"shown": true, "box": false},
+		"originProbe":   map[string]any{"inside": false, "msg": originMsg},
+		"originPoll":    map[string]any{"inside": true, "msg": originMsg},
 	})
 }
 

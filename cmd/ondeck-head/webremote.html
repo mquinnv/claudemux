@@ -1386,6 +1386,9 @@ async function pollDetail() {
 }
 
 const OFF_MSG = 'Remote control is off or this device isn’t allowed';
+// offText is what a 403 or 404 shows. An origin refusal has its own
+// message from the server; the rest mean the remote is off.
+const offText = e => e.code === 'origin' ? e.message : OFF_MSG + ' (HTTP ' + e.status + ').';
 // Failures that are about the connection or the lobby as a whole, not
 // one session's detail.
 const isGlobalFailure = e => e.code === 'token' || e.code === 'not_allowed' || e.code === 'setup' || e.code === 'offline' || e.code === 'signedout' || e.status === 403 || e.status === 404;
@@ -1405,7 +1408,7 @@ function handleApiFailure(e) {
   if (e.code === 'offline') { S.online = false; render(); return; }
   if (e.code === 'signedout') { setSignedOut(true); return; }
   console.error('remote API error:', e);
-  S.apiError = (e.status === 403 || e.status === 404) ? OFF_MSG + ' (HTTP ' + e.status + ').' : e.message;
+  S.apiError = (e.status === 403 || e.status === 404) ? offText(e) : e.message;
   render();
 }
 
@@ -1461,7 +1464,7 @@ async function probeSetup(why) {
   if (why) S.setupError = why;
   if (e.code === 'setup') { S.setupError = e.message; renderSetup(true); }
   else if (e.code === 'not_allowed') { S.setupError = (why ? why + ' ' : '') + e.message; render(); }
-  else if (e.status === 403 || e.status === 404) { S.setupError = OFF_MSG + ' (HTTP ' + e.status + ').'; render(); }
+  else if (e.status === 403 || e.status === 404) { S.setupError = offText(e); render(); }
   else if (e.code === 'offline') { S.online = false; render(); }
   else { if (e.code !== 'token' && e.status !== 401) console.error('setup probe:', e); render(); }
 }
