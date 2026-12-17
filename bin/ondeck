@@ -359,6 +359,8 @@ project_config_file() {
 
 # project_field DIR KEY — echo the trimmed, unquoted value of a top-level
 # `KEY: value` line from DIR's simple flat project config. Empty if absent.
+# Not for shell_command, op_env or op_account: those come only from
+# project_values, once approved.
 project_field() {
   local file
   file="$(project_config_file "$1")"

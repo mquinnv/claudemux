@@ -8,8 +8,9 @@ import (
 
 // projectField returns the trimmed, unquoted value of the first top-level
 // `key: value` line in dir's project config, "" when absent. It is the Go twin
-// of project_field in bin/ondeck (same semantics), which is how op_account
-// and claude_account are read.
+// of project_field in bin/ondeck (same semantics), which is how
+// claude_account is read. shell_command, op_env and op_account are not read
+// with it: they need the user's approval (projectapprove.go).
 func projectField(dir, key string) string {
 	data, err := os.ReadFile(projectConfigPath(dir))
 	if err != nil {
