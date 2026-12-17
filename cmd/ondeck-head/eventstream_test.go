@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -223,5 +224,24 @@ func TestTranscriptHasConversationPastAnOversizedLine(t *testing.T) {
 	os.WriteFile(path, data, 0o600)
 	if !transcriptHasConversation(path) {
 		t.Error("the conversation after an oversized line was not seen")
+	}
+}
+
+// A tail with nothing new allocates no read buffer: it runs every second in
+// every head.
+func TestQuietTailAllocatesNoBuffer(t *testing.T) {
+	path := writeTranscriptLines(t, userLine("seed"))
+	r := newEventReader(path)
+	r.SeedFromEnd(10)
+	r.Seeded()
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for i := 0; i < 100; i++ {
+		r.Tail()
+	}
+	runtime.ReadMemStats(&after)
+	if per := (after.TotalAlloc - before.TotalAlloc) / 100; per > 8*1024 {
+		t.Errorf("a quiet tail allocates %d bytes", per)
 	}
 }

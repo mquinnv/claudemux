@@ -401,6 +401,10 @@ func (r *EventReader) Tail() ([]Event, error) {
 	}
 	defer f.Close()
 
+	// Nothing new, the common case on a quiet tick: no reader at all.
+	if fi, err := f.Stat(); err == nil && fi.Size() <= r.offset {
+		return nil, nil
+	}
 	if _, err := f.Seek(r.offset, io.SeekStart); err != nil {
 		return nil, err
 	}
