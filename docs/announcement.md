@@ -10,7 +10,7 @@ Before posting, check:
 - That the review rounds were all run by separate Claude agents (pr-loop and the
   subagent-driven reviews). The commit messages say "review findings", not who reviewed.
 - Attach lobby.png, lobby-light.png, arrival.png, remote-phone.png and web-status.png from docs/screenshots, in that order.
-- It is 492 words, title included.
+- It is 572 words, title included.
 -->
 
 # ondeck (free, open source): go straight to the next Claude Code session that needs you, from your terminal, phone, browser or smart glasses
@@ -19,7 +19,8 @@ Most tools for running many Claude Code sessions show you a list, and you go and
 
 Each session is a tmux workspace with Claude, a shell and a status bar. One lobby watches them all.
 
-* **Defer** takes a blocked session out of the queue. Link it to another session and it clears itself when that one is done, nudges Claude, and wakes the session if it was asleep.
+* **Hand work to another repo.** When a session finds work that belongs in a different project, Claude opens a new session there, under that repo's own CLAUDE.md and hooks, and sends it a written brief. With nothing else to do, the first session steps out of your queue, and picks up again when the second one reports back. The lobby shows the two as one family.
+* **Defer** does the same for anything else a session is stuck on: a review, a build, a person. It stays out of your way until you clear it. Link it to another session and it clears itself when that one is done, nudges Claude to check the result, and wakes the session if it was asleep.
 * **The terminal, a phone, a desktop browser and Even G2 glasses** walk the same queue, served from your own machine over Tailscale. The phone and browser also work through a Cloudflare Tunnel, behind a Cloudflare Access sign-in.
 * **New sessions start on the model you set.** Claude Code remembers your last `/model` pick, so one forgotten `/model fable` can burn your week. ondeck can pin every new session back to your usual one.
 * **1Password built in.** Name a 1Password Environment in a project's config and its secrets load into the session when it starts, with no `.env` file on disk.

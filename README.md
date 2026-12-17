@@ -33,9 +33,15 @@ The popular tools I checked notify you or give you a key to press. ondeck moves 
 terminal for you, in a fixed order: marked sessions first, then ones finishing up,
 then the longest waiting. Move yourself and it stops until you return to the lobby.
 
-- **Defer** takes a blocked session out of the queue. Link it to another session and it
-  clears itself when that one is done, nudges Claude, and wakes the session if it was
-  asleep. [More](#deferring-sleeping-and-closing-sessions).
+- **Hand work to another repo.** When a session finds work that belongs in a different
+  project, Claude opens a new session there, under that repo's own `CLAUDE.md` and hooks,
+  and sends it a written brief. With nothing else to do, the first session steps out of
+  your queue, and picks up again when the second one reports back.
+  [More](#hand-work-across-repos).
+- **Defer** does the same for anything else a session is stuck on: a review, a build, a
+  person. Link it to another session and it clears itself when that one is done, nudges
+  Claude to check the result, and wakes the session if it was asleep.
+  [More](#deferring-sleeping-and-closing-sessions).
 - **The terminal, a phone, a desktop browser and Even G2 glasses** walk the same queue,
   served from your own machine over Tailscale. The phone and browser also work through a
   Cloudflare Tunnel, behind a Cloudflare Access sign-in.
@@ -108,6 +114,19 @@ handoff parent, the session's PR, the branch, context and rate-limit meters, and
 one-line summary of the topic and what is happening now, written by Haiku from the
 transcript.
 
+### Hand work across repos
+
+You are in one repo and the bug turns out to live in another. Ask Claude to hand it off,
+or let it decide to: the bundled `ondeck-handoff` skill opens a session in the other repo
+and sends it a brief with the goal, the evidence, the limits and what to report back. That
+session runs with its own `CLAUDE.md`, hooks and worktree, which a subagent would not.
+
+When the first session has nothing else to do, it leaves your queue with a `WAIT` badge.
+The second one reports to it directly, and it carries on from there. If no report comes,
+ondeck notices that the second session stopped or closed, and tells the first to go and
+look. The lobby draws them as one family, and handoffs can chain.
+[How it works](#the-handoff-skill).
+
 ### Blocked work stays out of the way, then comes back
 
 Defer a session (`d`) and the conductor never takes you there. Link the defer to
@@ -146,6 +165,11 @@ type into anything.
 
 <br clear="right">
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/web-status-light.png">
+  <img src="docs/screenshots/web-status.png" alt="The read-only status page a teammate sees">
+</picture>
+
 ### Several Claude accounts, one fleet
 
 <picture>
@@ -169,17 +193,6 @@ This is the lobby in each:
 | Light | Dark |
 |---|---|
 | ![The switchboard on a light terminal](docs/screenshots/lobby-light.png) | ![The switchboard on a dark terminal](docs/screenshots/lobby.png) |
-
-### Hand work across repos
-
-When a session finds work that belongs in another repo, the bundled `ondeck-handoff`
-skill starts a peer session there with a self-contained brief and, when the first one
-has nothing else to do, defers it until the peer reports back. The lobby shows them as one family.
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/web-status-light.png">
-  <img src="docs/screenshots/web-status.png" alt="The read-only status page a teammate sees">
-</picture>
 
 ## What it is
 
@@ -1399,7 +1412,7 @@ the `~/.claude/hooks/claudemux-head` copy and registers `hook map`, `hook worktr
 ondeck also ships a Claude Code skill, `ondeck-handoff`, for when a session finds
 work that belongs in *another* repo. A subagent is the wrong tool there: it inherits this
 session's directory, hooks, `CLAUDE.md` and worktree. The skill has Claude launch a peer
-session rooted in the other directory (`ondeck -d -w -N <name> <dir>`), find it with
+session rooted in the other directory (`ondeck -n -d -w <dir>`), find it with
 `ListAgents`, and hand over a self-contained brief with `SendMessage`, asking to be told
 when the peer goes idle.
 
