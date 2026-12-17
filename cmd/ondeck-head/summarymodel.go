@@ -218,7 +218,26 @@ func (s *Summarizer) send(ctx context.Context, id string, c toolCall) (anthropic
 	if s.observe != nil {
 		s.observe(rec)
 	}
+	s.logFailure(rec)
 	return tu, err
+}
+
+// logFailure writes a failed call to the warning log: which call, which model
+// and why, never what was sent. A pane without a summary otherwise looks the
+// same whatever the reason.
+func (s *Summarizer) logFailure(rec callRecord) {
+	failure := ""
+	if rec.Err != nil {
+		failure = fmt.Sprintf("%s call to %s failed: %v", rec.Kind, rec.Model, rec.Err)
+	}
+	s.failMu.Lock()
+	repeat := failure == s.lastFailure
+	s.lastFailure = failure
+	s.failMu.Unlock()
+	if failure == "" || repeat {
+		return
+	}
+	warnLogf("%s (after %s, %d output tokens)", failure, rec.Latency.Round(time.Millisecond), rec.Usage.OutputTokens)
 }
 
 // toolUseOf checks how the answer ended before reading it, then finds the

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -202,6 +203,12 @@ type Summarizer struct {
 	// observe, when set, sees every call's usage and outcome. Only the
 	// model comparison sets it.
 	observe func(callRecord)
+
+	// lastFailure is the failure last written to the warning log, so a
+	// failure that repeats is logged once and not on every retry. An answer
+	// clears it.
+	failMu      sync.Mutex
+	lastFailure string
 }
 
 // summarizerEnvOptions returns the client options newSummarizer derives from its

@@ -593,3 +593,25 @@ func TestRepeatedClientErrorsShowANotice(t *testing.T) {
 		t.Error("notice outlived a successful summary")
 	}
 }
+
+// A failed call leaves one line in the warning log, without what was sent: a
+// pane with no summary is otherwise silent about why. A repeat adds nothing
+// until an answer has come in between.
+func TestFailedCallIsLoggedOnce(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(warnLogDirEnv, dir)
+	s := &Summarizer{}
+	fail := callRecord{Kind: callSummary, Model: "claude-haiku-5-5", Err: errAnswerCutOff}
+	ok := callRecord{Kind: callSummary, Model: "claude-haiku-5-5"}
+	for _, r := range []callRecord{ok, fail, fail, ok, fail} {
+		s.logFailure(r)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, warnLogName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "summary call to claude-haiku-5-5 failed: " + errAnswerCutOff.Error()
+	if n := strings.Count(string(b), want); n != 2 {
+		t.Errorf("logged %d times, want 2:\n%s", n, b)
+	}
+}
