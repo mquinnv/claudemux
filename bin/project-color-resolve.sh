@@ -30,14 +30,14 @@ name_to_hex() {
         pink)   echo ff4dd2 ;;
         cyan)   echo 4dd2d2 ;;
         \#*)
-            if printf '%s' "${1#\#}" | grep -qiE '^[0-9a-fA-F]{6}$'; then
+            if printf '%s' "${1#\#}" | LC_ALL=C grep -qiE '^[0-9a-fA-F]{6}$'; then
                 printf '%s' "${1#\#}"
             else
                 return 1
             fi
             ;;
         *)
-            if printf '%s' "$1" | grep -qiE '^[0-9a-fA-F]{6}$'; then
+            if printf '%s' "$1" | LC_ALL=C grep -qiE '^[0-9a-fA-F]{6}$'; then
                 printf '%s' "$1"
             else
                 return 1
@@ -57,18 +57,21 @@ small_regular_file() {
     [ "$((size + 0))" -le 1048576 ]
 }
 
+# The file's bytes are the repository's and need not be UTF-8, so every tool
+# that reads them runs under LC_ALL=C: in a UTF-8 locale sed and tr stop at a
+# stray byte with "illegal byte sequence" on the user's terminal.
 resolve_project_hex() {
     local dir="$1" raw="" f=""
     while [ -n "$dir" ] && [ "$dir" != "/" ]; do
         for f in "$dir/.claudemux.yml" "$dir/.project.yml"; do
             small_regular_file "$f" || continue
-            raw=$(sed -n 's/^[[:space:]]*color:[[:space:]]*//p' "$f" \
-                  | head -1 | tr -d "\"' \r")
+            raw=$(LC_ALL=C sed -n 's/^[[:space:]]*color:[[:space:]]*//p' "$f" \
+                  | head -1 | LC_ALL=C tr -d "\"' \r")
             [ -n "$raw" ] && break
         done
         [ -n "$raw" ] && break
         if small_regular_file "$dir/.project-color"; then
-            raw=$(tr -d '[:space:]' < "$dir/.project-color")
+            raw=$(LC_ALL=C tr -d '[:space:]' < "$dir/.project-color")
             [ -n "$raw" ] && break
         fi
         dir=$(dirname "$dir")

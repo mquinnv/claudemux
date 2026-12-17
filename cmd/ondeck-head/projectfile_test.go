@@ -203,3 +203,72 @@ func TestColorResolverSkipsAFIFOAndAHugeFile(t *testing.T) {
 		t.Errorf("huge file: resolve_project_hex = %q, %v; want ff4d4d from the parent", out, err)
 	}
 }
+
+// A byte that is not UTF-8 in a project value (a Latin-1 "é") or in the
+// directory's name must not end the launch: iconv -c exits 1 after dropping
+// it, and the launcher runs under set -e and pipefail. Nothing on the way
+// may complain about the byte either.
+func TestLauncherSurvivesBytesThatAreNotUTF8(t *testing.T) {
+	r := newLaunchRig(t)
+	dir := r.project("name: caf\xe9\ncolor: re\xe9d\n")
+	launchQuiet := func(dir string) {
+		t.Helper()
+		cmd := exec.Command("bash", launcherPath, "-n", "-d", dir)
+		cmd.Env = r.env
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("ondeck -d %q: %v\n%s", dir, err, stderr.String())
+		}
+		if strings.Contains(stderr.String(), "llegal byte") {
+			t.Errorf("stderr: %s", stderr.String())
+		}
+		session := strings.TrimSpace(string(out))
+		title := r.tmux("show-options", "-v", "-t", session+":", "set-titles-string")
+		if strings.ContainsRune(title, '\xe9') || strings.Contains(title, "\xe9") {
+			t.Errorf("title kept the byte: %q", title)
+		}
+	}
+	launchQuiet(dir)
+
+	odd := filepath.Join(r.base, "caf\xe9")
+	if err := os.Mkdir(odd, 0o755); err != nil {
+		t.Logf("this filesystem refuses a name that is not UTF-8 (%v); directory case skipped", err)
+		return
+	}
+	launchQuiet(odd)
+}
+
+// The color resolver reads the same file in the user's (UTF-8) locale: a
+// stray byte must not put "illegal byte sequence" on the terminal.
+func TestColorResolverQuietOnBytesThatAreNotUTF8(t *testing.T) {
+	dir := t.TempDir()
+	writeProject(t, dir, "color: re\xe9d\n")
+	cmd := exec.Command("bash", "-c", `. "$1"; resolve_project_hex "$2"`, "_", resolverPathForTest(t), dir)
+	cmd.Env = append(os.Environ(), "LANG=en_US.UTF-8", "LC_ALL=")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, _ := cmd.Output()
+	if stderr.Len() > 0 || len(out) > 0 {
+		t.Errorf("resolve_project_hex = %q, stderr %q; want nothing", out, stderr.String())
+	}
+}
+
+// The origin URL is the repository's text too: op_account_for must not end
+// the launch (set -e, pipefail) on a byte that is not UTF-8 in it.
+func TestOpAccountForSurvivesBytesThatAreNotUTF8(t *testing.T) {
+	fns := launcherFuncs(t, "op_account_for")
+	script := "set -euo pipefail\n" +
+		"project_git() { printf 'git@github.com:caf\\351/x.git\\n'; }\n" +
+		"ch_config_get() { CH_CONFIG_VALUE=''; CH_CONFIG_ERR=''; }\n" + fns +
+		"a=\"$(op_account_for /p '')\"; printf 'ok:%s' \"$a\""
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "LANG=en_US.UTF-8", "LC_ALL=")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil || !strings.HasPrefix(string(out), "ok:") || stderr.Len() > 0 {
+		t.Errorf("op_account_for: %v, out %q, stderr %q", err, out, stderr.String())
+	}
+}

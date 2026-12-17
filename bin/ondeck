@@ -386,7 +386,9 @@ strip_controls() {
   local c1
   c1="$(printf '\302')[$(printf '\200')-$(printf '\237')]"
   if command -v iconv >/dev/null 2>&1; then
-    LC_ALL=C tr -d '\000-\037\177' | iconv -c -f UTF-8 -t UTF-8 2>/dev/null | LC_ALL=C sed "s/$c1//g"
+    # iconv -c exits 1 when it dropped anything, which under pipefail and
+    # set -e would end the launch with no word said. Dropping is the point.
+    LC_ALL=C tr -d '\000-\037\177' | { iconv -c -f UTF-8 -t UTF-8 2>/dev/null || true; } | LC_ALL=C sed "s/$c1//g"
   else
     LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C sed "s/$c1//g"
   fi
@@ -709,7 +711,9 @@ op_account_for() {
   fi
 
   origin="$(project_git -C "$work_dir" remote get-url origin 2>/dev/null || true)"
-  org="$(sed -n 's#.*github\.com[:/]\([^/]*\)/.*#\1#p' <<< "$origin")"
+  # The URL is the repository's text; LC_ALL=C so a byte that is not UTF-8
+  # is matched as a byte, not reported as an illegal sequence.
+  org="$(LC_ALL=C sed -n 's#.*github\.com[:/]\([^/]*\)/.*#\1#p' <<< "$origin")"
   if [ -n "$org" ]; then
     ch_config_get "onepassword.accounts.$org"
     if [ -n "$CH_CONFIG_VALUE" ]; then
