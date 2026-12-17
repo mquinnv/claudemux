@@ -1524,6 +1524,27 @@ create_session() {
   attach "$session_name" "$work_dir"
 }
 
+# set_tab_color_hook HELPER — set the global client-session-changed hook
+# that repaints the iTerm2 tab of a client that changed sessions.
+#
+# run-shell expands formats into a line that sh then parses, so nothing a
+# directory name can hold may reach it: the hook passes #{session_id} ($N, a
+# name tmux makes) and the helper asks tmux for that session's path itself.
+# Quoting the path would not do: tmux 3.2's #{q:} leaves a newline as it is,
+# and a newline ends a shell command. Both formats are #{q:}-quoted and
+# nothing else, since q: output inside quotes would keep its backslashes.
+#
+# HELPER is shell-quoted for sh and its "#"s doubled for the format; a path
+# holding a "'" cannot sit inside tmux's single quotes, and gets no hook.
+set_tab_color_hook() {
+  local helper
+  case "$1" in *"'"*) return 0 ;; esac
+  helper="$(printf '%q' "$1")"
+  helper="${helper//#/##}"
+  tmux set-hook -g client-session-changed \
+    "run-shell -b '$helper #{q:client_tty} #{q:session_id} >/dev/null 2>&1 || true'"
+}
+
 # open_switchboard — the switchboard: a lobby session whose pane runs
 # `ondeck-head switchboard`, auto-ferrying the attached client to sessions
 # waiting on input. The pane runs the program directly via exec (no shell),
@@ -1574,8 +1595,15 @@ open_switchboard() {
   local ms_binding
   ms_binding="$(tmux list-keys -T root 2>/dev/null \
     | grep -E '^bind-key([[:space:]]+-r)?[[:space:]]+-T[[:space:]]+root[[:space:]]+M-S([[:space:]]|$)' || true)"
+  #
+  # run-shell expands the formats into a shell line, so each is #{q:}-quoted
+  # and nothing else, and given as --flag=value so an empty theme (a tmux
+  # that has none) is still a value. The head's path is shell-quoted, its
+  # "#"s doubled for the format.
   if [ -z "$ms_binding" ] || [[ "$ms_binding" == *" switcher "* ]]; then
-    tmux bind-key -n M-S run-shell -b "$(printf '%q' "$head_bin") switcher --open --client '#{client_name}' --theme '#{client_theme}'"
+    local head_q
+    head_q="$(printf '%q' "$head_bin")"
+    tmux bind-key -n M-S run-shell -b "${head_q//#/##} switcher --open --client=#{q:client_name} --theme=#{q:client_theme}"
   fi
   # Follow the client with the iTerm2 tab color: client-session-changed fires
   # once per client switch — conductor escort, prefix+S skip, and manual
@@ -1585,8 +1613,7 @@ open_switchboard() {
   # slow resolver never blocks tmux.
   tab_color_helper="$(dirname "$(resolve_self "$0")")/ondeck-tab-color"
   if [ -x "$tab_color_helper" ]; then
-    tmux set-hook -g client-session-changed \
-      "run-shell -b '$tab_color_helper \"#{client_tty}\" \"#{session_path}\" >/dev/null 2>&1 || true'"
+    set_tab_color_hook "$tab_color_helper"
   fi
   # -d's documented contract (see the option's help text above) is "create (or
   # find) the session, print its name to stdout, and exit instead of

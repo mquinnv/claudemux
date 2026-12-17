@@ -389,3 +389,90 @@ func TestLauncherAsksOnATerminal(t *testing.T) {
 		t.Error("the yes was not remembered")
 	}
 }
+
+// The client-session-changed hook hands the tab-color helper the session id,
+// a name tmux makes, never the session's path: a directory name is the
+// user's (or a repository's) to choose, and tmux 3.2's #{q:} leaves a newline
+// in it unescaped. Whatever the path holds, nothing in it runs.
+func TestTabColorHookRunsNothingFromThePath(t *testing.T) {
+	r := newLaunchRig(t)
+	pwned := filepath.Join(r.base, "pwned")
+	// Balanced quotes, so that a quoting mistake runs it rather than failing
+	// to parse; a newline for 3.2's #{q:}.
+	evil := filepath.Join(r.base, "x\";touch "+pwned+";\" $(touch "+pwned+") #{session_name}\ntouch "+pwned)
+	mkdirs(t, evil)
+	args := filepath.Join(r.logs, "helper-args")
+	helper := filepath.Join(r.bin, "tab-color")
+	os.WriteFile(helper, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+args+"'\n"), 0o755)
+
+	r.tmux("-f", "/dev/null", "new-session", "-d", "-s", "evil", "-c", evil, "sleep 600")
+	script := `eval "$(sed -n '/^set_tab_color_hook()/,/^}/p' "$1")"; set_tab_color_hook "$2"`
+	cmd := exec.Command("bash", "-c", script, "bash", launcherPath, helper)
+	cmd.Env = r.env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("set_tab_color_hook: %v: %s", err, out)
+	}
+	hook := strings.TrimSpace(r.tmux("show-hooks", "-g", "client-session-changed"))
+	_, command, ok := strings.Cut(hook, "] ")
+	if !ok {
+		command = strings.TrimPrefix(hook, "client-session-changed ")
+	}
+	// Run the hook's command as tmux would; "evil" is the only session, so
+	// it is the one the formats expand against.
+	cmdFile := filepath.Join(r.base, "hook.tmux")
+	os.WriteFile(cmdFile, []byte(command+"\n"), 0o600)
+	r.tmux("source-file", cmdFile)
+	ran := rigWaitFor(func() bool { _, err := os.Stat(args); return err == nil })
+	time.Sleep(300 * time.Millisecond)
+	if _, err := os.Stat(pwned); err == nil {
+		t.Error("the session path ran a command")
+	}
+	if !ran {
+		t.Fatalf("helper never ran; hook %q", hook)
+	}
+	got, _ := os.ReadFile(args)
+	id := strings.TrimSpace(r.tmux("display-message", "-p", "-t", "evil:", "#{session_id}"))
+	if lines := strings.Split(strings.TrimSpace(string(got)), "\n"); lines[len(lines)-1] != id {
+		t.Errorf("helper args %q, want the session id %s last", got, id)
+	}
+}
+
+// Given a session id, the helper paints the color of that session's project.
+func TestTabColorHelperResolvesSessionID(t *testing.T) {
+	r := newLaunchRig(t)
+	dir := r.project("color: blue\n")
+	r.tmux("-f", "/dev/null", "new-session", "-d", "-s", "blue", "-c", dir, "sleep 600")
+	id := strings.TrimSpace(r.tmux("display-message", "-p", "-t", "blue:", "#{session_id}"))
+	tty := filepath.Join(r.base, "tty")
+	os.WriteFile(tty, nil, 0o600)
+	helper, _ := filepath.Abs(filepath.Join("..", "..", "bin", "ondeck-tab-color"))
+	cmd := exec.Command(helper, tty, id)
+	cmd.Env = r.env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("helper: %v: %s", err, out)
+	}
+	got, _ := os.ReadFile(tty)
+	if !strings.Contains(string(got), "blue;brightness;255") {
+		t.Errorf("painted %q, want the project's blue", got)
+	}
+}
+
+// The M-S binding's formats are #{q:}-quoted, with no quotes around them, and
+// passed as --flag=value so an empty theme is still a value.
+func TestSwitcherBindingQuotesItsFormats(t *testing.T) {
+	src, err := os.ReadFile(launcherPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `switcher --open --client=#{q:client_name} --theme=#{q:client_theme}`
+	if !strings.Contains(string(src), want) {
+		t.Errorf("%s: M-S binding lacks %q", launcherPath, want)
+	}
+	// A shell line made from formats: each one #{q:}, none quoted by hand.
+	handQuoted := regexp.MustCompile(`['"]#\{`)
+	for i, line := range strings.Split(string(src), "\n") {
+		if strings.Contains(line, "run-shell") && handQuoted.MatchString(line) {
+			t.Errorf("%s:%d quotes a format by hand: %s", launcherPath, i+1, strings.TrimSpace(line))
+		}
+	}
+}

@@ -1,11 +1,15 @@
 #!/bin/bash
 # Repaint one iTerm2 tab after a tmux client changes sessions.
 #
-# Usage: ondeck-tab-color CLIENT_TTY SESSION_PATH
+# Usage: ondeck-tab-color CLIENT_TTY SESSION_ID
 #
 # Invoked by the client-session-changed hook that `ondeck switch` installs,
-# with an already-resolved absolute path (so plain dirname finds the sibling
-# resolver — no symlink walk needed here). Writes the iTerm2 escapes directly
+# with the session's id ($N); the session's path is asked of tmux here, so no
+# directory name ever passes through the hook's shell line (see
+# set_tab_color_hook in bin/ondeck). A hook set by an older launcher passes
+# the path itself, which is still accepted. The helper's own path is already
+# resolved (so plain dirname finds the sibling resolver — no symlink walk
+# needed here). Writes the iTerm2 escapes directly
 # to CLIENT_TTY: only the tab whose client actually moved gets painted, unlike
 # the retired focus hooks that repainted every tab on each focus change (see
 # apply_tab_color in bin/ondeck). A session with no project color — the
@@ -25,6 +29,9 @@ trap 'exit 0' EXIT
 
 tty="${1:-}"
 dir="${2:-}"
+if [[ "$dir" =~ ^\$[0-9]+$ ]]; then
+  dir="$(tmux display-message -p -t "$dir" '#{session_path}' 2>/dev/null || true)"
+fi
 [ -n "$tty" ] && [ -w "$tty" ] || exit 0
 
 # One write per repaint; a failed open or write is ignored.
