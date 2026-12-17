@@ -160,7 +160,7 @@ func tabResetTmuxArgs(pane, session, name, hex, fg string) [][]string {
 	var cmds [][]string
 	name = truncateWords(collapseWhitespace(name), tabTitleMaxRunes)
 	if pane != "" && name != "" {
-		cmds = append(cmds, []string{"rename-window", "-t", pane, name})
+		cmds = append(cmds, []string{"rename-window", "-t", pane, tmuxFormatLiteral(name)})
 	}
 	if session != "" && hex != "" && fg != "" {
 		// The trailing colon forces session-name resolution: "set" and "set -w"

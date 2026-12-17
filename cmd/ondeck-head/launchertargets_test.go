@@ -137,7 +137,7 @@ func TestLauncherDeclaresRestoreOptions(t *testing.T) {
 		t.Error("claude_base_cmd does not pass --resume")
 	}
 	rip, ok := shellFuncBody(s, "run_in_pane")
-	if !ok || !strings.Contains(rip, `-c "$3"`) {
+	if !ok || !strings.Contains(rip, `-c "$(fmt_literal "$3")"`) {
 		t.Error("run_in_pane does not accept a directory as $3")
 	}
 }

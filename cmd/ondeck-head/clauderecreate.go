@@ -293,6 +293,20 @@ func tmuxLiteral(v string) string {
 	return v
 }
 
+// tmuxFormatLiteral is v with every "#" doubled, for an argument tmux expands
+// as a format: a -c start directory, a rename-window name. Unescaped, "#S"
+// becomes the session's name and "##" one "#", so a directory with a "#" in
+// its name opened somewhere else. -t targets are not expanded.
+func tmuxFormatLiteral(v string) string {
+	return strings.ReplaceAll(v, "#", "##")
+}
+
+// tmuxDirArg is dir as a -c argument: formats and a trailing ";" both kept
+// literal.
+func tmuxDirArg(dir string) string {
+	return tmuxLiteral(tmuxFormatLiteral(dir))
+}
+
 // launchRecordStale reports whether the live claude's cwd or session differ
 // from what the head pane holds, or the command was never captured. cmdMissed
 // is true when the command was already looked for on this very pane and could
@@ -794,7 +808,7 @@ func recreateSplitArgs(plan recreateSplit, dir string) []string {
 	}
 	args = append(args, "-t", plan.target)
 	if dir != "" {
-		args = append(args, "-c", tmuxLiteral(dir))
+		args = append(args, "-c", tmuxDirArg(dir))
 	}
 	return append(args, "-P", "-F", "#{pane_id}")
 }
@@ -815,7 +829,7 @@ func recreateRespawnArgs(pane, cmd, resumeID, dir string) ([]string, bool) {
 		return args, true
 	}
 	line := "cd " + shQuote(dir) + " && " + args[len(args)-1]
-	return []string{"respawn-pane", "-k", "-t", pane, "-c", tmuxLiteral(dir), line}, true
+	return []string{"respawn-pane", "-k", "-t", pane, "-c", tmuxDirArg(dir), line}, true
 }
 
 // recreateClaudePane splits a new claude pane into the head's window and runs

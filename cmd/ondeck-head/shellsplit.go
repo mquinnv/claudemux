@@ -49,11 +49,12 @@ func projectDeclaredShellSize(configPath string) string {
 
 // shellSplitArgs splits a shell off the right of pane, starting in dir. No
 // command: the pane runs the user's default shell, and tmux focuses it. An
-// empty dir omits -c, leaving tmux's own default.
+// empty dir omits -c, leaving tmux's own default; any other is kept literal
+// (tmuxDirArg).
 func shellSplitArgs(pane, size, dir string) []string {
 	args := []string{"split-window", "-h", "-l", size, "-t", pane}
 	if dir != "" {
-		args = append(args, "-c", dir)
+		args = append(args, "-c", tmuxDirArg(dir))
 	}
 	return args
 }

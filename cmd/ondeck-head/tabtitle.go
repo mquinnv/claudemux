@@ -12,8 +12,9 @@ import (
 // characters; the clamp sits looser so a modest overshoot lands intact instead
 // of chopped ("tickets tutorial record…"). A model reply is still untrusted:
 // enforce a ceiling here so an over-long or multi-line label can't turn the
-// tmux status line into a mess. tmux treats the label as a literal (it's a
-// single argv element, no shell), so this is tidiness, not safety.
+// tmux status line into a mess. No shell sees the label (it is one argv
+// element), but rename-window expands it as a format, so tabRenameArgs
+// doubles its "#"s.
 const tabTitleMaxRunes = 40
 
 // tabRenameArgs builds the `tmux` argument list to rename selfPane's window to
@@ -29,7 +30,7 @@ func tabRenameArgs(selfPane, tab string) ([]string, bool) {
 	if selfPane == "" || tab == "" {
 		return nil, false
 	}
-	return []string{"rename-window", "-t", selfPane, tab}, true
+	return []string{"rename-window", "-t", selfPane, tmuxFormatLiteral(tab)}, true
 }
 
 // truncateWords clips s to at most max runes without cutting mid-word: the
