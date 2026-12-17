@@ -6,7 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // approvalHome points HOME at a temp dir, so the approval store and the state
@@ -460,4 +462,51 @@ func TestApprovalKeyRealGitShapes(t *testing.T) {
 	git(byHand, "worktree", "repair")
 	check(byHand, main)
 	check(filepath.Join(main, "s"), filepath.Join(main, "s")) // a submodule is its own project
+}
+
+// The .git file, commondir and the entry's gitdir are the project's to
+// write. A FIFO among them must not hang the key, and an oversized one is
+// not read: the directory keys on itself.
+func TestApprovalKeyReadsGitFilesSafely(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(name string) (top, g string) {
+		top = filepath.Join(base, name)
+		g = filepath.Join(top, "g")
+		mkdirs(t, g)
+		os.WriteFile(filepath.Join(top, ".git"), []byte("gitdir: g\n"), 0o644)
+		return top, g
+	}
+	fifoCommon, g1 := mk("fifo-commondir")
+	if err := syscall.Mkfifo(filepath.Join(g1, "commondir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A real-looking entry under main/.git/worktrees whose gitdir is a FIFO.
+	main := filepath.Join(base, "main")
+	entry := filepath.Join(main, ".git", "worktrees", "w")
+	mkdirs(t, entry)
+	os.WriteFile(filepath.Join(entry, "commondir"), []byte("../..\n"), 0o644)
+	if err := syscall.Mkfifo(filepath.Join(entry, "gitdir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fifoBack := filepath.Join(base, "fifo-gitdir")
+	mkdirs(t, fifoBack)
+	os.WriteFile(filepath.Join(fifoBack, ".git"), []byte("gitdir: "+entry+"\n"), 0o644)
+	big, g3 := mk("big-commondir")
+	os.WriteFile(filepath.Join(g3, "commondir"), []byte("../../main/.git\n"+strings.Repeat("x", projectFileMaxBytes)), 0o644)
+
+	for _, dir := range []string{fifoCommon, fifoBack, big} {
+		done := make(chan string, 1)
+		go func() { k, _ := approvalKey(dir); done <- k }()
+		select {
+		case k := <-done:
+			if k != dir {
+				t.Errorf("approvalKey(%s) = %s, want its own path", dir, k)
+			}
+		case <-time.After(3 * time.Second):
+			t.Errorf("approvalKey(%s) hung", dir)
+		}
+	}
 }

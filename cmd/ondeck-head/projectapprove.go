@@ -208,6 +208,10 @@ func approvalKey(dir string) (string, error) {
 // own to write, the entry under <common> is not. A worktree moved without
 // telling git fails the check (and keys on itself) until `git worktree
 // repair` or `git worktree move` mends the entry.
+//
+// All three files are read with readProjectFile: regular files of at most
+// projectFileMaxBytes, opened without blocking, so a FIFO or an endless file
+// among them cannot hang a launch. One that fails to read keys on top.
 func gitMainRoot(top string) (string, bool) {
 	dotgit := filepath.Join(top, ".git")
 	st, err := os.Lstat(dotgit)
@@ -220,7 +224,7 @@ func gitMainRoot(top string) (string, bool) {
 	if !st.Mode().IsRegular() {
 		return "", false
 	}
-	data, err := os.ReadFile(dotgit)
+	data, err := readProjectFile(dotgit)
 	if err != nil {
 		return "", false
 	}
@@ -229,7 +233,7 @@ func gitMainRoot(top string) (string, bool) {
 		return "", false
 	}
 	gitdir = resolvedPath(top, strings.TrimSpace(gitdir))
-	common, err := os.ReadFile(filepath.Join(gitdir, "commondir"))
+	common, err := readProjectFile(filepath.Join(gitdir, "commondir"))
 	if err != nil {
 		return top, true
 	}
@@ -237,7 +241,7 @@ func gitMainRoot(top string) (string, bool) {
 	if filepath.Dir(gitdir) != filepath.Join(c, "worktrees") {
 		return top, true
 	}
-	back, err := os.ReadFile(filepath.Join(gitdir, "gitdir"))
+	back, err := readProjectFile(filepath.Join(gitdir, "gitdir"))
 	if err != nil || resolvedPath(gitdir, strings.TrimSpace(string(back))) != resolvedPath(top, ".git") {
 		return top, true
 	}

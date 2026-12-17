@@ -71,7 +71,8 @@ func projectConfigPath(dir string) string {
 // projectFileMaxBytes caps a project config file. Real ones are a few lines.
 const projectFileMaxBytes = 1 << 20
 
-// readProjectFile reads a project config file, which the repository wrote.
+// readProjectFile reads a project config file, or any other small file the
+// repository wrote (gitMainRoot reads .git, commondir and gitdir with it).
 // It must be a regular file (a symlink to one is fine) of at most
 // projectFileMaxBytes: a FIFO would block the read for good, and a device or
 // a huge file would read without end. The open does not block, so a file
