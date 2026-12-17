@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -219,7 +220,9 @@ func jsonFileName(name string) bool { return strings.Contains(name, ".json") }
 // model's context.
 func runHookMap(stdin io.Reader, _, stderr io.Writer, getenv func(string) string) int {
 	pane := getenv("TMUX_PANE")
-	if pane == "" {
+	// The pane id becomes a file name, so only a real one (%<digits>) is
+	// used; anything else could name a file outside the panes dir.
+	if !paneIDRE.MatchString(pane) {
 		return 0
 	}
 	state, err := claudemuxStateDir()
@@ -272,6 +275,9 @@ func runHookMap(stdin io.Reader, _, stderr io.Writer, getenv func(string) string
 	pruneStale(dir, jsonFileName)
 	return 0
 }
+
+// paneIDRE is a tmux pane id, the only TMUX_PANE the map hook uses.
+var paneIDRE = regexp.MustCompile(`^%[0-9]+$`)
 
 // compactJQ re-encodes one payload value compactly, as `jq -c` did: strings
 // without HTML escaping, everything else with insignificant whitespace

@@ -172,3 +172,42 @@ func TestHookRunnersCoverRegisteredHooks(t *testing.T) {
 		}
 	}
 }
+
+// TMUX_PANE becomes a file name. Only a real pane id (%<digits>) is used;
+// anything else could climb out of the panes dir or overwrite another file.
+func TestMapHookIgnoresAPaneThatIsNotAPaneID(t *testing.T) {
+	for _, pane := range []string{"%../../../x", "../x", "%", "%1/2", "%1x", "1", "%1\n", "%-1"} {
+		home := t.TempDir()
+		runMapHook(t, home, `{"session_id":"s","transcript_path":"/t","cwd":"/c"}`, "TMUX_PANE="+pane)
+		var files []string
+		filepath.Walk(home, func(p string, info os.FileInfo, err error) error {
+			if err == nil && !info.IsDir() {
+				files = append(files, p)
+			}
+			return nil
+		})
+		if len(files) != 0 {
+			t.Errorf("TMUX_PANE=%q wrote %v", pane, files)
+		}
+	}
+}
+
+// A session id the head reads out of a pane map came from a hook payload;
+// one that is not a safe file name is not looked up.
+func TestMarkerReadersRefuseUnsafeSessionIDs(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(filepath.Dir(dir), "x.json")
+	os.WriteFile(outside, []byte("{}"), 0o600)
+	os.WriteFile(filepath.Join(filepath.Dir(dir), "x.permit.json"), []byte("{}"), 0o600)
+	defer os.Remove(outside)
+	defer os.Remove(filepath.Join(filepath.Dir(dir), "x.permit.json"))
+	if !askMarkerTime(dir, "../x").IsZero() {
+		t.Error("askMarkerTime read outside its dir")
+	}
+	if !readPermitMarker(dir, "../x").At.IsZero() {
+		t.Error("readPermitMarker read outside its dir")
+	}
+	if _, ok := readAskMarker(dir, "../x"); ok {
+		t.Error("readAskMarker read outside its dir")
+	}
+}

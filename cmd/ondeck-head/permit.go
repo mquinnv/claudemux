@@ -44,7 +44,9 @@ type permitMarker struct {
 // there is none. A marker whose body does not parse still counts — the instant
 // is the signal, the tool name is decoration.
 func readPermitMarker(dir, sessionID string) permitMarker {
-	if dir == "" || sessionID == "" {
+	// The id comes from a hook payload by way of the pane map: never a
+	// path that could leave dir.
+	if dir == "" || !safeSessionFilename(sessionID) {
 		return permitMarker{}
 	}
 	path := filepath.Join(dir, sessionID+".permit.json")

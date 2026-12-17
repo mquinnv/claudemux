@@ -154,7 +154,7 @@ func askMarkerDir() string {
 // "an AskUserQuestion was pending as of this instant", and askOverride judges
 // staleness against the transcript from exactly that instant.
 func askMarkerTime(dir, sessionID string) time.Time {
-	if dir == "" || sessionID == "" {
+	if dir == "" || !safeSessionFilename(sessionID) {
 		return time.Time{}
 	}
 	fi, err := os.Stat(filepath.Join(dir, sessionID+".json"))
@@ -191,7 +191,7 @@ type askMarker struct {
 // no marker or it does not parse; a marker written without questions reads as
 // ok with no Questions.
 func readAskMarker(dir, sessionID string) (askMarker, bool) {
-	if dir == "" || sessionID == "" {
+	if dir == "" || !safeSessionFilename(sessionID) {
 		return askMarker{}, false
 	}
 	blob, err := os.ReadFile(filepath.Join(dir, sessionID+".json"))
