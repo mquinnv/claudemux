@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // A project directory under ~/.claude/projects is shared by every session
@@ -93,18 +95,24 @@ func ownPanes(listing string, panes ...string) map[string]bool {
 }
 
 // holderListFormat is list-panes -a's row for holderIn: pane, session, dead,
-// command, tab-separated (session names may hold spaces).
-const holderListFormat = "#{pane_id}\t#{session_name}\t#{pane_dead}\t#{pane_current_command}"
+// command, and the server's start time, tab-separated (session names may
+// hold spaces).
+const holderListFormat = "#{pane_id}\t#{session_name}\t#{pane_dead}\t#{pane_current_command}\t#{start_time}"
 
 // holderIn names the live tmux session, other than the one selfPane is in,
 // whose claude is on conversation sessionID, or "". listing is
 // holderListFormat over every pane on the server. Two kinds of evidence:
 //
 //   - the pane map of a live pane running claude (or node, a shimmed claude)
-//     names it;
-//   - the session record of a session with such a pane names it. The record
-//     covers a claude that is momentarily not the pane's foreground, and a
-//     pane whose map is missing.
+//     names it, if the map was written since the server started
+//     (paneRecordSince). Pane ids start again from %0 in a new server, so
+//     after a reboot a restored session's pane can sit on a map file another
+//     conversation left, and every restore of that conversation was refused;
+//   - the session record of a session with such a pane names it, unless one
+//     of that session's claude panes has a current map: the record keeps the
+//     id it was written with, and after /clear it still names the
+//     conversation the session has left. The record covers a claude that is
+//     momentarily not the pane's foreground, and a pane whose map is missing.
 //
 // A session without a live claude holds nothing, whatever its record says: a
 // head left behind with no claude (the incident's) must not lock its
@@ -116,6 +124,7 @@ func holderIn(listing, panesDir, recordDir, sessionID, selfPane string) string {
 	}
 	type row struct{ pane, session, dead, cmd string }
 	var rows []row
+	var start time.Time
 	own := map[string]bool{}
 	for _, line := range strings.Split(listing, "\n") {
 		f := strings.Split(line, "\t")
@@ -127,20 +136,30 @@ func holderIn(listing, panesDir, recordDir, sessionID, selfPane string) string {
 		if selfPane != "" && r.pane == selfPane {
 			own[r.session] = true
 		}
+		if len(f) > 4 && start.IsZero() {
+			if secs, err := strconv.ParseInt(strings.TrimSpace(f[4]), 10, 64); err == nil && secs > 0 {
+				start = time.Unix(secs, 0)
+			}
+		}
 	}
 	withClaude := map[string]bool{}
+	mapped := map[string]bool{}
 	for _, r := range rows {
 		if own[r.session] || r.dead != "0" || (r.cmd != "claude" && r.cmd != "node") {
 			continue
 		}
 		withClaude[r.session] = true
-		if m, ok := readPaneRecord(panesDir, r.pane); ok && m.SessionID == sessionID {
-			return r.session
+		if m, ok := paneRecordSince(panesDir, r.pane, start); ok {
+			mapped[r.session] = true
+			if m.SessionID == sessionID {
+				return r.session
+			}
 		}
 	}
 	for _, rec := range readSessionRecords(recordDir) {
-		if rec.Rec.SessionID == sessionID && withClaude[rec.Rec.SessionName] {
-			return rec.Rec.SessionName
+		name := rec.Rec.SessionName
+		if rec.Rec.SessionID == sessionID && withClaude[name] && !mapped[name] {
+			return name
 		}
 	}
 	return ""
@@ -155,7 +174,11 @@ var liveHolderFn = liveHolder
 func liveHolder(sessionID, selfPane string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "tmux", "list-panes", "-a", "-F", holderListFormat)
+	// LC_ALL=C pins the language of the stderr read below. -u, because a tmux
+	// client outside tmux in a locale that is not UTF-8 (C is not) prints
+	// the format's tabs as "_", and then no row parsed and nothing was ever
+	// held. The launcher asks from a plain terminal, so that is not rare.
+	cmd := exec.CommandContext(ctx, "tmux", "-u", "list-panes", "-a", "-F", holderListFormat)
 	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
