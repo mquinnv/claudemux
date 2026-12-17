@@ -109,8 +109,10 @@ done
 # A file already at an old name is replaced only when it is ours. The launcher
 # says so in its header. The head has no header, and its `version` prints
 # only a number, so it is recognised as a Mach-O or ELF binary with the Go
-# module path built into it. The binary check keeps a script that only
-# mentions the module path, such as someone's own wrapper, from counting.
+# module path built into it: github.com/mquinnv/claudemux, or
+# github.com/mquinnv/ondeck, which also matches ondeck/v2. The binary check
+# keeps a script that only mentions the module path, such as someone's own
+# wrapper, from counting.
 is_binary() {
   case "$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')" in
     7f454c46) return 0 ;;                            # ELF

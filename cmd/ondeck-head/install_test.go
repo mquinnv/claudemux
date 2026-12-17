@@ -24,8 +24,11 @@ import (
 
 const (
 	oldLauncherHeader = "#!/usr/bin/env bash\n# Launch tmux sessions with a Claude Code environment.\n# Usage: claudemux [-n] [dir|query ...]\n"
-	// A Go binary carries its module path; this file stands in for one.
+	// A Go binary carries its module path; these files stand in for heads
+	// built as claudemux, as ondeck before /v2, and as ondeck/v2.
 	oldHeadBody = "\x7fELF....path\tgithub.com/mquinnv/claudemux/cmd/claudemux-head\x00...."
+	ondeckHeadV1 = "\xcf\xfa\xed\xfe....path\tgithub.com/mquinnv/ondeck/cmd/ondeck-head\x00...."
+	ondeckHeadV2 = "\xcf\xfa\xed\xfe....path\tgithub.com/mquinnv/ondeck/v2/cmd/ondeck-head\x00...."
 )
 
 // releaseServer serves a release of version 9.9.9 whose tarball is named
@@ -126,6 +129,16 @@ func TestInstallScript(t *testing.T) {
 		{
 			name:     "over a claudemux install",
 			existing: map[string]string{"claudemux": oldLauncherHeader + "echo old\n", "claudemux-head": oldHeadBody, "project-color-resolve.sh": "#!/bin/sh\n"},
+			want:     linked,
+		},
+		{
+			name:     "over a head built as ondeck",
+			existing: map[string]string{"claudemux-head": ondeckHeadV1},
+			want:     linked,
+		},
+		{
+			name:     "over a head built as ondeck/v2",
+			existing: map[string]string{"claudemux-head": ondeckHeadV2},
 			want:     linked,
 		},
 		{

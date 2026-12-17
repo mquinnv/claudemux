@@ -1,4 +1,4 @@
-module github.com/mquinnv/ondeck
+module github.com/mquinnv/ondeck/v2
 
 go 1.26.2
 
