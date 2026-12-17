@@ -39,6 +39,20 @@ func TestMain(m *testing.M) {
 	heartbeatDirFn = func() string { return filepath.Join(xdg, "sessions") }
 	// The usage probe's empty directory too.
 	usageProbeDirFn = func() string { return filepath.Join(xdg, "usage-probe") }
+	// A test that reaches launcherCommand without a fake launcher of its own
+	// (the lobby's n, web New, restore, wake) finds this one, which fails,
+	// instead of the installed ondeck, which would open a real session.
+	guard := filepath.Join(xdg, "launcher-guard")
+	if err := os.MkdirAll(guard, 0o700); err != nil {
+		panic(err)
+	}
+	for _, name := range []string{launcherName, legacyLauncher} {
+		stub := "#!/bin/sh\necho 'test reached the launcher without a fake one' >&2\nexit 97\n"
+		if err := os.WriteFile(filepath.Join(guard, name), []byte(stub), 0o755); err != nil {
+			panic(err)
+		}
+	}
+	os.Setenv("PATH", guard+string(os.PathListSeparator)+os.Getenv("PATH"))
 	// The fake tmux gets more time than the real one; see tmuxtimeout_test.go.
 	realTmuxTimeouts = [2]time.Duration{teardownTmuxTimeout, tmuxCallTimeout}
 	giveFakeTmuxMoreTime()

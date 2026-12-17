@@ -313,30 +313,20 @@ func TestLauncherReadsApprovalKeysOnlyThroughTheHead(t *testing.T) {
 // `ondeck approve [DIR...]` is `ondeck-head project approve`, on the current
 // directory when none is named.
 func TestLauncherApproveCommand(t *testing.T) {
-	// Hermetic: if the launcher ever fell through to a launch here, tmux and
-	// claude are stubs that fail, HOME is empty and zoxide is off PATH, so
-	// nothing reaches the real tmux server or a real project.
-	stubDir := t.TempDir()
-	for name, body := range map[string]string{
-		"ondeck-head": "#!/bin/sh\n[ \"$1\" = hook ] && exit 0\necho \"stub-head $*\"\n",
-		"tmux":        "#!/bin/sh\nexit 1\n",
-		"claude":      "#!/bin/sh\nexit 1\n",
-	} {
-		if err := os.WriteFile(filepath.Join(stubDir, name), []byte(body), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	env := []string{"PATH=" + stubDir + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "TMUX=", "TMUX_PANE="}
+	// Hermetic: if the launcher ever fell through to a launch here, it has
+	// only stubs to launch with (see newHermeticLauncher).
+	h := newHermeticLauncher(t, "#!/bin/sh\n[ \"$1\" = hook ] && exit 0\necho \"stub-head $*\"\n")
 	for args, want := range map[string]string{
 		"approve":           "stub-head project approve .",
 		"approve /a /b c d": "stub-head project approve /a /b c d",
 	} {
-		cmd := exec.Command("bash", append([]string{launcherPath}, strings.Fields(args)...)...)
-		cmd.Env = env
-		out, err := cmd.CombinedOutput()
+		out, err := h.run(strings.Fields(args)...)
 		if err != nil || strings.TrimSpace(string(out)) != want {
 			t.Errorf("ondeck %s = %q (err %v), want %q", args, out, err, want)
 		}
+	}
+	if ran := h.ran(t); ran != "" {
+		t.Errorf("the launcher went on to run %s", ran)
 	}
 }
 

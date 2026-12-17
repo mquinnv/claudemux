@@ -99,8 +99,11 @@ func shellFuncBody(src, name string) (string, bool) {
 // work — checked before tmux or the hook are touched, which is also what
 // makes it testable here.
 func TestLauncherRejectsBadResumeID(t *testing.T) {
-	cmd := exec.Command("bash", launcherPath, "-d", "-r", "bad id;rm", "/tmp")
-	out, err := cmd.CombinedOutput()
+	h := newHermeticLauncher(t, "#!/bin/sh\nexit 0\n")
+	out, err := h.run("-d", "-r", "bad id;rm", t.TempDir())
+	if ran := h.ran(t); ran != "" {
+		t.Errorf("the launcher went on to run %s", ran)
+	}
 	if err == nil {
 		t.Fatalf("launcher accepted a bad resume id; output: %s", out)
 	}
@@ -250,24 +253,19 @@ func TestLauncherReservesHeadSubcommands(t *testing.T) {
 		}
 	}
 
-	stubDir := t.TempDir()
-	stub := "#!/bin/sh\necho \"stub-head $*\"\n"
-	if err := os.WriteFile(stubDir+"/ondeck-head", []byte(stub), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	env := append(os.Environ(), "PATH="+stubDir+":"+os.Getenv("PATH"), "TMUX=", "TMUX_PANE=")
-
-	cmd := exec.Command("bash", launcherPath, "hook", "ensure")
-	cmd.Env = env
-	out, err := cmd.CombinedOutput()
+	// If either case ever fell through to a launch, the hermetic PATH has
+	// only stubs to launch with.
+	h := newHermeticLauncher(t, "#!/bin/sh\necho \"stub-head $*\"\n")
+	out, err := h.run("hook", "ensure")
 	if err != nil || strings.TrimSpace(string(out)) != "stub-head hook ensure" {
 		t.Errorf("`claudemux hook ensure` = %q (err %v), want it passed to ondeck-head", out, err)
 	}
 
-	cmd = exec.Command("bash", launcherPath, "statusline")
-	cmd.Env = env
-	out, err = cmd.CombinedOutput()
+	out, err = h.run("statusline")
 	if err == nil || !strings.Contains(string(out), "internal ondeck-head subcommand") {
 		t.Errorf("`claudemux statusline` = %q (err %v), want it refused", out, err)
+	}
+	if ran := h.ran(t); ran != "" {
+		t.Errorf("the launcher went on to run %s", ran)
 	}
 }
