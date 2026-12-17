@@ -72,6 +72,17 @@ func readPermitMarker(dir, sessionID string) permitMarker {
 // dialog's place — so the first captures can honestly miss it.
 const permitProbeWindow = 30 * time.Second
 
+// While a dialog stays up it is captured every permitProbeWhileUp, and once it
+// has been up for permitProbeSlowAfter every permitProbeSlow: a dialog left
+// for lunch need not cost a tmux capture a second. A transcript that moves
+// brings the next capture forward (see transcriptMoved), so a denial, or an
+// approved tool that finishes, is noticed at the next tick.
+const (
+	permitProbeWhileUp   = 3 * time.Second
+	permitProbeSlowAfter = 3 * time.Minute
+	permitProbeSlow      = 15 * time.Second
+)
+
 // permitDialogTailLines is how many non-blank lines at the bottom of the pane
 // are searched for the dialog's footer. The footer is the dialog's last line;
 // the slack is for a statusline or a wrapped hint below it.
@@ -122,6 +133,8 @@ type permitWatch struct {
 	seen    bool      // the dialog has been on screen for mark
 	gone    bool      // ...and has since left: answered, one way or the other
 	probing bool      // a capture is in flight
+	nextAt  time.Time // while seen: when the next capture is due
+	last    time.Time // the transcript's newest record at the last transcriptMoved
 }
 
 // track rebinds the watch when the marker changed. since is this process's
@@ -131,13 +144,22 @@ func (w *permitWatch) track(mk permitMarker, now time.Time) {
 	if w.mark.Equal(mk.At) {
 		return
 	}
-	*w = permitWatch{mark: mk.At, since: now, probing: w.probing}
+	*w = permitWatch{mark: mk.At, since: now, probing: w.probing, last: w.last}
+}
+
+// transcriptMoved brings the next capture forward when the transcript's newest
+// record is not the one seen last time.
+func (w *permitWatch) transcriptMoved(last time.Time) {
+	if !w.last.Equal(last) {
+		w.last, w.nextAt = last, time.Time{}
+	}
 }
 
 // probeDue reports whether the pane should be captured for mk now. A dialog
 // that is up is probed for as long as it stays — that is how its answer is
-// noticed. One that never appeared is dropped after permitProbeWindow, and
-// one that was answered is not probed again.
+// noticed — at the intervals above. One that never appeared is dropped after
+// permitProbeWindow, and one that was answered is not probed again. A true
+// answer schedules the next capture, so ask only when one will be sent.
 func (w *permitWatch) probeDue(mk permitMarker, pane string, now time.Time) bool {
 	if mk.At.IsZero() || pane == "" {
 		return false
@@ -146,7 +168,18 @@ func (w *permitWatch) probeDue(mk permitMarker, pane string, now time.Time) bool
 	if w.probing || w.gone {
 		return false
 	}
-	return w.seen || now.Sub(w.since) < permitProbeWindow
+	if !w.seen {
+		return now.Sub(w.since) < permitProbeWindow
+	}
+	if now.Before(w.nextAt) {
+		return false
+	}
+	every := permitProbeWhileUp
+	if now.Sub(w.since) >= permitProbeSlowAfter {
+		every = permitProbeSlow
+	}
+	w.nextAt = now.Add(every)
+	return true
 }
 
 // observe records one capture's verdict for the marker stamped at. ok=false is

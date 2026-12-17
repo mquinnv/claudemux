@@ -2199,7 +2199,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		now := time.Time(msg)
 		// The verdict lands in m.permit and is read by the next poll's
-		// recompute, so a dialog shows (and clears) within about two ticks.
+		// recompute, so a dialog shows within about two ticks, and clears
+		// within one capture interval (sooner when the transcript moves).
+		m.permit.transcriptMoved(m.quietLast)
 		if permit := readPermitMarker(m.askDir, m.sessionID); m.permit.probeDue(permit, m.claudePane, now) {
 			m.permit.probing = true
 			cmds = append(cmds, permitProbeCmd(m.claudePane, permit.At))
