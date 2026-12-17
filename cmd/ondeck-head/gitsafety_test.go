@@ -333,3 +333,40 @@ func TestGitSafetyEnvAloneStopsTheFetch(t *testing.T) {
 		}
 	}
 }
+
+// TestHeadGitStatusRefusesRepoLFSExtensions: git-lfs, as the user's own
+// global filter, reads lfs.extension.<name>.clean from every git config file,
+// the repository's included, and runs it while cleaning a file. A repository
+// that defines one gets no status at all: the probe fails closed.
+func TestHeadGitStatusRefusesRepoLFSExtensions(t *testing.T) {
+	dir, _ := hostileRepo(t)
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(global, []byte("[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tprocess = git-lfs filter-process\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := gitStatusCmd(ctx, dir); err != nil {
+		t.Fatalf("no lfs.extension yet, gitStatusCmd = %v", err)
+	}
+	if out, err := exec.Command("git", "-C", dir, "config", "lfs.extension.x.clean", "touch /nonexistent/x").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := gitStatusCmd(ctx, dir); err == nil {
+		t.Error("gitStatusCmd ran with a repository-defined lfs.extension")
+	}
+	if r := gitCleanReason(ctx, dir); r != "probe failed" {
+		t.Errorf("gitCleanReason = %q, want probe failed", r)
+	}
+	// The user's own extension, in global config, is theirs to run.
+	if out, err := exec.Command("git", "-C", dir, "config", "--unset", "lfs.extension.x.clean").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if err := os.WriteFile(global, []byte("[lfs \"extension.mine\"]\n\tclean = cat\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitStatusCmd(ctx, dir); err != nil {
+		t.Errorf("the user's own lfs.extension refused: %v", err)
+	}
+}

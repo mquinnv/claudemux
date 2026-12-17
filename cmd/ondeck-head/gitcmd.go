@@ -91,13 +91,16 @@ var gitSafetyEnv = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none"}
 //     the repository's config, so both are the repository's to choose. Driver
 //     names are free text, so there is no one option that turns them off:
 //     repoFilterOverrides reads the names first and empties each one.
+//
 //   - Submodules. Status runs a `git status` inside each submodule, with that
 //     submodule's own config and attributes, which the overrides above do not
 //     cover. --ignore-submodules=dirty keeps the check that a submodule's
 //     commit moved and drops the look inside it.
 //
-// It fails if the driver names cannot be read: a caller must then treat status
-// as unknown.
+//   - git-lfs extensions. See errRepoLFSExtension.
+//
+// It fails if the driver names cannot be read, or the repository defines a
+// git-lfs extension: a caller must then treat status as unknown.
 func gitStatusCmd(ctx context.Context, dir string) (*exec.Cmd, error) {
 	env, err := repoFilterOverrides(ctx, dir)
 	if err != nil {
@@ -114,14 +117,25 @@ func gitStatusCmd(ctx context.Context, dir string) (*exec.Cmd, error) {
 // driver defined only there (git-lfs, usually) keeps working.
 var trustedConfigScopes = map[string]bool{"system": true, "global": true, "command": true}
 
+// errRepoLFSExtension: the repository's own config defines a git-lfs
+// extension. git-lfs, the user's trusted global filter, reads its extensions
+// from every git config file and runs each one's clean command while cleaning
+// a file, so status in that repository would run the repository's command.
+// Emptying the keys would leave git-lfs running an empty command with
+// results nobody has checked; refusing makes status unknown, which every
+// caller already treats as a failed probe. (.lfsconfig cannot define
+// extensions: git-lfs reads only a fixed list of keys from it.)
+var errRepoLFSExtension = errors.New("repository config defines a git-lfs extension")
+
 // repoFilterOverrides returns GIT_CONFIG_COUNT/KEY/VALUE entries that empty
 // every filter driver the repository's own config defines (local, worktree or
 // anything included from them). The environment form takes any key, where -c
 // would split a driver name that contains "=". Entries already in the
-// environment are kept; ours are numbered after them.
+// environment are kept; ours are numbered after them. A repository that
+// defines a git-lfs extension is refused outright (errRepoLFSExtension).
 func repoFilterOverrides(ctx context.Context, dir string) ([]string, error) {
 	out, err := gitCmd(ctx, dir, "config", "-z", "--show-scope", "--name-only",
-		"--get-regexp", `^filter\.`).Output()
+		"--get-regexp", `^(filter|lfs\.extension)\.`).Output()
 	if err != nil {
 		var exit *exec.ExitError
 		// 1 is "nothing matched".
@@ -139,6 +153,9 @@ func repoFilterOverrides(ctx context.Context, dir string) ([]string, error) {
 		scope, key := string(fields[i]), string(fields[i+1])
 		if trustedConfigScopes[scope] {
 			continue
+		}
+		if strings.HasPrefix(key, "lfs.extension.") {
+			return nil, errRepoLFSExtension
 		}
 		rest, ok := strings.CutPrefix(key, "filter.")
 		dot := strings.LastIndexByte(rest, '.')
