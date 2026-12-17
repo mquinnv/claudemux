@@ -10,7 +10,7 @@ Before posting, check:
 - That the review rounds were all run by separate Claude agents (pr-loop and the
   subagent-driven reviews). The commit messages say "review findings", not who reviewed.
 - Attach lobby.png, arrival.png and remote-phone.png from docs/screenshots, in that order.
-- It is 392 words, title included.
+- It is 404 words, title included.
 -->
 
 # ondeck for Claude Code: go straight to the next session that needs you, from your terminal, phone, browser or smart glasses
@@ -20,7 +20,7 @@ Most tools for running many Claude Code sessions show you a list, and you go and
 Each session is a tmux workspace with Claude, a shell and a status bar. One lobby watches them all.
 
 * **Defer** takes a blocked session out of the queue. Link it to another session and it clears itself when that one is done, nudges Claude, and wakes the session if it was asleep.
-* **The terminal, a phone, a desktop browser and Even G2 glasses** walk the same queue, served by the lobby over your tailnet, with no relay.
+* **The terminal, a phone, a desktop browser and Even G2 glasses** walk the same queue, served from your own machine over Tailscale. The phone and browser also work through a Cloudflare Tunnel, behind a Cloudflare Access sign-in.
 * **Work and personal Claude accounts** run side by side, with usage meters for each. When your default account hits its limit, new sessions from the picker start on one that still has room.
 
 ## When to use something else
