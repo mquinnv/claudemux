@@ -4,8 +4,9 @@
 
 Please report security problems privately, through GitHub:
 [open a private report](https://github.com/mquinnv/ondeck/security/advisories/new)
-(the repository's Security tab, then "Report a vulnerability"). Do not open a public
-issue for them.
+(the repository's Security tab, then "Report a vulnerability"). Do not put the
+details in a public issue. If GitHub does not offer you that form, open an issue that
+says only that you have a security report, and you will be told where to send it.
 
 Say what you found, which version, and how to see it happen. You will get an answer
 in the report. A fix ships in a new release, with notes in `docs/releases/` that say

@@ -2358,13 +2358,6 @@ ondeck prompt is far shorter). Checked 2026-12-17; see Anthropic's
 [pricing page](https://platform.claude.com/docs/en/about-claude/pricing) for current
 prices. Claude Haiku 4.5, the default before ondeck 2.0.1, costs $1 and $5.
 
-<!-- TODO(controller): fill in from the comparison's measured numbers before release;
-this must not ship. Run scripts/compare-summary-models and copy the "per busy hour"
-line for claude-haiku-5-5 here. -->
-A busy hour, one session working all hour with the status page open, costs about
-**TODO** on Haiku 5.5 (measured on real sessions with `scripts/compare-summary-models`,
-which also shows what the same hour costs on Haiku 4.5).
-
 ### Which model: `haiku`, or a pinned version
 
 ```yaml
