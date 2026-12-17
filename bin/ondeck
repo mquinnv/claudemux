@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Launch tmux sessions with a Claude Code environment.
 # Usage: ondeck [-n] [-d] [-w|-W] [-a account] [-N name] [-r session-id] [-C dir] [switch|setup|dir|query ...]
+#        ondeck approve [dir ...]                  (approve a project's shell_command/op_env/op_account)
 #        ondeck version|config|project|hook ...   (passed to ondeck-head)
 #
 # Requires: tmux, ondeck-head (on PATH), git. Optional: op (1Password
@@ -366,6 +367,107 @@ project_field() {
     | sed -e 's/[[:space:]]*$//' -e "s/^[\"']//" -e "s/[\"']\$//"
 }
 
+# project_values DIR [ask] — set PROJ_SHELL_COMMAND, PROJ_OP_ENV and
+# PROJ_OP_ACCOUNT to DIR's approved shell_command, op_env and op_account, and
+# PROJ_WITHHELD to the names of the ones it declares and the user has not
+# approved (space-separated; "" when nothing is withheld).
+#
+# These three keys run commands or read secrets, and a repository ships its
+# own .project.yml, so they are used only once the user has approved those
+# exact values for the project (cmd/ondeck-head/projectapprove.go). This is
+# the ONLY reader of them here: the values come from the same single read of
+# the file that the head checked, so a file changed after the check cannot
+# swap in something else. Never read them with project_field.
+#
+# With `ask`, the head shows unapproved values and asks on the terminal;
+# create_session passes it only for a launch that has one. Without it (every
+# -d launch: the lobby, the web page, handoffs, restore, wake) nothing is
+# asked and nothing withheld is used.
+#
+# Fails closed: no head, a head too old to know `project check`, or any error
+# means nothing is used. Only then is project_field consulted, and only to
+# name what was withheld in the notice.
+PROJ_SHELL_COMMAND=""
+PROJ_OP_ENV=""
+PROJ_OP_ACCOUNT=""
+PROJ_WITHHELD=""
+project_values() {
+  local dir="$1" out rc=0 key
+  PROJ_SHELL_COMMAND=""
+  PROJ_OP_ENV=""
+  PROJ_OP_ACCOUNT=""
+  PROJ_WITHHELD=""
+  if has_head && out="$(mktemp)"; then
+    # stdout is four NUL-terminated fields; a command substitution would drop
+    # the NULs, so it goes through a file.
+    if [ "${2:-}" = ask ]; then
+      "$HEAD_BIN" project check --ask "$dir" >"$out" || rc=$?
+    else
+      "$HEAD_BIN" project check "$dir" >"$out" </dev/null 2>/dev/null || rc=$?
+    fi
+    if [ "$rc" -eq 0 ]; then
+      {
+        IFS= read -r -d '' PROJ_SHELL_COMMAND &&
+          IFS= read -r -d '' PROJ_OP_ENV &&
+          IFS= read -r -d '' PROJ_OP_ACCOUNT
+      } <"$out" || {
+        PROJ_SHELL_COMMAND=""
+        PROJ_OP_ENV=""
+        PROJ_OP_ACCOUNT=""
+      }
+    elif [ "$rc" -eq 1 ]; then
+      {
+        IFS= read -r -d '' _ &&
+          IFS= read -r -d '' _ &&
+          IFS= read -r -d '' _ &&
+          IFS= read -r -d '' PROJ_WITHHELD
+      } <"$out" || true
+    fi
+    rm -f "$out"
+    [ "$rc" -le 1 ] && return 0
+  fi
+  for key in shell_command op_env op_account; do
+    [ -n "$(project_field "$dir" "$key")" ] && # presence only
+      PROJ_WITHHELD="${PROJ_WITHHELD:+$PROJ_WITHHELD }$key"
+  done
+  return 0
+}
+
+# approval_notice DIR — the one line that says what project_values withheld
+# and how to approve it.
+approval_notice() {
+  local names="${PROJ_WITHHELD// /, }"
+  printf 'ondeck: not using %s from %s until you approve it: ondeck approve %q' \
+    "$names" "$(basename "$(project_config_file "$1")")" "$1"
+}
+
+# show_approval_notice SESSION DIR CLAUDE_PANE SHELL_PANE SHELL_CMD — put
+# approval_notice where the user will see it: printed at the top of the shell
+# pane, ahead of a configured launch.shell_command, or, with no shell pane,
+# shown on the claude pane by display-message once a client is looking at the
+# session (a -d launch has none yet), the way deferred_launch reports a failed
+# 1Password read. Either way it goes to stderr too.
+show_approval_notice() {
+  local session="$1" dir="$2" claude_pane="$3" shell_pane="$4" shell_cmd="$5" msg sq="'" rep="'\\''"
+  msg="$(approval_notice "$dir")"
+  printf '%s\n' "$msg" >&2
+  if [ -n "$shell_pane" ]; then
+    run_shell_in_pane "$shell_pane" "printf '%s\\n' '${msg//$sq/$rep}'${shell_cmd:+; $shell_cmd}"
+    return 0
+  fi
+  # A format: a "#" in the path would start a directive.
+  msg="${msg//#/##}"
+  (
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+      [ "$(tmux display-message -p -t "$session:" '#{session_attached}' 2>/dev/null || echo 0)" != 0 ] && break
+      sleep 1
+    done
+    tmux display-message -d 15000 -t "$claude_pane" "$msg" 2>/dev/null ||
+      tmux display-message -t "$claude_pane" "$msg" 2>/dev/null || true
+  ) >/dev/null 2>&1 &
+  return 0
+}
+
 # ch_config_get's out-parameters. Initialized because `set -u` aborts on the
 # first read of an unset variable.
 #
@@ -531,18 +633,19 @@ session_size() {
   fi
 }
 
-# shell_command_for DIR — echo the command line the shell pane should run at
-# launch, or "" for a plain shell. `shell_command` in DIR/.project.yml wins
-# over launch.shell_command in config.yml, so a project can point the pane at
-# its own dashboard without disturbing the global default.
+# shell_command_for PROJECT_CMD — echo the command line the shell pane should
+# run at launch, or "" for a plain shell. PROJECT_CMD is the project's own
+# `shell_command` as project_values returned it, i.e. only once the user has
+# approved it; it wins over launch.shell_command in config.yml, so a project
+# can point the pane at its own dashboard without disturbing the global
+# default.
 #
 # Unvalidated on purpose: this is a command LINE, not a program name. There is
 # nothing to check that would not also reject something legitimate, and a
 # command that does not run costs an error message in a pane the user still
 # has (see run_shell_in_pane), not a broken session.
 shell_command_for() {
-  local cmd
-  cmd="$(project_field "$1" shell_command)"
+  local cmd="$1"
   if [ -z "$cmd" ]; then
     ch_config_get launch.shell_command
     cmd="$CH_CONFIG_VALUE"
@@ -550,14 +653,14 @@ shell_command_for() {
   printf '%s' "$cmd"
 }
 
-# op_account_for DIR — the 1Password account for DIR's repo. Precedence:
-#   1. explicit `op_account` in DIR/.project.yml
+# op_account_for DIR PROJECT_ACCOUNT — the 1Password account for DIR's repo.
+# Precedence:
+#   1. PROJECT_ACCOUNT: the approved `op_account` from DIR's project config
 #   2. onepassword.accounts.<github-org> from ondeck-head's config.yml
 #   3. onepassword.default_account from the same
 # An empty result is valid and expected: `op` then picks its own default account.
 op_account_for() {
-  local work_dir="$1" acct origin org
-  acct="$(project_field "$work_dir" op_account)"
+  local work_dir="$1" acct="$2" origin org
   if [ -n "$acct" ]; then
     echo "$acct"
     return 0
@@ -598,13 +701,21 @@ op_account_for() {
 # multiline values whole, where the old line-based parse cut them at the
 # first newline.
 #
-# op runs under `env -i` with only what it needs to find its config and the
-# desktop app (HOME, USER, LOGNAME, TMPDIR, PATH, XDG_CONFIG_HOME, OP_*), so
-# the child's environment is the Environment's variables plus those
-# passthroughs. A passthrough name is skipped only when op handed back the
-# value it was given; an Environment variable that overrides one (op gives
-# Environments precedence) still lands. --no-masking matters: op run
-# otherwise rewrites secret values in the child's stdout to a placeholder.
+# op runs with only what it needs to find its config and the desktop app
+# (HOME, USER, LOGNAME, TMPDIR, PATH, XDG_CONFIG_HOME, OP_*) in its
+# environment (op_exec_clean), so the child's environment is the
+# Environment's variables plus those passthroughs. A passthrough name is
+# skipped only when op handed back the value it was given; an Environment
+# variable that overrides one (op gives Environments precedence) still lands.
+# --no-masking matters: op run otherwise rewrites secret values in the
+# child's stdout to a placeholder.
+#
+# No secret is ever on a command line, where any process on the machine can
+# read it (ps). OP_* (an OP_SESSION_* token, say) reaches op through its
+# environment, not as `env -i NAME=value` arguments. The values reach tmux
+# through a 0600 command file read with `source-file` and deleted at once,
+# not as `set-environment` arguments; tmux_quote makes every byte of a value
+# arrive as it left op.
 #
 # ONDECK_OP_ENV is set to the Environment's id alongside the variables so
 # that project scripts wrapping commands in `op run --environment <id>` can
@@ -612,24 +723,24 @@ op_account_for() {
 # directly — skipping op's per-call 1Password authorization prompt — while
 # behaving exactly as before anywhere ondeck didn't inject. CLAUDEMUX_OP_ENV,
 # its name before the rename, is set too: scripts in other repos read it.
+#
+# Args: SESSION DIR ENV_ID PROJECT_ACCOUNT — ENV_ID and PROJECT_ACCOUNT are the
+# approved op_env and op_account from project_values, never read here again.
 inject_op_env() {
-  local session="$1" work_dir="$2" env_id acct op_bin name entry key val
-  env_id="$(project_field "$work_dir" op_env)"
+  local session="$1" work_dir="$2" env_id="$3" acct op_bin entry key val cmds
   [ -n "$env_id" ] || return 1
   op_bin="$(command -v op)" || {
     echo "ondeck: op not found; launching without secrets" >&2
     return 1
   }
-  acct="$(op_account_for "$work_dir")"
-  local -a acct_args=() pass=()
+  acct="$(op_account_for "$work_dir" "${4:-}")"
+  local -a acct_args=()
   [ -n "$acct" ] && acct_args=(--account "$acct")
-  for name in HOME USER LOGNAME TMPDIR PATH XDG_CONFIG_HOME $(compgen -e | grep '^OP_' || true); do
-    [ -n "${!name+x}" ] && pass+=("$name=${!name}")
-  done
+  cmds="$(mktemp)" || return 1
   # pipefail (set at the top) makes an op failure fail the pipeline; op exits
   # before running the child on any failure, so nothing is half-injected.
-  if ! env -i "${pass[@]+"${pass[@]}"}" "$op_bin" run --no-masking \
-    "${acct_args[@]+"${acct_args[@]}"}" --environment "$env_id" -- /usr/bin/env -0 |
+  if ! (op_exec_clean "$op_bin" run --no-masking \
+    "${acct_args[@]+"${acct_args[@]}"}" --environment "$env_id" -- /usr/bin/env -0) |
     while IFS= read -r -d '' entry; do
       [[ "$entry" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
       key="${entry%%=*}"
@@ -643,13 +754,90 @@ inject_op_env() {
         [ "${!key-}" = "$val" ] && continue
         ;;
       esac
-      tmux set-environment -t "$session:" "$key" "$val"
+      tmux_set_env_line "$session" "$key" "$val" >>"$cmds"
     done; then
+    rm -f "$cmds"
     echo "ondeck: op run --environment $env_id failed; launching without secrets" >&2
     return 1
   fi
-  tmux set-environment -t "$session:" ONDECK_OP_ENV "$env_id"
-  tmux set-environment -t "$session:" CLAUDEMUX_OP_ENV "$env_id"
+  {
+    tmux_set_env_line "$session" ONDECK_OP_ENV "$env_id"
+    tmux_set_env_line "$session" CLAUDEMUX_OP_ENV "$env_id"
+  } >>"$cmds"
+  # tmux parses the whole file before running any of it, so a file it cannot
+  # parse sets nothing at all.
+  if ! tmux source-file "$cmds"; then
+    rm -f "$cmds"
+    echo "ondeck: could not load the 1Password environment into tmux; launching without secrets" >&2
+    return 1
+  fi
+  rm -f "$cmds"
+}
+
+# op_exec_clean OP ARGS... — exec OP ARGS with only HOME, USER, LOGNAME,
+# TMPDIR, PATH, XDG_CONFIG_HOME and OP_* in its environment. Run it in a
+# subshell: it unexports everything else in the shell it runs in. This is
+# what `env -i NAME=value ... op` did, without putting OP_SESSION_* tokens on
+# env's command line.
+op_exec_clean() {
+  local name
+  while IFS= read -r name; do
+    case "$name" in
+      HOME | USER | LOGNAME | TMPDIR | PATH | XDG_CONFIG_HOME | OP_*) ;;
+      *)
+        # The name is in a variable on purpose (SC2163 expects a literal).
+        # shellcheck disable=SC2163
+        unset "$name" 2>/dev/null || export -n "$name" 2>/dev/null || true
+        ;;
+    esac
+  done < <(compgen -e)
+  while IFS= read -r name; do
+    unset -f "$name" 2>/dev/null || true
+  done < <(compgen -A function)
+  exec "$@"
+}
+
+# tmux_set_env_line SESSION KEY VALUE — print a tmux command-file line that
+# sets KEY to VALUE in SESSION's environment.
+tmux_set_env_line() {
+  local s k
+  tmux_quote "$1:"
+  s="$TMUX_QUOTED"
+  tmux_quote "$2"
+  k="$TMUX_QUOTED"
+  tmux_quote "$3"
+  printf 'set-environment -t %s %s %s\n' "$s" "$k" "$TMUX_QUOTED"
+}
+
+# tmux_quote S — set TMUX_QUOTED to S as one double-quoted word of tmux's
+# command language, for a file read with `source-file`. Inside double quotes
+# tmux expands $VAR and a leading ~, and takes backslash escapes, so \, ",
+# $ and ~ are escaped; a byte outside printable ASCII (a newline, an escape,
+# UTF-8, a byte that is not UTF-8, which tmux would refuse) is written as a
+# three-digit octal escape. `#{}` and `;` are literal inside quotes. Checked
+# byte for byte against tmux in launcher_approval_test.go.
+#
+# A variable rather than stdout so the per-variable loop above forks nothing.
+# LC_ALL=C makes ${s:i:1} one byte.
+TMUX_QUOTED=""
+tmux_quote() {
+  local LC_ALL=C
+  local s="$1" out="" c i n
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    case "$c" in
+      \\ | \" | \$ | \~) out+="\\$c" ;;
+      [[:print:]]) out+="$c" ;;
+      *)
+        # bash 3.2 reports a byte >= 0x80 as negative.
+        printf -v n '%d' "'$c"
+        ((n < 0)) && ((n += 256))
+        printf -v c '\\%03o' "$n"
+        out+="$c"
+        ;;
+    esac
+  done
+  TMUX_QUOTED="\"$out\""
 }
 
 # pane_cmd PANE — PANE's current foreground command, "" if the pane is gone.
@@ -798,7 +986,7 @@ run_shell_in_pane() {
 }
 
 # deferred_launch SESSION DIR CLAUDE_PANE SHELL_PANE CLAUDE_CMD HOLDER SHELL_CMD
-# — finish an op_env launch off the critical path. Reading the Environment
+# OP_ENV OP_ACCOUNT — finish an op_env launch off the critical path. Reading the Environment
 # waits on the user approving 1Password's authorization prompt, which takes as
 # long as they take. Before inject_op_env switched to `op run --environment`,
 # the read itself also cost 8-27s more on the beta `op environment read`
@@ -847,7 +1035,7 @@ run_shell_in_pane() {
 # matching the old synchronous behavior.
 deferred_launch() {
   local session="$1" work_dir="$2" claude_pane="$3" shell_pane="$4" claude_cmd="$5" holder="$6"
-  local shell_cmd="${7:-}"
+  local shell_cmd="${7:-}" op_env="${8:-}" op_account="${9:-}"
   local shell_cmd0="" injected=0
   # shell_pane is "" in the no-shell layout — pane_cmd's own `2>/dev/null ||
   # true` would swallow a bad `-t ""` target anyway, but skipping the calls
@@ -856,7 +1044,7 @@ deferred_launch() {
   if [ -n "$shell_pane" ]; then
     shell_cmd0="$(pane_cmd "$shell_pane")"
   fi
-  if inject_op_env "$session" "$work_dir"; then
+  if inject_op_env "$session" "$work_dir" "$op_env" "$op_account"; then
     injected=1
   else
     tmux display-message -t "$claude_pane" \
@@ -1070,6 +1258,16 @@ create_session() {
     "$HEAD_BIN" account sync-mcp "$ACCOUNT" >&2 || true
   fi
 
+  # The project's shell_command, op_env and op_account, only as approved (see
+  # project_values). Read here, once, before any tmux session exists, so a
+  # launch from a terminal can ask before the attach takes the screen over.
+  # Only a launch with a terminal to answer on asks; -d never does.
+  if [ "$DETACHED" = false ] && [ -t 0 ] && [ -t 2 ]; then
+    project_values "$work_dir" ask
+  else
+    project_values "$work_dir"
+  fi
+
   # Project metadata (.project.yml), passed to claude at launch: color as a
   # "/color X" prompt argument. Claude's own name (-n) is the tmux session name,
   # so SendMessage reaches it under the same name before and after a restore;
@@ -1194,7 +1392,7 @@ create_session() {
     *) head_rows=4 ;;
   esac
   shell_size="$(shell_size_for "$layout" "$work_dir")"
-  shell_cmd="$(shell_command_for "$work_dir")"
+  shell_cmd="$(shell_command_for "$PROJ_SHELL_COMMAND")"
   head_bin="$HEAD_BIN"
   local -a size_args=()
   sess_size="$(session_size)"
@@ -1258,7 +1456,7 @@ create_session() {
   # after `--`: it execs it if it is left waiting past its own timeout or the
   # user presses a key, so this pane ends up running claude however the wait
   # ends.
-  if [ -n "$(project_field "$work_dir" op_env)" ]; then
+  if [ -n "$PROJ_OP_ENV" ]; then
     holder_cmd="$(printf '%q' "$head_bin") boot"
     holder_cmd+=" --project $(printf '%q' "$session_name")"
     holder_cmd+=" --label 'Unlocking 1Password environment'"
@@ -1273,10 +1471,15 @@ create_session() {
     # deferred_launch's guard cannot tell it apart from a pane the user started
     # something in. See deferred_launch.
     deferred_launch "$session_name" "$work_dir" "$claude_pane" "$shell_pane" \
-      "$claude_cmd" "$(basename "$head_bin")" "$shell_cmd" >/dev/null 2>&1 &
+      "$claude_cmd" "$(basename "$head_bin")" "$shell_cmd" \
+      "$PROJ_OP_ENV" "$PROJ_OP_ACCOUNT" >/dev/null 2>&1 &
   else
     run_in_pane "$claude_pane" "$claude_cmd" "$claude_dir"
-    if [ -n "$shell_pane" ] && [ -n "$shell_cmd" ]; then
+    # PROJ_OP_ENV is empty whenever something is withheld (one approval
+    # covers all three keys), so the notice only ever takes this branch.
+    if [ -n "$PROJ_WITHHELD" ]; then
+      show_approval_notice "$session_name" "$work_dir" "$claude_pane" "$shell_pane" "$shell_cmd"
+    elif [ -n "$shell_pane" ] && [ -n "$shell_cmd" ]; then
       run_shell_in_pane "$shell_pane" "$shell_cmd"
     fi
   fi
@@ -1423,6 +1626,21 @@ if [ "${1:-}" = "setup" ]; then
     exit 1
   fi
   exec "$HEAD_BIN" onboard
+fi
+
+# `ondeck approve [DIR...]` — approve the shell_command, op_env and op_account
+# a project's own config sets (see project_values), the current directory
+# when none is named. ondeck-head shows each value and asks; it refuses
+# without a terminal. Reserved like switch and setup: a directory literally
+# named "approve" is reached as ./approve.
+if [ "${1:-}" = "approve" ]; then
+  if ! has_head; then
+    echo "ondeck: ondeck-head not found on PATH — install it to approve a project" >&2
+    exit 1
+  fi
+  shift
+  [ "$#" -gt 0 ] || set -- .
+  exec "$HEAD_BIN" project approve "$@"
 fi
 
 # ondeck-head's own subcommands are reserved words here too, matched before

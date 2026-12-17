@@ -436,18 +436,17 @@ func TestLauncherSetsBothOpEnvNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := filepath.Join(dir, "tmux.log")
-	script := `source <(sed -n '/^inject_op_env()/,/^}/p' ` + launcherPath + `)
-project_field() { echo env-123; }
+	script := `source <(sed -n '/^inject_op_env()/,/^}/p;/^op_exec_clean()/,/^}/p;/^tmux_set_env_line()/,/^}/p;/^tmux_quote()/,/^}/p' ` + launcherPath + `)
 op_account_for() { :; }
-tmux() { printf '%s\n' "$*" >> "$LOG"; }
-inject_op_env sess /tmp`
+tmux() { [ "$1" = source-file ] && cat "$2" >> "$LOG"; }
+inject_op_env sess /tmp env-123 ""`
 	cmd := exec.Command(modernBash(t), "-c", script)
 	cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "LOG="+log)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("inject_op_env: %v: %s", err, out)
 	}
 	got, _ := os.ReadFile(log)
-	for _, want := range []string{"set-environment -t sess: CLAUDEMUX_OP_ENV env-123", "set-environment -t sess: ONDECK_OP_ENV env-123", "set-environment -t sess: SECRET 1"} {
+	for _, want := range []string{`set-environment -t "sess:" "CLAUDEMUX_OP_ENV" "env-123"`, `set-environment -t "sess:" "ONDECK_OP_ENV" "env-123"`, `set-environment -t "sess:" "SECRET" "1"`} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("tmux calls lack %q:\n%s", want, got)
 		}
