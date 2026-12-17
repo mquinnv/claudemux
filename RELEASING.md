@@ -47,17 +47,27 @@ to minutes by doing the steps in this order, back to back:
      ```
 
    - Remove `Formula/claudemux.rb` in the same commit. With the rename file,
-     `brew update` moves a claudemux install to ondeck.
+     `brew update` moves a claudemux install to ondeck, but only once the
+     user trusts the new formula. Homebrew 6 and later load a formula from
+     another tap only if it is trusted, and `brew install
+     mquinnv/tap/claudemux` trusted that one formula, not the tap. Without
+     trust, `brew update` skips the move and `brew upgrade` skips ondeck, and
+     neither says so. Users run `brew trust --formula mquinnv/tap/ondeck` (or
+     `brew trust mquinnv/tap`) first; see "Tell people to upgrade".
 5. Before pushing the tap, audit as in "Verify before pushing" below, with
    `ondeck` as the formula name. Then, on a real machine, with the tap
    changes overlaid on the local tap:
    - `brew install mquinnv/tap/ondeck` and `brew test mquinnv/tap/ondeck` on a
      machine without claudemux. `ondeck-head version` and
      `claudemux-head version` both print X.Y.Z.
-   - On a machine with claudemux 1.6.0 from the tap: `brew update && brew
-     upgrade`. Expect `brew list` to show ondeck and not claudemux, `claudemux`
-     and `claudemux-head` still on `PATH` as links into the ondeck keg, and a
-     running lobby restarting onto the new head.
+   - On a machine with claudemux 1.6.0 from the tap that trusted only the old
+     formula: installed as `brew install mquinnv/tap/claudemux` on Homebrew 6
+     or later, with `brew trust --json=v1` listing `mquinnv/tap/claudemux`
+     and no tap. First `brew update && brew upgrade`: expect claudemux to stay
+     at 1.6.0 with no message. Then run the upgrade lines from "Tell people
+     to upgrade". Expect `brew list` to show ondeck and not claudemux,
+     `claudemux` and `claudemux-head` still on `PATH` as links into the ondeck
+     keg, and a running lobby restarting onto the new head.
    - The same machine state, after `brew pin claudemux`. Homebrew's migrator
      moves a pinned keg to the new name and pins it there, so expect `brew
      list --pinned` to show ondeck at 1.6.0 and `claudemux` to keep working.
@@ -90,6 +100,16 @@ Homebrew has no formula for the old release once the tap is renamed. To stay
 on 1.6.0, `brew pin claudemux` before `brew update`: the keg moves to the
 name ondeck but keeps 1.6.0. Otherwise use the command above.
 
+1.6.0 reads only `~/.config/claudemux`, and refuses to start on a config key
+it does not know. Before going back:
+
+- If `config.yml` or `env` was moved to `~/.config/ondeck`, move it back to
+  `~/.config/claudemux` (and point `summary.api_key_file` there if it names
+  the new path).
+- Remove the keys 1.6.0 does not know from `config.yml`: `conductor`,
+  `web.cloudflare_access` and `web.control_users`. Keep a copy to restore
+  after the next upgrade.
+
 ## 1. Tag and publish the release (produces the artifacts)
 
 ```bash
@@ -98,8 +118,8 @@ git push origin vX.Y.Z
 ```
 
 The `release` workflow cross-compiles `ondeck-head` for darwin/linux ×
-amd64/arm64, packages each with `ondeck` and `project-color-resolve.sh` as
-**siblings**, and
+amd64/arm64, packages each with `ondeck`, `ondeck-tab-color` and
+`project-color-resolve.sh` as **siblings**, and
 publishes the tarballs plus `SHA256SUMS`. Wait for it:
 
 ```bash
@@ -112,7 +132,7 @@ place to catch a `release.yml` that forgot a newly added script:
 
 ```bash
 gh release download vX.Y.Z -R mquinnv/ondeck -p 'ondeck_X.Y.Z_darwin_arm64.tar.gz'
-tar -tzf ondeck_X.Y.Z_darwin_arm64.tar.gz    # 3 shipped files + LICENSE + README.md
+tar -tzf ondeck_X.Y.Z_darwin_arm64.tar.gz    # 4 shipped files + LICENSE + README.md
 ```
 
 `install.sh` needs nothing further — it always resolves the *latest* release.
@@ -157,8 +177,10 @@ every file it copies out of the tarball, independent of `install.sh` and
 those — it is a separate, hand-maintained list that must be kept in sync by
 hand, every time a shipped script is added, renamed, or removed here.
 
-As of this writing that list must name exactly these **three** files, kept as
-siblings: `ondeck-head`, `ondeck`, `project-color-resolve.sh`. The
+As of this writing that list must name exactly these **four** files, kept as
+siblings: `ondeck-head`, `ondeck`, `ondeck-tab-color`,
+`project-color-resolve.sh`. `TestShippedFilesListedEverywhere` checks the
+copy in `packaging/homebrew/ondeck.rb`, not the tap. The
 `claudemux` and `claudemux-head` links are made by `install_symlink` and are
 not in the tarball.
 
@@ -238,6 +260,19 @@ plus the `tar -tzf` listing in step 1 already cover what actually breaks
 (bad sum, bad URL, missing sibling); skip the install and say so rather than
 quietly claiming a check you didn't run.
 
+## Release notes
+
+Write the notes before telling anyone, in `docs/releases/X.Y.Z.md`: what
+changed, what keeps working, and anything a user must do. Plain and short.
+The workflow publishes with GitHub's generated notes; replace them:
+
+```bash
+gh release edit vX.Y.Z -R mquinnv/ondeck --notes-file docs/releases/X.Y.Z.md
+```
+
+For 2.0.0 the notes are already in `docs/releases/2.0.0.md`.
+
+
 ## Tell people to upgrade
 
 `brew upgrade ondeck` alone compares against cached tap metadata and will
@@ -247,6 +282,16 @@ report nothing to do. The refresh is the part that matters:
 brew update && brew upgrade ondeck
 ```
 
-For the first release as ondeck, people who have claudemux installed can
-still run `brew update && brew upgrade claudemux`: the rename file sends it to
-ondeck.
+For the first release as ondeck, people who have claudemux installed must
+trust the new formula, or `brew upgrade` skips it without a word:
+
+```bash
+brew update
+brew trust --formula mquinnv/tap/ondeck   # or: brew trust mquinnv/tap
+brew upgrade ondeck
+```
+
+`brew update` comes first so Homebrew itself is current. If the update already
+ran untrusted and skipped the rename, `brew upgrade ondeck` still moves the
+claudemux keg to ondeck. A Homebrew too old to have `brew trust` (before
+5.1.15) checks no trust; `brew update && brew upgrade` is enough there.

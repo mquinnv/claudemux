@@ -120,7 +120,7 @@ resolve_self() {
   printf '%s/%s\n' "$(cd "$(dirname "$p")" && pwd)" "$(basename "$p")"
 }
 
-# find_head — print the head binary on PATH: ondeck-head, or ondeck-head
+# find_head — print the head binary on PATH: ondeck-head, or claudemux-head
 # from an install that predates the rename to ondeck. Prints nothing when
 # neither is there.
 find_head() {

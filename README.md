@@ -185,7 +185,7 @@ You run `ondeck`; `ondeck-head` is what it draws.
 
 ```
 ┌────────────────────────────────────────┐
-│ ondeck-head                (5 rows) │
+│ ondeck-head                   (5 rows) │
 ├─────────────────────────────┬──────────┤
 │                             │          │
 │ claude                      │  shell   │
@@ -720,8 +720,8 @@ including whatever Wi-Fi the laptop is on; don't. The page is plain HTTP over
 the tailnet's WireGuard tunnel, and never acts on a session — nothing on it can
 defer, jump, or type. The phone remote below is different: it can defer, sleep, wake, type
 and press keys, including Esc, which interrupts a turn. It cannot jump. Because
-it acts on sessions, it is off by default and needs a token on top of the
-tailnet.
+it acts on sessions, it is off by default and needs a token or a listed sign-in
+on top of the tailnet.
 
 The lobby also refuses requests from outside the tailnet's address ranges and
 from Host names it doesn't recognize, whatever address it's actually bound to
@@ -744,7 +744,7 @@ reason in its title row where the URL would be. Fix it and restart the lobby
 
 The server is built for a private network. The status page has no login, and it shows
 your prompts, so the network has to decide who gets in. The phone and glasses remotes
-also need a token, but the token does not cover the status page on the same port.
+also need a token or a listed sign-in, but neither covers the status page on the same port.
 
 **Tailscale (recommended).** Nothing is exposed to the internet, and it works from
 anywhere your phone has a connection.
@@ -803,6 +803,10 @@ sessions from the phone remote with no token, list yourself in `web.control_user
 [Answering from your phone](#answering-from-your-phone)). The glasses app can't sign in, so
 it can't use the tunnel. Cloudflare decrypts the traffic, your prompts and screens
 included.
+
+ondeck checks the Access token's signature, application and expiry. It cannot see a
+sign-out or a revoked session, so a token works as a credential until it expires. Keep the
+Access application's session duration short.
 
 **ngrok and other public tunnels** are refused out of the box: their
 hostname isn't one ondeck recognizes, so every request gets a 403. Rewriting the Host
@@ -1005,7 +1009,7 @@ Tap **＋** to start a new session. The picker lists the projects under
 for a directory that isn't a git checkout itself (an org folder). Filter by
 typing; Enter starts the top match. Text that isn't a listed project's
 name (ignoring case) can also be started as-is (its Start row comes after any
-matches), and resolves the way `ondeck <query>` does on the command line (a
+matches), and resolves the way `ondeck <query>` does on the command line (an
 ondeck command such as `setup` or `version` is refused). A root the picker
 can't read is named there. With more than one Claude account configured, an
 **Account** row under the filter offers "Project default" (no `-a`) or each
@@ -1105,8 +1109,8 @@ the status page. On `/remote` they see the address they signed in with, and the 
 box.
 
 What you accept: whoever can pass your Access login as a listed address can type into
-your sessions. With the token, they needed that too. Use a short Access session if that
-matters to you.
+your sessions. With the token, they needed that too. An Access token keeps working
+until it expires, even after you sign out, so keep the Access session short.
 
 **Token.** A setup with no Access uses a shared token instead. The glasses use the
 same one:
@@ -1156,7 +1160,7 @@ new files; see [Coming from claudemux](#coming-from-claudemux).
 **From source** (needs Go):
 
 ```bash
-go install github.com/mquinnv/ondeck/cmd/ondeck-head@latest
+go install github.com/mquinnv/ondeck/v2/cmd/ondeck-head@latest
 ```
 
 That puts `ondeck-head` on your `PATH` (assuming `$(go env GOPATH)/bin` is on it), but
@@ -1231,7 +1235,7 @@ ondeck used to be called claudemux. Each old name keeps working:
 | Project file | `.project.yml` | `.claudemux.yml`, which wins when a directory has both |
 | Documented env vars | `ONDECK_*` | `CLAUDEMUX_*` |
 | Handoff skill | `ondeck-handoff` | removed when it is our own copy |
-| Go module, command directory | `github.com/mquinnv/ondeck`, `cmd/ondeck-head` | none |
+| Go module, command directory | `github.com/mquinnv/ondeck/v2`, `cmd/ondeck-head` | none |
 | Release tarballs | `ondeck_<version>_<os>_<arch>.tar.gz` | none |
 
 **Nothing on disk is moved or copied.** For the config directory, the folder that has a
@@ -1239,7 +1243,8 @@ ondeck used to be called claudemux. Each old name keeps working:
 exists is used, `ondeck` first, and if neither exists, `~/.config/ondeck`. The `env`
 file is found on its own: `~/.config/ondeck/env` if it is there, otherwise
 `~/.config/claudemux/env`. So `~/.config/claudemux/` keeps working as it is, and you
-can move `config.yml` or `env` to `~/.config/ondeck/` one at a time. When both an
+can move `config.yml` or `env` to `~/.config/ondeck/` one at a time. If
+`summary.api_key_file` names `~/.config/claudemux/env`, change it when you move `env`. When both an
 `ONDECK_` and a `CLAUDEMUX_` variable are set, the `ONDECK_` one wins. The state directory
 `~/.claude/claudemux`, the hook copy `~/.claude/hooks/claudemux-head` and the
 `@claudemux_*` tmux options keep their names: old and new heads share them during an
@@ -1247,18 +1252,32 @@ upgrade.
 
 To upgrade:
 
-- **Homebrew:** `brew update && brew upgrade`. The tap renames the formula, so a
-  claudemux install becomes ondeck. `claudemux` and `claudemux-head` stay on your `PATH`
-  as links.
+- **Homebrew:** trust the new formula first, then upgrade:
+
+  ```bash
+  brew update
+  brew trust --formula mquinnv/tap/ondeck
+  brew upgrade ondeck
+  ```
+
+  The tap renames the formula, so a claudemux install becomes ondeck. `claudemux` and
+  `claudemux-head` stay on your `PATH` as links. Homebrew 6 and later load a formula
+  from another tap only once you trust it. `brew install mquinnv/tap/claudemux`
+  trusted that one formula, not the tap, so without the `brew trust` line `brew upgrade`
+  skips ondeck and says nothing. `brew trust mquinnv/tap` trusts the whole tap instead.
+  If `brew trust` is not a command, your Homebrew is older and checks no trust:
+  `brew update && brew upgrade` is enough.
 - **Shell installer:** run the `install.sh` line under [Install](#install). It installs
   `ondeck` and `ondeck-head` and makes `claudemux` and `claudemux-head` links to them.
   A file at either old name that did not come from claudemux is left alone, with a
   message.
 - **From source:** install the new head, then replace the old one with a link, and put
-  the launcher on your `PATH` under its new name:
+  the launcher on your `PATH` under its new name. The link is required: `go install`
+  leaves the old `claudemux-head` file in place, so a running lobby keeps the old binary
+  and does not see sessions the new launcher starts.
 
   ```bash
-  go install github.com/mquinnv/ondeck/cmd/ondeck-head@latest
+  go install github.com/mquinnv/ondeck/v2/cmd/ondeck-head@latest
   ln -sf ondeck-head "$(go env GOPATH)/bin/claudemux-head"
   ln -s "$PWD/bin/ondeck" ~/.local/bin/ondeck   # from your checkout
   ```
@@ -1283,7 +1302,7 @@ they're your responsibility:
 |---|---|---|
 | `tmux` | `ondeck` | `ondeck` cannot run at all |
 | `ondeck-head` on `PATH` | `ondeck` | the head pane dies at "command not found" and is left on screen saying so; an `op_env` session shows that in place of its waiting screen, then still starts `claude` once the secrets land |
-| `git` | `ondeck` (1Password org inference) | `op_account` in `.claudemux.yml` or `onepassword.default_account` still work |
+| `git` | `ondeck` (1Password org inference) | `op_account` in `.project.yml` or `onepassword.default_account` still work |
 | `zoxide` | `ondeck` (fuzzy directory resolution) | `ondeck <query>` resolves literal directories and `launch.project_dirs` matches, but not `z`-style frecency queries |
 | `op` (1Password CLI) | `ondeck` (`op_env` injection) | sessions launch without injected secrets |
 | iTerm2 | `ondeck` (tab coloring) | other terminals silently ignore the OSC escape sequences |
