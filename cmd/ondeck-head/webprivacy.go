@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -37,6 +38,9 @@ const webVisTTL = time.Hour
 // webVisPass is how often the resolver re-reads tmux's session paths.
 const webVisPass = 30 * time.Second
 
+// webVisKickGap is the default kickGap.
+const webVisKickGap = 5 * time.Second
+
 var githubOriginRe = regexp.MustCompile(`github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$`)
 
 // parseGitHubOrigin returns owner and repo from an origin URL, ok=false when
@@ -63,6 +67,14 @@ type webPrivacy struct {
 	originOf     func(ctx context.Context, dir string) string
 	isPrivate    func(ctx context.Context, owner, repo string) (bool, error)
 	now          func() time.Time
+	listSleepers func() map[string]string // name → launch dir, from the sleep records
+	dirExists    func(dir string) bool
+
+	// kickGap is the least time between a pass and one a poke starts. The
+	// lobby publishes every few seconds, and a fleet holding a session the
+	// resolver cannot place would otherwise run a pass (a git call per
+	// session) on every publish.
+	kickGap time.Duration
 
 	mu     sync.RWMutex
 	hidden map[string]bool        // session name → hide; absent = unresolved
@@ -80,6 +92,9 @@ func newWebPrivacy(orgs []string) *webPrivacy {
 		originOf:     gitOrigin,
 		isPrivate:    githubRepoPrivate,
 		now:          time.Now,
+		listSleepers: sleeperLaunchDirs,
+		dirExists:    isDir,
+		kickGap:      webVisKickGap,
 		hidden:       map[string]bool{},
 		cache:        map[string]webVisEntry{},
 		kick:         make(chan struct{}, 1),
@@ -190,17 +205,30 @@ func (p *webPrivacy) run() {
 	defer t.Stop()
 	for {
 		p.pass()
+		last := time.Now()
 		select {
 		case <-p.done:
 			return
 		case <-t.C:
 		case <-p.kick:
+			if wait := p.kickGap - time.Since(last); wait > 0 {
+				select {
+				case <-p.done:
+					return
+				case <-time.After(wait):
+				}
+			}
 		}
 	}
 }
 
 // pass re-resolves every session. The new map replaces the old one whole, so
 // a session that went away stops being remembered.
+//
+// A sleeping session has no tmux session, so it is decided from its sleep
+// record's launch directory. Left out, it stayed unresolved, hidden for good,
+// and poked a fresh pass on every publish. A record with no directory, or
+// one that is gone, cannot be placed and is hidden.
 func (p *webPrivacy) pass() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -212,6 +240,14 @@ func (p *webPrivacy) pass() {
 	next := make(map[string]bool, len(paths))
 	for name, dir := range paths {
 		next[name] = p.hide(ctx, dir)
+	}
+	if p.listSleepers != nil {
+		for name, dir := range p.listSleepers() {
+			if _, live := paths[name]; live {
+				continue
+			}
+			next[name] = dir == "" || !p.dirExists(dir) || p.hide(ctx, dir)
+		}
 	}
 	p.mu.Lock()
 	p.hidden = next
@@ -256,6 +292,21 @@ func tmuxSessionPaths(ctx context.Context) (map[string]string, error) {
 		}
 	}
 	return m, nil
+}
+
+// sleeperLaunchDirs maps each sleeping session to its record's launch
+// directory.
+func sleeperLaunchDirs() map[string]string {
+	m := map[string]string{}
+	for _, r := range readSleepRecords(sleepDirFn()) {
+		m[r.SessionName] = r.LaunchDir
+	}
+	return m
+}
+
+func isDir(dir string) bool {
+	fi, err := os.Stat(dir)
+	return err == nil && fi.IsDir()
 }
 
 func gitOrigin(ctx context.Context, dir string) string {
