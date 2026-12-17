@@ -71,7 +71,15 @@ func main() {
 		if len(os.Args) > 2 && os.Args[2] == "find" {
 			os.Exit(runProjectFind(os.Args[3:], os.Stdout, os.Stderr))
 		}
-		fmt.Fprintln(os.Stderr, "usage: ondeck-head project find [--exact] <query>")
+		// `project check` and `project approve` gate the .project.yml keys
+		// that run commands or read secrets (projectapprove.go).
+		if len(os.Args) > 2 && os.Args[2] == "check" {
+			os.Exit(runProjectCheck(os.Args[3:], os.Stdin, os.Stdout, os.Stderr, stdioIsTerminal()))
+		}
+		if len(os.Args) > 2 && os.Args[2] == "approve" {
+			os.Exit(runProjectApprove(os.Args[3:], os.Stdin, os.Stdout, os.Stderr, stdioIsTerminal()))
+		}
+		fmt.Fprintln(os.Stderr, "usage: ondeck-head project find [--exact] <query> | project check [--ask] <dir> | project approve <dir>...")
 		os.Exit(2)
 	}
 
