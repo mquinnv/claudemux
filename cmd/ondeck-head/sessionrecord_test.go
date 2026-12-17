@@ -100,8 +100,8 @@ func TestWriteSessionRecordConcurrent(t *testing.T) {
 		}
 		t.Errorf("dir holds %v, want only the record", names)
 	}
-	if info, err := os.Stat(sessionRecordFile(dir, "same")); err != nil || info.Mode().Perm() != 0o644 {
-		t.Errorf("record mode = %v (err %v), want 0644", info, err)
+	if info, err := os.Stat(sessionRecordFile(dir, "same")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("record mode = %v (err %v), want 0600", info.Mode().Perm(), err)
 	}
 }
 
