@@ -411,3 +411,49 @@ func TestWebGuardRefusesFunnel(t *testing.T) {
 		})
 	}
 }
+
+// Idle keep-alive connections close after a minute, and a request must be
+// read in full within webReadTimeout.
+func TestStartWebServerTimeouts(t *testing.T) {
+	s, err := startWebServer("127.0.0.1:0", webTestHandler(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.stop()
+	if s.srv.IdleTimeout != 60*time.Second {
+		t.Errorf("IdleTimeout = %v, want 60s", s.srv.IdleTimeout)
+	}
+	if s.srv.ReadTimeout != webReadTimeout || webReadTimeout < webReadHeaderTimeout {
+		t.Errorf("ReadTimeout = %v, want webReadTimeout (%v), no shorter than the header timeout", s.srv.ReadTimeout, webReadTimeout)
+	}
+}
+
+// webReadTimeout relies on net/http lifting the read deadline once a body is
+// read: a held response (wake, New) that outlasts the read timeout keeps its
+// request's context, so its "client gone" checks do not fire falsely.
+func TestWebReadTimeoutSparesHeldRequests(t *testing.T) {
+	ctxErr := make(chan error, 1)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
+		time.Sleep(300 * time.Millisecond)
+		ctxErr <- r.Context().Err()
+		_, _ = io.WriteString(w, "ok")
+	}))
+	srv.Config.ReadTimeout = 100 * time.Millisecond
+	srv.Config.WriteTimeout = 100 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+	resp, err := http.Post(srv.URL, "application/json", strings.NewReader(`{"name":"x"}`))
+	if err != nil {
+		t.Fatalf("POST: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || string(body) != "ok" {
+		t.Errorf("got %d %q, want 200 ok", resp.StatusCode, body)
+	}
+	if err := <-ctxErr; err != nil {
+		t.Errorf("the read timeout ended a held request's context: %v", err)
+	}
+}

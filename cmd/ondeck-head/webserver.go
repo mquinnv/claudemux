@@ -30,7 +30,15 @@ var webPageHTML = spliceWebTheme(webPageRawHTML)
 const (
 	webReadHeaderTimeout = 5 * time.Second
 	webWriteTimeout      = 10 * time.Second
-	webShutdownBudget    = time.Second
+	// webReadTimeout bounds reading a whole request, body included (bodies
+	// are small, webRemoteBodyMax). Nothing streams: the handlers that
+	// outlast the timeouts (wake, New) extend only their write deadline,
+	// and net/http lifts the read deadline once a body has been read, so
+	// it never cancels a held request's context.
+	webReadTimeout = 10 * time.Second
+	// webIdleTimeout closes a keep-alive connection nobody is using.
+	webIdleTimeout    = 60 * time.Second
+	webShutdownBudget = time.Second
 
 	// webContentSecurityPolicy locks the pages (status and remote) and the
 	// remote's API responses to their own origin: no
@@ -346,7 +354,9 @@ func startWebServer(addr string, h http.Handler) (*webServer, error) {
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: webReadHeaderTimeout,
+		ReadTimeout:       webReadTimeout,
 		WriteTimeout:      webWriteTimeout,
+		IdleTimeout:       webIdleTimeout,
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}
 	go func() {
