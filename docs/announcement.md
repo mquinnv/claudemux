@@ -1,7 +1,6 @@
 <!--
 Before posting, check:
-- The link works: the GitHub repo is still mquinnv/claudemux until it is renamed to
-  mquinnv/ondeck at release.
+- The link works (the repo was renamed on 2026-12-17).
 - The numbers, from `git log` on 2026-12-16: first commit 2026-07-14, 863 commits,
   668 with a Claude Co-Authored-By line, 38 specs and 42 plans in docs/superpowers,
   and 76 commits titled "address PR review findings", "apply selected review

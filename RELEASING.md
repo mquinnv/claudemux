@@ -68,9 +68,9 @@ to minutes by doing the steps in this order, back to back:
      to upgrade". Expect `brew list` to show ondeck and not claudemux,
      `claudemux` and `claudemux-head` still on `PATH` as links into the ondeck
      keg, and a running lobby restarting onto the new head.
-   - The same machine state, after `brew pin claudemux`. Homebrew's migrator
-     moves a pinned keg to the new name and pins it there, so expect `brew
-     list --pinned` to show ondeck at 1.6.0 and `claudemux` to keep working.
+   - The same machine state, after `brew pin claudemux`. `brew upgrade`
+     leaves it at 1.6.0 and `claudemux` keeps working. `brew list --pinned`
+     shows claudemux, or ondeck if `brew update` ran with ondeck trusted.
      `brew unpin ondeck && brew upgrade ondeck` then upgrades it.
 
 After an upgrade through either channel, `claudemux` and `claudemux-head` are
