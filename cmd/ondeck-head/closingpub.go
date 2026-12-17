@@ -47,6 +47,11 @@ func closingPublishValue(p teardownPhase, blocked bool) string {
 	return ""
 }
 
+// closingUnknown is model.publishedClosing at start: nothing this head
+// published, and not "" either, so the first maybePublishClosing writes
+// whatever the phase is (unsetting a mark an earlier head left).
+const closingUnknown = "\x00unknown"
+
 // closingArgs builds the tmux argv publishing value, or unsetting the option
 // when value is "". ok=false outside tmux.
 func closingArgs(selfPane, value string) ([]string, bool) {

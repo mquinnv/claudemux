@@ -529,6 +529,18 @@ type model struct {
 	// teardownSentUnverified: by the commit and the abort, and when claude
 	// is seen gone.
 	teardownEscaped bool
+	// teardownLate: the exit wait ran past teardownExitTimeout after a send
+	// that is known to have submitted /exit (a teardownExitPane, not
+	// unverified), and is still waiting. claude can take that long to go
+	// (its SessionEnd hooks run first: about 30s was seen 2026-12-17), and
+	// giving up then left the session standing with a head and no claude.
+	// The wait now goes on, with the chip saying "still closing", until
+	// claude leaves its pane (the session closes as usual), esc at the
+	// status pane, or new work in the session (a prompt; a rotation, which
+	// switchSession aborts on). Nothing is published to the phone at the
+	// timeout: an abort later publishes its own reason, a close needs none.
+	// Reset by the commit and the abort.
+	teardownLate bool
 	// teardownProbeAt stamps the last ready-gate probe that was issued, so a
 	// blocked teardown can back off to teardownBlockedProbeInterval instead of
 	// forking git every second for as long as it sits on screen.
@@ -810,6 +822,10 @@ func newModel(cfg Config, jsonlPath, sessionID string, followActive bool) model 
 		launchShellSize:    declaredShellSize("", cfg.Launch.ShellSize),
 		headRows:           cfg.Head.Rows(),
 		startedAt:          time.Now(),
+		// Whatever @claudemux_closing holds was left by an earlier head
+		// (restarted or crashed mid-teardown, which is not carried over):
+		// the first tick's publish unsets it.
+		publishedClosing: closingUnknown,
 		// 1, not 0: an untagged message carries gen 0, which must never
 		// match a real arm or commit (each bumps it further).
 		teardownGen: 1,
@@ -2240,7 +2256,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				break
 			}
-			if now.Sub(m.teardownAt) >= teardownExitTimeout {
+			if now.Sub(m.teardownAt) >= teardownExitTimeout && m.teardownExitPane != "" && !m.teardownSentUnverified {
+				// /exit was submitted: claude is on its way out, only slow.
+				// Keep waiting (see teardownLate).
+				if !m.teardownLate {
+					m.teardownLate = true
+					teardownLogf("exit wait past %v; still closing gen=%d pane=%s", teardownExitTimeout, m.teardownGen, m.teardownExitPane)
+				}
+			} else if now.Sub(m.teardownAt) >= teardownExitTimeout {
 				// An unverified send (see teardownSentUnverified) may have
 				// left /exit typed: abortTeardown says so on the verdict and
 				// the chip, synchronously, and the check-and-clear below
@@ -2397,6 +2420,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// wrap-up command starting up is precisely when a one-keystroke
 			// kill must stop being armed.
 			if m.lastTyped != prevTyped {
+				return m.abortTeardown("session resumed", msg.time), allPub
+			}
+		case teardownExiting:
+			// A prompt after the /exit was committed means claude did not
+			// go and the session is in use again: the close is off, or a
+			// claude that leaves later (/exit typed again, a crash) would
+			// take the session with it. The /exit itself, or the wrap-up
+			// command, should either reach the transcript late, is not new
+			// work. Not once the kill runs: claude was already gone then.
+			if !m.killing() && m.lastTyped != prevTyped && m.lastTyped != exitCommandText &&
+				!m.typedTeardownCommand() {
 				return m.abortTeardown("session resumed", msg.time), allPub
 			}
 		}
@@ -3155,6 +3189,9 @@ func (m model) teardownChipText(now time.Time) string {
 	if m.teardown == teardownExiting && m.killing() &&
 		!m.teardownKillEscAt.IsZero() && now.Sub(m.teardownKillEscAt) < teardownNoteTTL {
 		return "⏻ " + teardownKillEscNote
+	}
+	if m.teardown == teardownExiting && m.teardownLate && !m.killing() {
+		return "⏻ " + stillClosingNote + teardownEscHint
 	}
 	reason := m.teardownBlockReason
 	if reason != "" && m.teardownWorkDir != "" {
@@ -4204,6 +4241,7 @@ func (m model) commitTeardownExitWith(now, remoteAt time.Time, cancel *atomic.Bo
 	m.teardownExitPane = ""
 	m.teardownSentUnverified = false
 	m.teardownEscaped = false
+	m.teardownLate = false
 	m.teardownAt = now
 	m.endRemoteAt = remoteAt
 	m.endExitCancel = cancel
@@ -4687,6 +4725,7 @@ func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool)
 	escaped := m.teardown == teardownExiting && m.teardownEscaped
 	m.teardownSentUnverified = false
 	m.teardownEscaped = false
+	m.teardownLate = false
 	teardownLogf("abort phase=%v note=%q submitted=%v blocked=%v unverified=%v escaped=%v jsonl=%s",
 		m.teardown, note, m.teardownSubmitted, m.teardownBlocked, unverified, escaped, m.jsonlPath)
 	// An unverified exit's note joins any live left-typed warning as its own

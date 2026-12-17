@@ -255,9 +255,12 @@ const teardownNoteTTL = 5 * time.Second
 // unsubmitted aborts loudly instead of hanging in "wrapping up…" forever.
 const teardownSubmitTimeout = 10 * time.Second
 
-// teardownExitTimeout bounds the wait for claude to exit. On expiry the
-// session is left ALIVE — letting claude finish on its own terms is the entire
-// reason the kill comes last.
+// teardownExitTimeout bounds the wait for claude to exit when nothing proves
+// /exit was submitted (no exit pane yet, or an unverified send): on expiry
+// that wait aborts and the session is left ALIVE — letting claude finish on
+// its own terms is the entire reason the kill comes last. A /exit known to be
+// submitted is waited on past it instead (model.teardownLate): claude is on
+// its way out, and only the kill once it has gone is left to do.
 const teardownExitTimeout = 15 * time.Second
 
 // teardownBlockedProbeInterval is how often the ready gate is re-sampled once
@@ -492,6 +495,10 @@ func teardownChip(p teardownPhase, blocked, auto bool, reason, note string, note
 	}
 	return ""
 }
+
+// stillClosingNote is the exit wait's chip once it has run past
+// teardownExitTimeout (see model.teardownLate).
+const stillClosingNote = "still closing: waiting for claude to exit"
 
 // teardownEscHint follows every teardown chip esc can still cancel.
 const teardownEscHint = " · esc cancels"
@@ -1167,15 +1174,33 @@ func paneExited(listing, pane string) bool {
 }
 
 // claudeGoneCmd reports whether the claude in pane has exited, for the exit
-// wait whose teardownGen is gen. See paneExited; outside tmux nothing is
+// wait whose teardownGen is gen. See claudeLeft; outside tmux nothing is
 // observable, so it reports not-gone.
 func claudeGoneCmd(selfPane, pane string, gen int) tea.Cmd {
 	return func() tea.Msg {
 		if selfPane == "" {
 			return claudeGoneMsg{gen: gen}
 		}
-		return claudeGoneMsg{gone: paneExited(listPanes(selfPane), pane), gen: gen}
+		return claudeGoneMsg{gone: claudeLeft(listPanes(selfPane), selfPane, pane), gen: gen}
 	}
+}
+
+// claudeLeft is paneExited, and no other pane in the session (the listing is
+// the session's) runs claude: the kill that follows ends every pane, and it
+// must never take a live claude with it. That is a claude started in the
+// shell pane after the /exit, say. Only "claude" counts here, not the
+// candidate rule's "node": a dev server in the shell pane is expected to go
+// with its session, as it always has.
+func claudeLeft(listing, selfPane, pane string) bool {
+	if !paneExited(listing, pane) {
+		return false
+	}
+	for _, line := range strings.Split(listing, "\n") {
+		if f := strings.Fields(line); len(f) >= 3 && f[0] != selfPane && f[2] == "claude" {
+			return false
+		}
+	}
+	return true
 }
 
 // clientsOnSession parses `list-clients -F "#{client_name}\t#{session_id}"`

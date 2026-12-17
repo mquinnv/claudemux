@@ -3750,8 +3750,9 @@ func TestRecommitResetsUnverifiedAndEscaped(t *testing.T) {
 
 // A remote /exit sent after a successful Escape answers success flagged
 // dialogClosed and writes no warning line. When its exit wait then aborts
-// (a timeout, an esc), the verdict, the chip and the abort's single warning
-// line all say the dialog was closed; the flag is reset with the abort.
+// (an esc, a rotation), the verdict, the chip and the abort's single warning
+// line all say the dialog was closed; the flag is reset with the abort. (A
+// verified /exit no longer aborts at the timeout: see TestLateExitKeepsWaiting.)
 // The rotation row moves the transcript (a poll through switchSession), as
 // TestRotationAbortOfRemoteExitWritesVerdict does.
 func TestEscapedExitWaitAbortSaysDialogClosed(t *testing.T) {
@@ -3761,7 +3762,6 @@ func TestEscapedExitWaitAbortSaysDialogClosed(t *testing.T) {
 		msg    tea.Msg // nil: a rotation, built in the subtest
 		reason string
 	}{
-		{"exit wait timed out", tickMsg(now.Add(teardownExitTimeout)), "dialog closed, then claude didn't exit"},
 		{"esc at the pane", tea.KeyMsg{Type: tea.KeyEsc}, "dialog closed, then cancelled at the status pane"},
 		{"session rotated", nil, "dialog closed, then session rotated"},
 	} {
