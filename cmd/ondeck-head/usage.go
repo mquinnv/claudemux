@@ -205,46 +205,51 @@ var usageProbeDirFn = func() string {
 	return filepath.Join(dir, "usage-probe")
 }
 
-// prepareUsageProbeDir makes dir if it is missing, then checks it is fit to
+// prepareUsageProbeDir is preparePrivateRunDir for the usage probe.
+func prepareUsageProbeDir(dir string) (string, error) {
+	return preparePrivateRunDir(dir, "usage probe")
+}
+
+// preparePrivateRunDir makes dir if it is missing, then checks it is fit to
 // start claude in: a real directory (not a symlink), owned by this user and
 // open to no one else. Any of those wrong is refused rather than repaired:
-// someone made it that way, and the meters can wait. Then it is emptied, so
+// someone made it that way, and the caller can wait. Then it is emptied, so
 // there are no settings, hooks or MCP servers in it for claude to load. The
 // directory is ondeck's alone, so whatever is in it is not the user's, and
-// refusing on it would lock the meters out for good the first time anything
-// was left behind.
-func prepareUsageProbeDir(dir string) (string, error) {
+// refusing on it would lock the caller out for good the first time anything
+// was left behind. what names the caller in errors.
+func preparePrivateRunDir(dir, what string) (string, error) {
 	if dir == "" {
-		return "", errors.New("usage probe: no state directory")
+		return "", fmt.Errorf("%s: no state directory", what)
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return "", fmt.Errorf("usage probe: %w", err)
+		return "", fmt.Errorf("%s: %w", what, err)
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return "", fmt.Errorf("usage probe: %w", err)
+		return "", fmt.Errorf("%s: %w", what, err)
 	}
 	st, err := os.Lstat(dir)
 	if err != nil {
-		return "", fmt.Errorf("usage probe: %w", err)
+		return "", fmt.Errorf("%s: %w", what, err)
 	}
 	if !st.IsDir() {
-		return "", fmt.Errorf("usage probe: %s is not a directory", dir)
+		return "", fmt.Errorf("%s: %s is not a directory", what, dir)
 	}
 	if st.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("usage probe: %s is open to others (mode %v)", dir, st.Mode().Perm())
+		return "", fmt.Errorf("%s: %s is open to others (mode %v)", what, dir, st.Mode().Perm())
 	}
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok && int(sys.Uid) != os.Getuid() {
-		return "", fmt.Errorf("usage probe: %s is not owned by this user", dir)
+		return "", fmt.Errorf("%s: %s is not owned by this user", what, dir)
 	}
 	if err := emptyDirNoFollow(dir); err != nil {
-		return "", fmt.Errorf("usage probe: %w", err)
+		return "", fmt.Errorf("%s: %w", what, err)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", fmt.Errorf("usage probe: %w", err)
+		return "", fmt.Errorf("%s: %w", what, err)
 	}
 	if len(entries) != 0 {
-		return "", fmt.Errorf("usage probe: %s is not empty", dir)
+		return "", fmt.Errorf("%s: %s is not empty", what, dir)
 	}
 	return dir, nil
 }

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -163,5 +164,65 @@ func TestAccountLoginCommand(t *testing.T) {
 	_, out = accountLoginCommand("/bin/claude", "", env)
 	if !reflect.DeepEqual(out, []string{"A=1", "B=2"}) {
 		t.Fatalf("~/.claude env = %v", out)
+	}
+}
+
+// `account login` starts an interactive claude. It runs in a private 0700
+// directory of ondeck's own under the state dir, emptied first, with PWD to
+// match: a shared temp dir could hold another user's .claude/settings.json or
+// .mcp.json for claude to load.
+func TestAccountLoginRunsInAPrivateDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Chdir(t.TempDir())
+	var gotWd string
+	var gotEnv []string
+	old := accountLoginExec
+	accountLoginExec = func(path string, argv, env []string) error {
+		gotWd, _ = os.Getwd()
+		gotEnv = env
+		return nil
+	}
+	t.Cleanup(func() { accountLoginExec = old })
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	state, err := claudemuxStateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(state, "login")
+	if err := os.MkdirAll(filepath.Join(want, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(want, ".mcp.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := execAccountLogin("/x/acct"); err != nil {
+		t.Fatal(err)
+	}
+	if real, err := filepath.EvalSymlinks(want); err == nil {
+		want = real
+	}
+	if gotWd != want {
+		t.Fatalf("claude ran in %q, want %q", gotWd, want)
+	}
+	st, err := os.Stat(want)
+	if err != nil || st.Mode().Perm() != 0o700 {
+		t.Errorf("login dir mode = %v, %v; want 0700", st.Mode().Perm(), err)
+	}
+	if ents, _ := os.ReadDir(want); len(ents) != 0 {
+		t.Errorf("login dir not emptied: %v", ents)
+	}
+	pwd := ""
+	for _, kv := range gotEnv {
+		if v, ok := strings.CutPrefix(kv, "PWD="); ok {
+			pwd, _ = filepath.EvalSymlinks(v)
+		}
+	}
+	if pwd != want {
+		t.Errorf("PWD resolves to %q, want %q", pwd, want)
 	}
 }

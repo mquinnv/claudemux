@@ -159,15 +159,31 @@ func accountLoginCommand(claudePath, dir string, environ []string) (argv, env []
 }
 
 // execAccountLogin replaces this process with claude on the account, run from
-// $TMPDIR so no project's settings or trust prompt interferes.
+// a private directory of ondeck's own (~/.claude/claudemux/login, emptied
+// first, PWD to match) so no project's settings interfere. It used to be
+// $TMPDIR, which on Linux is /tmp: anyone can leave a .claude/settings.json
+// or .mcp.json there. The directory's path never changes, so claude's trust
+// prompt for it is answered once per account, as it was for $TMPDIR.
 func execAccountLogin(dir string) error {
 	path, err := exec.LookPath("claude")
 	if err != nil {
 		return err
 	}
-	if err := os.Chdir(os.TempDir()); err != nil {
+	state, err := claudemuxStateDir()
+	if err != nil {
+		return err
+	}
+	wd, err := preparePrivateRunDir(filepath.Join(state, "login"), "account login")
+	if err != nil {
+		return err
+	}
+	if err := os.Chdir(wd); err != nil {
 		return err
 	}
 	argv, env := accountLoginCommand(path, dir, os.Environ())
-	return syscall.Exec(path, argv, env)
+	env = append(filterEnv(env, "PWD"), "PWD="+wd)
+	return accountLoginExec(path, argv, env)
 }
+
+// accountLoginExec is syscall.Exec, a variable for tests.
+var accountLoginExec = syscall.Exec

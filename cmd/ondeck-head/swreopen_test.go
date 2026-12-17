@@ -145,3 +145,32 @@ func TestSwReopenCmdNoCopyWhenLaunchDirGone(t *testing.T) {
 		t.Fatalf("transcript was copied despite the failed reopen: %v", err)
 	}
 }
+
+// A copied transcript holds the conversation: private like the state dir,
+// 0600 in a 0700 directory, whatever the umask.
+func TestEnsureResumableCopyIsPrivate(t *testing.T) {
+	cfgDir := t.TempDir()
+	cfg := reopenTestConfig(cfgDir)
+	wt := "/p/.claude/worktrees/w"
+	src := filepath.Join(cfgDir, "projects", claudeProjectDirName(wt), reopenTestID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(src), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("transcript"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := sessionRecord{SessionID: reopenTestID, LaunchDir: "/p", ClaudeCwd: wt, Account: "a"}
+	if err := ensureResumable(rec, cfg, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(cfgDir, "projects", claudeProjectDirName("/p"), reopenTestID+".jsonl")
+	for path, want := range map[string]os.FileMode{dst: 0o600, filepath.Dir(dst): 0o700} {
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := st.Mode().Perm(); got != want {
+			t.Errorf("%s mode = %v, want %v", path, got, want)
+		}
+	}
+}
