@@ -67,6 +67,10 @@ const usageTimeout = 20 * time.Second
 // an empty model_usage — so it spends no tokens and none of the limit it
 // reports.
 func fetchPlanUsage(ctx context.Context, claudeBin, configDir string, now time.Time) (PlanUsage, error) {
+	probeDir, err := prepareUsageProbeDir(usageProbeDirFn())
+	if err != nil {
+		return PlanUsage{}, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, usageTimeout)
 	defer cancel()
 
@@ -92,6 +96,14 @@ func fetchPlanUsage(ctx context.Context, claudeBin, configDir string, now time.T
 	if configDir != "" {
 		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+configDir)
 	}
+	// Never the project's directory: claude loads a directory's settings,
+	// hooks included, and the head runs in whatever project it watches,
+	// trusted or not. The account and its login come from HOME and
+	// CLAUDE_CONFIG_DIR, not from the directory, so an empty one of our own
+	// answers the same. PWD follows, or a shell-script claude would still
+	// believe it is in the project.
+	cmd.Dir = probeDir
+	cmd.Env = append(filterEnv(cmd.Env, "PWD"), "PWD="+probeDir)
 	// Run the child in its own process group so a timeout can kill the whole
 	// tree, not just the immediate child. Without this, a shelled-out claude
 	// wrapper (or the fake claude our tests use) can fork a descendant that
@@ -180,6 +192,55 @@ func fetchPlanUsage(ctx context.Context, claudeBin, configDir string, now time.T
 		return PlanUsage{}, err
 	}
 	return PlanUsage{}, errors.New("claude exited without answering get_usage")
+}
+
+// usageProbeDirFn is the directory fetchPlanUsage runs claude in:
+// ~/.claude/claudemux/usage-probe. A variable so tests keep it out of the
+// real home.
+var usageProbeDirFn = func() string {
+	dir, err := claudemuxStateDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "usage-probe")
+}
+
+// prepareUsageProbeDir makes dir if it is missing, then checks it is fit to
+// start claude in: a real directory (not a symlink), owned by this user, open
+// to no one else, and empty, so there are no settings, hooks or MCP servers
+// in it for claude to load. Anything else is refused rather than repaired:
+// someone made it that way, and the meters can wait.
+func prepareUsageProbeDir(dir string) (string, error) {
+	if dir == "" {
+		return "", errors.New("usage probe: no state directory")
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return "", fmt.Errorf("usage probe: %w", err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", fmt.Errorf("usage probe: %w", err)
+	}
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return "", fmt.Errorf("usage probe: %w", err)
+	}
+	if !st.IsDir() {
+		return "", fmt.Errorf("usage probe: %s is not a directory", dir)
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("usage probe: %s is open to others (mode %v)", dir, st.Mode().Perm())
+	}
+	if sys, ok := st.Sys().(*syscall.Stat_t); ok && int(sys.Uid) != os.Getuid() {
+		return "", fmt.Errorf("usage probe: %s is not owned by this user", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", fmt.Errorf("usage probe: %w", err)
+	}
+	if len(entries) != 0 {
+		return "", fmt.Errorf("usage probe: %s is not empty", dir)
+	}
+	return dir, nil
 }
 
 // filterEnv returns environ minus any entry whose name is key.
