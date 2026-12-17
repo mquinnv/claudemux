@@ -40,7 +40,7 @@ type sessionRecord struct {
 	// (deferpub.go). Those live as tmux session options, which die with the
 	// tmux server, so the record is the only copy a reboot leaves behind —
 	// restore sets them again on the relaunched session. DeferWait records
-	// that a handoff set the mark (deferWaitValue), so it comes back as WAIT.
+	// that the agent set the mark (deferWaitValue), so it comes back as WAIT.
 	Deferred    bool   `json:"deferred,omitempty"`
 	DeferWait   bool   `json:"defer_wait,omitempty"`
 	DeferReason string `json:"defer_reason,omitempty"`

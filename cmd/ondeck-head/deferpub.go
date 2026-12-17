@@ -21,9 +21,10 @@ import (
 const deferOption = "@claudemux_defer"
 
 // The mark's two set values. deferOnValue is the user's own defer (`d`).
-// deferWaitValue is the ondeck-handoff skill's: the agent handed work to a
-// peer session and has nothing to do until it reports, so both surfaces say
-// WAIT rather than DEFER. Nothing else differs — a waiting session is
+// deferWaitValue is the agent's own, set by `ondeck-head defer`: it handed work
+// to a peer session (the ondeck-handoff skill) or is waiting on something else
+// it named, and has nothing to do until then, so both surfaces say WAIT rather
+// than DEFER. Nothing else differs — a waiting session is
 // deferred to the conductor, the grouping and restore alike.
 const (
 	deferOnValue   = "1"

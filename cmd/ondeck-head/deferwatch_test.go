@@ -288,3 +288,21 @@ func TestJudgeBlockerSleeperStampMismatchIsGone(t *testing.T) {
 		t.Fatalf("got %v want blockerGone", got)
 	}
 }
+
+// A wait mark with no link (`ondeck-head defer --reason`) has no blocker to
+// judge: no verdict may release it or type a nudge, however long it stands.
+func TestDeferWatchUnlinkedWaitNeverReleases(t *testing.T) {
+	var w deferWatch
+	start := time.Unix(1763000000, 0)
+	for _, v := range []blockerVerdict{blockerGone, blockerStopped, blockerWorking, blockerHold} {
+		for _, after := range []time.Duration{0, deferGrace, 24 * time.Hour} {
+			act, _ := w.step(deferWatchInput{
+				Now: start.Add(after), Mark: deferMark{Raw: deferWaitValue, Reason: "CI"}, MarkOK: true,
+				Verdict: v, OwnIdle: true, NudgeEnabled: true,
+			})
+			if act != watchNone {
+				t.Errorf("verdict %v after %v: action %v, want none", v, after, act)
+			}
+		}
+	}
+}

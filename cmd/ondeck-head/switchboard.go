@@ -55,9 +55,9 @@ type swSession struct {
 	// outside ondeck, so the conductor must never drive the client here.
 	// See swconductor.go's waitingQueue for what this excludes.
 	Deferred bool
-	// DeferWait marks a Deferred session whose mark a handoff set
-	// (deferWaitValue): it is waiting on a peer session, so its badge reads
-	// WAIT. Never true without Deferred.
+	// DeferWait marks a Deferred session whose mark its own agent set
+	// (deferWaitValue), for a peer session or anything else it waits on, so
+	// its badge reads WAIT. Never true without Deferred.
 	DeferWait bool
 	// DeferReason mirrors @claudemux_defer_reason: the blocker typed when the
 	// session was deferred, "" when none was given. Shown on the row's detail

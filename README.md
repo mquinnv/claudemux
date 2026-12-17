@@ -629,6 +629,15 @@ again): the row's badge reads ` WAIT ` and the chip `◆ wait: <blocker>`. The a
 the mark itself when the peer replies, and if that reply never arrives the link releases
 it as above.
 
+An agent can also defer its session on something that is not a session:
+`ondeck-head defer --reason "portal resize at 9 PM ET"` sets the same `wait` mark with no
+link. Like a free-text defer it never clears itself, not even when the session starts a
+turn: the agent runs `ondeck-head defer --clear` when the wait is over, or you press `d`.
+It replaces an earlier `--wait-on`, and like every form of the command it leaves a defer
+you set yourself alone. Deferring does not stop Claude, so a timer the agent holds still
+fires. Putting the session to sleep (`s`) does stop Claude, and no timer fires while it is
+asleep.
+
 **Closing sessions** get a list of their own too. A session whose teardown is in flight
 — you typed `/done` in it, pressed `x` or `X` in its status pane, or it is sitting at
 `⏻ press x to tear down` — moves under a `─ closing ─` rule, between the working fleet

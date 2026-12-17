@@ -70,8 +70,31 @@ func TestDeferCmdDefaultReason(t *testing.T) {
 	}
 }
 
+// A reason alone defers with no link. Over an earlier linked wait it must also
+// remove that link, or the old blocker finishing would release the new defer.
+func TestDeferCmdReasonOnly(t *testing.T) {
+	const reason = "AG-1678 portal resize at 9 PM ET"
+	for _, mark := range []string{"", "wait\twaiting on phenix\tphenix\t1762999999\t1"} {
+		f := newFakeTmux(mark)
+		rc, _, errs := runDeferT(f, paneEnv, "--reason", reason)
+		if rc != 0 {
+			t.Fatalf("mark %q: rc=%d stderr=%s", mark, rc, errs)
+		}
+		want := deferValueArgs("%7", true, deferWaitValue, reason)
+		if len(f.calls) != 1 || !reflect.DeepEqual(f.calls[0], want) {
+			t.Fatalf("mark %q: calls = %q, want one call %q", mark, f.calls, want)
+		}
+		argv := strings.Join(f.calls[0], " ")
+		for _, opt := range []string{deferOnOption, deferOnCreatedOption, deferOnSeenOption} {
+			if !strings.Contains(argv+" ", "-u "+opt+" ") {
+				t.Errorf("mark %q: %s is not unset: %q", mark, opt, argv)
+			}
+		}
+	}
+}
+
 func TestDeferCmdRespectsUserMark(t *testing.T) {
-	for _, args := range [][]string{{"--wait-on", "phenix"}, {"--clear"}} {
+	for _, args := range [][]string{{"--wait-on", "phenix"}, {"--reason", "CI"}, {"--clear"}} {
 		f := newFakeTmux(deferOnValue)
 		rc, out, _ := runDeferT(f, paneEnv, args...)
 		if rc != 0 || !strings.Contains(out, "skipped: this session is deferred by the user") {
@@ -130,7 +153,13 @@ func TestDeferCmdSessionNameWithPrefixSibling(t *testing.T) {
 }
 
 func TestDeferCmdBadUsage(t *testing.T) {
-	for _, args := range [][]string{{}, {"--wait-on"}, {"--wait-on", "a", "--clear"}, {"--bogus"}} {
+	for _, args := range [][]string{
+		{}, {"--wait-on"}, {"--wait-on", "a", "--clear"}, {"--bogus"},
+		{"--reason", ""}, {"--reason", " \t\n"}, {"--reason", "CI", "--clear"}, {"--reason", "CI", "extra"},
+		// An empty --wait-on is a name that went missing, not a reason-only
+		// defer: setting an unlinked mark would lose the automatic release.
+		{"--wait-on", "", "--reason", "CI"},
+	} {
 		f := newFakeTmux("")
 		if rc, _, _ := runDeferT(f, paneEnv, args...); rc != 2 || len(f.calls) != 0 {
 			t.Errorf("%v: rc=%d calls=%q", args, rc, f.calls)
