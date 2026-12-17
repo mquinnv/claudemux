@@ -58,8 +58,9 @@ after it, and what it is working on.
   <img src="docs/screenshots/switcher.png" alt="The session switcher popup over a session, most recently used first">
 </picture>
 
-**Cmd+Shift+S** opens a switcher over whatever you're doing, most recently used first:
-pick with a digit, the arrow keys or a name. The conductor holds still while it is open.
+**Cmd+Shift+S** opens a switcher over whatever you're doing, most recently used first,
+each session with its pull request and CI status as in the lobby: pick with a digit, the
+arrow keys, a name or a PR number. The conductor holds still while it is open.
 In the lobby, `/` finds a session by name or PR number, and `u` lists the sessions you
 closed in the last 7 days and reopens one on the same conversation.
 
@@ -388,11 +389,12 @@ snoozed, all snoozes are released and the conductor carries you back through
 the skipped sessions in the usual order. To stay out of a session, defer it.
 
 **Cmd+Shift+S** opens a session switcher popup over whatever you're doing, listing every
-session most-recently-used first. The popup is sized to fit the list and centered, drawn in
+session most-recently-used first, with its pull request beside its name in the lobby's
+glyphs and colours (`#311 ✓`; the number alone until a head has cached its status). The popup is sized to fit the list and centered, drawn in
 your terminal's own colors, light or dark. `ondeck switch` binds it to `M-S` in tmux (again,
 unless you've bound that key yourself; a binding from an older version is updated). In the popup,
 `Enter` switches to the highlighted session, `Esc` cancels, `j`/`k` (or the arrow keys) move
-the highlight, `/` filters by name, `1`–`9` jump straight to a row, and pressing
+the highlight, `/` filters by name or PR number (`311` or `#311`), `1`–`9` jump straight to a row, and pressing
 Cmd+Shift+S again moves down. While the popup is open the lobby's conductor holds still, so
 it won't carry you off to another session mid-pick.
 

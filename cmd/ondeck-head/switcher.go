@@ -92,7 +92,9 @@ func switcherStartIndex(rows []swSession, current string) int {
 }
 
 // switcherFilter keeps rows whose name, topic or last prompt contains query,
-// case-insensitively. An empty query returns rows unchanged.
+// case-insensitively, or whose PR number the query names the way the
+// lobby's find does (swFindPRRank: "311", "#311", or a prefix of it). An
+// empty query returns rows unchanged.
 func switcherFilter(rows []swSession, query string) []swSession {
 	if query == "" {
 		return rows
@@ -102,7 +104,8 @@ func switcherFilter(rows []swSession, query string) []swSession {
 	for _, r := range rows {
 		if strings.Contains(strings.ToLower(r.Name), q) ||
 			strings.Contains(strings.ToLower(r.Topic), q) ||
-			strings.Contains(strings.ToLower(r.Prompt), q) {
+			strings.Contains(strings.ToLower(r.Prompt), q) ||
+			swFindPRRank(r.PRNumber, query) >= 0 {
 			out = append(out, r)
 		}
 	}

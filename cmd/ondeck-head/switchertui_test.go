@@ -172,7 +172,7 @@ func TestSwitcherSnapshotHidesLobby(t *testing.T) {
 	paneOut := swLobbySession + "\t%1\tondeck-head\tt\n" +
 		"api\t%2\tondeck-head\tt\n"
 	clientOut := "c1\tapi\t" + swLobbySession + "\n"
-	msg := switcherSnapshotFrom(sessOut, paneOut, clientOut, "c1")
+	msg := switcherSnapshotFrom(sessOut, paneOut, clientOut, "c1", swTestNow)
 	if msg.err != nil {
 		t.Fatal(msg.err)
 	}

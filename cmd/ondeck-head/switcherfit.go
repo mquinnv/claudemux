@@ -37,8 +37,9 @@ func switcherContentWidth(m switcherModel) int {
 	const wide = 1 << 12
 	w := lipgloss.Width(switcherHeader)
 	now := m.now()
+	cols := m.columns(now, wide)
 	for i, s := range m.rows() {
-		if lw := lipgloss.Width(m.renderRow(i, s, false, now, wide)); lw > w {
+		if lw := lipgloss.Width(m.renderRow(i, s, false, now, wide, cols)); lw > w {
 			w = lw
 		}
 	}

@@ -240,9 +240,10 @@ func (m switcherModel) View() string {
 		}
 	}
 	now := m.now()
+	cols := m.columns(now, w)
 	lines := head
 	for i := first; i < last; i++ {
-		lines = append(lines, m.renderRow(i, vis[i], i == m.sel, now, w))
+		lines = append(lines, m.renderRow(i, vis[i], i == m.sel, now, w, cols))
 	}
 	lines = append(lines, tail...)
 	return strings.Join(lines, "\n")
@@ -258,11 +259,22 @@ func switcherHasOther(rows []swSession, current string) bool {
 	return false
 }
 
-func (m switcherModel) renderRow(i int, s swSession, selected bool, now time.Time, w int) string {
-	num := "  "
-	if i < 9 {
-		num = fmt.Sprintf("%d ", i+1)
+// switcherCols is the layout one render's rows share. prW is the PR column's
+// width, 0 when it is not drawn; nameW is the width names pad to so the
+// column lines up, used only with it.
+type switcherCols struct{ nameW, prW int }
+
+// switcherName is a row's name as drawn, "(here)" on the current session.
+func (m switcherModel) switcherName(s swSession) string {
+	if s.Name == m.cur {
+		return s.Name + " (here)"
 	}
+	return s.Name
+}
+
+// switcherStateAge is a row's state cell: the lobby's state text, the defer
+// mark, and how long it has been in that state.
+func switcherStateAge(s swSession, now time.Time) string {
 	state := swStateText(s.State)
 	switch {
 	case s.Deferred && s.DeferWait:
@@ -270,27 +282,68 @@ func (m switcherModel) renderRow(i int, s swSession, selected bool, now time.Tim
 	case s.Deferred:
 		state += " DEFER"
 	}
-	age := ""
 	if !s.Since.IsZero() {
-		age = " " + formatDuration(now.Sub(s.Since))
+		state += " " + formatDuration(now.Sub(s.Since))
+	}
+	return state
+}
+
+// columns lays out the PR column for a w-wide popup: after the name, as in
+// the lobby, and as wide as the widest PR cell (swPRCellText). It is
+// fleet-wide, over every session and not just the filtered ones, so the
+// column does not shift while the user types. It takes no room when no
+// session has a PR, and it is dropped whole, not cut, when with it the
+// longest name and state would no longer fit: those say which session a row
+// is, the PR only helps.
+func (m switcherModel) columns(now time.Time, w int) switcherCols {
+	var c switcherCols
+	stateW := 0
+	for _, s := range m.all {
+		c.prW = max(c.prW, lipgloss.Width(swPRCellText(s)))
+		c.nameW = max(c.nameW, lipgloss.Width(m.switcherName(s)))
+		stateW = max(stateW, lipgloss.Width(switcherStateAge(s, now)))
+	}
+	// bar, digit and space, emoji, space, name, PR column, gap, state
+	if c.prW == 0 || 1+2+emojiCellW+1+c.nameW+1+c.prW+2+stateW > w {
+		return switcherCols{}
+	}
+	return c
+}
+
+func (m switcherModel) renderRow(i int, s swSession, selected bool, now time.Time, w int, cols switcherCols) string {
+	num := "  "
+	if i < 9 {
+		num = fmt.Sprintf("%d ", i+1)
 	}
 	detail := s.Topic
 	if detail == "" {
 		detail = s.Prompt
 	}
 	here := s.Name == m.cur
-	name := s.Name
-	if here {
-		name += " (here)"
-	}
+	name := m.switcherName(s)
 	// Plain-text prefix first so truncation by display width is exact; the bar
 	// is styled separately because it carries the project color.
-	text := num + emojiCell(s.Emoji) + " " + name + "  " + state + age
+	lead := num + emojiCell(s.Emoji) + " "
+	rest := "  " + switcherStateAge(s, now)
 	if detail != "" {
-		text += "  " + detail
+		rest += "  " + detail
+	}
+	text := lead + name + rest
+	bar := swNameStyle(s.Color, false).Render("▌")
+	if cols.prW > 0 {
+		// The PR cell keeps its colours, so the dimmed current row is
+		// dimmed around it; ansi.Truncate keeps the styles it cuts through.
+		pre, post := lead+swPad(name, cols.nameW)+" ", rest
+		if here {
+			pre, post = swFaint.Render(pre), swFaint.Render(post)
+		}
+		line := bar + ansi.Truncate(pre+swPRCell(s, cols.prW)+post, w-1, "…")
+		if selected {
+			return swHighlightRow(line, w)
+		}
+		return line
 	}
 	text = ansi.Truncate(text, w-1, "…")
-	bar := swNameStyle(s.Color, false).Render("▌")
 	line := bar + text
 	if here {
 		line = bar + swFaint.Render(text)
@@ -367,16 +420,17 @@ func switcherFetch(ctx context.Context, client string) switcherSnapMsg {
 	if err != nil {
 		return switcherSnapMsg{err: err}
 	}
-	msg := switcherSnapshotFrom(sessOut, paneOut, clientOut, client)
+	msg := switcherSnapshotFrom(sessOut, paneOut, clientOut, client, time.Now())
 	msg.last = parseLastAttached(lastOut)
 	return msg
 }
 
-// switcherSnapshotFrom builds the popup's rows from the lobby's listings. A
+// switcherSnapshotFrom builds the popup's rows from the lobby's listings,
+// with each PR's status as of now from the shared cache. A
 // popup job has no TMUX_PANE, so buildSwSnapshot cannot spot the lobby by its
 // pane; drop it by name instead, or it would lead the list (Cmd+S visits it
 // constantly, so it is nearly always the most recently attached).
-func switcherSnapshotFrom(sessOut, paneOut, clientOut, client string) switcherSnapMsg {
+func switcherSnapshotFrom(sessOut, paneOut, clientOut, client string, now time.Time) switcherSnapMsg {
 	snap := buildSwSnapshot(sessOut, paneOut, clientOut, "")
 	rows := make([]swSession, 0, len(snap.Sessions))
 	for _, s := range snap.Sessions {
@@ -384,6 +438,9 @@ func switcherSnapshotFrom(sessOut, paneOut, clientOut, client string) switcherSn
 			rows = append(rows, s)
 		}
 	}
+	// The PR statuses the heads cache: file reads, never gh, so the popup
+	// still opens at once. One not cached yet shows its number only.
+	attachPRStatuses(rows, now)
 	return switcherSnapMsg{sessions: rows, current: snap.Clients[client]}
 }
 
