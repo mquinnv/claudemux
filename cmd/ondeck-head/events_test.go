@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestCleanCommandText(t *testing.T) {
@@ -321,5 +322,22 @@ func TestParseEventContinuedInOnlyOnItsType(t *testing.T) {
 	ev, ok := parseEvent(`{"type":"user","timestamp":"2026-09-04T17:17:50.149Z","sessionId":"abc","continuedInSessionId":"zzz","message":{"role":"user","content":"hi"}}`)
 	if !ok || ev.ContinuedIn != "" {
 		t.Errorf("ContinuedIn = %q on a user record, want empty", ev.ContinuedIn)
+	}
+}
+
+// B5: a capped string must not share the original's memory. A tool input or
+// result can run to megabytes, and a substring of it kept in an event keeps
+// the whole of it alive for as long as the event is.
+func TestCapTextDoesNotPinTheOriginal(t *testing.T) {
+	long := strings.Repeat("é", 4096)
+	got := capText(long, 101)
+	if len(got) != 100 {
+		t.Fatalf("len = %d, want 100 (cut at a rune boundary)", len(got))
+	}
+	if unsafe.StringData(got) == unsafe.StringData(long) {
+		t.Error("capText returned a slice of the original string")
+	}
+	if short := "abc"; unsafe.StringData(capText(short, 10)) != unsafe.StringData(short) {
+		t.Error("a string under the cap was copied")
 	}
 }

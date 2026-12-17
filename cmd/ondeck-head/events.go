@@ -190,7 +190,9 @@ const (
 	toolInputStringCap = 4096
 )
 
-// capText cuts s to at most n bytes, at a rune boundary.
+// capText cuts s to at most n bytes, at a rune boundary. A cut string is a
+// copy: a slice of s would keep all of s (a written file, megabytes) alive
+// for as long as the event holding the slice.
 func capText(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -198,7 +200,7 @@ func capText(s string, n int) string {
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
-	return s[:n]
+	return strings.Clone(s[:n])
 }
 
 // trimToolInput keeps what a tool call's readers can use: its top-level
