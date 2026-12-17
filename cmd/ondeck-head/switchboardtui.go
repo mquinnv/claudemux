@@ -174,6 +174,10 @@ type swSnapshotMsg struct {
 	// Update can merge them (mergeSleepers). Left empty on a listing error.
 	sleepers []sleepRecord
 	liveIDs  map[string]string
+	// beat is whether the poll's batch wrote the conduct heartbeat, and
+	// beatMode the mode it wrote (see lobbyPollArgs).
+	beat     bool
+	beatMode string
 }
 
 // The foreground-only colors below are adaptive: the dark value is the
@@ -893,7 +897,7 @@ func (m *swModel) toggleStandby() {
 // rows and a usage spawn can never delay a fleet poll.
 func (m swModel) Init() tea.Cmd {
 	now := time.Now()
-	cmds := []tea.Cmd{accountCheckCmd(m.accountDirs), swPollCmd(m.selfPane, m.rateLimitsPaths()),
+	cmds := []tea.Cmd{accountCheckCmd(m.accountDirs), swPollCmd(m.selfPane, m.rateLimitsPaths(), conductMode(m.standby, m.cond.phase)),
 		usageCmd(m.usageCachePath, m.claudeConfigDir, m.usageAllowed(m.claude.Default(), now))}
 	for _, n := range m.accountOrder() {
 		if a := m.others[n]; a != nil {
@@ -944,12 +948,13 @@ func (m *swModel) previewCmd() tea.Cmd {
 // two together.
 const swSessionListFormat = "#{session_name}	#{" + statePublishOption + "}	#{" + statePublishSinceOption + "}	#{" + infoContextOption + "}	#{" + infoSummaryOption + "}	#{" + infoPromptOption + "}	#{" + infoModelOption + "}	#{" + infoColorOption + "}	#{" + deferOption + "}	#{" + deferReasonOption + "}	#{" + infoEmojiOption + "}	#{" + stayMarkerOption + "}	#{" + infoDescriptionOption + "}	#{" + closingOption + "}	#{session_created}	#{" + parentOption + "}	#{" + parentCreatedOption + "}	#{" + infoPROption + "}	#{" + accountOption + "}	#{session_path}	#{" + priorityOption + "}	#{" + endResultOption + "}"
 
-// swPollCmd runs the three tmux listings off the update loop. Any failure
-// returns the error instead of a snapshot — the model keeps its previous
-// data on screen and simply tries again next tick. Every account's
+// swPollCmd reads the fleet off the update loop, in one tmux call that also
+// writes the conduct heartbeat for mode (see lobbypoll.go). A listing that
+// fails returns the error instead of a snapshot — the model keeps its
+// previous data on screen and simply tries again next tick. Every account's
 // rate-limits cache is read up front so every message carries them, even the
 // tmux-error ones.
-func swPollCmd(selfPane string, rlPaths map[string]string) tea.Cmd {
+func swPollCmd(selfPane string, rlPaths map[string]string, mode string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 		defer cancel()
@@ -961,37 +966,26 @@ func swPollCmd(selfPane string, rlPaths map[string]string) tea.Cmd {
 				rls[acct] = rl
 			}
 		}
-		// Read ahead of the listings so a head's toggle still lands on a poll
-		// whose fleet listing fails — see swSnapshotMsg.conductReq.
-		msg := swSnapshotMsg{at: time.Now(), rl: rls, rlErr: rlErrs, conductReq: readConductRequestOption(ctx),
-			switcherHold: readSwitcherOption(ctx)}
-		if selfPane != "" {
-			if out, err := swTmux(ctx, "display-message", "-p", "-t", selfPane, "#{client_theme}"); err == nil {
-				msg.theme = strings.TrimSpace(out)
-			}
-		}
 		// Sleep records before the listings: sleepCmd writes the record and
 		// then kills, so a record seen here was written before the listing
 		// that may still show its session (see swSleepStaleGrace).
 		sleepers := readSleepRecords(sleepDirFn())
-		sessOut, err := swTmux(ctx, "list-sessions", "-F", swSessionListFormat)
-		if err != nil {
+		at := time.Now()
+		out, err := swTmux(ctx, lobbyPollArgs(selfPane, conductPublishValue(mode, at))...)
+		p := parseLobbyPoll(out)
+		// The globals are read ahead of the listings, so a head's toggle
+		// still lands on a poll whose fleet listing fails — see
+		// swSnapshotMsg.conductReq.
+		msg := swSnapshotMsg{at: at, rl: rls, rlErr: rlErrs, conductReq: p.conductReq,
+			switcherHold: p.switcherHold, theme: p.theme, beat: p.beat, beatMode: mode}
+		if !p.listed {
+			if err == nil {
+				err = errors.New("tmux listing incomplete")
+			}
 			msg.err = err
 			return msg
 		}
-		paneOut, err := swTmux(ctx, "list-panes", "-a", "-F",
-			"#{session_name}\t#{pane_id}\t#{pane_current_command}\t#{window_name}")
-		if err != nil {
-			msg.err = err
-			return msg
-		}
-		clientOut, err := swTmux(ctx, "list-clients", "-F",
-			"#{client_name}\t#{client_session}\t#{client_last_session}")
-		if err != nil {
-			msg.err = err
-			return msg
-		}
-		msg.snap = buildSwSnapshot(sessOut, paneOut, clientOut, selfPane)
+		msg.snap = buildSwSnapshot(p.sessOut, p.paneOut, p.clientOut, selfPane)
 		attachPRStatuses(msg.snap.Sessions, msg.at)
 		msg.sleepers = sleepers
 		if len(sleepers) > 0 {
@@ -1295,7 +1289,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Re-resolved every tick while the lobby is still on abtop's file, for
 		// the reason the head does it — see refreshedRateLimitsPath.
 		m.rateLimitsPath = refreshedRateLimitsPath(m.rateLimitsPath)
-		return m, swPollCmd(m.selfPane, m.rateLimitsPaths())
+		return m, swPollCmd(m.selfPane, m.rateLimitsPaths(), conductMode(m.standby, m.cond.phase))
 	case swSnapshotMsg:
 		// Rate limits first, before the tmux-error early return: the meters
 		// track the accounts and stay fresh even when tmux is misbehaving.
@@ -1317,10 +1311,11 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.conductReq = tok
 			m.toggleStandby()
 		}
-		// Publish the conduct-mode heartbeat on every poll, tmux error or not:
-		// the heads' staleness window (conductStaleAfter) is sized against this
-		// beat, and mode toggles republish immediately on their own.
-		pub := publishConductCmd(conductMode(m.standby, m.cond.phase), time.Now())
+		// The conduct-mode heartbeat goes out on every poll, tmux error or
+		// not: the heads' staleness window (conductStaleAfter) is sized
+		// against this beat, and mode toggles republish immediately on their
+		// own. The poll's batch normally wrote it already (lobbyHeartbeatCmd).
+		pub := lobbyHeartbeatCmd(msg, conductMode(m.standby, m.cond.phase))
 		creditCmd := m.creditRefreshCmd(msg)
 		// Schedule the next tick from here, not from swTickMsg: polls never
 		// overlap, and a slow tmux stretches the interval instead of queueing.
@@ -1402,7 +1397,13 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// about to issue itself. It also sits out undeferHold: the session the
 		// user just told why it is unblocked would otherwise pull them in. And
 		// the switcher popup: the user is choosing where to go.
-		pv := m.previewCmd()
+		// Only while a client is on the lobby: nobody sees the preview
+		// otherwise. Moving the selection still captures (the keys), and a
+		// client arriving gets one on the poll that sees it arrive.
+		var pv tea.Cmd
+		if lobbyWatched(m.snap) {
+			pv = m.previewCmd()
+		}
 		now := time.Now()
 		// Before the conductor: a note typed now starts undeferHold, which
 		// must already count when the conductor decides below.

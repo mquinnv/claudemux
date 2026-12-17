@@ -158,17 +158,6 @@ func requestConductToggleCmd(now time.Time) tea.Cmd {
 	}
 }
 
-// readConductRequestOption fetches the raw request for the lobby's poll. -q
-// keeps a missing option to an empty string rather than an error. (The heads
-// read the conduct heartbeat itself from the shared snapshot, tmuxsnap.go.)
-func readConductRequestOption(ctx context.Context) string {
-	out, err := exec.CommandContext(ctx, "tmux", "show-option", "-gqv", conductRequestOption).Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
 // conductPendingWindow bounds a head's optimistic flip after space. It must
 // outlast the worst-case round trip from the press to a follower seeing the
 // answer, which now runs through the shared snapshot (tmuxsnap.go):
