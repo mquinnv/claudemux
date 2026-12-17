@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -317,9 +318,9 @@ func isDir(dir string) bool {
 }
 
 // gitOrigin returns dir's origin URL. "" with no error means git clearly
-// said there is none: dir is in no repository, or the repository has no
-// origin. Every other failure (no directory, a repository git refuses to
-// open, a timeout, no git) is an error, and the caller must not take it for
+// said there is none: dir is in no repository (and no .git entry is in dir
+// or above it), or the repository has no origin. Every other failure (no
+// directory, a repository git refuses to open, a timeout, no git) is an error, and the caller must not take it for
 // "no origin": a listed owner's private repository may be behind it.
 func gitOrigin(ctx context.Context, dir string) (string, error) {
 	if dir == "" {
@@ -333,6 +334,11 @@ func gitOrigin(ctx context.Context, dir string) (string, error) {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && ctx.Err() == nil {
 			if exit.ExitCode() == 128 && bytes.Contains(exit.Stderr, []byte(gitNoRepoMessage)) {
+				// A damaged repository (an empty .git/HEAD, say) draws the
+				// same message. Believe it only when no .git is there.
+				if gitEntryAbove(dir) {
+					return "", fmt.Errorf("git sees no repository, but %s has a .git", dir)
+				}
 				return "", nil
 			}
 			if exit.ExitCode() == 2 && bytes.Contains(exit.Stderr, []byte("No such remote")) {
@@ -342,6 +348,25 @@ func gitOrigin(ctx context.Context, dir string) (string, error) {
 		return "", fmt.Errorf("git remote get-url: %w", err)
 	}
 	return string(out), nil
+}
+
+// gitEntryAbove reports whether dir or any directory above it holds a .git
+// entry of any kind.
+func gitEntryAbove(dir string) bool {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return true
+	}
+	for d := abs; ; {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return false
+		}
+		d = parent
+	}
 }
 
 var webVisClient = &http.Client{Timeout: 10 * time.Second}

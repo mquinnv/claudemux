@@ -264,3 +264,30 @@ func TestWebPrivacyHidesWhenGitCannotAnswer(t *testing.T) {
 		t.Error("with no git on PATH, hide = false, want true")
 	}
 }
+
+// A damaged repository (an empty .git/HEAD) draws the same "not a git
+// repository" as a plain directory. A .git entry in the directory or above
+// it means a repository is there, so its session is hidden.
+func TestWebPrivacyHidesADamagedRepository(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(repo, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := newWebPrivacy([]string{"someorg"})
+	p.isPrivate = func(context.Context, string, string) (bool, error) { return true, nil }
+	for _, dir := range []string{repo, sub} {
+		if !p.hide(context.Background(), dir) {
+			t.Errorf("hide(%s) = false for a damaged repository", dir)
+		}
+	}
+}
