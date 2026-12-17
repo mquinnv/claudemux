@@ -46,17 +46,28 @@ name_to_hex() {
     esac
 }
 
+# small_regular_file PATH: success when PATH is a regular file (a symlink to
+# one counts) of at most 1 MiB. A repository writes these files; a FIFO would
+# hang the read and a huge file would be read to the end. Same cap as the
+# head's projectFileMaxBytes.
+small_regular_file() {
+    local size
+    [ -f "$1" ] || return 1
+    size="$(wc -c < "$1" 2>/dev/null)" || return 1
+    [ "$((size + 0))" -le 1048576 ]
+}
+
 resolve_project_hex() {
     local dir="$1" raw="" f=""
     while [ -n "$dir" ] && [ "$dir" != "/" ]; do
         for f in "$dir/.claudemux.yml" "$dir/.project.yml"; do
-            [ -f "$f" ] || continue
+            small_regular_file "$f" || continue
             raw=$(sed -n 's/^[[:space:]]*color:[[:space:]]*//p' "$f" \
                   | head -1 | tr -d "\"' \r")
             [ -n "$raw" ] && break
         done
         [ -n "$raw" ] && break
-        if [ -f "$dir/.project-color" ]; then
+        if small_regular_file "$dir/.project-color"; then
             raw=$(tr -d '[:space:]' < "$dir/.project-color")
             [ -n "$raw" ] && break
         fi

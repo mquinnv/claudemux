@@ -48,7 +48,7 @@ func checkProject(t *testing.T, dir string, ask bool, answer string) (rc int, fi
 // launcherProjectField runs project_field from bin/ondeck on dir.
 func launcherProjectField(t *testing.T, dir, key string) string {
 	t.Helper()
-	script := `eval "$(sed -n '/^project_config_file()/,/^}/p;/^project_field()/,/^}/p' "$1")"; project_field "$2" "$3"`
+	script := `eval "$(sed -n '/^project_config_file()/,/^}/p;/^project_field()/,/^}/p;/^strip_controls()/,/^}/p' "$1")"; project_field "$2" "$3"`
 	out, err := exec.Command("bash", "-c", script, "bash", launcherPath, dir, key).Output()
 	if err != nil {
 		t.Fatalf("project_field: %v", err)

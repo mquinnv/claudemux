@@ -358,15 +358,38 @@ project_config_file() {
 }
 
 # project_field DIR KEY — echo the trimmed, unquoted value of a top-level
-# `KEY: value` line from DIR's simple flat project config. Empty if absent.
-# Not for shell_command, op_env or op_account: those come only from
-# project_values, once approved.
+# `KEY: value` line from DIR's simple flat project config, with control
+# characters removed (strip_controls). Empty if absent. Not for
+# shell_command, op_env or op_account: those come only from project_values,
+# once approved.
+#
+# The repository wrote the file, so it is read only when it is a regular file
+# (a symlink to one is fine: -f follows it) of at most 1 MiB, the head's
+# projectFileMaxBytes. A FIFO would hang the launch and a huge file would be
+# read to the end for one line.
 project_field() {
-  local file
+  local file size
   file="$(project_config_file "$1")"
   [ -f "$file" ] || return 0
-  sed -n "s/^[[:space:]]*$2:[[:space:]]*//p" "$file" | head -1 \
-    | sed -e 's/[[:space:]]*$//' -e "s/^[\"']//" -e "s/[\"']\$//"
+  size="$(wc -c < "$file" 2>/dev/null)" || return 0
+  [ "$((size + 0))" -le 1048576 ] || return 0
+  LC_ALL=C sed -n "s/^[[:space:]]*$2:[[:space:]]*//p" "$file" | head -1 \
+    | LC_ALL=C sed -e 's/[[:space:]]*$//' -e "s/^[\"']//" -e "s/[\"']\$//" | strip_controls
+}
+
+# strip_controls — copy stdin to stdout without what a terminal or tmux would
+# act on: C0 controls (ESC, BEL, newline...), DEL, bytes that are not UTF-8
+# (some terminals take a lone 0x9b for CSI), and the C1 controls U+0080-U+009F
+# (CSI and OSC among them). The head's stripControls does the same. Without
+# iconv, a lone byte stays; the encoded C1 controls still go.
+strip_controls() {
+  local c1
+  c1="$(printf '\302')[$(printf '\200')-$(printf '\237')]"
+  if command -v iconv >/dev/null 2>&1; then
+    LC_ALL=C tr -d '\000-\037\177' | iconv -c -f UTF-8 -t UTF-8 2>/dev/null | LC_ALL=C sed "s/$c1//g"
+  else
+    LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C sed "s/$c1//g"
+  fi
 }
 
 # project_values DIR [ask] — set PROJ_SHELL_COMMAND, PROJ_OP_ENV and
@@ -1134,13 +1157,16 @@ maybe_onboard() {
 #
 # Every "#" is doubled. The result is spliced into a tmux FORMAT string, where a
 # lone "#" opens a directive (#W, #S, #{...}) and would otherwise swallow the
-# character after it.
+# character after it. Control characters are removed: tmux writes the title
+# to the terminal as it is, so an ESC or BEL in a declared name (or in a
+# directory's name, for the session-name fallback) would reach the terminal.
 session_title_name() {
   local declared="$1" session="$2" suffix="$3" name="$2"
   if [ -n "$declared" ]; then
     name="$declared"
     [ -n "$suffix" ] && name="$declared $suffix"
   fi
+  name="$(printf '%s' "$name" | strip_controls)"
   printf '%s' "${name//#/##}"
 }
 

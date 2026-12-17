@@ -103,22 +103,33 @@ func (v projectValues) hash() string {
 }
 
 // readProjectValues reads dir's project config once and returns the
-// approval keys' values from that read.
+// approval keys' values from that read. A file that is not a regular file of
+// at most projectFileMaxBytes, or a value holding a NUL, is an error: nothing
+// is used.
 func readProjectValues(dir string) (projectValues, error) {
 	path := projectConfigPath(dir)
-	data, err := os.ReadFile(path)
+	data, err := readProjectFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return projectValues{File: path}, nil
 	}
 	if err != nil {
 		return projectValues{}, err
 	}
-	return projectValues{
+	v := projectValues{
 		ShellCommand: launcherField(data, "shell_command"),
 		OpEnv:        launcherField(data, "op_env"),
 		OpAccount:    launcherField(data, "op_account"),
 		File:         path,
-	}, nil
+	}
+	// `project check` prints the values NUL-terminated, so a NUL inside one
+	// would end it early and start the next: text approved as part of
+	// shell_command would arrive as op_env. No real value holds one.
+	for i, val := range v.list() {
+		if strings.IndexByte(val, 0) >= 0 {
+			return projectValues{}, fmt.Errorf("%s: %s holds a NUL byte", path, approvalKeys[i])
+		}
+	}
+	return v, nil
 }
 
 // posixSpace is [[:space:]] in the C locale.

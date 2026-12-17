@@ -71,13 +71,15 @@ func shippedScriptPath(name string) (string, bool) {
 
 // projectDeclaredName reads the `name:` field from a project config file (see
 // projectConfigPath for which one), or "" when the file is absent, unparseable,
-// or declares no name. That file is gitignored, so worktrees and fresh clones
+// not a regular file of at most projectFileMaxBytes, or declares no name.
+// Control characters are removed: the name reaches window names and the
+// terminal title, and the repository wrote it. That file is gitignored, so worktrees and fresh clones
 // legitimately have none — this is a missing value, never an error.
 //
 // bin/ondeck reads the same field with sed. The two agree on the simple
 // key: value files this project uses; yaml.v3 is the stricter of the pair.
 func projectDeclaredName(configPath string) string {
-	b, err := os.ReadFile(configPath)
+	b, err := readProjectFile(configPath)
 	if err != nil {
 		return ""
 	}
@@ -87,7 +89,7 @@ func projectDeclaredName(configPath string) string {
 	if err := yaml.Unmarshal(b, &meta); err != nil {
 		return ""
 	}
-	return strings.TrimSpace(meta.Name)
+	return strings.TrimSpace(stripControls(meta.Name))
 }
 
 // restoreName picks the window name a reset restores.

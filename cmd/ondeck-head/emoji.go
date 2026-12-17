@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -86,7 +85,7 @@ func emojiCell(s string) string {
 // @claudemux_emoji option the lobby reads), so there is no second parser to
 // keep in step.
 func projectDeclaredEmoji(configPath string) string {
-	b, err := os.ReadFile(configPath)
+	b, err := readProjectFile(configPath)
 	if err != nil {
 		return ""
 	}
@@ -108,7 +107,7 @@ func projectDeclaredEmoji(configPath string) string {
 // option value, or "" when the file is absent, unparseable or declares none.
 // Same contract as projectDeclaredEmoji.
 func projectDeclaredDescription(configPath string) string {
-	b, err := os.ReadFile(configPath)
+	b, err := readProjectFile(configPath)
 	if err != nil {
 		return ""
 	}
@@ -118,7 +117,9 @@ func projectDeclaredDescription(configPath string) string {
 	if err := yaml.Unmarshal(b, &meta); err != nil {
 		return ""
 	}
-	return sanitizeOptionValue(meta.Description)
+	// Whitespace first, so a line break still separates words; then what
+	// controls are left.
+	return stripControls(sanitizeOptionValue(meta.Description))
 }
 
 // badgedTab puts the project emoji in front of a window label. It returns the
