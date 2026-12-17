@@ -250,9 +250,8 @@ func TestAccountSuspect(t *testing.T) {
 	asst := Event{Type: "assistant", Timestamp: "2026-12-04T17:59:00Z", UserText: "done"}
 	enq := Event{Type: "queue-operation", QueueOp: "enqueue", Timestamp: "2026-12-04T19:01:55Z"}
 	deq := Event{Type: "queue-operation", QueueOp: "dequeue", Timestamp: "2026-12-04T19:01:56Z"}
-	notice := Event{Type: "system", Timestamp: "2026-12-04T18:06:06Z",
-		RawLine: `{"type":"system","subtype":"informational","content":"Remote Control disconnected — signed-in claude.ai account or organization changed on this machine — run /remote-control"}`}
-	other := Event{Type: "system", Timestamp: "2026-12-04T18:06:06Z", RawLine: `{"type":"system","subtype":"turn_duration"}`}
+	notice := Event{Type: "system", Timestamp: "2026-12-04T18:06:06Z", AccountChanged: true}
+	other := Event{Type: "system", Timestamp: "2026-12-04T18:06:06Z"}
 	compact := Event{Type: "user", IsCompactSummary: true, Timestamp: "2026-12-04T19:00:00Z"}
 
 	tests := []struct {

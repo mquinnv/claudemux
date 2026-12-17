@@ -640,7 +640,7 @@ func TestBgNonObjectToolUseResultIsHarmless(t *testing.T) {
 			if e.Timestamp != ts {
 				t.Errorf("Timestamp = %q, want %q: the rest of the event must survive", e.Timestamp, ts)
 			}
-			if len(e.ToolResults) != 1 || e.ToolResults[0].Content != "some output" {
+			if len(e.ToolResults) != 1 || e.ToolResults[0].ToolUseID != "toolu_x" {
 				t.Errorf("ToolResults = %+v, want the tool_result intact", e.ToolResults)
 			}
 			b := newBgTracker()

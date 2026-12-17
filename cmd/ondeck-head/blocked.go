@@ -197,7 +197,7 @@ func accountSuspect(events []Event) bool {
 				queued = 0
 			}
 		case "system":
-			if strings.Contains(e.RawLine, accountChangedNotice) {
+			if e.AccountChanged {
 				return true
 			}
 		}

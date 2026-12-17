@@ -2,13 +2,14 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // commandNameRe and commandArgsRe extract the inner text of the tags Claude Code
@@ -169,12 +170,56 @@ type Event struct {
 	// Subagent hand-backs share the kind but set `handback: true`; they are
 	// reports, not requests, and never set this.
 	PeerBrief bool
-	RawLine   string
+	// AccountChanged marks the system record Claude Code writes when Remote
+	// Control drops because the machine's login changed (see
+	// accountChangedNotice). It is decided here, from the raw line, so that
+	// the line itself need not be kept.
+	AccountChanged bool
+}
+
+const (
+	// transcriptLineCap is the longest transcript line read; a longer one is
+	// skipped (see lineScan).
+	transcriptLineCap = 4 * 1024 * 1024
+	// toolResultTextCap bounds the text kept from an error tool_result, the
+	// only kind anything reads (turnStays). toolInputStringCap bounds each
+	// string kept from a tool call's input: its readers take a path, a
+	// command's first line, a skill name, or look for a worktree path, and a
+	// written file or an edit's text can run to megabytes.
+	toolResultTextCap  = 4096
+	toolInputStringCap = 4096
+)
+
+// capText cuts s to at most n bytes, at a rune boundary.
+func capText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// trimToolInput keeps what a tool call's readers can use: its top-level
+// string values, each capped. Nested values (AskUserQuestion's questions, a
+// TodoWrite list) and numbers are never read.
+func trimToolInput(in map[string]interface{}) map[string]interface{} {
+	for k, v := range in {
+		str, ok := v.(string)
+		if !ok {
+			delete(in, k)
+			continue
+		}
+		in[k] = capText(str, toolInputStringCap)
+	}
+	return in
 }
 
 type EventReader struct {
 	path        string
 	offset      int64
+	skipping    bool // offset is inside an oversized line; the next read discards to its end
 	seeded      []Event
 	seedErr     error
 	firstPrompt string   // genuine first user prompt of the session, captured before ring truncation
@@ -186,6 +231,14 @@ func newEventReader(path string) *EventReader {
 	return &EventReader{path: path}
 }
 
+// SeedFromEnd reads the whole transcript once, streaming, and keeps only its
+// last maxEvents events; the first prompt, its reply and the linked PRs are
+// taken on the way past, so the ring's truncation loses none of them. A
+// transcript can run to hundreds of megabytes (tool results and written files
+// are copied in whole), which is why it is never held in memory.
+//
+// The offset ends after the last complete line, so a trailing partial line is
+// read by Tail once it completes.
 func (r *EventReader) SeedFromEnd(maxEvents int) {
 	f, err := os.Open(r.path)
 	if err != nil {
@@ -194,42 +247,86 @@ func (r *EventReader) SeedFromEnd(maxEvents int) {
 	}
 	defer f.Close()
 
-	data, err := io.ReadAll(f)
-	if err != nil {
-		r.seedErr = err
-		return
-	}
-
-	// Set offset to position after the last complete newline so any
-	// trailing partial line is re-read on the next Tail() once completed.
-	lastNL := -1
-	for i := len(data) - 1; i >= 0; i-- {
-		if data[i] == '\n' {
-			lastNL = i
+	ls := newLineScan(f, false)
+	ring := make([]Event, 0, min(maxEvents, 64))
+	var first firstTurns
+	var prs []PRLink
+	for {
+		line, ok := ls.next()
+		if !ok {
 			break
 		}
+		e, ok := parseEvent(string(line))
+		if !ok {
+			continue
+		}
+		first.observe(e)
+		if e.PR.Number > 0 {
+			prs = addPRLinks([]Event{e}, prs)
+		}
+		if maxEvents <= 0 {
+			continue
+		}
+		if len(ring) == 2*maxEvents {
+			// Compact: keep the newest maxEvents, so the ring never holds
+			// more than twice that.
+			n := copy(ring, ring[maxEvents:])
+			clear(ring[n:])
+			ring = ring[:n]
+		}
+		ring = append(ring, e)
 	}
-	if lastNL == -1 {
-		r.offset = 0
-	} else {
-		r.offset = int64(lastNL + 1)
+	if ls.err != nil {
+		r.seedErr = ls.err
+		return
 	}
-
-	events := parseLines(data, true)
-	// Capture the session's genuine first prompt from the full parse, before
-	// the ring truncates the head away. lastUserPrompt scans newest-first; the
-	// first prompt needs an oldest-first scan, which firstUserPrompt does.
-	r.firstPrompt = firstUserPrompt(events)
-	r.firstReply = firstAssistantReply(events, r.firstPrompt)
-	r.prs = addPRLinks(events, r.prs)
-	if len(events) > maxEvents {
-		events = events[len(events)-maxEvents:]
+	r.offset, r.skipping = ls.settle()
+	r.firstPrompt, r.firstReply = first.result()
+	r.prs = prs
+	if len(ring) > maxEvents {
+		ring = ring[len(ring)-maxEvents:]
 	}
-	r.seeded = events
+	r.seeded = slices.Clip(ring)
 }
 
+// Seeded hands over the events SeedFromEnd kept. It releases them: the caller
+// owns the ring from here, and a reader that kept a copy would double what a
+// head holds for its whole life.
 func (r *EventReader) Seeded() ([]Event, error) {
-	return r.seeded, r.seedErr
+	ev := r.seeded
+	r.seeded = nil
+	return ev, r.seedErr
+}
+
+// firstTurns follows a transcript oldest first and finds what
+// firstUserPrompt and firstAssistantReply would find over the whole of it,
+// without keeping it: the first non-command prompt (else the first command),
+// and the first main-chain assistant text after that prompt.
+type firstTurns struct {
+	prompt, command, reply string
+}
+
+func (f *firstTurns) observe(e Event) {
+	if f.prompt == "" {
+		if genuinePrompt(e) {
+			if !strings.HasPrefix(e.UserText, "/") {
+				f.prompt = e.UserText
+			} else if f.command == "" {
+				f.command = e.UserText
+			}
+		}
+		return
+	}
+	if f.reply == "" && mainChainText(e) {
+		f.reply = e.UserText
+	}
+}
+
+func (f *firstTurns) result() (prompt, reply string) {
+	if f.prompt != "" {
+		return f.prompt, f.reply
+	}
+	return f.command, ""
 }
 
 // FirstPrompt returns the session's first user prompt, captured at seed time.
@@ -294,6 +391,9 @@ func (r *EventReader) upgradeFirstPrompt(events []Event) {
 	}
 }
 
+// Tail returns the events of the lines completed since the last read. A
+// partial last line is left for a later call; an oversized one is skipped,
+// including across calls while it is still being written.
 func (r *EventReader) Tail() ([]Event, error) {
 	f, err := os.Open(r.path)
 	if err != nil {
@@ -304,62 +404,91 @@ func (r *EventReader) Tail() ([]Event, error) {
 	if _, err := f.Seek(r.offset, io.SeekStart); err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return nil, err
-	}
-
-	lastNL := -1
-	for i := len(data) - 1; i >= 0; i-- {
-		if data[i] == '\n' {
-			lastNL = i
+	ls := newLineScan(f, r.skipping)
+	var events []Event
+	for {
+		line, ok := ls.next()
+		if !ok {
 			break
 		}
-	}
-	var consume []byte
-	if lastNL == -1 {
-		consume = nil
-	} else {
-		consume = data[:lastNL+1]
-		r.offset += int64(lastNL + 1)
-	}
-
-	if len(consume) == 0 {
-		return nil, nil
-	}
-	events := parseLines(consume, false)
-	r.upgradeFirstPrompt(events)
-	r.captureFirstReply(events)
-	r.prs = addPRLinks(events, r.prs)
-	return events, nil
-}
-
-func parseLines(data []byte, dropPartial bool) []Event {
-	var events []Event
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 1024*1024), 4*1024*1024)
-	hasTrailingNL := len(data) > 0 && data[len(data)-1] == '\n'
-
-	var lines []string
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	if err := scanner.Err(); err != nil {
-		// Oversized lines (>4 MiB) are dropped here; not fatal — we
-		// return whatever we managed to parse so the panel keeps
-		// rendering rather than crashing the TUI.
-		_ = err
-	}
-	if dropPartial && !hasTrailingNL && len(lines) > 0 {
-		lines = lines[:len(lines)-1]
-	}
-
-	for _, line := range lines {
-		if e, ok := parseEvent(line); ok {
+		if e, ok := parseEvent(string(line)); ok {
 			events = append(events, e)
 		}
 	}
-	return events
+	consumed, skipping := ls.settle()
+	r.offset += consumed
+	r.skipping = skipping
+
+	if len(events) > 0 {
+		r.upgradeFirstPrompt(events)
+		r.captureFirstReply(events)
+		r.prs = addPRLinks(events, r.prs)
+	}
+	return events, ls.err
+}
+
+// lineScan reads newline-terminated lines from a transcript without holding
+// more than one of them. A line longer than transcriptLineCap is skipped: it
+// is read through to its newline and discarded, and reading goes on after it.
+// (bufio.Scanner stops for good at such a line, which left a seed stale and a
+// tail blind to everything written after it.)
+type lineScan struct {
+	br       *bufio.Reader
+	buf      []byte
+	consumed int64 // bytes of the lines returned or skipped so far
+	pending  int64 // bytes read of a line not yet ended
+	skipping bool  // the pending line is oversized
+	err      error // a read error other than EOF
+}
+
+func newLineScan(rd io.Reader, skipping bool) *lineScan {
+	return &lineScan{br: bufio.NewReaderSize(rd, 64*1024), skipping: skipping}
+}
+
+// next returns the next complete line, without its newline, valid until the
+// following call; false at the end of the file or on a read error.
+func (s *lineScan) next() ([]byte, bool) {
+	for {
+		chunk, err := s.br.ReadSlice('\n')
+		s.pending += int64(len(chunk))
+		if !s.skipping {
+			if len(s.buf)+len(chunk) > transcriptLineCap+1 {
+				s.skipping = true
+				s.buf = s.buf[:0]
+			} else {
+				s.buf = append(s.buf, chunk...)
+			}
+		}
+		switch err {
+		case nil:
+			s.consumed += s.pending
+			s.pending = 0
+			if s.skipping {
+				s.skipping = false
+				continue
+			}
+			line := s.buf[:len(s.buf)-1]
+			s.buf = s.buf[:0]
+			return line, true
+		case bufio.ErrBufferFull:
+			continue
+		case io.EOF:
+			return nil, false
+		default:
+			s.err = err
+			return nil, false
+		}
+	}
+}
+
+// settle reports how far the reader may move on: past every complete line,
+// and past an oversized partial one too, which is then still being skipped.
+// A partial line of normal size is left to be read whole once it completes.
+func (s *lineScan) settle() (consumed int64, skipping bool) {
+	if s.skipping {
+		return s.consumed + s.pending, true
+	}
+	return s.consumed, false
 }
 
 func parseEvent(line string) (Event, bool) {
@@ -398,7 +527,11 @@ func parseEvent(line string) (Event, bool) {
 	}
 
 	ev := Event{Type: raw.Type, IsMeta: raw.IsMeta, Timestamp: raw.Timestamp, Cwd: raw.Cwd,
-		GitBranch: raw.GitBranch, IsSidechain: raw.IsSidechain, IsCompactSummary: raw.IsCompact, RawLine: line}
+		GitBranch: raw.GitBranch, IsSidechain: raw.IsSidechain, IsCompactSummary: raw.IsCompact}
+
+	if raw.Type == "system" && strings.Contains(line, accountChangedNotice) {
+		ev.AccountChanged = true
+	}
 
 	if raw.Type == "last-prompt" && raw.LastPrompt != "" {
 		ev.UserText = cleanCommandText(raw.LastPrompt)
@@ -591,18 +724,20 @@ func extractContent(ev *Event, content json.RawMessage) {
 		case "tool_use":
 			var tu ToolUse
 			if err := json.Unmarshal(raw, &tu); err == nil {
+				tu.Input = trimToolInput(tu.Input)
 				ev.ToolUses = append(ev.ToolUses, tu)
 			}
 		case "tool_result":
 			var tr ToolResult
 			if err := json.Unmarshal(raw, &tr); err == nil {
 				// Content is tagged `json:"-"` because the payload is not
-				// always a string — flatten whichever shape arrived.
+				// always a string — flatten whichever shape arrived. Only an
+				// error's text is read (turnStays), so only an error keeps it.
 				var body struct {
 					Content json.RawMessage `json:"content"`
 				}
-				if json.Unmarshal(raw, &body) == nil {
-					tr.Content = flattenText(body.Content)
+				if tr.IsError && json.Unmarshal(raw, &body) == nil {
+					tr.Content = capText(flattenText(body.Content), toolResultTextCap)
 				}
 				ev.ToolResults = append(ev.ToolResults, tr)
 			}

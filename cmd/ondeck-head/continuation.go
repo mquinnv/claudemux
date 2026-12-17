@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"os"
 	"sync"
@@ -55,9 +54,8 @@ var conversationSeen sync.Map
 // transcriptHasConversation reports whether the transcript at path holds at
 // least one user or assistant record — the same test lastConversationEvent
 // applies to the ring, run over the file and stopped at the first hit. A
-// file that cannot be read has none. The scan tolerates oversized lines the
-// same way parseLines does: a line past the buffer ends the scan, and what
-// was seen before it stands.
+// file that cannot be read has none. An oversized line is skipped, as the
+// event reader skips it (see lineScan), and the scan goes on past it.
 func transcriptHasConversation(path string) bool {
 	if _, ok := conversationSeen.Load(path); ok {
 		return true
@@ -67,13 +65,16 @@ func transcriptHasConversation(path string) bool {
 		return false
 	}
 	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 1024*1024), 4*1024*1024)
-	for scanner.Scan() {
+	ls := newLineScan(f, false)
+	for {
+		line, ok := ls.next()
+		if !ok {
+			return false
+		}
 		var rec struct {
 			Type string `json:"type"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &rec) != nil {
+		if json.Unmarshal(line, &rec) != nil {
 			continue
 		}
 		if rec.Type == "user" || rec.Type == "assistant" {
@@ -81,7 +82,6 @@ func transcriptHasConversation(path string) bool {
 			return true
 		}
 	}
-	return false
 }
 
 // noteContinuations records, for the session whose events these are, the

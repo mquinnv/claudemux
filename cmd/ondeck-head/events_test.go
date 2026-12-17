@@ -198,12 +198,12 @@ func TestUpgradeFirstPrompt(t *testing.T) {
 	}
 }
 
-// A background shell's launch result is a bare string; an async agent's is an
-// array of text blocks. Both carry the id the tracker pairs on, so both shapes
-// must survive parsing.
+// A tool_result's content is a bare string or an array of text blocks. Only
+// an error's text is kept (see TestParseEventKeepsToolResultTextOnlyForErrors),
+// and both shapes must flatten into it.
 func TestParseEventToolResultContent(t *testing.T) {
 	line := `{"type":"user","timestamp":"2026-08-11T10:00:00Z","message":{"content":[` +
-		`{"type":"tool_result","tool_use_id":"toolu_1","content":"Command running in background with ID: boigiwsir. Output is being written to: /tmp/x"}` +
+		`{"type":"tool_result","tool_use_id":"toolu_1","is_error":true,"content":"Command running in background with ID: boigiwsir. Output is being written to: /tmp/x"}` +
 		`]}}`
 	ev, ok := parseEvent(line)
 	if !ok || len(ev.ToolResults) != 1 {
@@ -240,7 +240,7 @@ func TestParseEventIgnoresRequestBlob(t *testing.T) {
 
 func TestParseEventToolResultBlockContent(t *testing.T) {
 	line := `{"type":"user","timestamp":"2026-08-11T10:00:00Z","message":{"content":[` +
-		`{"type":"tool_result","tool_use_id":"toolu_2","content":[{"type":"text","text":"Async agent launched successfully.\nagentId: afbbf7a8f9ee52e81 (internal ID)"}]}` +
+		`{"type":"tool_result","tool_use_id":"toolu_2","is_error":true,"content":[{"type":"text","text":"Async agent launched successfully.\nagentId: afbbf7a8f9ee52e81 (internal ID)"}]}` +
 		`]}}`
 	ev, ok := parseEvent(line)
 	if !ok || len(ev.ToolResults) != 1 {
