@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -22,7 +21,7 @@ import (
 
 const (
 	suggestToolName  = "suggest_replies"
-	suggestMaxTokens = 200
+	suggestMaxTokens = 260 // 200 on Haiku 4.5; its 5.5 counts ~30% more tokens
 	suggestMaxCount  = 3
 	suggestMaxRunes  = 60
 )
@@ -62,40 +61,30 @@ func (s *Summarizer) SuggestReplies(ctx context.Context, lastMessage string) ([]
 	}
 	ctx, cancel := context.WithTimeout(ctx, summaryRequestTimeout)
 	defer cancel()
-	resp, err := s.client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:      anthropic.Model(s.model),
-		MaxTokens:  suggestMaxTokens,
-		System:     []anthropic.TextBlockParam{{Text: suggestSystemPrompt}},
-		Tools:      []anthropic.ToolUnionParam{{OfTool: &tool}},
-		ToolChoice: anthropic.ToolChoiceParamOfTool(suggestToolName),
-		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock("<last_message>\n" + lastMessage + "\n</last_message>")),
-		},
+	tu, err := s.callTool(ctx, toolCall{
+		kind:      callGlassesSuggest,
+		maxTokens: suggestMaxTokens,
+		system:    suggestSystemPrompt,
+		tool:      tool,
+		user:      "<last_message>\n" + lastMessage + "\n</last_message>",
 	})
 	if err != nil {
 		return nil, err
 	}
-	for _, block := range resp.Content {
-		tu, ok := block.AsAny().(anthropic.ToolUseBlock)
-		if !ok || tu.Name != suggestToolName {
-			continue
-		}
-		var out struct {
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal([]byte(tu.JSON.Input.Raw()), &out); err != nil {
-			return nil, fmt.Errorf("suggest tool input: %w", err)
-		}
-		if placeholderLine(out.Text) {
-			return nil, errPlaceholderSummary
-		}
-		// The glasses have no last prompt, so unlike the phone there is no
-		// "just ran /pr-loop" guard: /pr-loop may be re-offered right after a
-		// /pr-loop run that stopped early. Accepted asymmetry; see
-		// prloopsuggest.go.
-		return applyPRLoop(cleanSuggestions(out.Text), lastMessage, suggestMaxCount), nil
+	var out struct {
+		Text string `json:"text"`
 	}
-	return nil, errors.New("no suggest_replies tool call in response")
+	if err := json.Unmarshal([]byte(tu.JSON.Input.Raw()), &out); err != nil {
+		return nil, fmt.Errorf("suggest tool input: %w", err)
+	}
+	if placeholderLine(out.Text) {
+		return nil, errPlaceholderSummary
+	}
+	// The glasses have no last prompt, so unlike the phone there is no
+	// "just ran /pr-loop" guard: /pr-loop may be re-offered right after a
+	// /pr-loop run that stopped early. Accepted asymmetry; see
+	// prloopsuggest.go.
+	return applyPRLoop(cleanSuggestions(out.Text), lastMessage, suggestMaxCount), nil
 }
 
 // cleanSuggestions turns the model's text into at most three replies: one

@@ -762,6 +762,10 @@ type model struct {
 	// guaranteed to ever fire again (an idle session has none). The dataMsg
 	// handler turns it into a fresh call once summaryRetryFloor elapses.
 	summaryRetry bool
+	// summaryNotice is why summaries stopped when the fix is the user's: a
+	// pinned summary.model the API no longer serves. It takes the bottom
+	// context row on the keyless fallback, and a summary that lands clears it.
+	summaryNotice string
 	// lastSummaryEvents is how much transcript the last ISSUED call saw: the
 	// number of content events (see contentEvents) present at that moment.
 	// shouldSummarizeFromGrowth measures new content against it, so it is the
@@ -2542,6 +2546,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err == nil {
 			m.noteTopic(msg.summary.Topic)
 			m.summaryRetry = false
+			m.summaryNotice = ""
 			m.summary = msg.summary
 			return m, m.tabCmdFor(msg.summary)
 		}
@@ -2560,7 +2565,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// placeholder is most likely to come from: the seed call fired at
 		// startup against an empty transcript, followed by a first turn that
 		// runs for minutes without ever crossing busy→ended.
-		if errors.Is(msg.err, errPlaceholderSummary) {
+		//
+		// A refused or cut-off answer is the same: the model would answer
+		// the same transcript the same way.
+		var gone *modelGoneError
+		if errors.As(msg.err, &gone) {
+			m.summaryNotice = gone.Notice()
+		}
+		if errors.Is(msg.err, errPlaceholderSummary) || errors.Is(msg.err, errModelRefused) || errors.Is(msg.err, errAnswerCutOff) {
 			m.summaryRetry = false
 		} else if m.summary == (Summary{}) {
 			m.summaryRetry = true
@@ -3058,6 +3070,9 @@ func (m model) summarized() bool {
 func (m model) promptRows() (topLabel, top, bottomLabel, bottom string) {
 	if m.summarized() {
 		return "topic", m.summary.Topic, "now  ", m.summary.Now
+	}
+	if m.summaryNotice != "" {
+		return "first", m.firstPrompt, "note ", m.summaryNotice
 	}
 	return "first", m.firstPrompt, "last ", m.lastPrompt
 }

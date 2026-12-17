@@ -327,7 +327,7 @@ func defaultConfig() Config {
 	return Config{
 		Summary: SummaryConfig{
 			Enabled:     true,
-			Model:       "claude-haiku-4-5",
+			Model:       "haiku",
 			MinInterval: Duration{20 * time.Second},
 			TabTitle:    true,
 		},

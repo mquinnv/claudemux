@@ -39,6 +39,8 @@ func TestMain(m *testing.M) {
 	heartbeatDirFn = func() string { return filepath.Join(xdg, "sessions") }
 	// The usage probe's empty directory too.
 	usageProbeDirFn = func() string { return filepath.Join(xdg, "usage-probe") }
+	// The summary model's shared fallback record.
+	summaryModelStorePathFn = func() string { return filepath.Join(xdg, "summary-model.json") }
 	// A test that reaches launcherCommand without a fake launcher of its own
 	// (the lobby's n, web New, restore, wake) finds this one, which fails,
 	// instead of the installed ondeck, which would open a real session.

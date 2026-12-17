@@ -37,8 +37,8 @@ func TestLoadConfigMissingFileYieldsDefaults(t *testing.T) {
 	if !cfg.Summary.Enabled {
 		t.Error("Summary.Enabled = false, want true by default")
 	}
-	if cfg.Summary.Model != "claude-haiku-4-5" {
-		t.Errorf("Summary.Model = %q, want %q", cfg.Summary.Model, "claude-haiku-4-5")
+	if cfg.Summary.Model != "haiku" {
+		t.Errorf("Summary.Model = %q, want %q", cfg.Summary.Model, "haiku")
 	}
 	if cfg.Summary.MinInterval.Duration != 20*time.Second {
 		t.Errorf("Summary.MinInterval = %v, want 20s", cfg.Summary.MinInterval.Duration)
@@ -247,7 +247,7 @@ func TestTabTitleCanBeDisabled(t *testing.T) {
 	if !cfg.Summary.Enabled {
 		t.Error("Summary.Enabled = false — a partial file zeroed an unrelated default")
 	}
-	if cfg.Summary.Model != "claude-haiku-4-5" {
+	if cfg.Summary.Model != "haiku" {
 		t.Errorf("Summary.Model = %q, want the default preserved", cfg.Summary.Model)
 	}
 }
@@ -500,7 +500,7 @@ func TestTeardownCommandOverride(t *testing.T) {
 		t.Errorf("teardown.command = %q, want /wrapup", cfg.Teardown.Command)
 	}
 	// Untouched blocks keep their defaults — the partial-decode contract.
-	if cfg.Summary.Model != "claude-haiku-4-5" {
+	if cfg.Summary.Model != "haiku" {
 		t.Errorf("summary.model = %q, want default", cfg.Summary.Model)
 	}
 }

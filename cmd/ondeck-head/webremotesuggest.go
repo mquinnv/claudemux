@@ -54,7 +54,9 @@ const (
 	// suggestTextRunes each plus their labels and the tool-call framing: 600
 	// left too little headroom for four full replies (non-Latin text
 	// especially), and a truncated answer ends as a billed "bad response".
-	webSuggestMaxTokens = 1200
+	// 1600 is that 1200 grown by the ~30% more tokens Haiku 5.5 counts for
+	// the same text.
+	webSuggestMaxTokens = 1600
 	suggestMax          = 4
 	suggestLabelRunes   = 40
 	suggestTextRunes    = 300
@@ -133,6 +135,12 @@ func suggestReason(err error) string {
 	var se *suggestError
 	if errors.As(err, &se) {
 		return se.reason
+	}
+	// A shut-down model is a config problem: the long back-off of any other
+	// "api error 4xx", with the fix in the reason.
+	var gone *modelGoneError
+	if errors.As(err, &gone) {
+		return fmt.Sprintf("%s 404: %s", suggestErrAPI, gone.Notice())
 	}
 	var ae *anthropic.Error
 	if errors.As(err, &ae) {
@@ -267,44 +275,37 @@ func (s *Summarizer) SuggestWebReplies(ctx context.Context, sess swSession, scre
 			Required: []string{"replies"},
 		},
 	}
-	resp, err := s.client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:      anthropic.Model(s.model),
-		MaxTokens:  webSuggestMaxTokens,
-		System:     []anthropic.TextBlockParam{{Text: webSuggestSystemPrompt}},
-		Tools:      []anthropic.ToolUnionParam{{OfTool: &tool}},
-		ToolChoice: anthropic.ToolChoiceParamOfTool(webSuggestToolName),
-		Messages:   []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(b.String()))},
+	tu, err := s.callTool(ctx, toolCall{
+		kind:      callPhoneSuggest,
+		maxTokens: webSuggestMaxTokens,
+		system:    webSuggestSystemPrompt,
+		tool:      tool,
+		user:      b.String(),
 	})
+	var answer *answerError
+	if errors.As(err, &answer) {
+		// Refused, cut off, or no call of the tool: the call was made and
+		// billed, and the same screen would draw the same answer.
+		return nil, &suggestError{suggestErrBadResp, err.Error()}
+	}
 	if err != nil {
 		return nil, err
 	}
-	switch resp.StopReason {
-	case anthropic.StopReasonEndTurn, anthropic.StopReasonToolUse, anthropic.StopReasonStopSequence, "":
-	default:
-		return nil, &suggestError{suggestErrBadResp, fmt.Sprintf("stop reason %s", resp.StopReason)}
+	var out struct {
+		Replies []remoteSuggestion `json:"replies"`
 	}
-	for _, block := range resp.Content {
-		tu, ok := block.AsAny().(anthropic.ToolUseBlock)
-		if !ok || tu.Name != webSuggestToolName {
-			continue
-		}
-		var out struct {
-			Replies []remoteSuggestion `json:"replies"`
-		}
-		if err := json.Unmarshal([]byte(tu.JSON.Input.Raw()), &out); err != nil {
-			return nil, &suggestError{suggestErrBadResp, fmt.Sprintf("suggest tool input: %v", err)}
-		}
-		clean, drops := webCleanSuggestionsCounted(out.Replies, dialog, fixed)
-		if n := drops.total(); n > 0 {
-			teardownLogf("remote: suggest for %s: model returned %d replies, cleaning dropped %d (%s)", sess.Name, len(out.Replies), n, drops)
-		}
-		clean = webApplyPRLoop(clean, dialog, screen, sess.Prompt, fixed)
-		if len(clean) == 0 {
-			return nil, &suggestError{suggestErrNoReplies, fmt.Sprintf("no usable suggestions (%d returned, all dropped: %s)", len(out.Replies), drops)}
-		}
-		return clean, nil
+	if err := json.Unmarshal([]byte(tu.JSON.Input.Raw()), &out); err != nil {
+		return nil, &suggestError{suggestErrBadResp, fmt.Sprintf("suggest tool input: %v", err)}
 	}
-	return nil, &suggestError{suggestErrBadResp, "no suggest tool call in response"}
+	clean, drops := webCleanSuggestionsCounted(out.Replies, dialog, fixed)
+	if n := drops.total(); n > 0 {
+		teardownLogf("remote: suggest for %s: model returned %d replies, cleaning dropped %d (%s)", sess.Name, len(out.Replies), n, drops)
+	}
+	clean = webApplyPRLoop(clean, dialog, screen, sess.Prompt, fixed)
+	if len(clean) == 0 {
+		return nil, &suggestError{suggestErrNoReplies, fmt.Sprintf("no usable suggestions (%d returned, all dropped: %s)", len(out.Replies), drops)}
+	}
+	return clean, nil
 }
 
 var suggestKeyRE = regexp.MustCompile(`^[1-9]$`)

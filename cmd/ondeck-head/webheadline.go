@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -19,7 +18,7 @@ import (
 
 const (
 	headlineToolName  = "headline"
-	headlineMaxTokens = 120
+	headlineMaxTokens = 160 // 120 on Haiku 4.5; its 5.5 counts ~30% more tokens
 )
 
 const headlineSystemPrompt = `You write the one-line headline for a status page that shows every live coding session one engineer is running with Claude Code.
@@ -72,37 +71,27 @@ func (s *Summarizer) Headline(ctx context.Context, sessions []swSession) (string
 			Required: []string{"text"},
 		},
 	}
-	resp, err := s.client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:      anthropic.Model(s.model),
-		MaxTokens:  headlineMaxTokens,
-		System:     []anthropic.TextBlockParam{{Text: headlineSystemPrompt}},
-		Tools:      []anthropic.ToolUnionParam{{OfTool: &tool}},
-		ToolChoice: anthropic.ToolChoiceParamOfTool(headlineToolName),
-		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock(buildHeadlinePrompt(sessions))),
-		},
+	tu, err := s.callTool(ctx, toolCall{
+		kind:      callHeadline,
+		maxTokens: headlineMaxTokens,
+		system:    headlineSystemPrompt,
+		tool:      tool,
+		user:      buildHeadlinePrompt(sessions),
 	})
 	if err != nil {
 		return "", err
 	}
-	for _, block := range resp.Content {
-		tu, ok := block.AsAny().(anthropic.ToolUseBlock)
-		if !ok || tu.Name != headlineToolName {
-			continue
-		}
-		var out struct {
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal([]byte(tu.JSON.Input.Raw()), &out); err != nil {
-			return "", fmt.Errorf("headline tool input: %w", err)
-		}
-		out.Text = strings.TrimSpace(out.Text)
-		if placeholderLine(out.Text) {
-			return "", errPlaceholderSummary
-		}
-		return out.Text, nil
+	var out struct {
+		Text string `json:"text"`
 	}
-	return "", errors.New("no headline tool call in response")
+	if err := json.Unmarshal([]byte(tu.JSON.Input.Raw()), &out); err != nil {
+		return "", fmt.Errorf("headline tool input: %w", err)
+	}
+	out.Text = strings.TrimSpace(out.Text)
+	if placeholderLine(out.Text) {
+		return "", errPlaceholderSummary
+	}
+	return out.Text, nil
 }
 
 // headlineMinRetryBackoff is the floor applied to a retry after a failed

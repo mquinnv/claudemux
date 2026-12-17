@@ -101,7 +101,10 @@ func collapseWhitespace(s string) string {
 const (
 	summarizeToolName = "summarize"
 	summaryMaxEvents  = 30
-	summaryMaxTokens  = 200
+	// summaryMaxTokens fits three short fields with room to spare: the same
+	// text is about 30% more tokens on Haiku 5.5 than on 4.5, so the 4.5-era
+	// 200 became 260.
+	summaryMaxTokens = 260
 )
 
 const summarySystemPrompt = `You label a live coding session for a two-line terminal status display and a short tab title.
@@ -193,7 +196,12 @@ type Summary struct {
 // Summarizer turns a session transcript into the topic/now status lines.
 type Summarizer struct {
 	client anthropic.Client
-	model  string
+	// model is summary.model as configured: a family name or a full id
+	// (summarymodel.go resolves it per call).
+	model string
+	// observe, when set, sees every call's usage and outcome. Only the
+	// model comparison sets it.
+	observe func(callRecord)
 }
 
 // summarizerEnvOptions returns the client options newSummarizer derives from its
@@ -298,33 +306,22 @@ func (s *Summarizer) Summarize(ctx context.Context, firstPrompt, firstReply stri
 		},
 	}
 
-	resp, err := s.client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:      anthropic.Model(s.model),
-		MaxTokens:  summaryMaxTokens,
-		System:     []anthropic.TextBlockParam{{Text: summarySystemPrompt}},
-		Tools:      []anthropic.ToolUnionParam{{OfTool: &tool}},
-		ToolChoice: anthropic.ToolChoiceParamOfTool(summarizeToolName),
-		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock(prompt)),
-		},
+	tu, err := s.callTool(ctx, toolCall{
+		kind:      callSummary,
+		maxTokens: summaryMaxTokens,
+		system:    summarySystemPrompt,
+		tool:      tool,
+		user:      prompt,
 	})
 	if err != nil {
 		return Summary{}, err
 	}
-
-	for _, block := range resp.Content {
-		tu, ok := block.AsAny().(anthropic.ToolUseBlock)
-		if !ok || tu.Name != summarizeToolName {
-			continue
-		}
-		var out Summary
-		if err := json.Unmarshal([]byte(tu.JSON.Input.Raw()), &out); err != nil {
-			return Summary{}, fmt.Errorf("summarize tool input: %w", err)
-		}
-		if placeholderLine(out.Topic) || placeholderLine(out.Now) || placeholderLine(out.Tab) {
-			return Summary{}, errPlaceholderSummary
-		}
-		return out, nil
+	var out Summary
+	if err := json.Unmarshal([]byte(tu.JSON.Input.Raw()), &out); err != nil {
+		return Summary{}, fmt.Errorf("summarize tool input: %w", err)
 	}
-	return Summary{}, errors.New("no summarize tool call in response")
+	if placeholderLine(out.Topic) || placeholderLine(out.Now) || placeholderLine(out.Tab) {
+		return Summary{}, errPlaceholderSummary
+	}
+	return out, nil
 }

@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
@@ -315,8 +314,8 @@ func TestSummarizeForcesTheTool(t *testing.T) {
 	if choice["type"] != "tool" || choice["name"] != summarizeToolName {
 		t.Errorf("tool_choice = %v, want a forced %q call", choice, summarizeToolName)
 	}
-	if d.gotReq["model"] != string(anthropic.ModelClaudeHaiku4_5) {
-		t.Errorf("model = %v, want %v", d.gotReq["model"], anthropic.ModelClaudeHaiku4_5)
+	if d.gotReq["model"] != "claude-haiku-5-5" {
+		t.Errorf("model = %v, want claude-haiku-5-5, the version summary.model: haiku was tested with", d.gotReq["model"])
 	}
 }
 
