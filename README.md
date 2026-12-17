@@ -1244,8 +1244,8 @@ exists is used, `ondeck` first, and if neither exists, `~/.config/ondeck`. The `
 file is found on its own: `~/.config/ondeck/env` if it is there, otherwise
 `~/.config/claudemux/env`. So `~/.config/claudemux/` keeps working as it is, and you
 can move `config.yml` or `env` to `~/.config/ondeck/` one at a time. If
-`summary.api_key_file` names `~/.config/claudemux/env`, change it when you move `env`. When both an
-`ONDECK_` and a `CLAUDEMUX_` variable are set, the `ONDECK_` one wins. The state directory
+`summary.api_key_file` names `~/.config/claudemux/env`, change it when you move `env`.
+When both an `ONDECK_` and a `CLAUDEMUX_` variable are set, the `ONDECK_` one wins. The state directory
 `~/.claude/claudemux`, the hook copy `~/.claude/hooks/claudemux-head` and the
 `@claudemux_*` tmux options keep their names: old and new heads share them during an
 upgrade.
