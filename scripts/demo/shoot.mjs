@@ -109,6 +109,13 @@ const shots = {
   // selected session.
   async lobby(browser) {
     await waitForPane('=switchboard:', 'deferred');
+    // The lobby refreshes its preview only while a client is on it, and a
+    // client here would be carried away by the conductor. Moving the
+    // selection loads the preview too.
+    tmux('send-keys', '-t', '=switchboard:', 'j');
+    await sleep(400);
+    tmux('send-keys', '-t', '=switchboard:', 'k');
+    await waitForPane('=switchboard:', 'Do you want to proceed?');
     await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'lobby.png');
   },
   // A session's window: the head on top of its claude and shell panes.
