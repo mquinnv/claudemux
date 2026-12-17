@@ -67,9 +67,9 @@ func TestPollDoesNotAdoptASiblingsTranscriptWhileClaudeLeaves(t *testing.T) {
 	f := newHeldFixture(t)
 	f.mapPane(t, "%1", "78e1ad16")
 	f.mapPane(t, "%5", "70ced154")
-	f.record(t, "homelife-salesforce-2", "70ced154")
+	f.record(t, "acme-portal-2", "70ced154")
 	withHeldDirs(t, f)
-	hp := headPoll{ok: true, sessionName: "homelife-salesforce",
+	hp := headPoll{ok: true, sessionName: "acme-portal",
 		listing: "%0 @1 ondeck-head /p\n%1 @1 zsh /p\n"}
 	in := claudePollIn{follow: true, selfPane: "%0", paneDir: f.panes, lastPane: "%1",
 		jsonlPath: f.mine, projectsDir: f.projects}
@@ -170,13 +170,13 @@ func TestRestartRefusesAHeldConversation(t *testing.T) {
 	prev := liveHolderFn
 	liveHolderFn = func(id, self string) (string, error) {
 		if id == "70ced154" && self == "%0" {
-			return "homelife-salesforce-2", nil
+			return "acme-portal-2", nil
 		}
 		return "", nil
 	}
 	t.Cleanup(func() { liveHolderFn = prev })
 	msg := restartClaudeCmd(restartRequest{selfPane: "%0", resumeID: "70ced154"})().(claudeRestartMsg)
-	if !strings.Contains(msg.note, "homelife-salesforce-2") {
+	if !strings.Contains(msg.note, "acme-portal-2") {
 		t.Errorf("note = %q, want it to name the session holding the conversation", msg.note)
 	}
 }

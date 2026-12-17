@@ -289,6 +289,30 @@ func (e *modelGoneError) Notice() string {
 	return fmt.Sprintf("summary model %s is no longer offered; set summary.model: haiku in config.yml", e.model)
 }
 
+// summaryClientErrNotice is how many summary calls in a row must fail with a
+// client error before the head says so: one can be a blip, two of the same
+// kind are the setup.
+const summaryClientErrNotice = 2
+
+// summaryClientError reports whether err is the API refusing the request
+// itself (a 4xx other than a rate limit or a timeout), with the notice to
+// show for it. A gateway in front of the API (ANTHROPIC_BASE_URL) that does
+// not serve the tested model answers this way, with an error of its own that
+// modelNotFound cannot read as a shutdown, and summaries then never came
+// with nothing to say why.
+func summaryClientError(err error) (string, bool) {
+	var ae *anthropic.Error
+	if !errors.As(err, &ae) || ae.StatusCode < 400 || ae.StatusCode >= 500 ||
+		ae.StatusCode == 408 || ae.StatusCode == 429 {
+		return "", false
+	}
+	notice := fmt.Sprintf("summary calls are refused (HTTP %d", ae.StatusCode)
+	if d := apiErrorDetail(ae.RawJSON()); d != "" {
+		notice += ": " + d
+	}
+	return notice + "); check the API key, or set summary.model to a model your endpoint serves", true
+}
+
 // summaryModelRecord is a family's replacement, shared by every head.
 type summaryModelRecord struct {
 	// Tested is the version that was gone. A record only stands for the

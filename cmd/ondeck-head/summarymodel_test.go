@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
@@ -550,5 +551,45 @@ func TestAConfigNamingHaiku45KeepsIt(t *testing.T) {
 	}
 	if cfg.Summary.Model != "claude-haiku-4-5" {
 		t.Errorf("summary.model = %q, want claude-haiku-4-5 kept", cfg.Summary.Model)
+	}
+}
+
+// B4: a gateway that does not serve the tested model answers with its own
+// 4xx (here a 400 that names nothing), which is not a shutdown, so nothing
+// said why summaries never came. A second client error in a row puts a
+// notice in the head; one alone (a blip) does not; a summary clears it.
+func TestRepeatedClientErrorsShowANotice(t *testing.T) {
+	useFallbackStore(t)
+	api := newScriptedAPI(t)
+	api.messages = func(string) (int, string) {
+		return 400, `{"type":"error","error":{"type":"invalid_request_error","message":"unknown model on this gateway"}}`
+	}
+	_, err := summarizeOnce(t, api.summarizer("haiku"))
+	if err == nil {
+		t.Fatal("the gateway's 400 was not an error")
+	}
+	m := model{summarizing: true, firstPrompt: "fix it", lastPrompt: "go"}
+	next, _ := m.Update(summaryMsg{gen: m.summaryGen, err: err, at: time.Now()})
+	if n := next.(model).summaryNotice; n != "" {
+		t.Errorf("one client error already shows %q", n)
+	}
+	next, _ = next.(model).Update(summaryMsg{gen: m.summaryGen, err: err, at: time.Now()})
+	_, _, label, text := next.(model).promptRows()
+	if label != "note " || !strings.Contains(text, "400") || !strings.Contains(text, "summary.model") ||
+		!strings.Contains(text, "unknown model on this gateway") {
+		t.Errorf("bottom row = %q %q, want a notice naming the 400 and summary.model", label, text)
+	}
+	// Rate limits and timeouts are not the user's to fix.
+	m2 := model{summarizing: true}
+	for i := 0; i < 3; i++ {
+		m2v, _ := m2.Update(summaryMsg{gen: m2.summaryGen, err: &anthropic.Error{StatusCode: 429}, at: time.Now()})
+		m2 = m2v.(model)
+	}
+	if m2.summaryNotice != "" {
+		t.Errorf("429s show %q", m2.summaryNotice)
+	}
+	next, _ = next.(model).Update(summaryMsg{gen: m.summaryGen, summary: Summary{Topic: "t", Now: "n", Tab: "x"}, at: time.Now()})
+	if next.(model).summaryNotice != "" {
+		t.Error("notice outlived a successful summary")
 	}
 }

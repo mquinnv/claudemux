@@ -763,9 +763,15 @@ type model struct {
 	// handler turns it into a fresh call once summaryRetryFloor elapses.
 	summaryRetry bool
 	// summaryNotice is why summaries stopped when the fix is the user's: a
-	// pinned summary.model the API no longer serves. It takes the bottom
-	// context row on the keyless fallback, and a summary that lands clears it.
+	// pinned summary.model the API no longer serves, or calls the API (often
+	// a gateway that does not serve the model) keeps refusing with a client
+	// error. It takes the bottom context row on the keyless fallback, and a
+	// summary that lands clears it.
 	summaryNotice string
+	// summaryClientErrs counts summary calls in a row refused with a client
+	// error (summaryClientError); at summaryClientErrNotice it sets
+	// summaryNotice. A summary that lands resets it.
+	summaryClientErrs int
 	// lastSummaryEvents is how much transcript the last ISSUED call saw: the
 	// number of content events (see contentEvents) present at that moment.
 	// shouldSummarizeFromGrowth measures new content against it, so it is the
@@ -2547,6 +2553,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.noteTopic(msg.summary.Topic)
 			m.summaryRetry = false
 			m.summaryNotice = ""
+			m.summaryClientErrs = 0
 			m.summary = msg.summary
 			return m, m.tabCmdFor(msg.summary)
 		}
@@ -2571,6 +2578,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var gone *modelGoneError
 		if errors.As(msg.err, &gone) {
 			m.summaryNotice = gone.Notice()
+		} else if notice, ok := summaryClientError(msg.err); ok {
+			m.summaryClientErrs++
+			if m.summaryClientErrs >= summaryClientErrNotice {
+				m.summaryNotice = notice
+			}
 		}
 		if errors.Is(msg.err, errPlaceholderSummary) || errors.Is(msg.err, errModelRefused) || errors.Is(msg.err, errAnswerCutOff) {
 			m.summaryRetry = false

@@ -15,8 +15,8 @@ import (
 
 // A project directory under ~/.claude/projects is shared by every session
 // launched in that checkout, so "the newest transcript in the dir" is often
-// another session's. Seen 2026-12-17: homelife-salesforce and
-// homelife-salesforce-2 shared one. The first ended slowly, and while its
+// another session's. Seen 2026-12-17: acme-portal and
+// acme-portal-2 shared one. The first ended slowly, and while its
 // claude was on its way out its head adopted the second's transcript, then
 // showed that session's topic and state, wrote its id into its own session
 // record, and would have resumed it on `c`.

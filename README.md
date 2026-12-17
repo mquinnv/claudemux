@@ -1370,8 +1370,9 @@ keypress reads as **Tool: …** — busy — for as long as the dialog sits ther
 marks the moment a dialog is requested, and the head then checks the `claude` pane for the
 dialog itself, because nothing tells it when you answer: an approved command just starts
 running. While the dialog is on screen the head shows **Permission: _tool_**, and the
-switchboard shows **Awaiting** and treats the session as waiting. A dialog is picked up,
-and cleared, within a couple of seconds.
+switchboard shows **Awaiting** and treats the session as waiting. A dialog is picked up
+within a couple of seconds. Once you answer it, it clears within 3 seconds, or within 15
+if the dialog was up for more than 3 minutes.
 
 Two caveats. An Esc'd question can keep reading as **Asking** until you send the next
 prompt — nothing flushes to the transcript on Esc, so there's no signal available to clear
@@ -1892,6 +1893,11 @@ nothing.
   the current one. It needs a terminal.
 
 An approval covers those exact values: change, add or remove one and ondeck asks again.
+It covers the text of the command, not what the command runs. If you approve
+`shell_command: ./dev.sh`, the project's `dev.sh` runs at every launch, whatever the
+repository later puts in it: a pull or a branch switch can change it without a new
+question. Approve a script in a repository you do not control only as far as you
+trust its next commit.
 A repository's main checkout and its worktrees share one approval. A subdirectory with
 its own project file gets its own. Approvals are kept in
 `~/.claude/claudemux/approved-projects.json`. `launch.shell_command` in your own
@@ -2325,7 +2331,7 @@ each only when that feature is in use:
 
 ## Billing
 
-Three things in ondeck are **calls to the Anthropic API, made with your own
+Four things in ondeck are **calls to the Anthropic API, made with your own
 `ANTHROPIC_API_KEY` and billed to your account**. Nothing else ondeck does is billed:
 the `claude` process behind the per-model weekly meters sends no message and runs no
 inference (it does cost ~2.2s and one firing of your `SessionStart` hooks per poll; see
@@ -2383,6 +2389,11 @@ A full model id is used exactly as written and never changes by itself, not even
 shutdown. When Anthropic shuts that version down, summaries stop, and the status pane
 and the phone remote show a notice naming the model and the fix (`summary.model:
 haiku`). A config that names `claude-haiku-4-5` keeps Haiku 4.5 until you change it.
+
+Behind a gateway (`ANTHROPIC_BASE_URL`), `haiku` still means `claude-haiku-5-5`, and a
+gateway that does not serve that model refuses every call. After two refused calls in a
+row the status pane shows the error the gateway gave. Set `summary.model` to a model id
+the gateway serves.
 
 To see how two models compare on your own sessions before you switch, run
 `scripts/compare-summary-models` from a checkout (it needs Go). It sends parts of your
