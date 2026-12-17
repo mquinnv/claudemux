@@ -32,8 +32,11 @@ jobs:
         run: |
           set -euo pipefail
           go version
+          # Built for the runner first: go run under GOOS=darwin would build a
+          # scanner the runner cannot execute.
+          GOBIN="$RUNNER_TEMP" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           for os in darwin linux; do
-            GOOS="$os" go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+            GOOS="$os" "$RUNNER_TEMP/govulncheck" ./...
           done
 
       - name: Build every platform
