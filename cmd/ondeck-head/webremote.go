@@ -952,14 +952,21 @@ type remoteTranscriptView struct {
 // turns often put it more than 200 events back.
 const webRemoteTranscriptEvents = 800
 
-// readRemoteTranscript reads the transcript at path once, seeded from its end.
-func readRemoteTranscript(path string) remoteTranscriptView {
+// readRemoteTranscriptN reads the transcript at path once, seeded from its
+// end, keeping its last n events. remoteTranscriptTails gives the same view
+// without re-reading the file on every change.
+func readRemoteTranscriptN(path string, n int) remoteTranscriptView {
 	r := newEventReader(path)
-	r.SeedFromEnd(webRemoteTranscriptEvents)
+	r.SeedFromEnd(n)
 	events, err := r.Seeded()
 	if err != nil {
 		return remoteTranscriptView{}
 	}
+	return remoteViewOf(events)
+}
+
+// remoteViewOf is the session view of a transcript's last events.
+func remoteViewOf(events []Event) remoteTranscriptView {
 	v := remoteTranscriptView{Context: remoteContext(events)}
 	for i := len(events) - 1; i >= 0; i-- {
 		if mainChainText(events[i]) {
@@ -968,6 +975,132 @@ func readRemoteTranscript(path string) remoteTranscriptView {
 		}
 	}
 	return v
+}
+
+// remoteTranscriptTails keeps a reader per transcript the web remote shows, so
+// a page polling a busy session costs a read of what was appended, not of the
+// whole file (which runs to hundreds of megabytes). The view is what
+// readRemoteTranscriptN gives over the same file.
+//
+//   - A transcript that shrank, or a different file now at the path, is read
+//     again from the start.
+//   - One nobody has asked about for remoteTailIdle is let go, as is one that
+//     is gone, and at most remoteTailMax are held: the least recently used
+//     goes first.
+type remoteTranscriptTails struct {
+	n   int // events kept per transcript
+	now func() time.Time
+
+	mu    sync.Mutex
+	m     map[string]*remoteTail
+	seeds int // full reads, for tests
+}
+
+type remoteTail struct {
+	mu     sync.Mutex
+	r      *EventReader
+	fi     os.FileInfo
+	events []Event
+	used   time.Time // under remoteTranscriptTails.mu
+}
+
+const (
+	remoteTailIdle = 10 * time.Minute
+	remoteTailMax  = 16
+)
+
+func newRemoteTranscriptTails(n int) *remoteTranscriptTails {
+	return &remoteTranscriptTails{n: n, now: time.Now, m: map[string]*remoteTail{}}
+}
+
+func (t *remoteTranscriptTails) view(path string) remoteTranscriptView {
+	fi, err := os.Stat(path)
+	now := t.now()
+	t.mu.Lock()
+	t.evictLocked(now)
+	if err != nil {
+		delete(t.m, path)
+		t.mu.Unlock()
+		return remoteTranscriptView{}
+	}
+	e, ok := t.m[path]
+	if !ok {
+		e = &remoteTail{}
+		t.m[path] = e
+		t.capLocked(path)
+	}
+	e.used = now
+	t.mu.Unlock()
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	fresh := e.r == nil || !os.SameFile(e.fi, fi) || fi.Size() < e.r.offset
+	if !fresh {
+		more, err := e.r.Tail()
+		if err != nil {
+			fresh = true
+		} else if len(more) > 0 {
+			e.events = append(e.events, more...)
+			if len(e.events) > 2*t.n {
+				e.events = slices.Clone(e.events[len(e.events)-t.n:])
+			}
+		}
+	}
+	if fresh {
+		r := newEventReader(path)
+		r.SeedFromEnd(t.n)
+		events, err := r.Seeded()
+		t.mu.Lock()
+		t.seeds++
+		t.mu.Unlock()
+		if err != nil {
+			e.r, e.events = nil, nil
+			return remoteTranscriptView{}
+		}
+		e.r, e.events = r, events
+	}
+	e.fi = fi
+	events := e.events
+	if len(events) > t.n {
+		events = events[len(events)-t.n:]
+	}
+	return remoteViewOf(events)
+}
+
+// evictLocked lets go of the transcripts nobody asked about lately.
+func (t *remoteTranscriptTails) evictLocked(now time.Time) {
+	for p, e := range t.m {
+		if now.Sub(e.used) >= remoteTailIdle {
+			delete(t.m, p)
+		}
+	}
+}
+
+// capLocked drops the least recently used transcripts other than keep while
+// more than remoteTailMax are held.
+func (t *remoteTranscriptTails) capLocked(keep string) {
+	for len(t.m) > remoteTailMax {
+		oldest, at := "", time.Time{}
+		for p, e := range t.m {
+			if p != keep && (oldest == "" || e.used.Before(at)) {
+				oldest, at = p, e.used
+			}
+		}
+		delete(t.m, oldest)
+	}
+}
+
+func (t *remoteTranscriptTails) holds(path string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, ok := t.m[path]
+	return ok
+}
+
+func (t *remoteTranscriptTails) count() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.m)
 }
 
 // remoteTranscriptCache keeps the view per transcript, keyed by the file's
@@ -1006,9 +1139,10 @@ func (c *remoteTranscriptCache) get(path string) remoteTranscriptView {
 }
 
 // webRemoteTranscript finds a pane's transcript the way the glasses remote
-// does and reads it, cached on the file's size and mtime.
+// does and reads it, cached on the file's size and mtime, and tailed when it
+// grows.
 func webRemoteTranscript() func(pane string) remoteTranscriptView {
-	cache := &remoteTranscriptCache{read: readRemoteTranscript}
+	cache := &remoteTranscriptCache{read: newRemoteTranscriptTails(webRemoteTranscriptEvents).view}
 	return func(pane string) remoteTranscriptView {
 		path, ok := remoteTranscriptPath(paneMapDir(), claudeProjectsPath(), pane)
 		if !ok {
