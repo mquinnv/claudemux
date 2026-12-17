@@ -9,41 +9,30 @@ Before posting, check:
   is rewritten.
 - That the review rounds were all run by separate Claude agents (pr-loop and the
   subagent-driven reviews). The commit messages say "review findings", not who reviewed.
-- Post with the arrival screenshot (docs/screenshots/arrival.png) if the subreddit
-  allows an image.
-- The word limit (350) counts everything from the title down. It is 350 words now.
+- Attach lobby.png, arrival.png and remote-phone.png from docs/screenshots, in that order.
+- It is 392 words, title included.
 -->
 
-# ondeck for Claude Code: your terminal goes to the next session that needs you
+# ondeck for Claude Code: go straight to the next session that needs you, from your terminal, phone, browser or smart glasses
 
-Most tools for running many Claude Code sessions show you a list, and you go and look.
-The popular ones I checked notify you or give you a key to press. ondeck moves your
-terminal for you. When a session needs you, you land in it. Answer, and you land in the
-next one, in a fixed order: sessions you marked first, then ones finishing up, then the
-longest waiting. Move yourself and it stops until you are back in the lobby.
+Most tools for running many Claude Code sessions show you a list, and you go and look. The popular ones I checked notify you or give you a key to press. **ondeck moves your terminal for you.** When a session needs you, you land in it. Answer, and you land in the next one, in a fixed order: sessions you marked first, then ones finishing up, then the longest waiting. Move yourself and it stops until you are back in the lobby.
 
-Each session is a tmux workspace with Claude, a shell and a status bar. One lobby
-watches them all.
+Each session is a tmux workspace with Claude, a shell and a status bar. One lobby watches them all.
 
-- Defer takes a blocked session out of the queue. Link it to another session and it
-  clears itself when that one is done, nudges Claude, and wakes the session if it was
-  asleep.
-- The terminal, a phone, a desktop browser and Even G2 glasses walk the same queue,
-  served by the lobby over your tailnet, with no relay.
+* **Defer** takes a blocked session out of the queue. Link it to another session and it clears itself when that one is done, nudges Claude, and wakes the session if it was asleep.
+* **The terminal, a phone, a desktop browser and Even G2 glasses** walk the same queue, served by the lobby over your tailnet, with no relay.
+* **Work and personal Claude accounts** run side by side, with usage meters for each. When your default account hits its limit, new sessions from the picker start on one that still has room.
 
-When to use something else: for a few sessions, Claude Code's own agent view may be
-enough. ondeck needs tmux on macOS, Linux or WSL2, it only runs Claude, and there is no
-native phone app or push notification.
+## When to use something else
 
-How Claude helped: I built it with Claude Code, and I pretty much never run Claude Code
-outside it anymore. Since the first commit on July 14 there have been more than 850
-commits, and Claude is co-author on more than 650. Bigger features started as a
-design written with Claude (more than 35 specs and 40 plans are in the repo), then a
-plan carried out task by task. Most plans have Claude write the failing test first, and
-separate Claude agents review the work: more than 75 commits fix what those reviews
-found. The idea was mine, and I have directed what it does as it has grown.
+For a few sessions, Claude Code's own agent view may be enough. ondeck needs tmux on macOS, Linux or WSL2, it only runs Claude, and there is no native phone app or push notification.
 
-It is free and open source (MIT). The optional one-line summaries call the Anthropic API
-with your own key, so those bill your account.
+## How Claude helped
 
-https://github.com/mquinnv/ondeck
+I built it with Claude Code, and I pretty much never run Claude Code outside it anymore. Since the first commit on July 14 there have been more than 850 commits, and Claude is co-author on more than 650. Bigger features started as a design written with Claude (more than 35 specs and 40 plans are in the repo), then a plan carried out task by task. Most plans have Claude write the failing test first, and separate Claude agents review the work: more than 75 commits fix what those reviews found. The idea was mine, and I have directed what it does as it has grown.
+
+## Free and open source (MIT)
+
+The optional one-line summaries call the Anthropic API with your own key, so those bill your account.
+
+**GitHub:** [github.com/mquinnv/ondeck](https://github.com/mquinnv/ondeck)
