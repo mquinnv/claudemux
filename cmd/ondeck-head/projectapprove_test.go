@@ -328,3 +328,25 @@ func TestApprovalSharedByWorktreesOnlyForTheSameValues(t *testing.T) {
 		t.Error("worktree with different values is approved")
 	}
 }
+
+// Every invisible or direction-changing character is escaped, so none can
+// hide or reorder part of a value in the prompt.
+func TestVisibleTextEscapesInvisibleCharacters(t *testing.T) {
+	var set []rune
+	set = append(set, 0x061c, 0xfeff)
+	for r := rune(0x200b); r <= 0x200f; r++ {
+		set = append(set, r)
+	}
+	for r := rune(0x2028); r <= 0x202e; r++ {
+		set = append(set, r)
+	}
+	for r := rune(0x2060); r <= 0x2069; r++ {
+		set = append(set, r)
+	}
+	for _, r := range set {
+		got := visibleText("a" + string(r) + "b")
+		if strings.ContainsRune(got, r) {
+			t.Errorf("U+%04X passes through: %q", r, got)
+		}
+	}
+}

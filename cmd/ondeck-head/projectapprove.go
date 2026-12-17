@@ -356,7 +356,7 @@ func saveApproval(key string, v projectValues) error {
 // visibleText makes s safe to show in a terminal and impossible to misread:
 // control characters, invisible format characters (bidi overrides,
 // zero-width spaces), other non-printing runes and bytes that are not UTF-8
-// are written as \r, \x1b, ‮ and so on. When anything had to be written
+// are written as \r, \x1b, \u202e and so on. When anything had to be written
 // that way, backslashes are doubled too, so the escaped text cannot be
 // mistaken for a value that really contains "\x1b". A value with nothing to
 // hide is shown exactly as it is.
