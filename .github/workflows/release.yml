@@ -11,11 +11,30 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to commit SHAs (a tag can be moved); the comment
+      # is the release the SHA was taken from.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      # The newest 1.26 patch, never older than go.mod's toolchain line. No
+      # module cache: a release builds from what go.sum pins, nothing a
+      # cache from another run could have left behind.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.26'
+          check-latest: true
+          cache: false
+
+      # A known vulnerability in code the binary calls fails the release.
+      # The version is pinned and checked against the Go checksum database.
+      - name: govulncheck
+        run: |
+          set -euo pipefail
+          go version
+          for os in darwin linux; do
+            GOOS="$os" go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+          done
 
       - name: Build every platform
         env:
