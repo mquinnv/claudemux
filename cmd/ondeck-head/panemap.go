@@ -377,7 +377,7 @@ func bindCandidates(candidates []string, paths map[string]string, dir, projectsD
 		if !ok {
 			continue
 		}
-		transcript, found := transcriptForSession(projectsDir, rec.SessionID)
+		transcript, found := transcripts.find(projectsDir, rec.SessionID, rec.TranscriptPath)
 		if !found {
 			transcript = waitingTranscript(filepath.Dir(rec.TranscriptPath))
 		}

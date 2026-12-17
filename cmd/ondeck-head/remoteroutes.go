@@ -596,7 +596,7 @@ func gatherRemote(sess swSession, lastText func(path string) string) (remoteInpu
 // own path is the fallback.
 func remoteTranscriptPath(dir, projectsDir, pane string) (string, bool) {
 	if id, ok := readPaneSession(dir, pane); ok {
-		if path, found := transcriptForSession(projectsDir, id); found {
+		if path, found := transcripts.find(projectsDir, id, ""); found {
 			return path, true
 		}
 	}

@@ -49,20 +49,35 @@ func findMostRecentSession(entries []sessionEntry) string {
 }
 
 // newestByModTime returns the most-recently-modified path from matches, sorting
-// the slice in place. ok is false for an empty slice. A path that can't be
-// stat'd sorts as not-newer, so it never wins over a readable file.
+// the slice in place, newest first. ok is false for an empty slice. A path that
+// can't be stat'd sorts after every readable file, so it never wins over one.
+// Each file is stat'd once.
 func newestByModTime(matches []string) (string, bool) {
 	if len(matches) == 0 {
 		return "", false
 	}
-	sort.Slice(matches, func(i, j int) bool {
-		infoI, errI := os.Stat(matches[i])
-		infoJ, errJ := os.Stat(matches[j])
-		if errI != nil || errJ != nil {
-			return false
+	type entry struct {
+		path string
+		mod  time.Time
+		ok   bool
+	}
+	entries := make([]entry, len(matches))
+	for i, p := range matches {
+		entries[i].path = p
+		if info, err := lookupStat(p); err == nil {
+			entries[i].mod, entries[i].ok = info.ModTime(), true
 		}
-		return infoI.ModTime().After(infoJ.ModTime())
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if a.ok != b.ok {
+			return a.ok
+		}
+		return a.ok && a.mod.After(b.mod)
 	})
+	for i, e := range entries {
+		matches[i] = e.path
+	}
 	return matches[0], true
 }
 

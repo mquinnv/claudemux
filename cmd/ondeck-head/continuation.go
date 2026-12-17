@@ -21,9 +21,9 @@ import (
 //
 // The harness's own record is the fix: whichever path the pane map (or the
 // current binding) names, resolve it through the recorded successors before
-// deciding whether to rotate. followContinuation finds the successor via
-// transcriptForSession, which globs projectsDir/*/<id>.jsonl across every
-// project dir — deliberately, so the fork's transcript resolves even when a
+// deciding whether to rotate. followContinuation finds the successor the way
+// transcriptForSession does, by projectsDir/*/<id>.jsonl across every project
+// dir (remembered between ticks: see transcriptlookup.go) — deliberately, so the fork's transcript resolves even when a
 // worktree move also lands it under a different project dir than the parked
 // session's. The successor must exist on disk AND hold a conversation; until
 // it does, the head stays on the old file (its last verdict is still the
@@ -112,7 +112,7 @@ func followContinuation(path string, superseded map[string]string, projectsDir s
 		if !ok {
 			return path
 		}
-		resolved, found := transcriptForSession(projectsDir, next)
+		resolved, found := transcripts.find(projectsDir, next, "")
 		if !found || !transcriptHasConversation(resolved) {
 			return path
 		}
