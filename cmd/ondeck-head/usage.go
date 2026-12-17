@@ -481,7 +481,7 @@ func usageBackoffActive(path string, now time.Time) bool {
 // written we are no worse off than before it existed.
 func markUsageFailure(path string, now time.Time) {
 	marker := usageFailMarkerPath(path)
-	f, err := os.OpenFile(marker, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	f, err := os.OpenFile(marker, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return
 	}
@@ -503,7 +503,7 @@ func clearUsageFailure(path string) { _ = os.Remove(usageFailMarkerPath(path)) }
 // spawning anything.
 func refreshUsageCache(ctx context.Context, path, claudeBin, configDir string, now time.Time) (PlanUsage, error) {
 	lock := path + ".lock"
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return PlanUsage{}, err
 	}
 	// Checked BEFORE the lock, deliberately: the panes this has to hold back
@@ -515,7 +515,7 @@ func refreshUsageCache(ctx context.Context, path, claudeBin, configDir string, n
 		cached, _ := readUsageCache(path, now)
 		return cached, nil
 	}
-	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		// Someone else holds it — unless they crashed and left it behind.
 		if st, statErr := os.Stat(lock); statErr == nil && now.Sub(st.ModTime()) > usageLockStale {

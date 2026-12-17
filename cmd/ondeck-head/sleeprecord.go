@@ -51,7 +51,7 @@ func writeSleepRecord(dir string, r sleepRecord) error {
 	if dir == "" {
 		return fmt.Errorf("no sleep record dir")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	data, err := json.Marshal(r)
@@ -60,7 +60,7 @@ func writeSleepRecord(dir string, r sleepRecord) error {
 	}
 	path := sessionRecordFile(dir, r.SessionName)
 	tmp := fmt.Sprintf("%s.tmp.%d", path, os.Getpid())
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {

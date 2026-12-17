@@ -142,6 +142,9 @@ func runHookEnsure(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "ondeck: resolving home dir: %v\n", err)
 		return 4
 	}
+	// Never fails the ensure: a mode that cannot be changed costs privacy
+	// that older versions never had either, not the hooks.
+	tightenStateDir(filepath.Join(home, ".claude", "claudemux"))
 	if err := installSkills(filepath.Join(home, ".claude")); err != nil {
 		fmt.Fprintf(stderr, "ondeck: installing skills: %v\n", err)
 		rc = 4
@@ -563,4 +566,28 @@ func setStatusLine(settings map[string]any, command string, stderr io.Writer, le
 	existing["type"] = "command"
 	existing["command"] = command
 	return true
+}
+
+// tightenStateDir makes the state directory the user's alone, as every writer
+// now creates it: directories 0700, regular files 0600. Versions before 2.0.1
+// made them 0755 and 0644, so this runs on every `hook ensure` (every launch),
+// changing only what is still open. A symlink is neither followed nor
+// changed, and a missing directory is nothing to do. Errors are ignored.
+func tightenStateDir(root string) {
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		want := os.FileMode(0o600)
+		switch {
+		case d.IsDir():
+			want = 0o700
+		case !d.Type().IsRegular():
+			return nil
+		}
+		if info, err := d.Info(); err == nil && info.Mode().Perm() != want && info.Mode().Perm()&0o077 != 0 {
+			os.Chmod(p, want)
+		}
+		return nil
+	})
 }

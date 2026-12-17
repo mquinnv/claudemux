@@ -91,10 +91,10 @@ func writeConductHandoff(path string, c conductor, standby bool, now time.Time) 
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0o644)
+	return os.WriteFile(path, b, 0o600)
 }
 
 // readConductHandoff consumes the file: it is removed whether or not it was

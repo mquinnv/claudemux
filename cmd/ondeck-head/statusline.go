@@ -182,7 +182,7 @@ func mergeRateLimitWrite(prev *rawRateLimitsFile, in rawRateLimitsFile, now time
 // writeJSONAtomic marshals v and installs it at path via a temp file and
 // rename, so a head reading the cache mid-write never sees a partial file.
 func writeJSONAtomic(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	blob, err := json.Marshal(v)

@@ -150,10 +150,10 @@ func syncMCP(srcJSON, dstJSON, statePath string) (added, removed []string, err e
 	}
 	sort.Strings(names)
 	sb, _ := json.Marshal(names)
-	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(statePath), 0o700); err != nil {
 		return added, removed, err
 	}
-	if err := atomicWrite(statePath, sb, 0o644); err != nil {
+	if err := atomicWrite(statePath, sb, 0o600); err != nil {
 		return added, removed, err
 	}
 	return added, removed, nil

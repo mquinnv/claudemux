@@ -106,7 +106,7 @@ func writeSessionRecordAt(dir, path string, r sessionRecord) error {
 	if dir == "" {
 		return fmt.Errorf("no session record dir")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	data, err := json.Marshal(r)
@@ -127,7 +127,7 @@ func writeSessionRecordAt(dir, path string, r sessionRecord) error {
 		werr = cerr
 	}
 	if werr == nil {
-		werr = os.Chmod(tmp, 0o644)
+		werr = os.Chmod(tmp, 0o600)
 	}
 	if werr != nil {
 		_ = os.Remove(tmp)
@@ -217,7 +217,7 @@ func pruneSessionRecords(dir string, now time.Time, maxAge time.Duration) {
 // A move that fails is reported but does not stop the rest.
 func archiveSessionRecords(dir string, cutoff int64, paths []string) error {
 	dest := filepath.Join(dir, fmt.Sprintf("restored-%d", cutoff))
-	if err := os.MkdirAll(dest, 0o755); err != nil {
+	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return err
 	}
 	var firstErr error

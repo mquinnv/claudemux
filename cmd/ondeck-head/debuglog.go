@@ -40,7 +40,7 @@ func teardownLogf(format string, args ...any) {
 		if path == "" {
 			return
 		}
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		f, err := openTeardownLog(path)
 		if err != nil {
 			return
 		}
@@ -53,6 +53,21 @@ func teardownLogf(format string, args ...any) {
 	defer teardownLogMu.Unlock()
 	fmt.Fprintf(teardownLogFile, "%s %s\n",
 		time.Now().Format("15:04:05.000"), fmt.Sprintf(format, args...))
+}
+
+// openTeardownLog opens the teardown log for appending, private to the user:
+// it records session names and paths.
+func openTeardownLog(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	// A log made 0644 by an older version is tightened too, but only a
+	// regular file: the path is the user's to choose, and may be a tty.
+	if st, err := f.Stat(); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o077 != 0 {
+		f.Chmod(0o600)
+	}
+	return f, nil
 }
 
 // warnLogName is the always-on warning log, kept in the state dir
@@ -178,11 +193,11 @@ func warnLogf(format string, args ...any) {
 			}
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		teardownLogf("warnLogf: creating %s failed: %v", filepath.Dir(path), err)
 		return
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		teardownLogf("warnLogf: opening %s failed: %v", path, err)
 		return

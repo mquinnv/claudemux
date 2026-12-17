@@ -176,7 +176,7 @@ func marshalJQ(v any, indent bool) ([]byte, error) {
 // same way.
 func writeHookFile(path string, blob []byte) error {
 	tmp := path + ".tmp." + strconv.Itoa(os.Getpid())
-	if err := os.WriteFile(tmp, blob, 0o644); err != nil {
+	if err := os.WriteFile(tmp, blob, 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -231,7 +231,7 @@ func runHookMap(stdin io.Reader, _, stderr io.Writer, getenv func(string) string
 		return 1
 	}
 	dir := filepath.Join(state, "panes")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fmt.Fprintf(stderr, "ondeck hook map: %v\n", err)
 		return 1
 	}
@@ -372,7 +372,7 @@ func runHookAsk(stdin io.Reader, _, stderr io.Writer, getenv func(string) string
 	writeMarker := func(path string, v any) int {
 		blob, err := marshalJQ(v, true)
 		if err == nil {
-			err = os.MkdirAll(dir, 0o755)
+			err = os.MkdirAll(dir, 0o700)
 		}
 		if err == nil {
 			err = writeHookFile(path, blob)
@@ -530,7 +530,7 @@ func runHookWorktree(stdin io.Reader, stdout, _ io.Writer, getenv func(string) s
 	sid, _ := payloadText(obj, "session_id")
 	if state, err := claudemuxStateDir(); err == nil && safeSessionFilename(sid) {
 		asksDir := filepath.Join(state, "worktree-asks")
-		_ = os.MkdirAll(asksDir, 0o755)
+		_ = os.MkdirAll(asksDir, 0o700)
 		// Prune counters for sessions that ended days ago, the same way the
 		// pane map prunes its own files — this directory must not grow
 		// without bound.
@@ -553,7 +553,7 @@ func runHookWorktree(stdin io.Reader, stdout, _ io.Writer, getenv func(string) s
 		if asked >= worktreeAskCap {
 			return 0
 		}
-		_ = os.WriteFile(counter, []byte(strconv.Itoa(asked+1)), 0o644)
+		_ = os.WriteFile(counter, []byte(strconv.Itoa(asked+1)), 0o600)
 	}
 
 	io.WriteString(stdout, worktreeInstruction)
