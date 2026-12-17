@@ -370,3 +370,27 @@ func TestHeadGitStatusRefusesRepoLFSExtensions(t *testing.T) {
 		t.Errorf("the user's own lfs.extension refused: %v", err)
 	}
 }
+
+// git keeps the case of a quoted subsection, so `[lfs "Extension.x"]` is the
+// key lfs.Extension.x.clean, which git-lfs still reads as an extension.
+func TestHeadGitStatusRefusesRepoLFSExtensionsInAnyCase(t *testing.T) {
+	dir, _ := hostileRepo(t)
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(global, []byte("[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	f, err := os.OpenFile(filepath.Join(dir, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("[lfs \"Extension.x\"]\n\tclean = touch /nonexistent/x\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := gitStatusCmd(ctx, dir); err == nil {
+		t.Error("gitStatusCmd ran with lfs.Extension.x defined by the repository")
+	}
+}

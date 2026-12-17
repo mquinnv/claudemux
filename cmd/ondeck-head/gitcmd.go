@@ -135,7 +135,7 @@ var errRepoLFSExtension = errors.New("repository config defines a git-lfs extens
 // defines a git-lfs extension is refused outright (errRepoLFSExtension).
 func repoFilterOverrides(ctx context.Context, dir string) ([]string, error) {
 	out, err := gitCmd(ctx, dir, "config", "-z", "--show-scope", "--name-only",
-		"--get-regexp", `^(filter|lfs\.extension)\.`).Output()
+		"--get-regexp", `^(filter|lfs)\.`).Output()
 	if err != nil {
 		var exit *exec.ExitError
 		// 1 is "nothing matched".
@@ -154,7 +154,9 @@ func repoFilterOverrides(ctx context.Context, dir string) ([]string, error) {
 		if trustedConfigScopes[scope] {
 			continue
 		}
-		if strings.HasPrefix(key, "lfs.extension.") {
+		// git keeps a quoted subsection's case (`[lfs "Extension.x"]` is
+		// lfs.Extension.x.clean), and git-lfs still reads it as an extension.
+		if strings.HasPrefix(strings.ToLower(key), "lfs.extension.") {
 			return nil, errRepoLFSExtension
 		}
 		rest, ok := strings.CutPrefix(key, "filter.")
