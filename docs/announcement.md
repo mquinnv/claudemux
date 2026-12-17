@@ -9,11 +9,11 @@ Before posting, check:
   is rewritten.
 - That the review rounds were all run by separate Claude agents (pr-loop and the
   subagent-driven reviews). The commit messages say "review findings", not who reviewed.
-- Attach lobby.png, arrival.png, remote-phone.png, web-status.png and lobby-light.png from docs/screenshots, in that order.
-- It is 490 words, title included.
+- Attach lobby.png, lobby-light.png, arrival.png, remote-phone.png and web-status.png from docs/screenshots, in that order.
+- It is 492 words, title included.
 -->
 
-# ondeck for Claude Code: go straight to the next session that needs you, from your terminal, phone, browser or smart glasses
+# ondeck (free, open source): go straight to the next Claude Code session that needs you, from your terminal, phone, browser or smart glasses
 
 Most tools for running many Claude Code sessions show you a list, and you go and look. The popular ones I checked notify you or give you a key to press. **ondeck moves your terminal for you.** When a session needs you, you land in it. Answer, and you land in the next one, in a fixed order: sessions you marked first, then ones finishing up, then the longest waiting. Move yourself and it stops until you are back in the lobby.
 
