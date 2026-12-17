@@ -157,8 +157,8 @@ func TestHeadGitRunsNothingFromRepoConfig(t *testing.T) {
 	_ = worktreeIsGone(ctx, filepath.Join(dir, "elsewhere"), dir)
 	_ = resolveLinkedWorktreeRoots(dir)
 	_ = resolveGitWorktreeName(dir)
-	if o := gitOrigin(ctx, dir); !strings.Contains(o, "example.invalid") {
-		t.Errorf("gitOrigin = %q", o)
+	if o, err := gitOrigin(ctx, dir); err != nil || !strings.Contains(o, "example.invalid") {
+		t.Errorf("gitOrigin = %q, %v", o, err)
 	}
 	if got := ranFromRepo(t, marks); len(got) > 0 {
 		t.Errorf("head git ran the repository's commands: %v", got)
@@ -313,7 +313,7 @@ func TestHeadGitNeverLazyFetches(t *testing.T) {
 	_ = worktreeIsGone(ctx, filepath.Join(dir, "elsewhere"), dir)
 	_ = resolveLinkedWorktreeRoots(dir)
 	_ = resolveGitWorktreeName(dir)
-	_ = gitOrigin(ctx, dir)
+	_, _ = gitOrigin(ctx, dir)
 	if got := ranFromRepo(t, marks); len(got) > 0 {
 		t.Errorf("head git ran the repository's commands: %v", got)
 	}

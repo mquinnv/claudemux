@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +36,7 @@ func fakePrivacy(orgs []string, paths, origins map[string]string, private map[st
 	calls := 0
 	p := newWebPrivacy(orgs)
 	p.listSessions = func(context.Context) (map[string]string, error) { return paths, nil }
-	p.originOf = func(_ context.Context, dir string) string { return origins[dir] }
+	p.originOf = func(_ context.Context, dir string) (string, error) { return origins[dir], nil }
 	p.isPrivate = func(_ context.Context, owner, repo string) (bool, error) {
 		calls++
 		k := owner + "/" + repo
@@ -219,5 +222,45 @@ func TestWebViewMeterAndModelFields(t *testing.T) {
 	}
 	if s.Model != "opus 5.5" {
 		t.Errorf("model = %q, want %q", s.Model, "opus 5.5")
+	}
+}
+
+// TestWebPrivacyHidesWhenGitCannotAnswer: with the real gitOrigin, only git
+// saying "not a repository" or "no such remote" shows a session as having no
+// origin. Any other failure (a missing directory, a bare repository git will
+// not open, no git at all) hides it, since a listed owner's private repository
+// may be behind it.
+func TestWebPrivacyHidesWhenGitCannotAnswer(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root := t.TempDir()
+	plain := filepath.Join(root, "plain")
+	noRemote := filepath.Join(root, "noremote")
+	bare := filepath.Join(root, "bare.git")
+	for _, args := range [][]string{{"init", "-q", noRemote}, {"init", "-q", "--bare", bare}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	if err := os.Mkdir(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := newWebPrivacy([]string{"someorg"})
+	p.isPrivate = func(context.Context, string, string) (bool, error) { return true, nil }
+	ctx := context.Background()
+	for dir, want := range map[string]bool{
+		plain:                          false,
+		noRemote:                       false,
+		bare:                           true,
+		filepath.Join(root, "missing"): true,
+		"":                             true,
+	} {
+		if got := p.hide(ctx, dir); got != want {
+			t.Errorf("hide(%q) = %v, want %v", dir, got, want)
+		}
+	}
+	t.Setenv("PATH", t.TempDir())
+	if !p.hide(ctx, noRemote) {
+		t.Error("with no git on PATH, hide = false, want true")
 	}
 }

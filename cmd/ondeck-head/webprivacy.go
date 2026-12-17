@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -64,7 +66,7 @@ type webPrivacy struct {
 
 	// Seams for tests.
 	listSessions func(ctx context.Context) (map[string]string, error) // name → path
-	originOf     func(ctx context.Context, dir string) string
+	originOf     func(ctx context.Context, dir string) (string, error)
 	isPrivate    func(ctx context.Context, owner, repo string) (bool, error)
 	now          func() time.Time
 	listSleepers func() map[string]string // name → launch dir, from the sleep records
@@ -256,7 +258,12 @@ func (p *webPrivacy) pass() {
 
 // hide decides one directory, failing closed for listed owners.
 func (p *webPrivacy) hide(ctx context.Context, dir string) bool {
-	owner, repo, ok := parseGitHubOrigin(p.originOf(ctx, dir))
+	origin, err := p.originOf(ctx, dir)
+	if err != nil {
+		teardownLogf("web: privacy filter could not read the origin of %s, hiding it: %v", dir, err)
+		return true
+	}
+	owner, repo, ok := parseGitHubOrigin(origin)
 	if !ok || !p.orgs[strings.ToLower(owner)] {
 		return false
 	}
@@ -309,15 +316,32 @@ func isDir(dir string) bool {
 	return err == nil && fi.IsDir()
 }
 
-func gitOrigin(ctx context.Context, dir string) string {
+// gitOrigin returns dir's origin URL. "" with no error means git clearly
+// said there is none: dir is in no repository, or the repository has no
+// origin. Every other failure (no directory, a repository git refuses to
+// open, a timeout, no git) is an error, and the caller must not take it for
+// "no origin": a listed owner's private repository may be behind it.
+func gitOrigin(ctx context.Context, dir string) (string, error) {
 	if dir == "" {
-		return ""
+		return "", errors.New("no directory")
 	}
-	out, err := gitCmd(ctx, dir, "remote", "get-url", "origin").Output()
+	cmd := gitCmd(ctx, dir, "remote", "get-url", "origin")
+	// The verdicts below are read off stderr, so pin the language.
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	out, err := cmd.Output()
 	if err != nil {
-		return ""
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && ctx.Err() == nil {
+			if exit.ExitCode() == 128 && bytes.Contains(exit.Stderr, []byte(gitNoRepoMessage)) {
+				return "", nil
+			}
+			if exit.ExitCode() == 2 && bytes.Contains(exit.Stderr, []byte("No such remote")) {
+				return "", nil
+			}
+		}
+		return "", fmt.Errorf("git remote get-url: %w", err)
 	}
-	return string(out)
+	return string(out), nil
 }
 
 var webVisClient = &http.Client{Timeout: 10 * time.Second}
