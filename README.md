@@ -5,7 +5,22 @@ ondeck takes you there. When a session needs you, your terminal moves to it. Ans
 and it moves to the next.
 
 Each session runs in its own tmux workspace: Claude, a shell, and a status bar above
-them. One lobby watches them all and keeps the queue.
+them. One lobby watches them all and keeps the queue. It needs tmux and Claude Code,
+on macOS, Linux or Windows through WSL2. [Install](#install) also covers the shell
+installer and building from source.
+
+```bash
+brew install mquinnv/tap/ondeck     # or see Install below
+ondeck ~/src/my-project             # a session for one project
+ondeck                              # the lobby
+```
+
+**Is it safe to try?** It runs on your machine and starts the `claude` you already use,
+with your own login. Nothing listens on the network until you set `web.listen`. A
+project's own `.project.yml` cannot run a command or read a secret until you
+[approve it](#project-approval). The paid extras, one-line summaries and suggested
+replies, use your `ANTHROPIC_API_KEY` if one is set (see [Billing](#billing)). For the
+full list, see [What leaves your machine](#what-leaves-your-machine).
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/lobby-light.png">
@@ -18,13 +33,26 @@ The popular tools I checked notify you or give you a key to press. ondeck moves 
 terminal for you, in a fixed order: marked sessions first, then ones finishing up,
 then the longest waiting. Move yourself and it stops until you return to the lobby.
 
-Defer takes a blocked session out of your queue. A defer linked to another session ends
-by itself when that one is done, nudges Claude and wakes the session if it was asleep.
-
-The terminal, a phone, a desktop browser and Even G2 glasses all walk the same queue,
-served by the lobby over your tailnet with no relay.
-
-The lobby shows every account's 5-hour and weekly meters side by side.
+- **Defer** takes a blocked session out of the queue. Link it to another session and it
+  clears itself when that one is done, nudges Claude, and wakes the session if it was
+  asleep. [More](#deferring-sleeping-and-closing-sessions).
+- **The terminal, a phone, a desktop browser and Even G2 glasses** walk the same queue,
+  served from your own machine over Tailscale. The phone and browser also work through a
+  Cloudflare Tunnel, behind a Cloudflare Access sign-in.
+  [Phone and browser](#answering-from-your-phone), [glasses](#glasses-remote),
+  [ways in](#reaching-it-tailscale-and-what-else-works).
+- **A read-only status page** lets coworkers see what every session is working on,
+  without being able to touch any of them. [More](#sharing-the-fleet-on-the-tailnet).
+- **Work and personal Claude accounts** run side by side, with 5-hour and weekly meters
+  for each. When your default account is at its limit, the new-session picker starts on
+  one that still has room. [More](#multiple-claude-accounts).
+- **New sessions start on the model you set.** Claude Code keeps your last `/model` pick
+  for every later session, so one forgotten `/model fable` can burn your week.
+  `launch.model` pins every new session back to your usual one.
+  [More](#configuration).
+- **1Password built in.** Name a 1Password Environment in a project's config and its
+  secrets load into the session when it starts, with no `.env` file on disk.
+  [More](#1password).
 
 For a few sessions and no setup, Claude Code's own agent view may be enough. For agents
 besides Claude, native Windows, or a phone app with push notifications, other tools
@@ -46,9 +74,7 @@ the bottom previews the selected session's screen.
 </picture>
 
 Leave the lobby conducting and it carries your terminal to the next session waiting on
-input, in order: sessions you marked first, then sessions finishing up, then oldest
-first. Answer, and it moves you on. Switch away yourself and it waits until you come back.
-Each arrival shows a card for two seconds: the session you landed in, the one on deck
+input, and on again once you answer. Each arrival shows a card for two seconds: the session you landed in, the one on deck
 after it, and what it is working on.
 
 ### Jump anywhere, and undo a close
@@ -61,7 +87,8 @@ after it, and what it is working on.
 **Cmd+Shift+S** opens a switcher over whatever you're doing, most recently used first,
 each session with its pull request and CI status as in the lobby: pick with a digit, the
 arrow keys, a name or a PR number. The conductor holds still while it is open.
-In the lobby, `/` finds a session by name or PR number, and `u` lists the sessions you
+In the lobby, `/` finds a session by name or PR number, `c` packs the list to one line a
+session, and `u` lists the sessions you
 closed in the last 7 days and reopens one on the same conversation.
 
 <picture>
@@ -136,7 +163,8 @@ picker starts on one that is not.
 The lobby and the switcher follow your terminal's theme, including when the system
 changes it while they are running. The status page and the remote follow the browser,
 with a toggle for auto, light or dark. The screenshots on this page follow your GitHub
-theme. This is the lobby in each:
+theme. They show an invented demo fleet, made by [`scripts/demo`](scripts/demo/README.md).
+This is the lobby in each:
 
 | Light | Dark |
 |---|---|
@@ -152,18 +180,6 @@ has nothing else to do, defers it until the peer reports back. The lobby shows t
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/web-status-light.png">
   <img src="docs/screenshots/web-status.png" alt="The read-only status page a teammate sees">
 </picture>
-
-### Quickstart
-
-```bash
-brew install mquinnv/tap/ondeck     # or see Install below
-ondeck ~/src/my-project             # a session for one project
-ondeck                              # the switchboard
-```
-
-See [Install](#install) for the shell installer, Linux and WSL, and building from source.
-The screenshots are generated from an invented demo fleet by
-[`scripts/demo`](scripts/demo/README.md).
 
 ## What it is
 
@@ -216,22 +232,8 @@ consequences: exiting `claude` closes its pane instead of dropping you at a prom
 shell pane is there for that), and a pane whose program *fails* is kept on screen with its
 error rather than vanishing.
 
-In a project with an `op_env`, the `claude` pane is held by a waiting screen while
-you approve 1Password's prompt and the environment is read — about a second once
-approved, on op 2.42 or later — and is then replaced
-by `claude` itself, with the secrets in its environment. Pressing any key skips the wait
-and starts `claude` immediately, *without* those secrets.
-
-Alongside the variables, the session gets `ONDECK_OP_ENV` set to the injected
-Environment's id. It also gets `CLAUDEMUX_OP_ENV`, the old name, with the same value, for
-scripts that still check that. A project whose scripts wrap commands in
-`op run --environment <id> -- …` can check it to skip `op` — and its per-call 1Password
-authorization prompt — when that exact environment is already loaded:
-
-```sh
-[ "$ONDECK_OP_ENV" = "<id>" ] && exec "$@"
-exec op run --environment "<id>" -- "$@"
-```
+In a project with an `op_env`, the `claude` pane shows a waiting screen until the
+secrets are loaded; see [1Password](#1password).
 
 ### Layouts
 
@@ -295,9 +297,12 @@ Nothing is typed into a prompt to make this happen, so there's no echoed command
 scroll past at launch.
 
 The command is parsed by `sh`, not by your login shell, so write it in POSIX syntax even
-if you live in fish. And in a project with an `op_env`, it starts *after* the 1Password
-unlock rather than at launch — alongside `claude`, once the prompt is approved — so that it comes
-up with the secrets in its environment rather than without them.
+if you live in fish. In a project with an `op_env`, it starts after the 1Password
+unlock, alongside `claude`, so that it has the secrets in its environment.
+
+A `shell_command` in `.project.yml` runs only once you have approved it for that
+project (see [Project approval](#project-approval)). Your own `launch.shell_command` in
+`config.yml` never asks.
 
 ## The switchboard
 
@@ -394,7 +399,7 @@ glyphs and colours (`#311 ✓`; the number alone until a head has cached its sta
 your terminal's own colors, light or dark. `ondeck switch` binds it to `M-S` in tmux (again,
 unless you've bound that key yourself; a binding from an older version is updated). In the popup,
 `Enter` switches to the highlighted session, `Esc` cancels, `j`/`k` (or the arrow keys) move
-the highlight, `/` filters by name or PR number (`311` or `#311`), `1`–`9` jump straight to a row, and pressing
+the highlight, `/` filters by name, topic, last prompt or PR number (`311` or `#311`), `1`–`9` jump straight to a row, and pressing
 Cmd+Shift+S again moves down. While the popup is open the lobby's conductor holds still, so
 it won't carry you off to another session mid-pick.
 
@@ -727,10 +732,19 @@ and press keys, including Esc, which interrupts a turn. It cannot jump. Because
 it acts on sessions, it is off by default and needs a token or a listed sign-in
 on top of the tailnet.
 
-The lobby also refuses requests from outside the tailnet's address ranges and
-from Host names it doesn't recognize, whatever address it's actually bound to
-— so a stray port-forward, or a hostile page that rebinds its own DNS to the
-node's Tailscale address, gets a 403 rather than a look at your prompts.
+The lobby also refuses, with a 403, whatever address it is bound to:
+
+- a connection from outside loopback and the tailnet's address ranges;
+- a connection that came in on any interface other than loopback or this machine's
+  tailnet address (a LAN interface on a `:7474` bind, say);
+- a Host it doesn't recognize. It accepts `localhost`, this machine's tailnet name, its
+  bare short name, and an IP address only when that address is this machine's own
+  (loopback, its tailnet address, or the address it is bound to). A hostile page that
+  rebinds its own DNS to the node's address is refused here.
+
+These checks look at the connection and the Host. A raw TCP forward to the port
+(`ssh -R`, `ngrok tcp`, a raw TCP funnel) arrives from loopback, and its client
+chooses the Host, so it gets past all of them. Don't forward the port that way.
 
 The headline is a billable call on your key, gated the way the per-session
 summary is: it only fires when a session's state, topic, summary or blocker
@@ -812,7 +826,7 @@ ondeck checks the Access token's signature, application and expiry. It cannot se
 sign-out or a revoked session, so a token works as a credential until it expires. Keep the
 Access application's session duration short.
 
-**ngrok and other public tunnels** are refused out of the box: their
+**ngrok and other public HTTP tunnels** are refused out of the box: their
 hostname isn't one ondeck recognizes, so every request gets a 403. Rewriting the Host
 header (`--host-header=rewrite` in ngrok) gets past that check, and then the status page is
 public to anyone who finds the URL. Only do it with a login in front of the tunnel. With
@@ -840,9 +854,10 @@ ngrok decrypts the traffic, your prompts and screens included, and the glasses a
 can't get through a sign-in page. Don't use basic auth for
 that login: the remotes need the `Authorization` header for their own token.
 
-**Other VPNs and the LAN** don't work directly: only loopback and Tailscale's address
-ranges (`100.64.0.0/10` and `fd7a:115c:a1e0::/48`) are accepted, whatever address
-`web.listen` binds. Use the SSH forward there.
+**Other VPNs and the LAN** don't work directly: connections are accepted only from
+loopback and Tailscale's address ranges (`100.64.0.0/10` and `fd7a:115c:a1e0::/48`), and
+only on loopback or this machine's tailnet address, whatever `web.listen` binds. Use the
+SSH forward there.
 
 ### Glasses remote
 
@@ -859,9 +874,10 @@ remote:
 ```
 
 The token goes in the env file `summary.api_key_file` points at (or the process
-environment), as `ONDECK_REMOTE_TOKEN`. The `/remote/` routes exist only when
-all three are set — `remote.enabled`, `web.listen` and a non-empty token — and
-the lobby's status line says which is missing. Unlike the status page, these
+environment), as `ONDECK_REMOTE_TOKEN`, at least 16 bytes (`openssl rand -hex 16`
+makes one). The `/remote/` routes exist only when all three are set:
+`remote.enabled`, `web.listen` and the token. The lobby's status line says which is
+missing, or that the token is too short. The glasses work over Tailscale only. Unlike the status page, these
 routes act on sessions, so every request needs the token as a bearer header on
 top of the tailnet guard. Like the page, they are up exactly while the lobby is
 open, and the lobby reads the config at start: set it, then restart the lobby.
@@ -1061,7 +1077,8 @@ the prompt couldn't be checked or cleared (vim normal mode that `i` didn't leave
 unreadable and no INSERT footer shown, a multi-line draft, an unrecognised or unreadable
 prompt, a draft still there after clearing, or claude's command menu highlighting something
 other than `/exit`), a keystroke couldn't be sent (including an Esc whose failure left the
-dialog's state unknown), claude hasn't exited after 15 seconds, the tmux session couldn't be
+dialog's state unknown), claude hasn't exited after 15 seconds when nothing showed that
+`/exit` went in, the tmux session couldn't be
 closed, or someone pressed esc at the status pane before claude quit. If the head's Esc
 has answered a question or rejected a permission prompt and the end then fails or is
 aborted before claude quits, the reason begins "dialog closed, then …", unless sending the
@@ -1568,8 +1585,10 @@ web:
 
 - `summary.enabled` — turn the LLM summary off entirely (see **Billing** below).
 - `summary.model` — the model for summaries, the status page headline and suggested
-  replies. `haiku` (the default), `sonnet` or `opus` means the version this ondeck
-  release was tested with; a full id such as `claude-haiku-5-5` pins that version. See
+  replies. `haiku` (the default) means the Haiku version this ondeck release was tested
+  with. `sonnet` and `opus` name this release's Sonnet 5.5 and Opus 5.5; they follow
+  Anthropic's documentation but have not been tried against the API. A full id such as
+  `claude-haiku-5-5` pins that version. See
   **Billing** below for what each costs and what happens when Anthropic shuts a
   version down.
 - `summary.api_key_file` — where the Anthropic credential is read from. A *path*, not
@@ -1624,7 +1643,7 @@ web:
   `first`/`last`, and a toggle would only print the same prompt twice.
 - `onepassword.default_account` / `onepassword.accounts` — consumed by `ondeck`, not
   by the TUI itself, to pick a 1Password account when injecting an `op_env`. Ships empty;
-  see `.project.yml` below.
+  see [1Password](#1password).
 - `launch.layout` — consumed by `ondeck`, not the TUI. Picks the pane arrangement for
   new sessions: `shell-right` (default), `no-shell`, `shell-bottom`, or `head-bottom` —
   see **Layouts** above. Empty (never chosen) behaves as `shell-right`. Set it with
@@ -1740,7 +1759,7 @@ web:
   (`yes, go ahead`, `continue`, `commit and push`). Up to 6, each 1–200 characters.
 - `remote.enabled` — serve the token-protected `/remote/` routes for the glasses
   (see **Glasses remote** above). Default `false`. Needs `web.listen` and
-  `ONDECK_REMOTE_TOKEN`.
+  `ONDECK_REMOTE_TOKEN` (16+ bytes).
 - `remote.replies` — the fixed replies offered on an idle session, each 1 to 80
   characters with no control or format characters. A list replaces the
   defaults (`Yes, go ahead`, `Continue`, `No, stop and wait for me`); `[]`
@@ -1837,6 +1856,9 @@ claude_account: work                # Claude account for this project (optional)
 from `config.yml`, which is what makes a project-scoped invocation — a dashboard pointed
 at *this* repo — a property of the repo rather than of your global config.
 
+`shell_command`, `op_env` and `op_account` take effect only once you approve them; see
+[Project approval](#project-approval).
+
 **`.project.yml` is gitignored by this repo on purpose, and `op_env` should not be
 committed** — it's an identifier that points at your secrets. Copy the example instead
 of tracking the real file:
@@ -1850,6 +1872,82 @@ because some projects keep local settings in it beside a committed `.project.yml
 move off it, rename it to `.project.yml`; every version reads that name. When the two sit
 at different depths, the nearer file wins regardless of name, so a subdirectory that
 carries its own config is never overruled from above.
+
+## Project approval
+
+Three keys in a project's `.project.yml` (or `.claudemux.yml`) run a command or read
+secrets: `shell_command`, `op_env` and `op_account`. A repository you clone can ship
+that file, so since 2.0.1 ondeck uses those three only after you approve their exact
+values for that project. The other keys (`color`, `name`, `emoji` and so on) need
+nothing.
+
+- **A launch from a terminal** (`ondeck DIR`) shows each value, with control characters
+  made visible, says what it does, and asks `[y/N]`. Yes is remembered. No launches
+  without them.
+- **Every other launch** never asks: the lobby's `n`, the remote's New, handoffs, reboot
+  restore, wake and reopen. It launches without them, and the shell pane shows one line
+  naming the command that approves them. With no shell pane, the line appears over the
+  `claude` pane.
+- **`ondeck approve [DIR...]`** shows the values and asks, for each directory named, or
+  the current one. It needs a terminal.
+
+An approval covers those exact values: change, add or remove one and ondeck asks again.
+A repository's main checkout and its worktrees share one approval. A subdirectory with
+its own project file gets its own. Approvals are kept in
+`~/.claude/claudemux/approved-projects.json`. `launch.shell_command` in your own
+`config.yml` is yours, and never asks.
+
+## 1Password
+
+A project can load a 1Password Environment into its session: `claude`, the shell and
+everything started in them get its variables, and no `.env` file touches the disk. Name it
+in the project's `.project.yml`:
+
+```yaml
+op_env: <Environment id>
+op_account: my.1password.com   # optional
+```
+
+then approve it once, with `ondeck approve DIR` or by answering `y` at a terminal launch
+(see [Project approval](#project-approval)). Until then the session starts without it.
+
+The account `op` reads from is the first of these that is set:
+
+1. `op_account` in the project file;
+2. `onepassword.accounts.<org>` in `config.yml`, where `<org>` is the GitHub owner of the
+   project's `origin` remote;
+3. `onepassword.default_account`;
+4. `op`'s own default.
+
+```yaml
+onepassword:
+  default_account: my.1password.com
+  accounts:
+    acme: acme.1password.com
+```
+
+The session opens at once. The `claude` pane shows a waiting screen while you approve
+1Password's prompt, then `claude` starts with the variables. Once approved, the read
+takes about a second on `op` 2.42 or later. Any key skips the wait and starts `claude`
+without them. If the read fails, `claude` starts without them and says so. It is one
+authorization per session: panes started later inherit the variables, and `claude`
+never calls `op` itself. The shell pane gets them too, unless you have already started
+something in it, and a `shell_command` starts once they are loaded. No value is ever put
+on a command line.
+
+The session also gets `ONDECK_OP_ENV` set to the Environment's id (and
+`CLAUDEMUX_OP_ENV`, the old name). A project whose scripts wrap commands in
+`op run --environment <id> -- …` can check it to skip `op`, and its per-call prompt, when
+that Environment is already loaded:
+
+```sh
+[ "$ONDECK_OP_ENV" = "<id>" ] && exec "$@"
+exec op run --environment "<id>" -- "$@"
+```
+
+It needs the 1Password CLI, `op` (on WSL, see
+[Linux, and Windows via WSL2](#linux-and-windows-via-wsl2)). The API key for summaries can
+come from 1Password too: see [Secrets and secret managers](#secrets-and-secret-managers).
 
 ## Appearance: light and dark
 
@@ -2020,7 +2118,8 @@ settings file. The first press arms: the status pane shows
 `↻ restart claude? c resume · n new`. Then:
 
 - `c` again resumes the session the pane is following — `claude --resume <id>` —
-  so the conversation carries on where it left off.
+  so the conversation carries on where it left off. If another live session has that
+  conversation open, it refuses and names that session.
 - `n` starts a new session in the same pane instead.
 - `esc` cancels.
 
@@ -2116,7 +2215,10 @@ wrap-up in order:
    be true — the pane says `⏻ session resumed`.
 3. The second press — `x` at the `⏻ press x to tear down` chip — sends `/exit`, shows
    `⏻ exiting claude…` while it waits for `claude` to actually be gone, and then kills
-   the tmux session.
+   the tmux session. If `claude` takes more than 15 seconds to quit, the chip reads
+   `⏻ still closing: waiting for claude to exit · esc cancels`, and the session still
+   closes once it does. `esc`, or a new prompt in the session, calls that off. A
+   `claude` started in the shell pane meanwhile is never killed: the close waits for it.
 
 Whatever the status pane types — the wrap-up command in step 1, `/exit` in step 3 — it
 clears the `claude` prompt first (a `ctrl+u`, which is a no-op on an empty line). A
@@ -2153,8 +2255,8 @@ the rest.
 
 Nothing here is silent. Every abort names its reason on the status line —
 `⏻ wrap-up didn't submit` (the command never reached `claude`),
-`⏻ claude didn't exit` (it was still running after 15 seconds, so the session was
-left alive), `⏻ no claude pane`, `⏻ session rotated` (the pane re-bound to a different
+`⏻ claude didn't exit` (it was still running after 15 seconds and nothing showed that
+`/exit` had gone in, so the session was left alive), `⏻ no claude pane`, `⏻ session rotated` (the pane re-bound to a different
 session mid-teardown, so what was armed no longer applies), `⏻ session resumed` (new
 work landed after the ready gate opened, so it was withdrawn rather than trusted).
 
@@ -2195,6 +2297,31 @@ particular settings.
 
 The one hard requirement is that `tmux` is installed and on `PATH` (Homebrew installs it
 for you; see [Dependencies](#dependencies)).
+
+## What leaves your machine
+
+ondeck has no server of its own and sends no telemetry. This is everything it sends, and
+each only when that feature is in use:
+
+- **The Anthropic API, with your API key** (see [Billing](#billing)). A summary sends the
+  session's first prompt and reply, its recent prompts and Claude's replies (each cut
+  short), and the names of the tools used, not their input or output. The headline sends
+  each session's name, state, topic, summary and blocker. Suggested replies send the
+  bottom of the session's screen (phone and browser) or Claude's last message (glasses).
+  With `ANTHROPIC_BASE_URL` set, this goes to that gateway instead.
+- **Anthropic, with your Claude login.** For the per-model weekly meters, ondeck starts
+  `claude` for a moment, which talks to Anthropic as it always does (no message, no
+  tokens). While a usage window is at 100%, it reads your prepaid credit balance with
+  Claude Code's own sign-in.
+- **GitHub.** `gh pr view`, with your `gh` login, for the CI and review status of PRs a
+  session linked. With `web.hide_private_orgs`, one anonymous request per repository to
+  ask whether it is private.
+- **1Password**, through your `op`, for an approved `op_env`.
+- **Cloudflare**, with `web.cloudflare_access`: its public signing keys, to check
+  sign-ins.
+- **Your own web page**, to whoever can reach `web.listen`. The status page shows
+  prompts, topics and summaries, and the remote shows each session's screen. See
+  [Reaching it](#reaching-it-tailscale-and-what-else-works).
 
 ## Billing
 
@@ -2244,7 +2371,8 @@ summary:
 one. It also moves by itself in one case: if Anthropic shuts that version down, ondeck
 asks the API for the newest Haiku your key can use and switches to it, so summaries keep
 working. It never moves to Sonnet or Opus. `sonnet` and `opus` work the same way, at
-their own prices.
+their own prices, but were built from Anthropic's documentation and not yet tried
+against the API.
 
 ```yaml
 summary:

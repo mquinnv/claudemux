@@ -2,6 +2,10 @@
 # Copy to .project.yml. NOTE: .project.yml is gitignored on purpose —
 # op_env is an ID pointing at your secrets, and should not be committed.
 #
+# shell_command, op_env and op_account run a command or read secrets, so ondeck
+# uses them only after you approve their values for this project: answer y at a
+# terminal launch, or run `ondeck approve DIR`. A change asks again.
+#
 # The older name, .claudemux.yml, is deprecated but still read, and it wins
 # when a directory has both. Rename it to .project.yml whenever you like; every
 # version reads .project.yml.
@@ -40,7 +44,7 @@ name: my-project
 # Overrides launch.shell_command. The pane drops to a normal shell when the
 # command exits, so quitting it (or mistyping it) leaves you a prompt rather
 # than closing the pane. Parsed by sh, not by your login shell.
-# shell_command: gh-hud --repo mquinnv/claudemux
+# shell_command: gh-hud --repo mquinnv/ondeck
 
 # 1Password Environment ID. When set, ondeck reads that Environment once at
 # launch and injects its variables into the tmux session environment, so every
@@ -55,6 +59,6 @@ name: my-project
 
 # Claude account for this project, one of the names under `claude.accounts` in
 # ~/.config/ondeck/config.yml. Optional: without it the project gets
-# `claude.default_account`; `ondeck -a <name>` overrides both. An unknown
-# name is an error.
+# `claude.default_account`; `ondeck -a <name>` overrides both. A name this
+# machine has not configured is skipped, with a warning.
 # claude_account: work
