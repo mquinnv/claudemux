@@ -514,8 +514,13 @@ ch_config_get() {
 # carry the same list (gitSafetyArgs in cmd/ondeck-head/gitcmd.go); keep the two
 # in step. Nothing here runs `git status`, the one command that also runs a
 # repository's filter drivers; the head's gitStatusCmd deals with those.
+# The environment pair (gitSafetyEnv) stops git fetching: a repository that
+# says it is a partial clone fetches any object it lacks from its promisor
+# remote on first read, and that runs the remote's uploadpack, a command its
+# own config names. Nothing here needs the network.
 project_git() {
-  command git -c core.fsmonitor=false -c safe.bareRepository=explicit -c core.hooksPath=/dev/null "$@"
+  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none \
+    command git -c core.fsmonitor=false -c safe.bareRepository=explicit -c core.hooksPath=/dev/null "$@"
 }
 
 # auto_worktree_wanted DIR — success when DIR should be automatically marked

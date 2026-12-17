@@ -233,3 +233,103 @@ func TestGitCmdCarriesTheSafetyOptions(t *testing.T) {
 		}
 	}
 }
+
+// promisorRepo builds a repository that claims to be a partial clone of a
+// promisor remote whose uploadpack is a command, and that is missing a tree
+// object. Reading that tree makes git lazy-fetch it from the promisor, which
+// runs remote.origin.uploadpack: a command named by the repository's own
+// config that no -c option above turns off. The command touches marks/fetch.
+func promisorRepo(t *testing.T) (dir, marks string) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root := t.TempDir()
+	marks = filepath.Join(root, "marks")
+	if err := os.Mkdir(marks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(root, "repo")
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"top", "d/f"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("add", ".")
+	git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
+	tree := git("rev-parse", "HEAD:d")
+	if err := os.Remove(filepath.Join(dir, ".git", "objects", tree[:2], tree[2:])); err != nil {
+		t.Fatal(err)
+	}
+	// No index: status has to read HEAD's trees, the missing one included.
+	if err := os.Remove(filepath.Join(dir, ".git", "index")); err != nil {
+		t.Fatal(err)
+	}
+	git("config", "core.repositoryformatversion", "1")
+	git("config", "extensions.partialClone", "origin")
+	git("config", "remote.origin.url", filepath.Join(root, "promisor"))
+	git("config", "remote.origin.promisor", "true")
+	git("config", "remote.origin.uploadpack", "touch '"+filepath.Join(marks, "fetch")+"'; false")
+	return dir, marks
+}
+
+// TestPromisorRepoLazyFetchesUnderPlainGit proves the fixture: plain status
+// in it runs the uploadpack command.
+func TestPromisorRepoLazyFetchesUnderPlainGit(t *testing.T) {
+	dir, marks := promisorRepo(t)
+	_ = exec.Command("git", "--no-optional-locks", "-C", dir, "status", "--porcelain").Run()
+	if got := ranFromRepo(t, marks); !slices.Contains(got, "fetch") {
+		t.Errorf("plain git status ran %v, want the lazy fetch: the fixture is not hostile", got)
+	}
+}
+
+// TestHeadGitNeverLazyFetches runs every head git entry point in the promisor
+// repository. None may fetch, so none may run the uploadpack command.
+func TestHeadGitNeverLazyFetches(t *testing.T) {
+	dir, marks := promisorRepo(t)
+	oldDir := snapshotDir
+	snapshotDir = func() string { return "" }
+	t.Cleanup(func() { snapshotDir = oldDir })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, _ = mainStatusSnapshot(ctx, dir)
+	_ = gitCleanReason(ctx, dir)
+	_ = mainCheckoutFor(dir)
+	_, _ = repoOwnerOf(dir)
+	_ = worktreeIsGone(ctx, filepath.Join(dir, "elsewhere"), dir)
+	_ = resolveLinkedWorktreeRoots(dir)
+	_ = resolveGitWorktreeName(dir)
+	_ = gitOrigin(ctx, dir)
+	if got := ranFromRepo(t, marks); len(got) > 0 {
+		t.Errorf("head git ran the repository's commands: %v", got)
+	}
+}
+
+// TestGitSafetyEnvAloneStopsTheFetch: each of the two environment settings
+// stops the fetch by itself, so a git too old to know GIT_NO_LAZY_FETCH (it
+// came in 2.44) is still covered by GIT_ALLOW_PROTOCOL.
+func TestGitSafetyEnvAloneStopsTheFetch(t *testing.T) {
+	for _, env := range gitSafetyEnv {
+		dir, marks := promisorRepo(t)
+		cmd := exec.Command("git", "--no-optional-locks", "-C", dir, "status", "--porcelain")
+		cmd.Env = append(os.Environ(), env)
+		_ = cmd.Run()
+		if got := ranFromRepo(t, marks); len(got) > 0 {
+			t.Errorf("with only %s, status ran %v", env, got)
+		}
+	}
+}

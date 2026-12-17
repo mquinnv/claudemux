@@ -73,3 +73,34 @@ func TestLauncherProjectGitRunsNothingFromRepoConfig(t *testing.T) {
 		t.Errorf("project_git found a bare repository implicitly: %s", out)
 	}
 }
+
+// project_git carries gitSafetyEnv, and in a repository that would lazy-fetch
+// from a promisor whose uploadpack is a command, none of the launcher's git
+// calls runs it.
+func TestLauncherProjectGitNeverLazyFetches(t *testing.T) {
+	src, err := os.ReadFile(launcherPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, ok := shellFuncBody(string(src), "project_git")
+	if !ok {
+		t.Fatal("project_git not found")
+	}
+	for _, env := range gitSafetyEnv {
+		if !strings.Contains(body, env) {
+			t.Errorf("project_git lacks %s; keep it in step with gitSafetyEnv", env)
+		}
+	}
+	dir, marks := promisorRepo(t)
+	script := "project_git() {\n" + body + "\n}\nproject_git \"$@\""
+	for _, args := range [][]string{
+		{"-C", dir, "status", "--porcelain"},
+		{"-C", dir, "rev-parse", "HEAD:d/f"},
+		{"-C", dir, "cat-file", "-t", "HEAD:d"},
+	} {
+		_ = exec.Command("bash", append([]string{"-c", script, "bash"}, args...)...).Run()
+	}
+	if got := ranFromRepo(t, marks); len(got) > 0 {
+		t.Errorf("project_git ran the repository's commands: %v", got)
+	}
+}

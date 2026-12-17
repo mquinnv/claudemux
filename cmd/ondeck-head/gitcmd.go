@@ -44,6 +44,7 @@ func gitCmd(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		return cmd.Process.Signal(syscall.SIGTERM)
 	}
 	cmd.WaitDelay = gitWaitDelay
+	cmd.Env = append(os.Environ(), gitSafetyEnv...)
 	return cmd
 }
 
@@ -58,12 +59,28 @@ func gitCmd(ctx context.Context, dir string, args ...string) *exec.Cmd {
 //   - core.hooksPath: none of the commands here should run a hook; this makes
 //     sure none can (post-index-change, reference-transaction).
 //
-// bin/ondeck has the same list in its git() function. Keep the two in step.
+// bin/ondeck has the same list in its project_git() function, and
+// gitSafetyEnv too. Keep them in step.
 var gitSafetyArgs = []string{
 	"-c", "core.fsmonitor=false",
 	"-c", "safe.bareRepository=explicit",
 	"-c", "core.hooksPath=" + os.DevNull,
 }
+
+// gitSafetyEnv stop git from fetching. A repository that says it is a partial
+// clone (extensions.partialClone) fetches any object it lacks from its
+// promisor remote the moment a command reads it, and a local or ssh remote
+// runs remote.<name>.uploadpack, a command the repository's own config names.
+// Status, rev-parse and rev-list all read objects. No ondeck git call needs
+// the network or any other repository, so both switches are absolute:
+//
+//   - GIT_NO_LAZY_FETCH: no fetch on a missing object (git 2.44 and later).
+//   - GIT_ALLOW_PROTOCOL=none: no transport at all, so an older git that
+//     ignores the first still cannot reach the remote or run its command.
+//
+// GIT_NO_LAZY_FETCH has no config form, and GIT_ALLOW_PROTOCOL outranks every
+// protocol.*.allow a config file sets, so both go in the environment.
+var gitSafetyEnv = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none"}
 
 // gitStatusCmd is `git status --porcelain` for a directory that may be
 // hostile. On top of gitSafetyArgs:
