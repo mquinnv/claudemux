@@ -467,7 +467,8 @@ below — so you can stop the conductor without coming back here first.
 Keys in the lobby: `Space` toggles conducting/standby, `j`/`k` select, `Enter`
 jumps to a session (and pauses conducting), `d` defers the selected
 row. On a deferred row it asks why the session is unblocked instead. `D` edits that row's blocker, `p` puts the selected session first (see
-below), `v` hides or shows the preview box, `Esc`
+below), `v` hides or shows the preview box, `c` switches between
+the compact list and the full one, `Esc`
 returns to the session you came from (tmux's per-client last session), `n`
 starts a new session (`N` picks its account first), `u` reopens a recently closed one,
 `/` finds a session by name or PR number, `R` restarts the lobby in place (to pick up
@@ -515,7 +516,9 @@ links it to GitHub.
 
 A fleet longer than the pane scrolls: the list follows the selection, and a
 `↑ N more · ↓ N more` line says how many sessions are off screen in each
-direction. Hiding the preview with `v` gives its rows to the list.
+direction. Hiding the preview with `v` gives its rows to the list. The compact
+list (`c`) gives every session one line, leaving out the summary, prompt and
+blocker line under it, and the lobby remembers which list you chose.
 
 ### Keyboard shortcuts in your terminal
 

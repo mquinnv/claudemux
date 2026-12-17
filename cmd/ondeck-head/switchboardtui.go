@@ -399,6 +399,10 @@ type swModel struct {
 	// sight (see previewOffFor); v on a box closed that way pins it open.
 	// followSelection clears the pin once the fleet fits again.
 	previewPinned bool
+	// compact is the c toggle: one line a session, no detail lines. It is
+	// remembered in compactPath (see swcompact.go); "" remembers nothing.
+	compact     bool
+	compactPath string
 	// scroll is the index of the first session the list renders. It only
 	// moves when the selection would otherwise leave the visible window (see
 	// swListWindow), so j/k inside the window never shifts the rows under the
@@ -1809,6 +1813,14 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.followSelection()
 			cmd := m.previewCmd()
 			return m, cmd
+		case "c":
+			// Compact list or full: every row loses or regains its detail
+			// line. followSelection re-derives the window for the new row
+			// heights, so the selection stays on screen; the box takes or
+			// gives back the difference as it does for any change in rows.
+			m.compact = !m.compact
+			m.followSelection()
+			return m, saveLobbyCompactCmd(m.compactPath, m.compact)
 		case "j", "down":
 			if m.sel < len(m.snap.Sessions)-1 {
 				m.sel++
@@ -2413,8 +2425,9 @@ func (m swModel) View() string {
 		b.WriteString(line + "\n")
 
 		// Line 2: defer blocker · summary · prompt, whichever are set;
-		// omitted entirely when none are (see swDetailLine).
-		if detail := swDetailLine(sess, inline != ""); detail != "" {
+		// omitted entirely when none are (see swDetailLine), and always in
+		// compact mode (listRows counts one line a session there).
+		if detail := swDetailLine(sess, inline != ""); detail != "" && !m.compact {
 			// Same width guard as line 1: a rune count is not a cell count,
 			// and an unclipped line here wraps in the terminal and shifts
 			// every row below it, destroying the column grid.
@@ -2558,7 +2571,11 @@ func (m swModel) View() string {
 	}
 	// Cosmetic footer, but clipped for the same reason as the rows above it:
 	// consistency, and a narrow pane shouldn't wrap it either.
-	footerText := "? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · R restart · ^R restart all · s sleep · q quit"
+	compactHint := "c compact"
+	if m.compact {
+		compactHint = "c full"
+	}
+	footerText := "? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · " + compactHint + " · R restart · ^R restart all · s sleep · q quit"
 	if m.finding {
 		footerText = "type a name · ↑↓ next match · enter jump · esc cancel"
 	}
@@ -2669,7 +2686,10 @@ func (m swModel) listRows() (rows []int, want int) {
 	topicW := m.rowTopicW()
 	rows = make([]int, len(m.snap.Sessions))
 	for i, sess := range m.snap.Sessions {
-		rows[i] = swSessionRows(sess, swInlineReason(sess, m.width-m.rowIdentW(), topicW) != "")
+		rows[i] = 1
+		if !m.compact {
+			rows[i] = swSessionRows(sess, swInlineReason(sess, m.width-m.rowIdentW(), topicW) != "")
+		}
 		// A divider rides on the row it sits above, so it is budgeted
 		// wherever that row is: View draws it whenever that row is drawn, and
 		// an unbudgeted line here would push the bottom of the pane off.
@@ -2769,6 +2789,8 @@ func runSwitchboard(stderr io.Writer) int {
 		return 1
 	}
 	m := newSwModel(selfPane)
+	m.compactPath = lobbyCompactPath()
+	m.compact = readLobbyCompact(m.compactPath)
 	m.accountDirs = accountDirsOf(cfg.Claude)
 	m.deferAutoNudge = cfg.Defer.AutoNudge
 	m.banner = cfg.Conductor.Banner
