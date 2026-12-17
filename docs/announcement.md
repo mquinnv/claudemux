@@ -9,8 +9,8 @@ Before posting, check:
   is rewritten.
 - That the review rounds were all run by separate Claude agents (pr-loop and the
   subagent-driven reviews). The commit messages say "review findings", not who reviewed.
-- Attach lobby.png, arrival.png, remote-phone.png and web-status.png from docs/screenshots, in that order.
-- It is 462 words, title included.
+- Attach lobby.png, arrival.png, remote-phone.png, web-status.png and lobby-light.png from docs/screenshots, in that order.
+- It is 490 words, title included.
 -->
 
 # ondeck for Claude Code: go straight to the next session that needs you, from your terminal, phone, browser or smart glasses
@@ -22,6 +22,7 @@ Each session is a tmux workspace with Claude, a shell and a status bar. One lobb
 * **Defer** takes a blocked session out of the queue. Link it to another session and it clears itself when that one is done, nudges Claude, and wakes the session if it was asleep.
 * **The terminal, a phone, a desktop browser and Even G2 glasses** walk the same queue, served from your own machine over Tailscale. The phone and browser also work through a Cloudflare Tunnel, behind a Cloudflare Access sign-in.
 * **New sessions start on the model you set.** Claude Code remembers your last `/model` pick, so one forgotten `/model fable` can burn your week. ondeck can pin every new session back to your usual one.
+* **1Password built in.** Name a 1Password Environment in a project's config and its secrets load into the session when it starts, with no `.env` file on disk.
 * **A read-only status page** lets coworkers see what every session is working on, without being able to touch any of them.
 * **Work and personal Claude accounts** run side by side, with usage meters for each. When your default account hits its limit, new sessions from the picker start on one that still has room.
 
