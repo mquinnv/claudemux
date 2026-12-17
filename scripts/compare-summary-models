@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Compare two summary models on your own recent sessions: ondeck's
+# summaries, status page headline and suggested replies, side by side, with
+# tokens, cost and latency. It reads your API key the way ondeck does (the
+# environment, then summary.api_key_file), says what it will send where and
+# what it may cost, and asks before it spends anything. Needs Go.
+#
+#   scripts/compare-summary-models [--sessions 20] [--models a,b] [--projects DIR]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+exec go run -tags modelcompare ./cmd/ondeck-head compare-models "$@"

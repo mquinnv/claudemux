@@ -39,7 +39,17 @@ func unknownSubcommand(args []string) (string, bool) {
 	return arg, true
 }
 
+// extraCommands are subcommands that only some builds have: a build tag adds
+// them in an init (modelcompare_cmd.go). Empty in a release build.
+var extraCommands = map[string]func(args []string) int{}
+
 func main() {
+	if len(os.Args) > 1 {
+		if run, ok := extraCommands[os.Args[1]]; ok {
+			os.Exit(run(os.Args[2:]))
+		}
+	}
+
 	// Subcommand dispatch must precede flag.Parse(): `config` is a bare first
 	// arg, not a flag, and flag.Parse() would stop at it and silently ignore the
 	// rest. bin/ondeck depends on this path.
