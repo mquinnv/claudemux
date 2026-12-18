@@ -21,7 +21,15 @@ var accountNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 type ClaudeAccount struct {
 	ConfigDir string `yaml:"config_dir"`
 	Color     string `yaml:"color"`
+	// Label is a display-only name (e.g. "A"); the account key never changes.
+	Label string `yaml:"label"`
 }
+
+// Account selection modes for a launch with no explicit account.
+const (
+	selectProject   = "project"
+	selectLeastUsed = "least_used"
+)
 
 // ClaudeConfig is the `claude:` block. "Default account" (which account a
 // project without claude_account gets) is a different idea from "the ~/.claude
@@ -29,6 +37,43 @@ type ClaudeAccount struct {
 type ClaudeConfig struct {
 	DefaultAccount string                   `yaml:"default_account"`
 	Accounts       map[string]ClaudeAccount `yaml:"accounts"`
+	// Select is "project" (default: the project's pinned or default account)
+	// or "least_used" (the account with the most headroom at session creation).
+	Select string `yaml:"select"`
+}
+
+// LeastUsed reports whether new sessions pick the least-used account. It needs
+// more than one account to choose between.
+func (c ClaudeConfig) LeastUsed() bool { return c.Select == selectLeastUsed && c.Multi() }
+
+// Label is the account's display label: the trimmed configured label, else the
+// name.
+func (c ClaudeConfig) Label(name string) string {
+	if l := strings.TrimSpace(c.Accounts[name].Label); l != "" {
+		return l
+	}
+	return name
+}
+
+// Lookup resolves a user-typed account name or label to the account name: an
+// exact name match first, then a case-insensitive label match. In single mode
+// only the implicit account resolves.
+func (c ClaudeConfig) Lookup(nameOrLabel string) (string, bool) {
+	if len(c.Accounts) == 0 {
+		if nameOrLabel == implicitAccount {
+			return implicitAccount, true
+		}
+		return "", false
+	}
+	if _, ok := c.Accounts[nameOrLabel]; ok {
+		return nameOrLabel, true
+	}
+	for _, n := range c.Names() {
+		if l := strings.TrimSpace(c.Accounts[n].Label); l != "" && strings.EqualFold(l, nameOrLabel) {
+			return n, true
+		}
+	}
+	return "", false
 }
 
 // Names returns the account names, sorted; just the implicit one when no
@@ -160,6 +205,11 @@ func (c ClaudeConfig) SessionAccount(tmuxValue string) string {
 
 // Validate checks the block is internally consistent.
 func (c ClaudeConfig) Validate() error {
+	switch c.Select {
+	case "", selectProject, selectLeastUsed:
+	default:
+		return fmt.Errorf("select %q must be %q or %q", c.Select, selectProject, selectLeastUsed)
+	}
 	if len(c.Accounts) == 0 {
 		if c.DefaultAccount != "" && c.DefaultAccount != implicitAccount {
 			return fmt.Errorf("default_account %q is not a configured account", c.DefaultAccount)
@@ -173,6 +223,22 @@ func (c ClaudeConfig) Validate() error {
 	}
 	if _, ok := c.Accounts[c.DefaultAccount]; !ok {
 		return fmt.Errorf("default_account %q is not a configured account", c.DefaultAccount)
+	}
+	labels := map[string]string{}
+	for _, n := range c.Names() {
+		l := strings.ToLower(strings.TrimSpace(c.Accounts[n].Label))
+		if l == "" {
+			continue
+		}
+		if other, dup := labels[l]; dup {
+			return fmt.Errorf("accounts %q and %q share label %q", other, n, c.Accounts[n].Label)
+		}
+		labels[l] = n
+		for _, o := range c.Names() {
+			if o != n && strings.ToLower(o) == l {
+				return fmt.Errorf("account %q label %q collides with account name %q", n, c.Accounts[n].Label, o)
+			}
+		}
 	}
 	noDir := ""
 	dirs := map[string]string{}

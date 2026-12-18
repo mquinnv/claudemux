@@ -110,3 +110,59 @@ func TestClaudeConfigValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeConfigSelectAndLabels(t *testing.T) {
+	mk := func(sel string, a, b ClaudeAccount) ClaudeConfig {
+		a.ConfigDir = "~/.claude-accounts/ameriglide"
+		return ClaudeConfig{DefaultAccount: "ameriglide", Select: sel,
+			Accounts: map[string]ClaudeAccount{"ameriglide": a, "bespoke": b}}
+	}
+	if err := mk("fastest", ClaudeAccount{}, ClaudeAccount{}).Validate(); err == nil || !strings.Contains(err.Error(), "fastest") {
+		t.Errorf("bad select err = %v, want mention of fastest", err)
+	}
+	if err := mk("", ClaudeAccount{}, ClaudeAccount{}).Validate(); err != nil {
+		t.Errorf("empty select: %v", err)
+	}
+	if err := mk("least_used", ClaudeAccount{}, ClaudeAccount{}).Validate(); err != nil {
+		t.Errorf("least_used select: %v", err)
+	}
+	if err := mk("", ClaudeAccount{Label: "X"}, ClaudeAccount{Label: "x"}).Validate(); err == nil {
+		t.Error("duplicate labels: want error")
+	}
+	if err := mk("", ClaudeAccount{Label: "bespoke"}, ClaudeAccount{}).Validate(); err == nil {
+		t.Error("label equal to another account's name: want error")
+	}
+
+	cc := mk("least_used", ClaudeAccount{Label: "A"}, ClaudeAccount{Label: "B"})
+	if got := cc.Label("ameriglide"); got != "A" {
+		t.Errorf("Label(ameriglide) = %q, want A", got)
+	}
+	if got := mk("", ClaudeAccount{Label: "A"}, ClaudeAccount{}).Label("bespoke"); got != "bespoke" {
+		t.Errorf("Label(bespoke) = %q, want bespoke", got)
+	}
+	if n, ok := cc.Lookup("b"); !ok || n != "bespoke" {
+		t.Errorf("Lookup(b) = %q, %v", n, ok)
+	}
+	if n, ok := cc.Lookup("bespoke"); !ok || n != "bespoke" {
+		t.Errorf("Lookup(bespoke) = %q, %v", n, ok)
+	}
+	if n, ok := cc.Lookup("zzz"); ok || n != "" {
+		t.Errorf("Lookup(zzz) = %q, %v", n, ok)
+	}
+	if !cc.LeastUsed() {
+		t.Error("multi + least_used: LeastUsed() want true")
+	}
+	if mk("project", ClaudeAccount{}, ClaudeAccount{}).LeastUsed() {
+		t.Error("select project: LeastUsed() want false")
+	}
+	single := ClaudeConfig{Select: "least_used"}
+	if single.LeastUsed() {
+		t.Error("single-account LeastUsed() want false")
+	}
+	if n, ok := single.Lookup("default"); !ok || n != "default" {
+		t.Errorf("single Lookup(default) = %q, %v", n, ok)
+	}
+	if _, ok := single.Lookup("x"); ok {
+		t.Error("single Lookup(x) want false")
+	}
+}

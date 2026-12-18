@@ -800,6 +800,15 @@ func TestLoadConfigClaudeBlock(t *testing.T) {
 		t.Errorf("color not parsed: %+v", cfg.Claude.Accounts)
 	}
 
+	writeConfig(t, "claude:\n  default_account: a\n  select: least_used\n  accounts:\n    a:\n      label: A\n    b:\n      config_dir: ~/.claude-accounts/b\n      label: B\n")
+	cfg, err = loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig() with select/label = %v", err)
+	}
+	if !cfg.Claude.LeastUsed() || cfg.Claude.Label("a") != "A" {
+		t.Errorf("select/label not parsed: %+v", cfg.Claude)
+	}
+
 	writeConfig(t, "claude:\n  default_account: x\n  accounts:\n    x:\n      bogus: 1\n")
 	if _, err := loadConfig(); err == nil {
 		t.Error("unknown key claude.accounts.x.bogus: want error")
