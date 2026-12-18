@@ -61,9 +61,9 @@ func TestSwitcherKeysWrapAndAltS(t *testing.T) {
 	if m.sel != 0 {
 		t.Fatalf("after 2x alt+S sel = %d, want 0 (wrapped)", m.sel)
 	}
-	m, _ = swRune(m, "k")
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyUp})
 	if m.sel != 2 {
-		t.Fatalf("after k sel = %d, want 2", m.sel)
+		t.Fatalf("after up sel = %d, want 2", m.sel)
 	}
 }
 
@@ -93,39 +93,40 @@ func TestSwitcherSwitchErrorStaysOpen(t *testing.T) {
 	}
 }
 
-func TestSwitcherDigitSwitches(t *testing.T) {
-	var got string
-	m := newTestSwitcher(swRows("c", "a", "b"), "c", func(c, t string) error { got = t; return nil })
-	_, cmd := swRune(m, "2")
-	if got != "a" || !isQuit(cmd) {
-		t.Fatalf("digit 2 -> %q quit=%v, want a", got, isQuit(cmd))
+// A bare digit is query text now (a PR number starts with one); Alt+digit
+// is the jump (TestSwitcherAltDigitJumps).
+func TestSwitcherBareDigitTypes(t *testing.T) {
+	called := false
+	m := newTestSwitcher(swRows("c", "a", "b"), "c", func(c, t string) error { called = true; return nil })
+	m, cmd := swRune(m, "2")
+	if called || isQuit(cmd) || m.query != "2" {
+		t.Fatalf("digit 2: switched %v quit %v query %q, want it typed", called, isQuit(cmd), m.query)
 	}
 }
 
 func TestSwitcherFilterKeepsCursorValid(t *testing.T) {
 	called := false
 	m := newTestSwitcher(swRows("c", "a", "b"), "c", func(c, t string) error { called = true; return nil })
-	m, _ = swRune(m, "/")
-	m, _ = swRune(m, "zzz")
+	m = switcherType(m, "zzz")
 	m, cmd := swKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if called || isQuit(cmd) {
 		t.Fatal("enter with no matches switched")
 	}
 	_ = m.View()
-	// Esc clears the filter and leaves filter mode; does not quit.
+	// Esc clears the query; does not quit.
 	m, cmd = swKey(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if isQuit(cmd) || m.filtering || m.filter != "" {
-		t.Fatalf("esc in filter mode: quit=%v filtering=%v filter=%q", isQuit(cmd), m.filtering, m.filter)
+	if isQuit(cmd) || m.query != "" {
+		t.Fatalf("esc with a query: quit=%v query=%q", isQuit(cmd), m.query)
 	}
 	_, cmd = swKey(m, tea.KeyMsg{Type: tea.KeyEsc})
 	if !isQuit(cmd) {
-		t.Fatal("esc outside filter did not quit")
+		t.Fatal("esc with an empty query did not quit")
 	}
 }
 
 func TestSwitcherSelectionSurvivesRefresh(t *testing.T) {
 	m := newTestSwitcher(swRows("c", "x", "y"), "c", nil)
-	m, _ = swRune(m, "j") // x -> y
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyDown}) // x -> y
 	if m.rows()[m.sel].Name != "y" {
 		t.Fatalf("setup: selected %q", m.rows()[m.sel].Name)
 	}
@@ -142,7 +143,7 @@ func TestSwitcherViewRow(t *testing.T) {
 	}
 	m := newTestSwitcher(rows, "here-sess", nil)
 	v := m.View()
-	for _, want := range []string{"here-sess", "(here)", "other", "busy", "DEFER", "1:30", "fix the thing", "Switch session"} {
+	for _, want := range []string{"here-sess", "(here)", "other", "busy", "DEFER", "1:30", "fix the thing", "Switch —"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("view missing %q:\n%s", want, v)
 		}
@@ -199,7 +200,7 @@ func TestSwitcherViewScrollsToSelection(t *testing.T) {
 	m := newTestSwitcher(swRows(names...), "c", nil)
 	m.height = 10
 	for i := 0; i < 30; i++ {
-		m, _ = swRune(m, "j")
+		m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyDown})
 	}
 	sel := m.rows()[m.sel].Name
 	v := m.View()
@@ -210,20 +211,24 @@ func TestSwitcherViewScrollsToSelection(t *testing.T) {
 	if strings.HasSuffix(v, "\n") {
 		t.Fatal("view ends with a newline")
 	}
-	if !strings.Contains(lines[0], "Switch session") {
+	if !strings.Contains(lines[0], "Switch —") {
 		t.Fatalf("header not first:\n%s", v)
 	}
 	if !strings.Contains(v, sel) {
 		t.Fatalf("selected %q not in view:\n%s", sel, v)
 	}
-	// With a filter and an error line the budget still holds.
+	// With a query (its line and the group labels) and an error line the
+	// budget still holds, and the selection stays in view.
+	m = switcherType(m, "s3")
 	m.errLine = "boom"
-	m, _ = swRune(m, "/")
-	if n := len(strings.Split(m.View(), "\n")); n > m.height {
-		t.Fatalf("filter+error view is %d lines, height %d", n, m.height)
+	for i := 0; i < 5; i++ {
+		m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyDown})
 	}
-	if !strings.Contains(m.View(), m.rows()[m.sel].Name) {
-		t.Fatalf("selection lost with filter line:\n%s", m.View())
+	if n := len(strings.Split(m.View(), "\n")); n > m.height {
+		t.Fatalf("query+error view is %d lines, height %d:\n%s", n, m.height, m.View())
+	}
+	if !strings.Contains(m.View(), selectedTitle(m)) {
+		t.Fatalf("selection %q lost with the query line:\n%s", selectedTitle(m), m.View())
 	}
 }
 
@@ -244,30 +249,37 @@ func TestSwitcherExecErrText(t *testing.T) {
 	}
 }
 
-func TestSwitcherFilterKeepsSelectionByName(t *testing.T) {
-	m := newTestSwitcher(swRows("c", "a", "b"), "c", nil)
-	m, _ = swRune(m, "j") // a -> b
-	m, _ = swRune(m, "/")
-	m, _ = swRune(m, "b")
-	if got := m.rows()[m.sel].Name; got != "b" {
-		t.Fatalf("after typing, selected %q, want b", got)
+// Editing the query puts the cursor on the best match; clearing it puts the
+// cursor back where the popup opened. A refresh keeps the highlighted row.
+func TestSwitcherQueryEditPicksBest(t *testing.T) {
+	// Ordered c, then a, b, bravo (never attached: by name).
+	m := newTestSwitcher(swRows("c", "a", "bravo", "b"), "c", nil)
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyDown}) // a -> b
+	m = switcherType(m, "br")
+	if got := selectedTitle(m); got != "bravo" {
+		t.Fatalf("after typing br, selected %q, want bravo", got)
+	}
+	m, _ = m.applySnapshot(swRows("c", "a", "bravo", "b"), map[string]int64{"b": 9}, "c")
+	if got := selectedTitle(m); got != "bravo" {
+		t.Fatalf("after refresh, selected %q, want bravo kept", got)
 	}
 	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyBackspace})
-	if got := m.rows()[m.sel].Name; got != "b" {
-		t.Fatalf("after backspace, selected %q, want b", got)
+	if got := selectedTitle(m); got != "b" {
+		t.Fatalf("query b: selected %q, want b (an exact name, equal best, listed first)", got)
 	}
-	m, _ = swRune(m, "b")
-	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if got := m.rows()[m.sel].Name; got != "b" {
-		t.Fatalf("after esc, selected %q, want b", got)
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	if got := selectedTitle(m); got != "b" {
+		t.Fatalf("query cleared: selected %q, want b (now the previous session)", got)
 	}
-	// The selected row filtered away: fall back to the first non-current row.
-	m = newTestSwitcher(swRows("cat", "can", "x"), "cat", nil)
-	m, _ = swRune(m, "j") // can -> x
-	m, _ = swRune(m, "/")
-	m, _ = swRune(m, "ca")
-	if got := m.rows()[m.sel].Name; got != "can" {
-		t.Fatalf("fallback selected %q, want can", got)
+	// Only the current session matches: the cursor sits on it, and Enter
+	// does nothing.
+	m = newTestSwitcher(swRows("zq-cat", "x"), "zq-cat", nil)
+	m = switcherType(m, "zq")
+	if got := selectedTitle(m); got != "zq-cat" {
+		t.Fatalf("selected %q, want zq-cat", got)
+	}
+	if _, cmd := swKey(m, tea.KeyMsg{Type: tea.KeyEnter}); isQuit(cmd) {
+		t.Error("enter on the current session closed the popup")
 	}
 }
 
@@ -277,7 +289,7 @@ func TestSwitcherErrLineClears(t *testing.T) {
 	if !strings.Contains(m.View(), "boom") {
 		t.Fatal("setup: no error shown")
 	}
-	m, _ = swRune(m, "j")
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyDown})
 	if strings.Contains(m.View(), "boom") {
 		t.Fatalf("error survived a key:\n%s", m.View())
 	}
@@ -310,17 +322,16 @@ func TestSwitcherLoadingUntilFirstSnapshot(t *testing.T) {
 func TestSwitcherKeysOnEmptyFilteredList(t *testing.T) {
 	called := false
 	m := newTestSwitcher(swRows("c", "a", "b"), "c", func(c, t string) error { called = true; return nil })
-	m, _ = swRune(m, "/")
-	m, _ = swRune(m, "zzz")
-	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyDown})
-	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyUp})
-	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m.filtering = false // leave filter mode, keeping the empty result
-	for _, k := range []string{"j", "k", "1", "9"} {
+	m = switcherType(m, "zzz")
+	for _, k := range []tea.KeyMsg{
+		{Type: tea.KeyDown}, {Type: tea.KeyUp}, {Type: tea.KeyTab}, {Type: tea.KeyEnter},
+		{Type: tea.KeyRunes, Runes: []rune("1"), Alt: true},
+		{Type: tea.KeyRunes, Runes: []rune("9"), Alt: true},
+	} {
 		var cmd tea.Cmd
-		m, cmd = swRune(m, k)
+		m, cmd = swKey(m, k)
 		if isQuit(cmd) {
-			t.Fatalf("%q quit on an empty list", k)
+			t.Fatalf("%v quit on an empty list", k)
 		}
 		_ = m.View()
 	}
@@ -329,9 +340,9 @@ func TestSwitcherKeysOnEmptyFilteredList(t *testing.T) {
 	}
 }
 
-// ⌫ (and forward-delete) go straight back to the previous session — the
-// first row after the current one in last-attached order — whatever the
-// cursor or a typed filter says, naming the session being left.
+// ⌫ (and forward-delete) on a fresh popup go straight back to the previous
+// session — the first row after the current one in last-attached order —
+// whatever the cursor says, naming the session being left.
 func TestSwitcherBackKey(t *testing.T) {
 	type call struct{ client, left, target string }
 	for _, key := range []tea.KeyMsg{{Type: tea.KeyBackspace}, {Type: tea.KeyDelete}} {
@@ -350,27 +361,15 @@ func TestSwitcherBackKey(t *testing.T) {
 			t.Errorf("%v: backFn calls = %+v, want one (c1, c, a)", key, calls)
 		}
 	}
-
-	// A filter typed and committed (not editing) does not narrow the target.
-	var target string
-	m := newTestSwitcher(swRows("c", "a", "b"), "c", nil)
-	m.backFn = func(_, _, tgt string) error { target = tgt; return nil }
-	m.filter = "b"
-	m = m.reselect("")
-	if _, cmd := swKey(m, tea.KeyMsg{Type: tea.KeyBackspace}); !isQuit(cmd) || target != "a" {
-		t.Errorf("with filter %q: target %q quit %v, want a", m.filter, target, isQuit(cmd))
-	}
 }
 
 func TestSwitcherBackKeyWhileFilteringEdits(t *testing.T) {
 	m := newTestSwitcher(swRows("c", "a", "b"), "c", nil)
-	m.backFn = func(string, string, string) error { t.Error("⌫ while filtering must edit, not go back"); return nil }
-	m, _ = swRune(m, "/")
-	m, _ = swRune(m, "a")
-	m, _ = swRune(m, "b")
+	m.backFn = func(string, string, string) error { t.Error("⌫ with a query must edit, not go back"); return nil }
+	m = switcherType(m, "ab")
 	m, cmd := swKey(m, tea.KeyMsg{Type: tea.KeyBackspace})
-	if m.filter != "a" || isQuit(cmd) {
-		t.Errorf("filter = %q quit %v, want a and open", m.filter, isQuit(cmd))
+	if m.query != "a" || isQuit(cmd) {
+		t.Errorf("query = %q quit %v, want a and open", m.query, isQuit(cmd))
 	}
 }
 

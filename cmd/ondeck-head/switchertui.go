@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,39 +20,66 @@ import (
 // it must stay well under switcherHoldTTL.
 const switcherRefresh = time.Second
 
-// switcherModel is the popup's bubbletea model: a list of sessions to jump to,
-// with the lobby's conductor held off by a heartbeat option while it lives.
+// switcherModel is the popup's bubbletea model: a command palette over the
+// fleet's sessions and a few actions (switcherpalette.go), with the lobby's
+// conductor held off by a heartbeat option while it lives.
 type switcherModel struct {
 	client string
-	all    []swSession // ordered rows, unfiltered
+	all    []swSession // ordered sessions, unfiltered
 	last   map[string]int64
 	cur    string // session the client is on now
-	sel    int    // index into rows()
+	sel    int    // index into items()
 	loaded bool
 
-	filter    string
-	filtering bool
-	errLine   string // last failed switch; cleared by the next key
-	pollErr   string // last failed listing; cleared by the next good one
+	// query is what the user has typed. typed is whether they have typed
+	// anything since the popup opened: ⌫ on an empty query goes back only
+	// on a fresh popup, so holding ⌫ to clear a query never overruns into
+	// leaving the session.
+	query string
+	typed bool
+	// conduct is the lobby's published conduct value (conductOption), for
+	// the conduct action's label.
+	conduct string
+	// prefixKeys are tmux's prefix keys as bubbletea names them
+	// (switcherPrefixKeys). Cmd+S sends prefix then S, and inside a popup
+	// tmux passes both through: prefixPending is set by the prefix, and the
+	// S that follows moves down instead of being typed.
+	prefixKeys    []string
+	prefixPending bool
+
+	errLine string // last failed switch or action; cleared by the next key
+	pollErr string // last failed listing; cleared by the next good one
 
 	width, height int
 
-	now      func() time.Time
+	now func() time.Time
+	// switchFn moves the client to a session; "Open switchboard" and Space
+	// use it with the lobby's name.
 	switchFn func(client, target string) error
-	// newFn is `n`/`N`: ask the lobby for its new-session picker and go
-	// there (switcherNewSession).
+	// newFn is the New session actions: ask the lobby for its new-session
+	// picker and go there (switcherNewSession).
 	newFn func(client string, accountsFirst bool) error
-	// backFn is ⌫: go back to the previous session, telling the lobby which
-	// session is being left so its conductor does not snooze it
-	// (switcherBack).
+	// backFn is ⌫ and the Back action: go back to the previous session,
+	// telling the lobby which session is being left so its conductor does
+	// not snooze it (switcherBack).
 	backFn func(client, left, target string) error
+	// reopenFn is "Reopen a closed session": the lobby's `u` picker
+	// (switcherReopen).
+	reopenFn func(client string) error
+	// conductFn is the conduct toggle: the request a head's space sends
+	// (switcherRequestConduct).
+	conductFn func() error
 }
 
 type switcherSnapMsg struct {
 	sessions []swSession
 	last     map[string]int64
 	current  string
-	err      error
+	// conduct and prefixKeys ride on the last-attached listing
+	// (switcherGlobalsFormat).
+	conduct    string
+	prefixKeys []string
+	err        error
 }
 
 type switcherTickMsg struct{}
@@ -60,20 +88,33 @@ func newSwitcherModel(client string, fn func(client, target string) error) switc
 	if fn == nil {
 		fn = switcherSwitch
 	}
-	return switcherModel{client: client, now: time.Now, switchFn: fn, newFn: switcherNewSession, backFn: switcherBack, last: map[string]int64{}}
+	return switcherModel{client: client, now: time.Now, switchFn: fn, newFn: switcherNewSession,
+		backFn: switcherBack, reopenFn: switcherReopen, conductFn: switcherRequestConduct, last: map[string]int64{}}
 }
 
-// rows is the filtered, visible list.
-func (m switcherModel) rows() []swSession { return switcherFilter(m.all, m.filter) }
+// rows is the visible sessions: all of them with no query, else the matches
+// best first (switcherFilter). They lead items(), at the same indices.
+func (m switcherModel) rows() []swSession { return switcherFilter(m.all, m.query) }
 
-// applySnapshot installs a fresh listing, keeping the highlighted row by name.
-// The first snapshot places the cursor via switcherStartIndex.
+// applyMsg installs a successful listing: the sessions and the globals that
+// ride with it. A listing that could not read the prefix keeps the one the
+// popup was started with.
+func (m switcherModel) applyMsg(msg switcherSnapMsg) (switcherModel, tea.Cmd) {
+	m.conduct = msg.conduct
+	if msg.prefixKeys != nil {
+		m.prefixKeys = msg.prefixKeys
+	}
+	return m.applySnapshot(msg.sessions, msg.last, msg.current)
+}
+
+// applySnapshot installs a fresh listing, keeping the highlighted row. The
+// first snapshot places the cursor via switcherStartIndex.
 func (m switcherModel) applySnapshot(sessions []swSession, last map[string]int64, current string) (switcherModel, tea.Cmd) {
-	prev := m.selectedName()
+	prev := m.selectedKey()
 	m.all = switcherOrder(sessions, last, current)
 	m.last, m.cur = last, current
 	if !m.loaded {
-		m.sel = switcherStartIndex(m.rows(), current)
+		m = m.home()
 	} else {
 		m = m.reselect(prev)
 	}
@@ -82,9 +123,21 @@ func (m switcherModel) applySnapshot(sessions []swSession, last map[string]int64
 	return m, nil
 }
 
+// home is where the cursor rests for the current query: with none, on the
+// previous session (alt-tab style, switcherStartIndex); with one, on the
+// best match (switcherBest).
+func (m switcherModel) home() switcherModel {
+	if m.query == "" {
+		m.sel = switcherStartIndex(m.rows(), m.cur)
+	} else {
+		m.sel = switcherBest(m.items(), m.cur)
+	}
+	return m
+}
+
 // backTarget is where ⌫ goes: the session the client was on before this
 // one, which is the first row after the current one in last-attached order
-// (the lobby is never a row). It reads the unfiltered list, so a filter
+// (the lobby is never a row). It reads the unfiltered list, so a query
 // narrows what the user sees but never where "back" is. "" when there is no
 // other session.
 func (m switcherModel) backTarget() string {
@@ -96,31 +149,41 @@ func (m switcherModel) backTarget() string {
 	return ""
 }
 
-// selectedName is the highlighted row's session, or "" when none is.
-func (m switcherModel) selectedName() string {
-	if vis := m.rows(); m.sel >= 0 && m.sel < len(vis) {
-		return vis[m.sel].Name
+// selectedItem is the highlighted row; ok=false when none is.
+func (m switcherModel) selectedItem() (switcherItem, bool) {
+	if items := m.items(); m.sel >= 0 && m.sel < len(items) {
+		return items[m.sel], true
+	}
+	return switcherItem{}, false
+}
+
+// selectedKey is the highlighted row's key, or "" when none is.
+func (m switcherModel) selectedKey() string {
+	if it, ok := m.selectedItem(); ok {
+		return it.key()
 	}
 	return ""
 }
 
-// reselect points the cursor at the row named prev after the visible rows
-// changed (refresh or filter edit). If that row is gone it falls back to the
-// first row that is not the current session, since Enter there is a no-op.
+// reselect points the cursor at the row keyed prev after a refresh changed
+// the rows. If that row is gone it falls back to home.
 func (m switcherModel) reselect(prev string) switcherModel {
-	vis := m.rows()
-	fallback := -1
-	for i, r := range vis {
-		if r.Name == prev && prev != "" {
-			m.sel = i
-			return m
-		}
-		if fallback < 0 && r.Name != m.cur {
-			fallback = i
+	if prev != "" {
+		for i, it := range m.items() {
+			if it.key() == prev {
+				m.sel = i
+				return m
+			}
 		}
 	}
-	m.sel = max(fallback, 0)
-	return m
+	return m.home()
+}
+
+// setQuery replaces the query and puts the cursor on its best match: a
+// palette's top hit is what Enter should run.
+func (m switcherModel) setQuery(q string) switcherModel {
+	m.query, m.typed = q, true
+	return m.home()
 }
 
 func (m switcherModel) Init() tea.Cmd {
@@ -144,7 +207,7 @@ func (m switcherModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pollErr = msg.err.Error()
 			return m, nil
 		}
-		return m.applySnapshot(msg.sessions, msg.last, msg.current)
+		return m.applyMsg(msg)
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
@@ -152,20 +215,56 @@ func (m switcherModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m switcherModel) move(d int) switcherModel {
-	if n := len(m.rows()); n > 0 {
+	if n := len(m.items()); n > 0 {
 		m.sel = ((m.sel+d)%n + n) % n
 	}
 	return m
 }
 
-// choose switches to visible row i. Success quits the popup; failure keeps it
-// open with the error shown. An out-of-range i is a no-op.
+// choose runs visible row i: a session is switched to, an action run.
+// Success quits the popup; failure keeps it open with the error shown. An
+// out-of-range i, or the current session, is a no-op.
 func (m switcherModel) choose(i int) (switcherModel, tea.Cmd) {
-	vis := m.rows()
-	if i < 0 || i >= len(vis) || vis[i].Name == m.cur {
+	items := m.items()
+	if i < 0 || i >= len(items) {
 		return m, nil
 	}
-	if err := m.switchFn(m.client, vis[i].Name); err != nil {
+	if it := items[i]; it.isAction {
+		return m.run(it.act.kind)
+	}
+	if items[i].sess.Name == m.cur {
+		return m, nil
+	}
+	return m.done(m.switchFn(m.client, items[i].sess.Name))
+}
+
+// run performs an action. Back with nowhere to go is a no-op.
+func (m switcherModel) run(kind switcherActionKind) (switcherModel, tea.Cmd) {
+	switch kind {
+	case swActBack:
+		target := m.backTarget()
+		if target == "" {
+			return m, nil
+		}
+		return m.done(m.backFn(m.client, m.cur, target))
+	case swActNew, swActNewAccounts:
+		return m.done(m.newFn(m.client, kind == swActNewAccounts))
+	case swActReopen:
+		return m.done(m.reopenFn(m.client))
+	case swActSwitchboard:
+		// A walk-away, as Cmd+S was before the switcher took it over: the
+		// conductor snoozes the session left. Not a back request.
+		return m.done(m.switchFn(m.client, swLobbySession))
+	case swActConduct:
+		return m.done(m.conductFn())
+	}
+	return m, nil
+}
+
+// done closes the popup after a step that worked, and keeps it open with the
+// error shown after one that did not.
+func (m switcherModel) done(err error) (switcherModel, tea.Cmd) {
+	if err != nil {
 		m.errLine = err.Error()
 		return m, nil
 	}
@@ -177,83 +276,85 @@ func (m switcherModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if s == "ctrl+c" {
 		return m, tea.Quit
 	}
-	m.errLine = "" // a failed switch is old news once the user acts again
-	if m.filtering {
-		prev := m.selectedName()
-		switch k.Type {
-		case tea.KeyEsc:
-			m.filter, m.filtering = "", false
-			m = m.reselect(prev)
-		case tea.KeyEnter:
-			return m.choose(m.sel)
-		case tea.KeyBackspace:
-			if r := []rune(m.filter); len(r) > 0 {
-				m.filter = string(r[:len(r)-1])
-			}
-			m = m.reselect(prev)
-		case tea.KeyUp, tea.KeyShiftTab:
-			m = m.move(-1)
-		case tea.KeyDown, tea.KeyTab:
+	m.errLine = "" // a failed step is old news once the user acts again
+	if m.prefixPending {
+		// The second half of Cmd+S: S moves down, as M-S does. Anything else
+		// after a prefix was meant for tmux, which a popup does not reach,
+		// so it is dropped rather than typed.
+		m.prefixPending = false
+		if k.Type == tea.KeyRunes && !k.Alt && s == "S" {
 			m = m.move(1)
-		case tea.KeyRunes, tea.KeySpace:
-			if !k.Alt {
-				m.filter += string(k.Runes)
-				m = m.reselect(prev)
-			} else if s == "alt+S" {
-				m = m.move(1)
-			}
 		}
 		return m, nil
 	}
-	switch s {
-	case "esc", "q":
+	if slices.Contains(m.prefixKeys, s) {
+		m.prefixPending = true
+		return m, nil
+	}
+	switch k.Type {
+	case tea.KeyEsc:
+		if m.query != "" {
+			return m.setQuery(""), nil
+		}
 		return m, tea.Quit
-	case "enter":
+	case tea.KeyEnter:
 		return m.choose(m.sel)
-	case "j", "down", "tab", "alt+S":
-		m = m.move(1)
-	case "k", "up", "shift+tab":
+	case tea.KeyUp, tea.KeyShiftTab, tea.KeyCtrlP:
 		m = m.move(-1)
-	case "/":
-		m.filtering = true
-	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
-		return m.choose(int(s[0] - '1'))
-	case "n", "N":
-		if err := m.newFn(m.client, s == "N"); err != nil {
-			m.errLine = err.Error()
-			return m, nil
-		}
-		return m, tea.Quit
-	case "backspace", "delete":
+	case tea.KeyDown, tea.KeyTab, tea.KeyCtrlN:
+		m = m.move(1)
+	case tea.KeyBackspace, tea.KeyDelete:
 		// The Mac's delete key sends backspace; forward-delete is the same
-		// gesture on keyboards that have one. While filtering, the branch
-		// above owns backspace and it edits the filter.
-		target := m.backTarget()
-		if target == "" {
-			return m, nil
+		// gesture on keyboards that have one. On a fresh popup it goes back;
+		// once anything was typed it only edits, and deleting past empty
+		// does nothing.
+		if m.query == "" && !m.typed {
+			return m.run(swActBack)
 		}
-		if err := m.backFn(m.client, m.cur, target); err != nil {
-			m.errLine = err.Error()
-			return m, nil
+		if r := []rune(m.query); len(r) > 0 {
+			m = m.setQuery(string(r[:len(r)-1]))
 		}
-		return m, tea.Quit
+	case tea.KeySpace:
+		// Cmd+S then Space is the way to the switchboard, so Space on an
+		// empty query goes there; a query never starts with a space, and
+		// within one it is a literal.
+		if m.query == "" {
+			return m.run(swActSwitchboard)
+		}
+		m = m.setQuery(m.query + " ")
+	case tea.KeyRunes:
+		if !k.Alt {
+			m = m.setQuery(m.query + string(k.Runes))
+			break
+		}
+		// alt+S is M-S, the switcher's own key on Linux: down, as Cmd+S
+		// (prefix S) is here. Alt+1…9 run session row 1–9; bare digits are
+		// query text, since a PR number starts with one.
+		if s == "alt+S" {
+			m = m.move(1)
+		} else if r := k.Runes; len(r) == 1 && r[0] >= '1' && r[0] <= '9' {
+			if i := int(r[0] - '1'); i < len(m.rows()) {
+				return m.choose(i)
+			}
+		}
 	}
 	return m, nil
 }
 
 var swFaint = lipgloss.NewStyle().Faint(true)
 
-// switcherHeader is the popup's first line.
-const switcherHeader = "Switch session — enter go · / filter · n new · esc cancel"
+// switcherHeader is the popup's first line, up to the back hint.
+const switcherHeader = "Switch — type to search sessions & actions · ␣ switchboard"
 
 // header is the popup's first line as drawn: switcherHeader, then where ⌫
 // goes when it goes anywhere, so the key says what it will do before it is
-// pressed.
+// pressed, then esc.
 func (m switcherModel) header() string {
+	h := switcherHeader
 	if t := m.backTarget(); t != "" {
-		return switcherHeader + " · ⌫ back to " + t
+		h += " · ⌫ back to " + t
 	}
-	return switcherHeader
+	return h + " · esc"
 }
 
 func (m switcherModel) View() string {
@@ -262,14 +363,16 @@ func (m switcherModel) View() string {
 		w = 80
 	}
 	head := []string{swFaint.Render(ansi.Truncate(m.header(), w, "…"))}
-	if m.filtering || m.filter != "" {
-		head = append(head, ansi.Truncate("/"+m.filter, w, "…"))
+	if m.query != "" {
+		head = append(head, ansi.Truncate("› "+m.query, w, "…"))
 	}
-	vis := m.rows()
+	items := m.items()
 	switch {
 	case !m.loaded:
 		head = append(head, "loading…")
-	case !switcherHasOther(vis, m.cur):
+	case m.query != "" && len(items) == 0:
+		head = append(head, "no matches")
+	case m.query == "" && !switcherHasOther(m.rows(), m.cur):
 		head = append(head, "no other sessions")
 	}
 	var tail []string
@@ -278,25 +381,54 @@ func (m switcherModel) View() string {
 			tail = append(tail, ansi.Truncate("error: "+e, w, "…"))
 		}
 	}
+	now := m.now()
+	cols := m.columns(now, w)
+	// With a query the rows come in two groups, each under a faint label;
+	// a group with no rows has no label.
+	var body []string
+	selLine := 0
+	for i, it := range items {
+		if m.query != "" && (i == 0 || it.isAction != items[i-1].isAction) {
+			label := "Sessions"
+			if it.isAction {
+				label = "Actions"
+			}
+			body = append(body, swFaint.Render(label))
+		}
+		if i == m.sel {
+			selLine = len(body)
+		}
+		if it.isAction {
+			body = append(body, m.renderAction(it.act, i == m.sel, w))
+		} else {
+			body = append(body, m.renderRow(i, it.sess, i == m.sel, now, w, cols))
+		}
+	}
 	// bubbletea keeps only the last height lines of a taller view, which
-	// would cut the header and possibly the selection: show a window of rows
-	// that holds the selected one.
-	first, last := 0, len(vis)
+	// would cut the header and possibly the selection: show a window of
+	// lines that holds the selected one.
+	first, last := 0, len(body)
 	if m.height > 0 {
 		budget := max(m.height-len(head)-len(tail), 1)
 		if last > budget {
-			first = max(m.sel-budget+1, 0)
+			first = max(selLine-budget+1, 0)
 			last = first + budget
 		}
 	}
-	now := m.now()
-	cols := m.columns(now, w)
-	lines := head
-	for i := first; i < last; i++ {
-		lines = append(lines, m.renderRow(i, vis[i], i == m.sel, now, w, cols))
-	}
+	lines := append(head, body[first:last]...)
 	lines = append(lines, tail...)
 	return strings.Join(lines, "\n")
+}
+
+// renderAction draws an action row, its label lined up with the session
+// names above it.
+func (m switcherModel) renderAction(a switcherAction, selected bool, w int) string {
+	// bar, digit column, emoji cell, space: as a session row's lead.
+	line := ansi.Truncate(" "+"  "+swPad("›", emojiCellW)+" "+a.label, w, "…")
+	if selected {
+		return swHighlightRow(line, w)
+	}
+	return line
 }
 
 // switcherHasOther reports whether rows hold any session but current.
@@ -447,6 +579,16 @@ func switcherExecErr(err error) error {
 	return fmt.Errorf("%s (%w)", msg, err)
 }
 
+// switcherRequestConduct is the conduct action: the same request a head's
+// space leaves (conductRequestOption), which the lobby applies on its next
+// poll. The lobby owns the mode; the popup only asks for a flip.
+func switcherRequestConduct() error {
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
+	defer cancel()
+	_, err := swTmux(ctx, conductRequestArgs(time.Now())...)
+	return switcherExecErr(err)
+}
+
 // switcherStamp refreshes the heartbeat the lobby's conductor reads.
 func switcherStamp(ctx context.Context, client string, now time.Time) {
 	_, _ = swTmux(ctx, "set-option", "-g", switcherOption, switcherHoldValue(client, now))
@@ -470,7 +612,7 @@ func switcherPollCmd(client string, now func() time.Time) tea.Cmd {
 }
 
 // switcherFetch lists the fleet for client: the lobby's three listings plus
-// each session's last-attached time.
+// each session's last-attached time and the globals (switcherGlobalsFormat).
 func switcherFetch(ctx context.Context, client string) switcherSnapMsg {
 	sessOut, err := swTmux(ctx, "list-sessions", "-F", swSessionListFormat)
 	if err != nil {
@@ -486,20 +628,22 @@ func switcherFetch(ctx context.Context, client string) switcherSnapMsg {
 	if err != nil {
 		return switcherSnapMsg{err: err}
 	}
-	lastOut, err := swTmux(ctx, "list-sessions", "-F", "#{session_name}\t#{session_last_attached}")
+	lastOut, err := swTmux(ctx, "list-sessions", "-F", "#{session_name}\t#{session_last_attached}"+switcherGlobalsFormat)
 	if err != nil {
 		return switcherSnapMsg{err: err}
 	}
 	msg := switcherSnapshotFrom(sessOut, paneOut, clientOut, client, time.Now())
 	msg.last = parseLastAttached(lastOut)
+	msg.conduct, msg.prefixKeys = parseSwitcherGlobals(lastOut)
 	return msg
 }
 
 // switcherSnapshotFrom builds the popup's rows from the lobby's listings,
 // with each PR's status as of now from the shared cache. A
 // popup job has no TMUX_PANE, so buildSwSnapshot cannot spot the lobby by its
-// pane; drop it by name instead, or it would lead the list (Cmd+S visits it
-// constantly, so it is nearly always the most recently attached).
+// pane; drop it by name instead, or it would lead the list (the conductor
+// returns there constantly, so it is nearly always the most recently
+// attached). It is an action instead: "Open switchboard", or Space.
 func switcherSnapshotFrom(sessOut, paneOut, clientOut, client string, now time.Time) switcherSnapMsg {
 	snap := buildSwSnapshot(sessOut, paneOut, clientOut, "")
 	rows := make([]swSession, 0, len(snap.Sessions))
@@ -520,7 +664,8 @@ func runSwitcher(args []string, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	client := fs.String("client", "", "tmux client to switch (required)")
 	theme := fs.String("theme", "", "tmux #{client_theme}: light, dark, or empty when unknown")
-	open := fs.Bool("open", false, "size and open the popup that runs the switcher (the M-S binding's entry point)")
+	open := fs.Bool("open", false, "size and open the popup that runs the switcher (the prefix S and M-S bindings' entry point)")
+	prefix := fs.String("prefix", "", "space-separated key names of tmux's prefix keys, as the opener read them (switcherPrefixKeys)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -537,7 +682,11 @@ func runSwitcher(args []string, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	switcherStamp(ctx, *client, time.Now())
 	cancel()
-	if _, err := tea.NewProgram(newSwitcherModel(*client, nil)).Run(); err != nil {
+	m := newSwitcherModel(*client, nil)
+	// The opener already read the prefix, so Cmd+S works inside the popup
+	// before its own first listing lands.
+	m.prefixKeys = strings.Fields(*prefix)
+	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintf(stderr, "ondeck-head switcher: %v\n", err)
 		return 1
 	}

@@ -20,9 +20,11 @@ func TestSwitcherPopupSizeFitsContent(t *testing.T) {
 	if w >= 120 {
 		t.Errorf("width = %d: two short rows should not fill a 200-column client", w)
 	}
-	// header + 2 rows + 1 line of slack for the filter + 2 border
-	if h != 6 {
-		t.Errorf("height = %d, want 6", h)
+	// The tallest list typing can make: the other session and every action
+	// under their two group labels, which beats the 2 session rows. Then
+	// the header, a line of slack for the query and the border.
+	if want := 1 + (1 + len(m.actions()) + 2) + 1 + 2; h != want {
+		t.Errorf("height = %d, want %d", h, want)
 	}
 }
 
@@ -60,6 +62,26 @@ func TestSwitcherPopupSizeCapsToClient(t *testing.T) {
 	}
 }
 
+// The box is wide enough for the action rows, which only show once the user
+// types: a long back target makes "Back to …" the widest row.
+func TestSwitcherPopupSizeHoldsActions(t *testing.T) {
+	long := strings.Repeat("z", 70)
+	m := newTestSwitcher(swRows("a", long), "a", nil)
+	w, _ := switcherPopupSize(m, 300, 60)
+	if want := lipgloss.Width("Back to "+long) + 4; w < want {
+		t.Errorf("width %d does not hold the back action (%d)", w, want)
+	}
+	// A long fleet still makes room for the actions under it.
+	names := make([]string, 20)
+	for i := range names {
+		names[i] = fmt.Sprintf("s%02d", i)
+	}
+	m = newTestSwitcher(swRows(names...), "s00", nil)
+	if _, h := switcherPopupSize(m, 300, 60); h != 1+(19+len(m.actions())+2)+1+2 {
+		t.Errorf("height %d, want %d for 20 sessions", h, 1+(19+len(m.actions())+2)+1+2)
+	}
+}
+
 // Before the first snapshot (or with no client size) the size is still sane.
 func TestSwitcherPopupSizeFloors(t *testing.T) {
 	m := newTestSwitcher(nil, "", nil)
@@ -72,7 +94,7 @@ func TestSwitcherPopupSizeFloors(t *testing.T) {
 // The popup uses the terminal's own colors rather than tmux's theme grey, and
 // hands the theme and client to the switcher inside it.
 func TestSwitcherPopupArgs(t *testing.T) {
-	args := switcherPopupArgs("/opt/claude mux/ondeck-head", "/dev/ttys003", "light", 64, 12)
+	args := switcherPopupArgs("/opt/claude mux/ondeck-head", "/dev/ttys003", "light", []string{"ctrl+a", "ctrl+b"}, 64, 12)
 	for _, pair := range [][2]string{
 		{"-c", "/dev/ttys003"},
 		{"-s", "bg=terminal,fg=terminal"},
@@ -89,7 +111,7 @@ func TestSwitcherPopupArgs(t *testing.T) {
 		t.Errorf("args[0] = %q, want display-popup", args[0])
 	}
 	cmd := args[len(args)-1]
-	want := "'/opt/claude mux/ondeck-head' switcher --client '/dev/ttys003' --theme 'light'"
+	want := "'/opt/claude mux/ondeck-head' switcher --client '/dev/ttys003' --theme 'light' --prefix 'ctrl+a ctrl+b'"
 	if cmd != want {
 		t.Errorf("popup command = %q, want %q", cmd, want)
 	}

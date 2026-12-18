@@ -42,8 +42,9 @@ func switcherHoldFresh(v string, now time.Time) bool {
 }
 
 // parseLastAttached parses `name<TAB>unix` lines (tmux's #{session_last_attached}
-// listing). Sessions never attached print an empty or zero value; those are
-// omitted so callers treat absence as "never attached".
+// listing); any further fields (the switcher's globals) are ignored. Sessions
+// never attached print an empty or zero value; those are omitted so callers
+// treat absence as "never attached".
 func parseLastAttached(out string) map[string]int64 {
 	m := map[string]int64{}
 	for _, line := range strings.Split(out, "\n") {
@@ -51,6 +52,7 @@ func parseLastAttached(out string) map[string]int64 {
 		if !ok || name == "" {
 			continue
 		}
+		v, _, _ = strings.Cut(v, "\t")
 		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 		if err != nil || n <= 0 {
 			continue
@@ -87,27 +89,6 @@ func switcherStartIndex(rows []swSession, current string) int {
 		return 1
 	}
 	return 0
-}
-
-// switcherFilter keeps rows whose name, topic or last prompt contains query,
-// case-insensitively, or whose PR number the query names the way the
-// lobby's find does (swFindPRRank: "311", "#311", or a prefix of it). An
-// empty query returns rows unchanged.
-func switcherFilter(rows []swSession, query string) []swSession {
-	if query == "" {
-		return rows
-	}
-	q := strings.ToLower(query)
-	out := []swSession{}
-	for _, r := range rows {
-		if strings.Contains(strings.ToLower(r.Name), q) ||
-			strings.Contains(strings.ToLower(r.Topic), q) ||
-			strings.Contains(strings.ToLower(r.Prompt), q) ||
-			swFindPRRank(r.PRNumber, query) >= 0 {
-			out = append(out, r)
-		}
-	}
-	return out
 }
 
 // switcherHeld reports whether the switcher popup's heartbeat is fresh: while

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
@@ -101,7 +102,8 @@ func TestSwModelIgnoresStaleNewRequest(t *testing.T) {
 	}
 }
 
-func TestSwitcherNKeyAsksLobby(t *testing.T) {
+// `n` is query text now; the New session actions it finds ask the lobby.
+func TestSwitcherNewActionAsksLobby(t *testing.T) {
 	m := newTestSwitcher(swRows("c", "a"), "c", nil)
 	var gotClient string
 	var gotAF []bool
@@ -110,29 +112,27 @@ func TestSwitcherNKeyAsksLobby(t *testing.T) {
 		gotAF = append(gotAF, accountsFirst)
 		return nil
 	}
-	_, cmd := swRune(m, "n")
-	if !isQuit(cmd) {
-		t.Error("n must close the popup")
+	m = switcherType(m, "n")
+	if m.query != "n" {
+		t.Fatalf("n must type, query %q", m.query)
 	}
-	_, _ = swRune(m, "N")
+	_, cmd := swKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !isQuit(cmd) {
+		t.Error("New session must close the popup")
+	}
+	m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyDown}) // New session — choose account
+	_, _ = swKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if gotClient != "c1" || len(gotAF) != 2 || gotAF[0] || !gotAF[1] {
 		t.Errorf("newFn calls: client %q accountsFirst %v", gotClient, gotAF)
 	}
 
 	// A failure keeps the popup open and says why.
-	m.newFn = func(string, bool) error { return errors.New("no lobby") }
-	m, cmd = swRune(m, "n")
-	if isQuit(cmd) || !strings.Contains(m.View(), "no lobby") {
-		t.Errorf("failed n: quit %v, view %q", isQuit(cmd), ansi.Strip(m.View()))
-	}
-
-	// While filtering, n is a letter of the filter.
 	m = newTestSwitcher(swRows("c", "a"), "c", nil)
-	m.newFn = func(string, bool) error { t.Error("n while filtering must type, not launch"); return nil }
-	m, _ = swRune(m, "/")
-	m, _ = swRune(m, "n")
-	if m.filter != "n" {
-		t.Errorf("filter = %q, want n", m.filter)
+	m.newFn = func(string, bool) error { return errors.New("no lobby") }
+	m = switcherType(m, "n")
+	m, cmd = swKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if isQuit(cmd) || !strings.Contains(m.View(), "no lobby") {
+		t.Errorf("failed New session: quit %v, view %q", isQuit(cmd), ansi.Strip(m.View()))
 	}
 }
 

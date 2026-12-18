@@ -45,7 +45,8 @@ func TestSwitcherHoldFresh(t *testing.T) {
 }
 
 func TestParseLastAttached(t *testing.T) {
-	got := parseLastAttached("a\t100\nb\t\nc\t0\nd\t300\n")
+	// Fields after the second (the switcher's globals) are ignored.
+	got := parseLastAttached("a\t100\nb\t\nc\t0\nd\t300\tconducting 5\tC-b\n")
 	want := map[string]int64{"a": 100, "d": 300}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)

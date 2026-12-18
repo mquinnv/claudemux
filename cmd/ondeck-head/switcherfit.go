@@ -12,8 +12,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// The switcher's popup is opened by `switcher --open`, run from the M-S key
-// binding, rather than by the binding itself. tmux cannot resize a popup
+// The switcher's popup is opened by `switcher --open`, run from the prefix S
+// (Cmd+S) and M-S key bindings, rather than by the bindings themselves. tmux cannot resize a popup
 // once it is open, so a fixed 80%x60% box left two or three short rows
 // stranded in a corner of an empty grey rectangle. The opener lists the
 // sessions first, measures the rows exactly as the popup will draw them, and
@@ -31,31 +31,40 @@ const (
 	switcherPopupMinH    = 5
 )
 
-// switcherContentWidth is the widest line the popup will draw for m's rows,
-// unselected and untruncated: the header and every row.
+// switcherContentWidth is the widest line the popup will draw for m,
+// unselected and untruncated: the header, every session row and every
+// action row (shown only once the user types, but the box cannot grow then).
 func switcherContentWidth(m switcherModel) int {
 	const wide = 1 << 12
 	w := lipgloss.Width(m.header())
 	now := m.now()
 	cols := m.columns(now, wide)
 	for i, s := range m.rows() {
-		if lw := lipgloss.Width(m.renderRow(i, s, false, now, wide, cols)); lw > w {
-			w = lw
-		}
+		w = max(w, lipgloss.Width(m.renderRow(i, s, false, now, wide, cols)))
+	}
+	for _, a := range m.actions() {
+		w = max(w, lipgloss.Width(m.renderAction(a, false, wide)))
 	}
 	return w
 }
 
 // switcherPopupSize is the popup's -w/-h for m in a clientW x clientH client:
-// the content plus the border and a little slack, one line of slack so opening the filter does
-// not push a row out, capped to the client less a margin and floored to a
-// usable minimum. A zero client size (unknown) applies the floor only.
+// the content plus the border and a little slack, capped to the client less a
+// margin and floored to a usable minimum. A zero client size (unknown)
+// applies the floor only.
+//
+// tmux cannot resize a popup, so the height holds the tallest list typing
+// can produce, not the list as it opens: every session but one (a query
+// matching all of them and an action too is rare, and the view scrolls)
+// plus every action, under the two group labels; or every session, with no
+// query, if that is taller.
 func switcherPopupSize(m switcherModel, clientW, clientH int) (w, h int) {
 	// border, plus two columns of slack: an age that ticks from 9:59 to
 	// 10:00 while the popup is open must not cut its row short.
 	w = switcherContentWidth(m) + 2 + 2
-	// header, rows, filter slack, border
-	h = 1 + len(m.rows()) + 1 + 2
+	n := len(m.rows())
+	// header, list, a line for the query, border
+	h = 1 + max(n, n-1+len(m.actions())+2) + 1 + 2
 	if !m.loaded || !switcherHasOther(m.rows(), m.cur) {
 		h++ // the "loading…" / "no other sessions" line
 	}
@@ -75,9 +84,12 @@ func switcherPopupSize(m switcherModel, clientW, clientH int) (w, h int) {
 // be `terminal`, not `default`: in a popup style, default means inherit the
 // popup-style, which is that same grey. The theme
 // rides along so the switcher inside can pick light or dark colors without
-// asking a terminal that a popup cannot reliably reach.
-func switcherPopupArgs(self, client, theme string, w, h int) []string {
-	cmd := swShellQuote(self) + " switcher --client " + swShellQuote(client) + " --theme " + swShellQuote(theme)
+// asking a terminal that a popup cannot reliably reach. So do the prefix
+// keys (switcherPrefixKeys), so Cmd+S pressed again inside the popup moves
+// down from the first frame.
+func switcherPopupArgs(self, client, theme string, prefixKeys []string, w, h int) []string {
+	cmd := swShellQuote(self) + " switcher --client " + swShellQuote(client) + " --theme " + swShellQuote(theme) +
+		" --prefix " + swShellQuote(strings.Join(prefixKeys, " "))
 	return []string{
 		"display-popup", "-c", client,
 		"-s", "bg=terminal,fg=terminal",
@@ -130,7 +142,7 @@ func runSwitcherOpen(client, theme string, stderr io.Writer) int {
 	defer cancel()
 	m := newSwitcherModel(client, nil)
 	if msg := switcherFetch(ctx, client); msg.err == nil {
-		m, _ = m.applySnapshot(msg.sessions, msg.last, msg.current)
+		m, _ = m.applyMsg(msg)
 	}
 	var cw, ch int
 	if out, err := swTmux(ctx, "display-message", "-p", "-c", client, "#{client_width}\t#{client_height}"); err == nil {
@@ -140,7 +152,7 @@ func runSwitcherOpen(client, theme string, stderr io.Writer) int {
 	// No deadline on the popup itself: whether tmux's command client returns
 	// at once or waits for the popup to close, killing it on a timer would
 	// only lose the error message, never close the popup.
-	if out, err := exec.Command("tmux", switcherPopupArgs(self, client, theme, w, h)...).CombinedOutput(); err != nil {
+	if out, err := exec.Command("tmux", switcherPopupArgs(self, client, theme, m.prefixKeys, w, h)...).CombinedOutput(); err != nil {
 		fmt.Fprintf(stderr, "ondeck-head switcher: display-popup: %v: %s\n", err, strings.TrimSpace(string(out)))
 		return 1
 	}
