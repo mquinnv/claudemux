@@ -170,6 +170,8 @@ const (
 	swActReopen
 	swActSwitchboard
 	swActConduct
+	// swActEmit emits the event its arg names (switcherevents.go).
+	swActEmit
 )
 
 // switcherAction is one action row: the label it shows and the words the
@@ -179,6 +181,11 @@ type switcherAction struct {
 	kind  switcherActionKind
 	label string
 	match []string
+	// arg is what the action acts on, for the kinds that take one: the
+	// event an Emit row emits.
+	arg string
+	// hint is drawn faint after the label: who an emit releases.
+	hint string
 }
 
 // actions lists what the palette can do from here, in the order equal
@@ -190,21 +197,21 @@ func (m switcherModel) actions() []switcherAction {
 	if t := m.backTarget(); t != "" {
 		// Matched on its verb, not on the target's name: typing a name
 		// already finds that session's own row.
-		out = append(out, switcherAction{swActBack, "Back to " + t,
-			[]string{"Back to previous session", "return"}})
+		out = append(out, switcherAction{kind: swActBack, label: "Back to " + t,
+			match: []string{"Back to previous session", "return"}})
 	}
 	out = append(out,
-		switcherAction{swActNew, "New session", []string{"New session", "create", "project"}},
-		switcherAction{swActNewAccounts, "New session — choose account", []string{"New session — choose account", "account"}},
-		switcherAction{swActReopen, "Reopen a closed session", []string{"Reopen a closed session", "restore", "undo"}},
-		switcherAction{swActSwitchboard, "Open switchboard", []string{"Open switchboard", "switchboard", "lobby", "board", "home"}},
+		switcherAction{kind: swActNew, label: "New session", match: []string{"New session", "create", "project"}},
+		switcherAction{kind: swActNewAccounts, label: "New session — choose account", match: []string{"New session — choose account", "account"}},
+		switcherAction{kind: swActReopen, label: "Reopen a closed session", match: []string{"Reopen a closed session", "restore", "undo"}},
+		switcherAction{kind: swActSwitchboard, label: "Open switchboard", match: []string{"Open switchboard", "switchboard", "lobby", "board", "home"}},
 	)
 	if mode, ok := parseConductValue(m.conduct, m.now()); ok {
 		label := "Resume conducting"
 		if conductOn(mode) {
 			label = "Pause conducting"
 		}
-		out = append(out, switcherAction{swActConduct, label, []string{label, "conduct", "standby", "pause", "resume"}})
+		out = append(out, switcherAction{kind: swActConduct, label: label, match: []string{label, "conduct", "standby", "pause", "resume"}})
 	}
 	return out
 }
@@ -267,6 +274,7 @@ func (m switcherModel) items() []switcherItem {
 			acts = append(acts, switcherItem{act: a, isAction: true, score: sc})
 		}
 	}
+	acts = append(acts, switcherEventItems(m.query, m.events)...)
 	sort.SliceStable(acts, func(i, j int) bool { return acts[i].score > acts[j].score })
 	return append(out, acts...)
 }

@@ -40,6 +40,9 @@ type switcherModel struct {
 	// conduct is the lobby's published conduct value (conductOption), for
 	// the conduct action's label.
 	conduct string
+	// events are the known events and their waiters, for the Emit rows
+	// (switcherevents.go); read on the poll, never at open.
+	events []swEvent
 	// prefixKeys are tmux's prefix keys as bubbletea names them
 	// (switcherPrefixKeys). Cmd+S sends prefix then S, and inside a popup
 	// tmux passes both through: prefixPending is set by the prefix, and the
@@ -69,6 +72,8 @@ type switcherModel struct {
 	// conductFn is the conduct toggle: the request a head's space sends
 	// (switcherRequestConduct).
 	conductFn func() error
+	// emitFn is an Emit row: emit the named event (switcherEmit).
+	emitFn func(name string) error
 }
 
 type switcherSnapMsg struct {
@@ -79,6 +84,7 @@ type switcherSnapMsg struct {
 	// (switcherGlobalsFormat).
 	conduct    string
 	prefixKeys []string
+	events     []swEvent
 	err        error
 }
 
@@ -89,7 +95,8 @@ func newSwitcherModel(client string, fn func(client, target string) error) switc
 		fn = switcherSwitch
 	}
 	return switcherModel{client: client, now: time.Now, switchFn: fn, newFn: switcherNewSession,
-		backFn: switcherBack, reopenFn: switcherReopen, conductFn: switcherRequestConduct, last: map[string]int64{}}
+		backFn: switcherBack, reopenFn: switcherReopen, conductFn: switcherRequestConduct, emitFn: switcherEmit,
+		last: map[string]int64{}}
 }
 
 // rows is the visible sessions: all of them with no query, else the matches
@@ -101,6 +108,7 @@ func (m switcherModel) rows() []swSession { return switcherFilter(m.all, m.query
 // popup was started with.
 func (m switcherModel) applyMsg(msg switcherSnapMsg) (switcherModel, tea.Cmd) {
 	m.conduct = msg.conduct
+	m.events = msg.events
 	if msg.prefixKeys != nil {
 		m.prefixKeys = msg.prefixKeys
 	}
@@ -230,7 +238,7 @@ func (m switcherModel) choose(i int) (switcherModel, tea.Cmd) {
 		return m, nil
 	}
 	if it := items[i]; it.isAction {
-		return m.run(it.act.kind)
+		return m.run(it.act)
 	}
 	if items[i].sess.Name == m.cur {
 		return m, nil
@@ -239,8 +247,8 @@ func (m switcherModel) choose(i int) (switcherModel, tea.Cmd) {
 }
 
 // run performs an action. Back with nowhere to go is a no-op.
-func (m switcherModel) run(kind switcherActionKind) (switcherModel, tea.Cmd) {
-	switch kind {
+func (m switcherModel) run(a switcherAction) (switcherModel, tea.Cmd) {
+	switch kind := a.kind; kind {
 	case swActBack:
 		target := m.backTarget()
 		if target == "" {
@@ -257,6 +265,8 @@ func (m switcherModel) run(kind switcherActionKind) (switcherModel, tea.Cmd) {
 		return m.done(m.switchFn(m.client, swLobbySession))
 	case swActConduct:
 		return m.done(m.conductFn())
+	case swActEmit:
+		return m.done(m.emitFn(a.arg))
 	}
 	return m, nil
 }
@@ -309,7 +319,7 @@ func (m switcherModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// once anything was typed it only edits, and deleting past empty
 		// does nothing.
 		if m.query == "" && !m.typed {
-			return m.run(swActBack)
+			return m.run(switcherAction{kind: swActBack})
 		}
 		if r := []rune(m.query); len(r) > 0 {
 			m = m.setQuery(string(r[:len(r)-1]))
@@ -319,7 +329,7 @@ func (m switcherModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// empty query goes there; a query never starts with a space, and
 		// within one it is a literal.
 		if m.query == "" {
-			return m.run(swActSwitchboard)
+			return m.run(switcherAction{kind: swActSwitchboard})
 		}
 		m = m.setQuery(m.query + " ")
 	case tea.KeyRunes:
@@ -424,7 +434,11 @@ func (m switcherModel) View() string {
 // names above it.
 func (m switcherModel) renderAction(a switcherAction, selected bool, w int) string {
 	// bar, digit column, emoji cell, space: as a session row's lead.
-	line := ansi.Truncate(" "+"  "+swPad("›", emojiCellW)+" "+a.label, w, "…")
+	text := " " + "  " + swPad("›", emojiCellW) + " " + a.label
+	if a.hint != "" {
+		text += "  " + swFaint.Render(a.hint)
+	}
+	line := ansi.Truncate(text, w, "…")
 	if selected {
 		return swHighlightRow(line, w)
 	}
@@ -628,13 +642,16 @@ func switcherFetch(ctx context.Context, client string) switcherSnapMsg {
 	if err != nil {
 		return switcherSnapMsg{err: err}
 	}
-	lastOut, err := swTmux(ctx, "list-sessions", "-F", "#{session_name}\t#{session_last_attached}"+switcherGlobalsFormat)
+	lastOut, err := swTmux(ctx, "list-sessions", "-F", "#{session_name}\t#{session_last_attached}"+switcherGlobalsFormat+switcherDeferFormat)
 	if err != nil {
 		return switcherSnapMsg{err: err}
 	}
 	msg := switcherSnapshotFrom(sessOut, paneOut, clientOut, client, time.Now())
 	msg.last = parseLastAttached(lastOut)
 	msg.conduct, msg.prefixKeys = parseSwitcherGlobals(lastOut)
+	// A log that cannot be read lists only the waited-on events.
+	logged, _ := readEventLog(eventLogPath())
+	msg.events = switcherEventsFrom(lastOut, readSleepRecords(sleepRecordDir()), logged)
 	return msg
 }
 

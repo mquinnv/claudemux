@@ -14,17 +14,35 @@ import (
 // sessions through their tmux options, sleepers through their records. A tmux
 // failure is returned alongside whatever the sleep records gave.
 func eventWaiters(tmux tmuxRunner, sleepDir string) (map[string][]string, error) {
-	waiters := map[string][]string{}
+	var live []liveDefer
 	out, err := tmux("list-sessions", "-F", "#{session_name}\t#{"+deferOption+"}\t#{"+deferEventOption+"}")
 	if err == nil {
 		for _, line := range strings.Split(out, "\n") {
 			parts := strings.Split(strings.TrimRight(line, "\r"), "\t")
-			if len(parts) == 3 && parts[0] != "" && parts[1] != "" && parts[2] != "" {
-				waiters[parts[2]] = append(waiters[parts[2]], parts[0])
+			if len(parts) == 3 {
+				live = append(live, liveDefer{name: parts[0], mark: parts[1], event: parts[2]})
 			}
 		}
 	}
-	for _, r := range readSleepRecords(sleepDir) {
+	return eventWaitersFrom(live, readSleepRecords(sleepDir)), err
+}
+
+// liveDefer is one live session's defer as tmux lists it: its name, its
+// deferOption mark and its deferEventOption event.
+type liveDefer struct{ name, mark, event string }
+
+// eventWaitersFrom is eventWaiters over listings already read: a live
+// session waits on its event while its defer mark is set; a sleeper waits on
+// the event its record kept. The switcher popup builds the live half from
+// its own poll (switcherFetch) rather than a tmux call of its own.
+func eventWaitersFrom(live []liveDefer, records []sleepRecord) map[string][]string {
+	waiters := map[string][]string{}
+	for _, l := range live {
+		if l.name != "" && l.mark != "" && l.event != "" {
+			waiters[l.event] = append(waiters[l.event], l.name)
+		}
+	}
+	for _, r := range records {
 		if r.DeferEvent != "" {
 			waiters[r.DeferEvent] = append(waiters[r.DeferEvent], r.SessionName)
 		}
@@ -35,7 +53,7 @@ func eventWaiters(tmux tmuxRunner, sleepDir string) (map[string][]string, error)
 		sort.Strings(names)
 		waiters[ev] = slices.Compact(names)
 	}
-	return waiters, err
+	return waiters
 }
 
 // eventAgo renders how long before now an emit happened: "never" for a zero
@@ -119,18 +137,32 @@ func runEmit(args []string, stdout, stderr io.Writer, logPath string, now func()
 		runEvents(stdout, stderr, logPath, tmux, sleepDir, now())
 		return 2
 	}
-	if err := appendEvent(logPath, name, *note, now()); err != nil {
+	released, terr, err := emitEvent(logPath, name, *note, now(), tmux, sleepDir)
+	if err != nil {
 		fmt.Fprintf(stderr, "ondeck emit: %v\n", err)
 		return 1
 	}
 	line := "emitted @" + name
-	waiters, terr := eventWaiters(tmux, sleepDir)
 	if terr != nil {
 		fmt.Fprintf(stderr, "ondeck emit: cannot list tmux sessions, waiters may be missing: %v\n", terr)
 	}
-	if w := waiters[name]; len(w) > 0 {
-		line += "; releasing: " + strings.Join(w, ", ")
+	if len(released) > 0 {
+		line += "; releasing: " + strings.Join(released, ", ")
 	}
 	fmt.Fprintln(stdout, line)
 	return 0
+}
+
+// emitEvent is the one way an event is emitted: `ondeck emit` and the
+// switcher popup's "Emit @name" both come here, so the two cannot drift on
+// what an emit is. It appends to the log (the heads release their sessions
+// from it on their next tick) and then lists who it releases. err is the
+// append's failure, and then nothing was emitted; listErr is only the
+// waiter listing's, after a good emit.
+func emitEvent(logPath, name, note string, now time.Time, tmux tmuxRunner, sleepDir string) (released []string, listErr, err error) {
+	if err := appendEvent(logPath, name, note, now); err != nil {
+		return nil, nil, err
+	}
+	waiters, listErr := eventWaiters(tmux, sleepDir)
+	return waiters[name], listErr, nil
 }
