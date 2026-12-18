@@ -88,7 +88,10 @@ func appendEvent(path, name, note string, now time.Time) error {
 		return cerr
 	}
 	if fi, err := os.Stat(path); err == nil && fi.Size() >= eventLogCompactBytes {
-		return compactEventLog(path)
+		// Best-effort: the line is already durably appended, so a failed
+		// compaction (read-only dir, full disk) must not make the emit look
+		// failed. The log just stays big until the next successful compaction.
+		_ = compactEventLog(path)
 	}
 	return nil
 }

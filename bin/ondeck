@@ -2,7 +2,7 @@
 # Launch tmux sessions with a Claude Code environment.
 # Usage: ondeck [-n] [-d] [-w|-W] [-a account] [-N name] [-r session-id] [-C dir] [switch|setup|dir|query ...]
 #        ondeck approve [dir ...]                  (approve a project's shell_command/op_env/op_account)
-#        ondeck version|config|project|hook ...   (passed to ondeck-head)
+#        ondeck version|config|project|hook|emit|events ...   (passed to ondeck-head)
 #
 # Requires: tmux, ondeck-head (on PATH), git. Optional: op (1Password
 # Environments), zoxide (directory-query resolution), iTerm2 (tab coloring).
@@ -1767,7 +1767,7 @@ fi
 # TestLauncherReservesHeadSubcommands keeps these two lists in step with
 # knownSubcommands in cmd/ondeck-head/main.go.
 case "${1:-}" in
-  version | config | project | hook)
+  version | config | project | hook | emit | events)
     if ! has_head; then
       echo "ondeck: ondeck-head not found on PATH — install it to run '$1'" >&2
       exit 1

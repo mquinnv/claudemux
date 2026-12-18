@@ -50,6 +50,11 @@ type sessionRecord struct {
 	// kept: the blocker must be seen working again after a reboot. Older
 	// records may still carry a defer_on_seen key; it is ignored.
 	DeferOn string `json:"defer_on,omitempty"`
+	// DeferEvent and DeferEventSince carry a defer on a named event
+	// (deferEvent, deferpub.go): the event name and the Unix-ms stamp of when
+	// the defer was set, so an emit older than the defer does not release it.
+	DeferEvent      string `json:"defer_event,omitempty"`
+	DeferEventSince string `json:"defer_event_since,omitempty"`
 	// Parent is the launching session's name (@claudemux_parent). Another
 	// tmux session option, so another thing a reboot erases; restore relinks
 	// it once the whole batch is back (swRelinkCmd).

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -17,7 +18,7 @@ var version = "dev"
 // must be kept in step with the dispatch chain at the top of main — a
 // subcommand added there but not here becomes a usage error, which
 // TestKnownSubcommandsAreAccepted is what catches.
-var knownSubcommands = []string{"version", "config", "boot", "hook", "switchboard", "onboard", "banner", "switcher", "project", "statusline", "defer"}
+var knownSubcommands = []string{"version", "config", "boot", "hook", "switchboard", "onboard", "banner", "switcher", "project", "statusline", "defer", "emit", "events"}
 
 // unknownSubcommand reports a first argument that reads as a subcommand — a
 // bare word, not a flag — that this binary does not implement. Anything
@@ -153,7 +154,16 @@ func main() {
 	// `defer` is run by agents (the handoff skill) to mark their own session
 	// as waiting on another one.
 	if len(os.Args) > 1 && os.Args[1] == "defer" {
-		os.Exit(runDefer(os.Args[2:], os.Stdout, os.Stderr, os.Getenv, execTmux))
+		os.Exit(runDefer(os.Args[2:], os.Stdout, os.Stderr, os.Getenv, execTmux, time.Now, eventLogPath()))
+	}
+
+	// `emit` announces a named event (releasing sessions deferred on it) and
+	// `events` lists them with their waiters.
+	if len(os.Args) > 1 && os.Args[1] == "emit" {
+		os.Exit(runEmit(os.Args[2:], os.Stdout, os.Stderr, eventLogPath(), time.Now, execTmux, sleepRecordDir()))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "events" {
+		os.Exit(runEvents(os.Stdout, os.Stderr, eventLogPath(), execTmux, sleepRecordDir(), time.Now()))
 	}
 
 	// Everything past this point is the session head. A first argument that

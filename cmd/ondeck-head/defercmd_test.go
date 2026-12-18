@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeTmux answers the reads runDefer makes and records every other
@@ -13,6 +15,7 @@ import (
 type fakeTmux struct {
 	self, mark, fleet string
 	calls             [][]string
+	logPath           string
 }
 
 func (f *fakeTmux) run(args ...string) (string, error) {
@@ -29,6 +32,8 @@ func (f *fakeTmux) run(args ...string) (string, error) {
 	return "", nil
 }
 
+var fixedNow = time.UnixMilli(1766000000000)
+
 func newFakeTmux(mark string) *fakeTmux {
 	return &fakeTmux{self: "claudemux", mark: mark,
 		fleet: "claudemux\t1762000000\nphenix\t1762999999\nphenix-2\t1763000000\n"}
@@ -43,7 +48,7 @@ func paneEnv(k string) string {
 
 func runDeferT(f *fakeTmux, env func(string) string, args ...string) (int, string, string) {
 	var out, errb bytes.Buffer
-	rc := runDefer(args, &out, &errb, env, f.run)
+	rc := runDefer(args, &out, &errb, env, f.run, func() time.Time { return fixedNow }, f.logPath)
 	return rc, out.String(), errb.String()
 }
 
@@ -175,8 +180,78 @@ func TestDeferCmdTmuxFailureWritesNothing(t *testing.T) {
 				calls++
 			}
 			return "", errors.New("boom")
-		})
+		}, time.Now, "")
 	if rc != 1 || calls != 0 {
 		t.Errorf("rc=%d set-option calls=%d, want 1 and 0", rc, calls)
+	}
+}
+
+func TestDeferOnEventWrites(t *testing.T) {
+	f := newFakeTmux("")
+	rc, _, errs := runDeferT(f, paneEnv, "--on-event", "beejax-roll")
+	if rc != 0 {
+		t.Fatalf("rc=%d stderr=%s", rc, errs)
+	}
+	want := deferEventArgs("%7", deferWaitValue, "@beejax-roll", deferEvent{"beejax-roll", "1766000000000"})
+	if len(f.calls) != 1 || !reflect.DeepEqual(f.calls[0], want) {
+		t.Fatalf("calls = %q, want one call %q", f.calls, want)
+	}
+	chain := strings.Join(f.calls[0], " ")
+	for _, w := range []string{
+		"@claudemux_defer wait",
+		"@claudemux_defer_reason @beejax-roll",
+		"@claudemux_defer_event beejax-roll",
+		"@claudemux_defer_event_since 1766000000000",
+		"-u " + deferOnOption,
+	} {
+		if !strings.Contains(chain, w) {
+			t.Errorf("chain lacks %q: %s", w, chain)
+		}
+	}
+}
+
+func TestDeferOnEventReason(t *testing.T) {
+	f := newFakeTmux("")
+	if rc, _, errs := runDeferT(f, paneEnv, "--on-event", "x", "--reason", "clean flags"); rc != 0 {
+		t.Fatalf("rc=%d stderr=%s", rc, errs)
+	}
+	want := deferEventArgs("%7", deferWaitValue, "@x clean flags", deferEvent{"x", "1766000000000"})
+	if len(f.calls) != 1 || !reflect.DeepEqual(f.calls[0], want) {
+		t.Errorf("calls = %q, want %q", f.calls, want)
+	}
+}
+
+func TestDeferOnEventUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"--on-event", "x", "--wait-on", "y"},
+		{"--on-event", "x", "--clear"},
+		{"--on-event", "Bad"},
+		{"--on-event", ""},
+	} {
+		f := newFakeTmux("")
+		if rc, _, _ := runDeferT(f, paneEnv, args...); rc != 2 || len(f.calls) != 0 {
+			t.Errorf("%v: rc=%d calls=%q", args, rc, f.calls)
+		}
+	}
+	f := newFakeTmux(deferOnValue)
+	rc, out, _ := runDeferT(f, paneEnv, "--on-event", "x")
+	if rc != 0 || len(f.calls) != 0 || !strings.Contains(out, "skipped") {
+		t.Errorf("user mark: rc=%d out=%q calls=%q", rc, out, f.calls)
+	}
+}
+
+func TestDeferOnEventNewHint(t *testing.T) {
+	f := newFakeTmux("")
+	f.logPath = filepath.Join(t.TempDir(), "events.log")
+	_, out, _ := runDeferT(f, paneEnv, "--on-event", "x")
+	if strings.TrimSpace(out) != newEventHint("x") {
+		t.Errorf("empty log: out = %q, want hint %q", out, newEventHint("x"))
+	}
+	if err := appendEvent(f.logPath, "x", "", fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ = runDeferT(f, paneEnv, "--on-event", "x")
+	if out != "" {
+		t.Errorf("known event printed %q", out)
 	}
 }

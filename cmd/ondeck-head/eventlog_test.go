@@ -146,3 +146,25 @@ func TestEventLogReaderCachesUntilChange(t *testing.T) {
 		t.Fatalf("names %v", r.Names())
 	}
 }
+
+// A compaction failure after the line landed must not fail the append: the
+// emit is durable, so reporting it as failed would be a lie.
+func TestAppendEventCompactionFailureIsNotAnError(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "events.log")
+	big := strings.Repeat("1\told\tx\n", eventLogCompactBytes/8+1)
+	if err := os.WriteFile(p, []byte(big), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A read-only dir lets the append through but stops compaction's temp file.
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	if err := appendEvent(p, "new", "", time.UnixMilli(5)); err != nil {
+		t.Fatalf("appendEvent = %v, want nil", err)
+	}
+	if got, _ := readEventLog(p); got["new"].At != 5 {
+		t.Errorf("the line did not land: %v", got["new"])
+	}
+}

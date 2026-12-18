@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // tmuxRunner runs one tmux invocation and returns its stdout. runDefer takes
@@ -22,20 +23,27 @@ func execTmux(args ...string) (string, error) {
 	return string(out), err
 }
 
+// newEventHint is what defer --on-event prints for a name the log has never
+// seen, so a typo is visible and a new custom event is self-explanatory.
+func newEventHint(name string) string {
+	return fmt.Sprintf("new event @%s: run \"ondeck emit %s\" when it happens", name, name)
+}
+
 // runDefer is `ondeck-head defer`: how an agent marks its own session as
-// waiting, on another session (--wait-on) or on anything else (--reason alone),
-// and clears the mark again. A reason-only wait has no link, so nothing
+// waiting, on another session (--wait-on), on a named event (--on-event) or on
+// anything else (--reason alone), and clears the mark again. A reason-only wait has no link, so nothing
 // releases it by itself: it stands until --clear or the user's `d`.
 //
 // It exists so the handoff skill no longer hand-writes tmux option commands:
 // the link needs the blocker's creation stamp, the user's own defer must be
 // left alone, and the session lookup must be by exact name — tmux
 // prefix-matches -t targets, so `phenix` would silently resolve to `phenix-2`.
-func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) string, tmux tmuxRunner) int {
+func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) string, tmux tmuxRunner, now func() time.Time, logPath string) int {
 	fs := flag.NewFlagSet("defer", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	waitOn := fs.String("wait-on", "", "session this one is waiting on")
 	reason := fs.String("reason", "", "what this session is waiting for; alone, waits with no session to wait on")
+	onEvent := fs.String("on-event", "", "named event this session is waiting for (released by `ondeck emit <name>`)")
 	doClear := fs.Bool("clear", false, "clear a wait mark")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -44,9 +52,13 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	// for a reason-only wait, which would never be released by itself.
 	waitOnGiven := false
 	fs.Visit(func(f *flag.Flag) { waitOnGiven = waitOnGiven || f.Name == "wait-on" })
+	onEventGiven := false
+	fs.Visit(func(f *flag.Flag) { onEventGiven = onEventGiven || f.Name == "on-event" })
 	hasReason := sanitizeDeferReason(*reason) != ""
 	usageOK := fs.NArg() == 0
 	switch {
+	case onEventGiven:
+		usageOK = usageOK && !waitOnGiven && !*doClear && validEventName(*onEvent)
 	case *doClear:
 		usageOK = usageOK && !waitOnGiven && *reason == ""
 	case waitOnGiven:
@@ -55,7 +67,7 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		usageOK = usageOK && hasReason
 	}
 	if !usageOK {
-		fmt.Fprintln(stderr, "usage: ondeck-head defer --wait-on <session> [--reason <text>] | --reason <text> | --clear")
+		fmt.Fprintln(stderr, "usage: ondeck-head defer --wait-on <session> [--reason <text>] | --on-event <name> [--reason <text>] | --reason <text> | --clear")
 		return 2
 	}
 
@@ -85,6 +97,20 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		if _, err := tmux(deferArgs(pane, false, "")...); err != nil {
 			fmt.Fprintf(stderr, "ondeck-head defer: %v\n", err)
 			return 1
+		}
+		return 0
+	}
+
+	if onEventGiven {
+		args := deferEventArgs(pane, deferWaitValue, eventReason(*onEvent, *reason), deferEvent{*onEvent, sinceNow(now())})
+		if _, err := tmux(args...); err != nil {
+			fmt.Fprintf(stderr, "ondeck-head defer: %v\n", err)
+			return 1
+		}
+		if known, err := readEventLog(logPath); err == nil {
+			if _, ok := known[*onEvent]; !ok {
+				fmt.Fprintln(stdout, newEventHint(*onEvent))
+			}
 		}
 		return 0
 	}
