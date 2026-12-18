@@ -460,6 +460,9 @@ blocker…** (`s`, `S`), **Wrap up (/done)** and, when the wrap-up is ready, **E
 status pane's `x`, decided by that session's head), and for a session with a pull request **Open PR
 in browser** and **Copy PR link** (macOS).
 
+While a deferred session is highlighted, or an action on a deferred or sleeping one, its blocker
+shows under the list (`blocked on: …`).
+
 `Enter` runs the highlighted row, `↑`/`↓` (or `Ctrl+P`/`Ctrl+N`, `Tab`/`Shift+Tab`) move,
 `Alt+1`–`Alt+9` jump straight to a session row, and pressing Cmd+S again moves down. `Esc`
 clears the search, and a second `Esc` closes the popup. `Space` on an empty search takes you to

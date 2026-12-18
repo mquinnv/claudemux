@@ -48,6 +48,8 @@ type switcherModel struct {
 	stayArmed map[string]bool
 	// sleepers are the sleeping sessions' names, for the Wake rows.
 	sleepers []string
+	// sleeperBlockers are those sessions' recorded blockers, by name.
+	sleeperBlockers map[string]string
 	// clipboard is whether Copy PR link can work here (switcherHasClipboard).
 	clipboard bool
 
@@ -119,7 +121,9 @@ type switcherSnapMsg struct {
 	events     []swEvent
 	stayArmed  map[string]bool
 	sleepers   []string
-	err        error
+	// sleeperBlockers: see switcherModel.
+	sleeperBlockers map[string]string
+	err             error
 }
 
 type switcherTickMsg struct{}
@@ -146,7 +150,7 @@ func (m switcherModel) applyMsg(msg switcherSnapMsg) (switcherModel, tea.Cmd) {
 	m.conduct = msg.conduct
 	m.events = msg.events
 	m.stayArmed = msg.stayArmed
-	m.sleepers = msg.sleepers
+	m.sleepers, m.sleeperBlockers = msg.sleepers, msg.sleeperBlockers
 	if msg.prefixKeys != nil {
 		m.prefixKeys = msg.prefixKeys
 	}
@@ -539,6 +543,13 @@ func (m switcherModel) View() string {
 	// would cut the header and possibly the selection: show a window of
 	// lines that holds the selected one.
 	first, last := 0, len(body)
+	// The blocker area gives way in a popup too short to list a few rows
+	// beside it.
+	blocker := m.blockerArea(w)
+	if m.height > 0 && m.height-len(head)-len(tail)-len(blocker) < 3 {
+		blocker = nil
+	}
+	tail = append(blocker, tail...)
 	if m.height > 0 {
 		budget := max(m.height-len(head)-len(tail), 1)
 		if last > budget {
@@ -789,6 +800,7 @@ func switcherFetch(ctx context.Context, client string) switcherSnapMsg {
 	msg.events = switcherEventsFrom(lastOut, recs, logged)
 	msg.stayArmed = readStayArmed(stayArmDirFn(), time.Now())
 	msg.sleepers = switcherSleepersFrom(recs, msg.sessions)
+	msg.sleeperBlockers = switcherSleeperBlockers(recs)
 	return msg
 }
 

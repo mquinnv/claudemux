@@ -78,10 +78,12 @@ func switcherPopupSize(m switcherModel, clientW, clientH int) (w, h int) {
 	if clientW > 0 {
 		w = min(w, clientW-switcherPopupMargin)
 	}
+	w = max(w, switcherPopupMinW)
+	h += m.blockerRoom(w - 2) // wrapped to the width inside the border
 	if clientH > 0 {
 		h = min(h, clientH-switcherPopupHMargin)
 	}
-	return max(w, switcherPopupMinW), max(h, switcherPopupMinH)
+	return w, max(h, switcherPopupMinH)
 }
 
 // switcherPopupArgs is the tmux argv that opens the switcher's popup on
