@@ -407,7 +407,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 }
 
 // swArrivedFrom names the fleet session a client just left to come to the
-// lobby, so the cursor can land on it: returning to the switchboard (prefix+S,
+// lobby, so the cursor can land on it: returning to the switchboard (Cmd+S then Space,
 // or the conductor handing back) should show the session you were just in,
 // not wherever the cursor happened to sit. A client counts as arriving when
 // next has it on the lobby and prev did not (prev is the zero snapshot on the

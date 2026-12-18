@@ -1632,6 +1632,51 @@ set_tab_color_hook() {
     "run-shell -b '$helper #{q:client_tty} #{q:session_id} >/dev/null 2>&1 || true'"
 }
 
+# bind_switcher_keys HEAD_BIN — prefix+S (what Cmd+S sends, see README) and
+# M-S open the session switcher popup, a command palette over the sessions
+# and a few actions. The way to the lobby is Cmd+S then Space, or its "Open
+# switchboard" action: returning to the lobby is still the switchboard's skip
+# gesture (the conductor snoozes the session you left and advances). Bound on
+# every `ondeck switch`, not just session creation, so it survives a tmux
+# server restart.
+#
+# Both keys run `ondeck-head switcher --open`, which lists the sessions,
+# sizes a popup to fit what typing can show (tmux cannot resize one once it is
+# open) and opens it on the client that pressed the key. run-shell expands
+# #{client_name} and #{client_theme} against that client; the theme lets the
+# switcher pick light or dark colors inside the popup, where asking the
+# terminal is unreliable. M-S is an alias: it costs nothing, and on Linux and
+# WSL, where there is no Cmd to map, Alt+Shift+S is the one-chord way in.
+#
+# Never over a binding the user set themselves. A key is (re)bound when it is
+# free, when it is already ours (it runs `switcher`, so an install whose key
+# predates --open picks up the new line), and for prefix+S also when it holds
+# ondeck's old binding, the jump to the switchboard. The probes grep the full
+# key tables: `list-keys -T prefix S` looks like the obvious probe but exits 0
+# with no output for bound AND unbound keys (observed on tmux 3.7b), so it
+# cannot distinguish the two.
+#
+# run-shell expands the formats into a shell line, so each is #{q:}-quoted and
+# nothing else, and given as --flag=value so an empty theme (a tmux that has
+# none) is still a value. The head's path is shell-quoted, its "#"s doubled
+# for the format.
+bind_switcher_keys() {
+  local head_q line s_binding ms_binding
+  head_q="$(printf '%q' "$1")"
+  line="${head_q//#/##} switcher --open --client=#{q:client_name} --theme=#{q:client_theme}"
+  s_binding="$(tmux list-keys -T prefix 2>/dev/null \
+    | grep -E '^bind-key([[:space:]]+-r)?[[:space:]]+-T[[:space:]]+prefix[[:space:]]+S([[:space:]]|$)' || true)"
+  if [ -z "$s_binding" ] || [[ "$s_binding" == *" switcher "* ]] \
+      || [[ "$s_binding" =~ switch-client[[:space:]]+-t[[:space:]]+\'?=switchboard\'?[[:space:]]*$ ]]; then
+    tmux bind-key S run-shell -b "$line"
+  fi
+  ms_binding="$(tmux list-keys -T root 2>/dev/null \
+    | grep -E '^bind-key([[:space:]]+-r)?[[:space:]]+-T[[:space:]]+root[[:space:]]+M-S([[:space:]]|$)' || true)"
+  if [ -z "$ms_binding" ] || [[ "$ms_binding" == *" switcher "* ]]; then
+    tmux bind-key -n M-S run-shell -b "$line"
+  fi
+}
+
 # open_switchboard — the switchboard: a lobby session whose pane runs
 # `ondeck-head switchboard`, auto-ferrying the attached client to sessions
 # waiting on input. The pane runs the program directly via exec (no shell),
@@ -1654,46 +1699,9 @@ open_switchboard() {
   if ! tmux has-session -t '=switchboard' 2>/dev/null; then
     tmux_new_session -d -s switchboard "exec $head_bin switchboard"
   fi
-  # prefix+S is the skip key: returning to the lobby is the switchboard's skip
-  # gesture (the conductor snoozes the session you left and advances), so a
-  # one-chord jump back to the lobby from anywhere completes the loop. Bound on
-  # every `ondeck switch`, not just session creation, so it survives a tmux
-  # server restart — but never over a binding the user set themselves: once
-  # prefix+S is taken (by us or by them), it is left alone.
-  #
-  # The check greps the full prefix table: `list-keys -T prefix S` looks like
-  # the obvious probe but exits 0 with no output for bound AND unbound keys
-  # (observed on tmux 3.7b), so it cannot distinguish the two.
-  if ! tmux list-keys -T prefix 2>/dev/null \
-      | grep -qE '^bind-key([[:space:]]+-r)?[[:space:]]+-T[[:space:]]+prefix[[:space:]]+S([[:space:]]|$)'; then
-    tmux bind-key S switch-client -t '=switchboard'
-  fi
-  # M-S (iTerm sends it for Cmd+Shift+S, see README) opens the session
-  # switcher popup. The binding runs `ondeck-head switcher --open`, which
-  # lists the sessions, sizes a popup to fit them (tmux cannot resize one once
-  # it is open) and opens it on the client that pressed the key. run-shell
-  # expands #{client_name} and #{client_theme} against that client; the theme
-  # lets the switcher pick light or dark colors inside the popup, where asking
-  # the terminal is unreliable.
-  #
-  # Never over a binding the user set themselves — but a binding that is
-  # already ours (it runs `switcher`) is replaced, so an install whose key
-  # predates --open picks up the new one on the next launch.
-  local ms_binding
-  ms_binding="$(tmux list-keys -T root 2>/dev/null \
-    | grep -E '^bind-key([[:space:]]+-r)?[[:space:]]+-T[[:space:]]+root[[:space:]]+M-S([[:space:]]|$)' || true)"
-  #
-  # run-shell expands the formats into a shell line, so each is #{q:}-quoted
-  # and nothing else, and given as --flag=value so an empty theme (a tmux
-  # that has none) is still a value. The head's path is shell-quoted, its
-  # "#"s doubled for the format.
-  if [ -z "$ms_binding" ] || [[ "$ms_binding" == *" switcher "* ]]; then
-    local head_q
-    head_q="$(printf '%q' "$head_bin")"
-    tmux bind-key -n M-S run-shell -b "${head_q//#/##} switcher --open --client=#{q:client_name} --theme=#{q:client_theme}"
-  fi
+  bind_switcher_keys "$head_bin"
   # Follow the client with the iTerm2 tab color: client-session-changed fires
-  # once per client switch — conductor escort, prefix+S skip, and manual
+  # once per client switch — conductor escort, a switcher jump or skip, and manual
   # prefix+s alike — and the helper paints only that client's tab, via its
   # tty. This is NOT the retired focus-hook repaint (which redrew every tab on
   # each focus change); see apply_tab_color. Global and idempotent; -b so a

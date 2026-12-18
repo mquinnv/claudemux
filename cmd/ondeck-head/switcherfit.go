@@ -13,9 +13,9 @@ import (
 )
 
 // The switcher's popup is opened by `switcher --open`, run from the prefix S
-// (Cmd+S) and M-S key bindings, rather than by the bindings themselves. tmux cannot resize a popup
-// once it is open, so a fixed 80%x60% box left two or three short rows
-// stranded in a corner of an empty grey rectangle. The opener lists the
+// (Cmd+S) and M-S key bindings, rather than by the bindings themselves. tmux
+// cannot resize a popup once it is open, so a fixed 80%x60% box left two or
+// three short rows stranded in a corner of an empty grey rectangle. The opener lists the
 // sessions first, measures the rows exactly as the popup will draw them, and
 // asks for a box that fits — tmux centers it — then the popup's own switcher
 // takes over the list from its first poll.

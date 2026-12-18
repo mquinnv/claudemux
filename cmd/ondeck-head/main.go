@@ -146,7 +146,7 @@ func main() {
 		os.Exit(runBanner(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
-	// `switcher` is the Cmd+Shift+S session-picker popup (see switchertui.go).
+	// `switcher` is the Cmd+S session palette popup (see switchertui.go).
 	if len(os.Args) > 1 && os.Args[1] == "switcher" {
 		os.Exit(runSwitcher(os.Args[2:], os.Stderr))
 	}
