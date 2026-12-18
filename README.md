@@ -679,8 +679,9 @@ and `-`), and the first use creates one. There is nothing to register.
 An emit releases every session waiting on that name, the way a finished blocker
 does: the mark clears after the same 20-second grace, the session is nudged
 (unless `defer.auto_nudge` is off), and a sleeping one is woken. Any emit made
-after the defer counts, including one made while ondeck was not running; the
-lobby sees it when it starts. Events are local to one machine.
+after the defer counts, including one made while ondeck was not running: the
+next time the session's head (or, for a sleeping session, the lobby) looks, it
+sees the emit is newer than the defer and releases it. Events are local to one machine.
 
 For example, a session that has to clean up after the next `beejax-platform`
 roll defers on `@beejax-roll`, and the roll runbook ends with
