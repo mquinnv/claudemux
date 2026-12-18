@@ -141,3 +141,12 @@ func TestEmitWaitersListedOnce(t *testing.T) {
 		t.Errorf("stdout = %q", got)
 	}
 }
+
+// The usage line states the whole name rule, as the README does.
+func TestEmitUsageStatesNameRule(t *testing.T) {
+	var out, errb bytes.Buffer
+	runEmit([]string{"Bad"}, &out, &errb, filepath.Join(t.TempDir(), "events.log"), time.Now, waitTmux(""), t.TempDir())
+	if want := "lowercase letter or digit first, then lowercase letters, digits, . _ -, at most 64 characters"; !strings.Contains(errb.String(), want) {
+		t.Errorf("usage = %q, want it to contain %q", errb.String(), want)
+	}
+}

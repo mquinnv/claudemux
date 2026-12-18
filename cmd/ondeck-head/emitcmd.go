@@ -114,7 +114,7 @@ func runEmit(args []string, stdout, stderr io.Writer, logPath string, now func()
 		name = ""
 	}
 	if !validEventName(name) {
-		fmt.Fprintln(stderr, "usage: ondeck emit <name> [--note <text>]   (name: lowercase letters, digits, . _ -)")
+		fmt.Fprintln(stderr, "usage: ondeck emit <name> [--note <text>]   (name: lowercase letter or digit first, then lowercase letters, digits, . _ -, at most 64 characters)")
 		fmt.Fprintln(stderr, "known events:")
 		runEvents(stdout, stderr, logPath, tmux, sleepDir, now())
 		return 2

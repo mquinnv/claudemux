@@ -111,8 +111,9 @@ func TestHeadSleepFailedShowsNote(t *testing.T) {
 }
 
 // The head's sleep prompt gives events the help the blocker prompt does:
-// the Tab hint while empty, the links marker on an @event, and the new-event
-// hint once enter is pressed.
+// the Tab hint while empty and the links marker on an @event. (No new-event
+// hint after enter: a slept head is gone with its session, and a failed sleep
+// sets no mark for the hint to be about.)
 func TestHeadSleepPromptEventHelp(t *testing.T) {
 	captureDeferWrites(t)
 	hm := headCompleteModel(deferMark{})
@@ -126,10 +127,6 @@ func TestHeadSleepPromptEventHelp(t *testing.T) {
 	m, _ = m.Update(keyRunes("@beejax-roll"))
 	if text := ansi.Strip(m.(model).deferChipText()); !strings.Contains(text, "◆ sleep: @beejax-roll▌ ↳ links") {
 		t.Errorf("sleep prompt = %q, want the links marker", text)
-	}
-	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if text := ansi.Strip(m.(model).deferChipText()); text != newEventHint("beejax-roll") {
-		t.Errorf("after enter chip = %q, want the new-event hint", text)
 	}
 }
 

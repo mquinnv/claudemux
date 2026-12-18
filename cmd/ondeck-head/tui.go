@@ -396,8 +396,11 @@ type model struct {
 	deferWas      string
 	// eventNote is the new-event hint (newEventHint) after enter defers on an
 	// event nobody has emitted yet. The chip slot shows it ahead of the chip
-	// until the next key, so it outlives the poll that reads the new mark.
-	eventNote string
+	// until the next key, so it outlives the poll that reads the new mark,
+	// but only while the defer still waits on eventNoteName: once the event
+	// fires and the defer is released, the hint would tell the user to do
+	// what already happened, and hide the done note.
+	eventNote, eventNoteName string
 	// undeferNote means the last undefer's message could not be typed into
 	// claude's prompt, so the session is still deferred; the chip says so
 	// until the next key.
@@ -1995,7 +1998,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Any key acknowledges the undefer note.
 		m.undeferNote = false
 		m.sleepNote = ""
-		m.eventNote = ""
+		m.eventNote, m.eventNoteName = "", ""
 		if m.helpVisible {
 			return m.headHelpKey(msg)
 		}
@@ -4064,7 +4067,7 @@ func (m model) deferPromptKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		m.closeDeferPrompt()
 		self, rows := m.deferScope()
 		cmd := deferSubmitCmd(m.selfPane, editValue, input, self, rows, time.Now(), m.currentEvent())
-		m.eventNote = newEventNote(m.events, input, self, rows)
+		m.eventNote, m.eventNoteName = newEventNote(m.events, input, self, rows)
 		return m, cmd
 	}
 	if m.deferClearing {
@@ -4106,8 +4109,6 @@ func (m model) sleepEnter() (model, tea.Cmd) {
 		link = sleepLinkFor(m.deferEditValue, link, m.deferMark.Link)
 	}
 	wait := m.sleepWait
-	// Shown only if the sleep fails: a slept head is gone with its session.
-	m.eventNote = newEventNote(m.events, m.deferInput, self, rows)
 	m.closeDeferPrompt()
 	sess := swSession{
 		Name:    m.sessionName,
@@ -4224,7 +4225,7 @@ func (m model) deferChipText() string {
 	if m.undeferNote && isDeferValue(m.deferMark.Raw) {
 		return swDeferStyle.Render("◆ " + undeferNotSent)
 	}
-	if m.eventNote != "" {
+	if m.eventNote != "" && isDeferValue(m.deferMark.Raw) && m.deferMark.Event.Name == m.eventNoteName {
 		return swDeferStyle.Render(m.eventNote)
 	}
 	if c := deferChip(m.deferMark.Raw, m.deferMark.Reason); c != "" {
@@ -4292,6 +4293,7 @@ func (m *model) watchDefer(now time.Time, markOK bool) tea.Cmd {
 		if ev := m.deferMark.Event; ev.set() && !m.deferMark.Link.set() {
 			text = deferEventNudgeText(ev.Name, emitted.Note, m.deferMark.Reason)
 			m.deferDoneNote = deferEventDoneChip(ev.Name)
+			m.eventNote, m.eventNoteName = "", ""
 		} else {
 			blocker := m.deferMark.Link.On
 			text = deferNudgeText(blocker, gone, m.deferMark.Reason)

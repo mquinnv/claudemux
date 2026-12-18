@@ -322,7 +322,7 @@ func (m swModel) sleepPromptEnter() (tea.Model, tea.Cmd) {
 	}
 	rows := fleetFromSnapshot(m.snap.Sessions)
 	reason, typed, ev := deferSubmit(m.deferInput, m.deferName, rows, time.Now())
-	note := newEventNote(m.events, m.deferInput, m.deferName, rows)
+	note, _ := newEventNote(m.events, m.deferInput, m.deferName, rows)
 	editValue, wait := m.deferEditValue, m.sleepWait
 	m.closeDeferPrompt()
 	cmd, ok := m.sleepStart(sess, reason, typed, ev, editValue, wait)
@@ -362,7 +362,7 @@ func (m swModel) sleeperEditEnter() (tea.Model, tea.Cmd) {
 	case errors.As(err, &le) && le.code == "write":
 		m.undeferNote = le.msg
 	case err == nil:
-		m.undeferNote = newEventNote(m.events, input, name, fleetFromSnapshot(m.snap.Sessions))
+		m.undeferNote, _ = newEventNote(m.events, input, name, fleetFromSnapshot(m.snap.Sessions))
 	}
 	return m, nil
 }

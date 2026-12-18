@@ -1624,7 +1624,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				name := m.deferName
 				m.closeDeferPrompt()
 				rows := fleetFromSnapshot(m.snap.Sessions)
-				if note := newEventNote(m.events, input, name, rows); note != "" {
+				if note, _ := newEventNote(m.events, input, name, rows); note != "" {
 					m.undeferNote = note
 				}
 				return m, lobbyDeferCmd(target, editValue, input, name, rows, time.Now())

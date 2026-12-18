@@ -585,3 +585,36 @@ func TestLobbyDeferEditKeepsEventSince(t *testing.T) {
 		t.Errorf("new event wrote %q, want a fresh since", got)
 	}
 }
+
+// An emit that lands before any key in the head releases the defer; the chip
+// then says the event happened, not the stale "run ondeck emit" hint.
+func TestHeadNewEventHintGoesOnRelease(t *testing.T) {
+	captureDeferWrites(t)
+	logPath := filepath.Join(t.TempDir(), "events.jsonl")
+	hm := headCompleteModel(deferMark{})
+	hm.deferAutoNudge = true
+	hm.events = newEventLogReader(logPath)
+	var m tea.Model = hm
+	for _, k := range []tea.KeyMsg{keyRunes("d"), keyRunes("@new-ev"), keyEnter} {
+		m, _ = m.Update(k)
+	}
+	now := time.Now()
+	mark := deferMark{Raw: deferOnValue, Reason: "@new-ev",
+		Event: deferEvent{Name: "new-ev", Since: strconv.FormatInt(now.Add(-time.Second).UnixMilli(), 10)}}
+	poll := func(at time.Time, mk deferMark) {
+		m, _ = m.Update(deferPoll(at, mk, m.(model).fleet, true))
+	}
+	poll(now, mark)
+	if got := ansi.Strip(m.(model).deferChipText()); got != newEventHint("new-ev") {
+		t.Fatalf("before the emit chip = %q, want the hint", got)
+	}
+	if err := appendEvent(logPath, "new-ev", "", now); err != nil {
+		t.Fatal(err)
+	}
+	poll(now.Add(time.Second), mark)
+	poll(now.Add(time.Second+deferGrace), mark)
+	poll(now.Add(2*time.Second+deferGrace), deferMark{})
+	if got := ansi.Strip(m.(model).deferChipText()); !strings.Contains(got, "@new-ev happened") {
+		t.Errorf("after the release chip = %q, want the done note", got)
+	}
+}
