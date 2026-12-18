@@ -684,8 +684,8 @@ func TestParseUsageResponseOverallWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.SevenDay == nil || got.SevenDay.Used != 99.6 || got.SevenDay.UsedPercent != 100 {
-		t.Fatalf("SevenDay = %+v, want Used 99.6 / 100%%", got.SevenDay)
+	if got.SevenDay == nil || got.SevenDay.Used != 100 || got.SevenDay.UsedPercent != 100 {
+		t.Fatalf("SevenDay = %+v, want Used 100 (max of percent and precise)", got.SevenDay)
 	}
 	if want := time.Date(2026, 12, 21, 21, 0, 0, 0, time.UTC); !got.SevenDay.ResetsAt.Equal(want) {
 		t.Errorf("SevenDay.ResetsAt = %v, want %v", got.SevenDay.ResetsAt, want)
@@ -790,5 +790,148 @@ func TestRefreshUsageCacheBackfills(t *testing.T) {
 	}
 	if entries, _ := filepath.Glob(filepath.Join(dir, "*rl*")); len(entries) != 1 {
 		t.Errorf("unexpected rate-limits files: %v", entries)
+	}
+}
+
+func TestBackfilledMaxedWeeklyReadsMaxed(t *testing.T) {
+	now := time.Now()
+	reset := now.Add(48 * time.Hour).UTC().Format(time.RFC3339)
+	for name, blob := range map[string]string{
+		"limits": `{"rate_limits_available":true,"rate_limits":{"limits":[{"kind":"weekly_all","percent":100,"percent_precise":99.6,"resets_at":"` + reset + `","scope":null}]}}`,
+		"named":  `{"rate_limits_available":true,"rate_limits":{"seven_day":{"utilization":100,"utilization_precise":99.6,"resets_at":"` + reset + `"},"limits":[]}}`,
+	} {
+		u, err := parseUsageResponse([]byte(blob), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "rl.json")
+		if !backfillRateLimits(path, u, now) {
+			t.Fatalf("%s: not written", name)
+		}
+		rl, err := readRateLimits(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rl.SevenDay.UsedPercent != 100 || !rateLimitsMaxed(rl, true, now) {
+			t.Errorf("%s: SevenDay = %+v, want 100 and maxed", name, rl.SevenDay)
+		}
+	}
+}
+
+func TestUsageNothingToShow(t *testing.T) {
+	if !usageNothingToShow(PlanUsage{Available: true}) {
+		t.Error("empty answer should be nothing to show")
+	}
+	if usageNothingToShow(PlanUsage{SevenDay: &Window{}}) || usageNothingToShow(PlanUsage{Models: []ModelWindow{{Name: "x"}}}) {
+		t.Error("an answer with a weekly window or model rows has something to show")
+	}
+}
+
+func TestBackfillSkipsAbtopFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	abtop := filepath.Join(home, ".claude", "abtop-rate-limits.json")
+	if err := os.MkdirAll(filepath.Dir(abtop), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if backfillRateLimits(abtop, PlanUsage{SevenDay: &Window{Used: 50}}, now) {
+		t.Error("wrote into abtop's file")
+	}
+	if _, err := os.Stat(abtop); err == nil {
+		t.Error("abtop file created")
+	}
+}
+
+func TestBackfillMirrorsLegacyForDefaultAccount(t *testing.T) {
+	home, _ := multiAccountHome(t) // default=ameriglide, other=bespoke
+	t.Setenv("CLAUDEMUX_RATE_LIMITS_PATH", "")
+	now := time.Now()
+	u := PlanUsage{SevenDay: &Window{Used: 40, ResetsAt: now.Add(time.Hour)}}
+	legacy := defaultStatuslineCachePath()
+
+	if !backfillRateLimits(rateLimitsPathFor("bespoke", true), u, now) {
+		t.Fatal("bespoke not written")
+	}
+	if _, err := os.Stat(legacy); err == nil {
+		t.Error("non-default account wrote the legacy file")
+	}
+
+	// A fresh legacy file (a live statusline) is left alone.
+	fresh := rawRateLimitsFile{Source: "claudemux", UpdatedAt: now.Add(-time.Minute).Unix()}
+	fresh.SevenDay.UsedPercentage = 7
+	if err := writeJSONAtomic(legacy, fresh); err != nil {
+		t.Fatal(err)
+	}
+	if !backfillRateLimits(rateLimitsPathFor("ameriglide", true), u, now) {
+		t.Fatal("ameriglide not written")
+	}
+	if got, _ := readRateLimits(legacy); got.SevenDay.Used != 7 {
+		t.Errorf("fresh legacy overwritten: %+v", got.SevenDay)
+	}
+
+	// A stale one follows the default account.
+	fresh.UpdatedAt = now.Add(-time.Hour).Unix()
+	if err := writeJSONAtomic(legacy, fresh); err != nil {
+		t.Fatal(err)
+	}
+	backfillRateLimits(rateLimitsPathFor("ameriglide", true), u, now.Add(time.Minute*20))
+	if got, _ := readRateLimits(legacy); got.SevenDay.Used != 40 {
+		t.Errorf("legacy = %+v, want mirrored 40", got.SevenDay)
+	}
+	_ = home
+}
+
+func TestBackfillKeepsOpenFiveHourWindow(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	u := PlanUsage{SevenDay: &Window{Used: 10, ResetsAt: now.Add(48 * time.Hour)}}
+	seed := func(resets time.Time) string {
+		path := filepath.Join(t.TempDir(), "rl.json")
+		var raw rawRateLimitsFile
+		raw.UpdatedAt = now.Add(-time.Hour).Unix()
+		raw.FiveHour.UsedPercentage = 100
+		raw.FiveHour.ResetsAt = resets.Unix()
+		if err := writeJSONAtomic(path, raw); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	open := seed(now.Add(time.Hour))
+	backfillRateLimits(open, u, now)
+	if rl, _ := readRateLimits(open); rl.FiveHour.Used != 100 || !rl.FiveHour.ResetsAt.Equal(now.Add(time.Hour)) {
+		t.Errorf("open 5h window not kept: %+v", rl.FiveHour)
+	}
+
+	over := seed(now.Add(-time.Minute))
+	backfillRateLimits(over, u, now)
+	if rl, _ := readRateLimits(over); rl.FiveHour.Used != 0 || rl.FiveHour.ResetsAt.Unix() != 0 {
+		t.Errorf("elapsed 5h window not zeroed: %+v", rl.FiveHour)
+	}
+}
+
+func TestUsageQuietOnlyWhenNothingToShow(t *testing.T) {
+	now := time.Now()
+	week := PlanUsage{Available: true, Fetched: true, FetchedAt: now, SevenDay: &Window{Used: 10}}
+	empty := PlanUsage{Available: true, Fetched: true, FetchedAt: now}
+
+	var a swAccountMeters
+	a.applyUsage(usageMsg{usage: week})
+	if !a.usageQuietUntil.IsZero() {
+		t.Error("lobby: weekly-only answer armed the quiet window")
+	}
+	a.applyUsage(usageMsg{usage: empty})
+	if a.usageQuietUntil.IsZero() {
+		t.Error("lobby: empty answer did not arm the quiet window")
+	}
+
+	m := rateModelForTest(now, 200)
+	got, _ := m.Update(usageMsg{usage: week})
+	if !got.(model).usageQuietUntil.IsZero() {
+		t.Error("head: weekly-only answer armed the quiet window")
+	}
+	got, _ = m.Update(usageMsg{usage: empty})
+	if got.(model).usageQuietUntil.IsZero() {
+		t.Error("head: empty answer did not arm the quiet window")
 	}
 }

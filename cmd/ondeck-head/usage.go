@@ -318,8 +318,9 @@ func filterEnv(environ []string, key string) []string {
 // body that is not JSON at all fails.
 func parseUsageResponse(blob []byte, now time.Time) (PlanUsage, error) {
 	type named struct {
-		Utilization *float64 `json:"utilization"`
-		ResetsAt    string   `json:"resets_at"`
+		Utilization        *float64 `json:"utilization"`
+		UtilizationPrecise *float64 `json:"utilization_precise"`
+		ResetsAt           string   `json:"resets_at"`
 	}
 	var body struct {
 		Available  bool `json:"rate_limits_available"`
@@ -367,9 +368,12 @@ func parseUsageResponse(blob []byte, now time.Time) (PlanUsage, error) {
 	}
 	for _, l := range body.RateLimits.Limits {
 		if (l.Kind == "session" || l.Kind == "weekly_all") && l.Percent != nil {
+			// The larger of the two, so an account the server calls 100%
+			// stays >= 100 here (precise can be 99.6) and reads as maxed,
+			// the way the integer statusline cache does.
 			used := *l.Percent
 			if l.PercentPrecise != nil {
-				used = *l.PercentPrecise
+				used = math.Max(used, *l.PercentPrecise)
 			}
 			if l.Kind == "session" {
 				usage.FiveHour = mkWindow(used, l.ResetsAt)
@@ -392,13 +396,28 @@ func parseUsageResponse(blob []byte, now time.Time) (PlanUsage, error) {
 		usage.Models = append(usage.Models, w)
 	}
 	if usage.FiveHour == nil && body.RateLimits.FiveHour != nil && body.RateLimits.FiveHour.Utilization != nil {
-		usage.FiveHour = mkWindow(*body.RateLimits.FiveHour.Utilization, body.RateLimits.FiveHour.ResetsAt)
+		usage.FiveHour = mkWindow(namedUsed(body.RateLimits.FiveHour.Utilization, body.RateLimits.FiveHour.UtilizationPrecise), body.RateLimits.FiveHour.ResetsAt)
 	}
 	if usage.SevenDay == nil && body.RateLimits.SevenDay != nil && body.RateLimits.SevenDay.Utilization != nil {
-		usage.SevenDay = mkWindow(*body.RateLimits.SevenDay.Utilization, body.RateLimits.SevenDay.ResetsAt)
+		usage.SevenDay = mkWindow(namedUsed(body.RateLimits.SevenDay.Utilization, body.RateLimits.SevenDay.UtilizationPrecise), body.RateLimits.SevenDay.ResetsAt)
 	}
 	return usage, nil
 }
+
+// namedUsed is the used figure of a named window: the larger of utilization
+// and its precise twin (see the limits[] loop for why).
+func namedUsed(util, precise *float64) float64 {
+	if precise != nil {
+		return math.Max(*util, *precise)
+	}
+	return *util
+}
+
+// usageNothingToShow reports a successful probe that produced nothing
+// renderable: no model rows and no weekly window to backfill. Only such an
+// answer arms usageQuietPeriod; one carrying a weekly window keeps the
+// backfill running every usageTTL.
+func usageNothingToShow(u PlanUsage) bool { return len(u.Models) == 0 && u.SevenDay == nil }
 
 // backfillRateLimits writes the probe's overall windows into the account's
 // rate-limits cache so an account with no live session still has meters. It
@@ -410,7 +429,13 @@ func backfillRateLimits(path string, u PlanUsage, now time.Time) bool {
 	if path == "" || u.SevenDay == nil {
 		return false
 	}
-	if cur, err := readRateLimits(path); err == nil && usageStampFresh(cur.UpdatedAt, now) {
+	// abtop's file is another tool's; the single-account fallback can point here.
+	if home, err := os.UserHomeDir(); err == nil && path == filepath.Join(home, ".claude", "abtop-rate-limits.json") {
+		return false
+	}
+	cur, err := readRateLimits(path)
+	fresh := err == nil && usageStampFresh(cur.UpdatedAt, now)
+	if fresh {
 		return false
 	}
 	var raw rawRateLimitsFile
@@ -425,8 +450,40 @@ func backfillRateLimits(path string, u PlanUsage, now time.Time) bool {
 		if !u.FiveHour.ResetsAt.IsZero() {
 			raw.FiveHour.ResetsAt = u.FiveHour.ResetsAt.Unix()
 		}
+	} else if err == nil && cur.FiveHour.ResetsAt.After(now) {
+		// No 5h window in the probe: a still-open window from the previous
+		// cache is more likely real than gone, so keep it rather than
+		// zeroing a possibly-maxed five-hour meter.
+		raw.FiveHour.UsedPercentage = cur.FiveHour.usedExact()
+		raw.FiveHour.ResetsAt = cur.FiveHour.ResetsAt.Unix()
 	}
-	return writeJSONAtomic(path, raw) == nil
+	if writeJSONAtomic(path, raw) != nil {
+		return false
+	}
+	mirrorLegacyRateLimits(path, raw, now)
+	return true
+}
+
+// mirrorLegacyRateLimits copies a backfill to the legacy rate-limits.json
+// when path is the default account's file and several accounts exist, as the
+// statusline does (statuslineWritePaths), with the same freshness gate
+// applied to the legacy file.
+func mirrorLegacyRateLimits(path string, raw rawRateLimitsFile, now time.Time) {
+	cc := loadClaudeConfig()
+	if !cc.Multi() || envCompat("RATE_LIMITS_PATH") != "" {
+		return
+	}
+	if path != rateLimitsPathFor(cc.Default(), true) {
+		return
+	}
+	legacy := defaultStatuslineCachePath()
+	if legacy == "" || legacy == path {
+		return
+	}
+	if cur, err := readRateLimits(legacy); err == nil && usageStampFresh(cur.UpdatedAt, now) {
+		return
+	}
+	_ = writeJSONAtomic(legacy, raw)
 }
 
 // usageTTL is how long a cached usage read stays authoritative.

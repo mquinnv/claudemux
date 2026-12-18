@@ -676,8 +676,10 @@ func (m swModel) meterLineAccounts() []string {
 func (m swModel) meterRows() int { return len(m.meterLineAccounts()) }
 
 // usageAllowed is the spawn gate for account's usage loop: its own gauges
-// render, it is outside its quiet window, and its row is on screen — a
-// hidden account never pays for a Claude Code spawn. In multi mode a missing
+// render, it is outside its quiet window, and its row is on screen. In
+// single mode a hidden account never pays for a Claude Code spawn; in multi
+// mode every account's meter row is shown (swMeterAccounts), so every
+// configured account is probed. In multi mode a missing
 // cache does not block the spawn: the probe is what backfills an idle
 // account's cache, and its row shows "meters unavailable" until then.
 func (m swModel) usageAllowed(account string, now time.Time) bool {
@@ -746,7 +748,7 @@ func (a *swAccountMeters) applyUsage(msg usageMsg) {
 		return
 	}
 	a.modelWindows = msg.usage.Models
-	if len(msg.usage.Models) == 0 {
+	if usageNothingToShow(msg.usage) {
 		a.usageQuietUntil = msg.usage.FetchedAt.Add(usageQuietPeriod)
 	} else {
 		a.usageQuietUntil = time.Time{}

@@ -3007,9 +3007,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, usageTick()
 		}
 		m.modelWindows = msg.usage.Models
-		if len(msg.usage.Models) == 0 {
-			// A real answer of ours with no model-scoped window in it — the
-			// ordinary shape of a plan that has none. Nothing here renders, so
+		if usageNothingToShow(msg.usage) {
+			// A real answer of ours with no model rows and no weekly window —
+			// nothing here renders (a weekly window backfills the meters, so
+			// it keeps the loop going), so
 			// back the spawns off rather than paying for the same nothing
 			// every usageTTL for the life of the pane.
 			m.usageQuietUntil = msg.usage.FetchedAt.Add(usageQuietPeriod)
