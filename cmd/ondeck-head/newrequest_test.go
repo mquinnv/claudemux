@@ -27,9 +27,13 @@ func TestParseNewRequest(t *testing.T) {
 		{"unknown verb", "open 1754700000000000000", false, 0},
 		{"bad time", "new soon", false, 0},
 		{"stale", newRequestValue(newRequestProjects, now.Add(-conductStaleAfter)), false, 0},
+		{"next", newRequestValueFor(newRequestNext, "/dev/ttys003", now), true, newRequestNext},
+		{"next without client", newRequestValue(newRequestNext, now), false, 0},
+		{"arg where none belongs", "new x 1754700000000000000", false, 0},
 	}
 	for _, c := range cases {
-		tok, kind, ok := parseNewRequest(c.value, now)
+		tok, req, ok := parseNewRequest(c.value, now)
+		kind := req.kind
 		if ok != c.wantOK || (ok && kind != c.wantKind) {
 			t.Errorf("%s: parseNewRequest(%q) = ok %v kind %v, want %v %v", c.name, c.value, ok, kind, c.wantOK, c.wantKind)
 		}

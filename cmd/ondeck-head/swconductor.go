@@ -419,6 +419,54 @@ func (c *conductor) step(s swSnapshot, now time.Time) (swAction, bool) {
 	return swAction{}, false
 }
 
+// next is the switcher's "Next waiting session": client leaves the session it
+// is on for the next one in line, as if it had walked to the lobby and the
+// conductor had dispatched it from there, without the stop on the lobby.
+// The session left is snoozed as a walk-away (whether or not the conductor
+// had brought the client there) and is never the destination: with no one
+// else in line the client lands on the lobby. The conductor takes over the
+// client, which is the one the user is driving.
+func (c *conductor) next(s swSnapshot, client string, now time.Time) (swAction, bool) {
+	cur, ok := s.Clients[client]
+	if !ok {
+		return swAction{}, false
+	}
+	c.pruneSnoozes(s, now)
+	c.client = client
+	c.backFrom = ""
+	c.clearPaused()
+	var left swSnooze
+	snoozedLeft := false
+	if sess, ok := s.session(cur); ok && cur != s.Lobby && isWaiting(sess.State) {
+		left, snoozedLeft = swSnooze{since: sess.Since, at: now}, true
+		c.snoozed[cur] = left
+	}
+	queue := withoutSession(s.waitingQueue(c.snoozed, now), cur)
+	queue = withoutSession(c.releaseSnoozes(s, now, queue), cur)
+	if snoozedLeft {
+		// A release clears every snooze; the one just made stays, or the
+		// next step would send the client straight back.
+		c.snoozed[cur] = left
+	}
+	if len(queue) > 0 {
+		c.phase, c.escortee = swEscorting, queue[0].Name
+		return swAction{Client: client, Target: c.escortee}, true
+	}
+	c.phase, c.escortee = swParked, ""
+	return swAction{Client: client, Target: s.Lobby}, true
+}
+
+// withoutSession is q without the session called name.
+func withoutSession(q []swSession, name string) []swSession {
+	out := q[:0:0]
+	for _, s := range q {
+		if s.Name != name {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // statusLine summarizes the conductor for the lobby's bottom row.
 func (c *conductor) statusLine(s swSnapshot, now time.Time) string {
 	n := len(s.waitingQueue(c.snoozed, now))

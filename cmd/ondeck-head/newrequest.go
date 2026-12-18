@@ -19,7 +19,7 @@ import (
 // way it applies a head's space (conductRequestOption).
 const newRequestOption = "@claudemux_new_request"
 
-// newRequestKind is what a request asks the lobby to open.
+// newRequestKind is what a request asks the lobby to do.
 type newRequestKind int
 
 const (
@@ -30,59 +30,102 @@ const (
 	newRequestAccounts
 	// newRequestReopen opens the reopen picker, as `u` does.
 	newRequestReopen
+	// newRequestNext sends the client its arg names on to the conductor's
+	// next waiting session, as leaving for the lobby would, without the
+	// stop there (applyNextRequest).
+	newRequestNext
 )
 
-// The request's verbs, one per kind. One option carries all three: a press is
+// The request's verbs, one per kind. One option carries them all: a press is
 // one request, and the newest press is the one the user means.
 const (
 	newRequestVerb         = "new"
 	newRequestAccountsVerb = "new-accounts"
 	newRequestReopenVerb   = "reopen"
+	newRequestNextVerb     = "next"
 )
 
-func (k newRequestKind) verb() string {
-	switch k {
-	case newRequestAccounts:
-		return newRequestAccountsVerb
-	case newRequestReopen:
-		return newRequestReopenVerb
-	}
-	return newRequestVerb
+// newRequestVerbs maps each kind to its verb; parseNewRequest reads it
+// backwards.
+var newRequestVerbs = map[newRequestKind]string{
+	newRequestProjects: newRequestVerb,
+	newRequestAccounts: newRequestAccountsVerb,
+	newRequestReopen:   newRequestReopenVerb,
+	newRequestNext:     newRequestNextVerb,
 }
 
-// newRequestValue is "<verb> <unix-nanos>". Like conductRequestValue the
-// value is also the lobby's already-applied marker, so it is unique per press.
+func (k newRequestKind) verb() string { return newRequestVerbs[k] }
+
+// takesArg reports whether k's request names something: the client to move
+// on (next), or the session a prompt is for.
+func (k newRequestKind) takesArg() bool {
+	return k == newRequestNext
+}
+
+// lobbyRequest is a parsed request: what to do, and to what.
+type lobbyRequest struct {
+	kind newRequestKind
+	arg  string
+}
+
+// newRequestValue is "<verb> <unix-nanos>" for a kind that takes no arg.
+// Like conductRequestValue the value is also the lobby's already-applied
+// marker, so it is unique per press.
 func newRequestValue(kind newRequestKind, now time.Time) string {
 	return fmt.Sprintf("%s %d", kind.verb(), now.UnixNano())
 }
 
+// newRequestValueFor is "<verb> <arg> <unix-nanos>" for a kind that takes
+// one. The arg is a client or session name, neither of which holds a space.
+func newRequestValueFor(kind newRequestKind, arg string, now time.Time) string {
+	return fmt.Sprintf("%s %s %d", kind.verb(), arg, now.UnixNano())
+}
+
 // parseNewRequest decodes a published request against now, returning the raw
 // value as the dedup token. ok=false for absent, malformed, an unknown verb,
-// or a request older than conductStaleAfter: a press is live for a few polls,
-// and a lobby starting up never fires one left over from before it existed.
-func parseNewRequest(v string, now time.Time) (tok string, kind newRequestKind, ok bool) {
+// an arg missing or where none belongs, or a request older than
+// conductStaleAfter: a press is live for a few polls, and a lobby starting up
+// never fires one left over from before it existed.
+func parseNewRequest(v string, now time.Time) (tok string, req lobbyRequest, ok bool) {
 	fields := strings.Fields(v)
-	if len(fields) != 2 {
-		return "", 0, false
+	if len(fields) != 2 && len(fields) != 3 {
+		return "", lobbyRequest{}, false
 	}
-	switch fields[0] {
-	case newRequestVerb:
-		kind = newRequestProjects
-	case newRequestAccountsVerb:
-		kind = newRequestAccounts
-	case newRequestReopenVerb:
-		kind = newRequestReopen
-	default:
-		return "", 0, false
+	found := false
+	for k, verb := range newRequestVerbs {
+		if verb == fields[0] {
+			req.kind, found = k, true
+		}
 	}
-	ns, err := strconv.ParseInt(fields[1], 10, 64)
+	if !found || req.kind.takesArg() != (len(fields) == 3) {
+		return "", lobbyRequest{}, false
+	}
+	if len(fields) == 3 {
+		req.arg = fields[1]
+	}
+	ns, err := strconv.ParseInt(fields[len(fields)-1], 10, 64)
 	if err != nil {
-		return "", 0, false
+		return "", lobbyRequest{}, false
 	}
 	if now.Sub(time.Unix(0, ns)) >= conductStaleAfter {
-		return "", 0, false
+		return "", lobbyRequest{}, false
 	}
-	return v, kind, true
+	return v, req, true
+}
+
+// switcherPublishRequest leaves a request for the lobby without moving the
+// client: the kinds the lobby carries out itself (next).
+func switcherPublishRequest(value string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
+	defer cancel()
+	_, err := swTmux(ctx, "set-option", "-g", newRequestOption, value)
+	return switcherExecErr(err)
+}
+
+// switcherNext is the palette's "Next waiting session": the lobby moves
+// client on (applyNextRequest), so the popup only asks.
+func switcherNext(client string) error {
+	return switcherPublishRequest(newRequestValueFor(newRequestNext, client, time.Now()))
 }
 
 // switcherLobbyRequest publishes the request, then moves client to the lobby,
@@ -112,12 +155,16 @@ func switcherNewSession(client string, accountsFirst bool) error {
 func switcherReopen(client string) error { return switcherLobbyRequest(client, newRequestReopen) }
 
 // applyLobbyRequest answers a popup's request of any kind.
-func (m *swModel) applyLobbyRequest(kind newRequestKind, now time.Time) {
-	switch kind {
+func (m *swModel) applyLobbyRequest(req lobbyRequest, now time.Time) {
+	switch req.kind {
 	case newRequestReopen:
 		m.openRequestedReopen(now)
+	case newRequestNext:
+		// Carried out where the conductor steps, on the fresh snapshot
+		// (applyNextRequest), not here on the previous one.
+		m.nextReq = req.arg
 	default:
-		m.openRequestedPicker(kind == newRequestAccounts, now)
+		m.openRequestedPicker(req.kind == newRequestAccounts, now)
 	}
 }
 

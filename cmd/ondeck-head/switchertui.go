@@ -80,6 +80,9 @@ type switcherModel struct {
 	// stayFn arms (arm) or cancels the stay on the session whose status
 	// pane is pane (switcherStayArm).
 	stayFn func(pane, session string, arm bool) error
+	// nextFn is "Next waiting session": the request the lobby carries out
+	// (switcherNext).
+	nextFn func(client string) error
 }
 
 type switcherSnapMsg struct {
@@ -103,7 +106,7 @@ func newSwitcherModel(client string, fn func(client, target string) error) switc
 	}
 	return switcherModel{client: client, now: time.Now, switchFn: fn, newFn: switcherNewSession,
 		backFn: switcherBack, reopenFn: switcherReopen, conductFn: switcherRequestConduct, emitFn: switcherEmit,
-		stayFn: switcherStayArm, last: map[string]int64{}}
+		stayFn: switcherStayArm, nextFn: switcherNext, last: map[string]int64{}}
 }
 
 // rows is the visible sessions: all of them with no query, else the matches
@@ -285,6 +288,8 @@ func (m switcherModel) run(a switcherAction) (switcherModel, tea.Cmd) {
 		return m.done(m.conductFn())
 	case swActEmit:
 		return m.done(m.emitFn(a.arg))
+	case swActNext:
+		return m.done(m.nextFn(m.client))
 	case swActStay:
 		s, ok := m.session(a.arg)
 		if !ok {

@@ -392,6 +392,10 @@ type swModel struct {
 	// backReq is the last popup back request this lobby noted, the same kind
 	// of marker.
 	backReq string
+	// nextReq is the client a popup's "Next waiting session" asked to move
+	// on, "" when none is pending: set where requests are read, carried out
+	// where the conductor steps, on the fresh snapshot (applyNextRequest).
+	nextReq string
 	// standby stops all conducting (space toggles it): the lobby keeps
 	// showing live states but the conductor is never stepped, so the user
 	// can sit and look at the fleet without being dispatched.
@@ -1321,9 +1325,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// Before the conductor steps below, so it already sees the picker
 		// open and sits out rather than escorting the client away from it.
-		if tok, kind, ok := parseNewRequest(msg.newReq, msg.at); ok && tok != m.newReq {
+		if tok, req, ok := parseNewRequest(msg.newReq, msg.at); ok && tok != m.newReq {
 			m.newReq = tok
-			m.applyLobbyRequest(kind, msg.at)
+			m.applyLobbyRequest(req, msg.at)
 		}
 		// Also before the conductor steps: the popup publishes the request
 		// before it switches, so the poll that first sees the client off its
@@ -1436,7 +1440,14 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// An enter-wake in flight is about to switch the client itself
 		// (woke): stepping now would move it first, and the wake's switch
 		// would then yank it back.
-		if !m.standby && !m.creating && m.reopen == nil && !m.finding && !m.createBusy && !m.deferring && !m.undeferHeld(now) && !m.switcherHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0 {
+		// A popup's "Next waiting session" goes first: it is a decision the
+		// user just made, and the step below would otherwise judge the same
+		// client on the old phase.
+		if act, ok := m.applyNextRequest(now); ok {
+			return m, tea.Batch(swNextTick(),
+				swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target, now)), pv, pub, restoreScan, creditCmd, wakes)
+		}
+		if m.conductorFree(now) && !m.switcherHeld(now) {
 			if act, ok := m.cond.step(m.snap, now); ok {
 				return m, tea.Batch(swNextTick(),
 					swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target, now)), pv, pub, restoreScan, creditCmd, wakes)
@@ -2946,6 +2957,35 @@ func (m swModel) undeferEnter() (tea.Model, tea.Cmd) {
 const undeferHold = 3 * time.Second
 
 // undeferHeld reports whether an undefer's hold is still live at now.
+// conductorFree reports whether nothing in the lobby asks the conductor to
+// sit out: standby, a prompt or picker open, a launch or wake in flight, the
+// undefer hold. The switcher popup's hold is checked apart (switcherHeld),
+// because a request the popup made is the user's choice, not an
+// interruption of it.
+func (m swModel) conductorFree(now time.Time) bool {
+	return !m.standby && !m.creating && m.reopen == nil && !m.finding && !m.createBusy && !m.deferring &&
+		!m.undeferHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0
+}
+
+// applyNextRequest carries out a pending "Next waiting session": the
+// conductor's next (conductor.next) when it is free to act, else the lobby,
+// which is where leaving for the lobby would have landed too. ok=false with
+// nothing pending.
+func (m *swModel) applyNextRequest(now time.Time) (swAction, bool) {
+	client := m.nextReq
+	if client == "" {
+		return swAction{}, false
+	}
+	m.nextReq = ""
+	if _, ok := m.snap.Clients[client]; !ok || m.snap.Lobby == "" {
+		return swAction{}, false
+	}
+	if !m.conductorFree(now) {
+		return swAction{Client: client, Target: m.snap.Lobby}, true
+	}
+	return m.cond.next(m.snap, client, now)
+}
+
 func (m swModel) undeferHeld(now time.Time) bool {
 	return now.Before(m.undeferHoldUntil)
 }

@@ -175,6 +175,9 @@ const (
 	// swActStay arms the stay on the session its arg names, or cancels it
 	// when the arm is already waiting (stayarm.go).
 	swActStay
+	// swActNext asks the lobby to move the client on to the next waiting
+	// session (newRequestNext).
+	swActNext
 )
 
 // switcherAction is one action row: the label it shows and the words the
@@ -212,6 +215,12 @@ func (m switcherModel) actions() []switcherAction {
 	if s, ok := m.currentSession(); ok {
 		out = append(out, m.stayAction(s, "Stay here for the next prompt"))
 	}
+	if m.lobbyLive() {
+		// Not matched on its whole label: "new session" would find it as
+		// readily as New session itself.
+		out = append(out, switcherAction{kind: swActNext, label: "Next waiting session",
+			match: []string{"Next waiting", "skip", "waiting"}})
+	}
 	if mode, ok := parseConductValue(m.conduct, m.now()); ok {
 		label := "Resume conducting"
 		if conductOn(mode) {
@@ -220,6 +229,13 @@ func (m switcherModel) actions() []switcherAction {
 		out = append(out, switcherAction{kind: swActConduct, label: label, match: []string{label, "conduct", "standby", "pause", "resume"}})
 	}
 	return out
+}
+
+// lobbyLive reports whether a lobby published a fresh heartbeat, so a
+// request only it carries out has someone to carry it out.
+func (m switcherModel) lobbyLive() bool {
+	_, ok := parseConductValue(m.conduct, m.now())
+	return ok
 }
 
 // currentSession is the session the client is on, when it is an ondeck
