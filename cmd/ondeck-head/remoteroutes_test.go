@@ -276,19 +276,20 @@ func TestStartSwitchboardWebRemoteWiring(t *testing.T) {
 	if err != nil || w == nil {
 		t.Fatalf("%v %v", w, err)
 	}
-	if w.remote != nil || w.remoteErr != "" || get(w.addr(), "x") != 404 {
-		t.Errorf("disabled: remote=%v err=%q", w.remote, w.remoteErr)
+	if w.remote != nil || w.remoteStatus() != "" || get(w.addr(), "x") != 404 {
+		t.Errorf("disabled: remote=%v err=%q", w.remote, w.remoteStatus())
 	}
 	w.stop()
 
-	// Enabled without a token: the page runs, the remote does not.
+	// Enabled without a token: the page runs, the remote answers nothing
+	// (it keeps re-reading in the background; stop ends that).
 	cfg.Remote.Enabled = true
 	w, err = startSwitchboardWeb(cfg, noIP, noAllow)
 	if err != nil || w == nil {
 		t.Fatalf("%v %v", w, err)
 	}
-	if w.remote != nil || w.remoteErr != "remote: ONDECK_REMOTE_TOKEN is not set" {
-		t.Errorf("no token: remote=%v err=%q", w.remote, w.remoteErr)
+	if got := w.remoteStatus(); got != "remote: ONDECK_REMOTE_TOKEN is not set" {
+		t.Errorf("no token: status=%q", got)
 	}
 	if code := get(w.addr(), ""); code != 404 {
 		t.Errorf("no token: /remote/next = %d, want 404", code)
@@ -305,8 +306,8 @@ func TestStartSwitchboardWebRemoteWiring(t *testing.T) {
 		t.Fatalf("%v %v", w, err)
 	}
 	wantShort := "remote: " + remoteTokenKey + " is too short (9 bytes; it needs at least 16)"
-	if w.remote != nil || w.remoteErr != wantShort {
-		t.Errorf("short token: remote=%v err=%q, want %q", w.remote, w.remoteErr, wantShort)
+	if got := w.remoteStatus(); got != wantShort {
+		t.Errorf("short token: status=%q, want %q", got, wantShort)
 	}
 	if code := get(w.addr(), "filetoken"); code != 404 {
 		t.Errorf("short token: /remote/next = %d, want 404", code)
@@ -320,7 +321,7 @@ func TestStartSwitchboardWebRemoteWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, err = startSwitchboardWeb(cfg, noIP, noAllow)
-	if err != nil || w == nil || w.remote == nil || w.remoteErr != "" {
+	if err != nil || w == nil || w.remote == nil || w.remoteStatus() != "" {
 		t.Fatalf("with token: %+v %v", w, err)
 	}
 	defer w.stop()

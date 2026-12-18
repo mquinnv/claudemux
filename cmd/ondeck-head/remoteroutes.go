@@ -44,7 +44,10 @@ const (
 type remoteHub struct {
 	fleet *webFleet
 	cfg   RemoteConfig
-	token string
+	// secret is the bearer token, which may arrive after the hub is built
+	// (remotesecret.go): until it does, /remote/ answers 404 as it did when
+	// the hub was not built at all.
+	secret *remoteSecret
 
 	mu       sync.Mutex
 	cursor   remoteCursor
@@ -63,10 +66,15 @@ type remoteHub struct {
 // newRemoteHub builds a hub wired to the live pane, transcript and model.
 // sum may be nil (summaries off), which means no suggestions.
 func newRemoteHub(fleet *webFleet, cfg RemoteConfig, token string, sum *Summarizer) *remoteHub {
+	return newRemoteHubWith(fleet, cfg, fixedRemoteSecret(token), sum)
+}
+
+// newRemoteHubWith is newRemoteHub with a secret that may still be loading.
+func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, sum *Summarizer) *remoteHub {
 	h := &remoteHub{
 		fleet:    fleet,
 		cfg:      cfg,
-		token:    token,
+		secret:   secret,
 		busy:     map[string]bool{},
 		pending:  map[string]bool{},
 		answered: map[string]time.Time{},
@@ -175,8 +183,9 @@ func remoteHandler(h *remoteHub) http.Handler {
 		hd.Set("Access-Control-Max-Age", "600")
 		hd.Set("Cache-Control", "no-store")
 		hd.Set("X-Content-Type-Options", "nosniff")
-		if h.token == "" {
-			// Never built this way; refuse rather than accept any token.
+		tok := h.secret.token()
+		if tok == "" {
+			// No token yet (or ever): refuse rather than accept any token.
 			http.NotFound(w, r)
 			return
 		}
@@ -184,7 +193,7 @@ func remoteHandler(h *remoteHub) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if !h.authorized(r) {
+		if !remoteBearerOK(r, tok) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -192,13 +201,13 @@ func remoteHandler(h *remoteHub) http.Handler {
 	})
 }
 
-// authorized compares the bearer token in constant time.
-func (h *remoteHub) authorized(r *http.Request) bool {
+// remoteBearerOK compares the bearer token with tok in constant time.
+func remoteBearerOK(r *http.Request, tok string) bool {
 	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok {
+	if !ok || tok == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(h.token)) == 1
+	return subtle.ConstantTimeCompare([]byte(got), []byte(tok)) == 1
 }
 
 func writeRemoteJSON(w http.ResponseWriter, code int, v any) {

@@ -936,12 +936,17 @@ remote:
 
 The token goes in the env file `summary.api_key_file` points at (or the process
 environment), as `ONDECK_REMOTE_TOKEN`, at least 16 bytes (`openssl rand -hex 16`
-makes one). The `/remote/` routes exist only when all three are set:
+makes one). The `/remote/` routes answer only when all three are set:
 `remote.enabled`, `web.listen` and the token. The lobby's status line says which is
-missing, or that the token is too short. The glasses work over Tailscale only. Unlike the status page, these
+missing, that the token is too short, or that the env file did not answer (a
+locked 1Password). The glasses work over Tailscale only. Unlike the status page, these
 routes act on sessions, so every request needs the token as a bearer header on
 top of the tailnet guard. Like the page, they are up exactly while the lobby is
 open, and the lobby reads the config at start: set it, then restart the lobby.
+A token the lobby could not read at start is not final: it re-reads in the
+background (after 5s, 15s, 30s, then every minute) and both remotes come up on
+their own once it arrives. Changing a token that was already read still takes
+a restart.
 
 The glasses walk the same queue the conductor does. What each kind of wait
 offers:

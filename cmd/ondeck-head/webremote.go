@@ -203,7 +203,10 @@ func (execRemoteTmux) run(args []string) error {
 // tmux, and the suggestion cache.
 type webRemote struct {
 	fleet *webFleet
-	token string
+	// secret is the bearer token, shared with the glasses (remotesecret.go).
+	// It may still be loading: until it arrives the API answers the setup
+	// 503 (or, with web.control_users, accepts sign-in only).
+	secret *remoteSecret
 	// controlUsers is web.control_users, lowered (webcontrol.go); nil when
 	// unset. accessHost is web.cloudflare_access.hostname, for the Origin
 	// check on requests let in by sign-in.
@@ -273,10 +276,20 @@ type webRemote struct {
 type remoteTokenError struct {
 	detail string
 	public string
+	// brief, if set, is public cut down for the lobby status line.
+	brief string
 }
 
 func (e *remoteTokenError) Error() string  { return e.detail }
 func (e *remoteTokenError) Public() string { return e.public }
+
+// Brief is the status line's wording: brief, else public.
+func (e *remoteTokenError) Brief() string {
+	if e.brief != "" {
+		return e.brief
+	}
+	return e.public
+}
 
 // remoteSetupFallback is the public reason for a tokenErr that is not a
 // *remoteTokenError.
@@ -353,7 +366,7 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 	}
 	return &webRemote{
 		fleet:        fleet,
-		token:        token,
+		secret:       &remoteSecret{tok: token},
 		controlUsers: controlUserSet(cfg.Web.ControlUsers),
 		accessHost:   cfg.Web.CloudflareAccess.Hostname,
 		replies:      replies,
@@ -400,7 +413,9 @@ func (r *webRemote) vimNormalMsg(msg string) string {
 
 // register adds the remote's routes to mux. tokenErr, when set, is why the
 // API cannot run: the page still loads and shows it, so a missing secret
-// reads as a setup step rather than a dead link.
+// reads as a setup step rather than a dead link. With tokenErr nil the
+// reason is asked of r.secret on each request instead, so the API comes up
+// by itself once a token that was slow to read arrives.
 func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 	setupReason := ""
 	if tokenErr != nil && len(r.controlUsers) > 0 {
@@ -430,8 +445,8 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Content-Security-Policy", webContentSecurityPolicy)
 			w.Header().Set("X-Frame-Options", webFrameOptions)
-			if tokenErr != nil {
-				remoteError(w, http.StatusServiceUnavailable, "setup", setupReason)
+			if reason := r.setupReason(tokenErr, setupReason); reason != "" {
+				remoteError(w, http.StatusServiceUnavailable, "setup", reason)
 				return
 			}
 			if status, code, msg := r.admit(req); status != 0 {
@@ -460,12 +475,29 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 	api("POST /api/remote/new", r.handleNew)
 }
 
+// setupReason is why the API is off right now, or "" when it may run: the
+// fixed reason register was given, else the secret's own problem, which
+// sign-in by web.control_users makes moot.
+func (r *webRemote) setupReason(tokenErr error, fixed string) string {
+	if tokenErr != nil {
+		return fixed
+	}
+	if len(r.controlUsers) > 0 {
+		return ""
+	}
+	if p := r.secret.problem(); p != nil {
+		return p.Public()
+	}
+	return ""
+}
+
 func (r *webRemote) authorized(req *http.Request) bool {
 	got, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
-	if !ok || r.token == "" {
+	tok := r.secret.token()
+	if !ok || tok == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(got)), []byte(r.token)) == 1
+	return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(got)), []byte(tok)) == 1
 }
 
 // remoteErrorBody is every non-2xx answer: Code is what the page branches on

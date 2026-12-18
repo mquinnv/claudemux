@@ -398,11 +398,12 @@ type swWeb struct {
 	fleet  *webFleet
 	worker *webHeadlineWorker
 	server *webServer
-	// remote is the glasses' hub, nil unless remote.enabled and a token is
-	// set; remoteErr says why it is off when it was asked for, for the
-	// status line.
-	remote    *remoteHub
-	remoteErr string
+	// remote is the glasses' hub, nil unless remote.enabled. It serves
+	// nothing until secret holds a usable token; remoteStatus says why not.
+	remote *remoteHub
+	// secret is the token both remotes share, nil when neither is on. It
+	// may still be retrying a read that failed at start (remotesecret.go).
+	secret *remoteSecret
 	// phone is the phone remote, nil unless web.control; the lobby
 	// installs its sleep and wake paths on it (setLobbyFns).
 	phone *webRemote
@@ -414,9 +415,10 @@ type swWeb struct {
 // tailnet's MagicDNS suffix and this node's own short name for webGuard's
 // host check (weblisten.go); its own failure is not fatal to the page —
 // the guard just falls back to IP literals and localhost, same as a node
-// with no tailscale at all. remote.enabled adds the glasses' routes when
-// ONDECK_REMOTE_TOKEN is set and at least remoteTokenMinLen bytes; without
-// it the page still starts and remoteErr says why the remote did not.
+// with no tailscale at all. remote.enabled adds the glasses' routes, which
+// answer once ONDECK_REMOTE_TOKEN is read and at least remoteTokenMinLen
+// bytes; until then the page runs and remoteStatus says why the remote
+// does not.
 func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusAllow func() (webAllow, error)) (*swWeb, error) {
 	l, on, err := parseWebListen(cfg.Web.Listen)
 	if err == nil && !on && cfg.Remote.Enabled {
@@ -437,43 +439,36 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 	}
 	fleet.privacy = newWebPrivacy(cfg.Web.HidePrivateOrgs)
 	sum := newSummarizer(cfg.Summary)
+	var secret *remoteSecret
+	if cfg.Remote.Enabled || cfg.Web.Control {
+		// One read serves both remotes: they use the same key.
+		secret = loadRemoteSecret(cfg)
+	}
 	var hub *remoteHub
-	remoteErr := ""
 	if cfg.Remote.Enabled {
-		token := remoteToken(cfg)
-		switch short := remoteTokenTooShort(token); {
-		case token == "":
-			remoteErr = "remote: " + remoteTokenKey + " is not set"
-		case short != nil:
-			// The phone remote's rule and wording (webRemoteToken): a
-			// short token is guessable over the tailnet, so the glasses'
-			// routes stay off rather than run on it.
-			remoteErr = "remote: " + short.Public()
-		default:
-			hub = newRemoteHub(fleet, cfg.Remote, token, sum)
-		}
+		hub = newRemoteHubWith(fleet, cfg.Remote, secret, sum)
 	}
 	var extra func(*http.ServeMux)
 	var phone *webRemote
 	if cfg.Web.Control {
-		// register logs tokenErr; passing it through is enough here.
-		token, tokenErr := webRemoteToken(cfg)
 		// A nil *Summarizer must stay a nil interface, or the remote would
 		// think suggestions are on and call through a nil client.
 		var gen remoteSuggester
 		if sum != nil {
 			gen = sum
 		}
-		phone = newWebRemote(fleet, cfg, token, gen)
-		extra = func(mux *http.ServeMux) { phone.register(mux, tokenErr) }
+		phone = newWebRemote(fleet, cfg, "", gen)
+		phone.secret = secret
+		extra = func(mux *http.ServeMux) { phone.register(mux, nil) }
 	}
 	server, err := startWebServer(addr, webHandlerWith(fleet, allow, hub, extra))
 	if err != nil {
+		secret.stop()
 		return nil, err
 	}
 	fleet.privacy.start()
 	worker := startHeadlineWorker(fleet, sum, cfg.Web.HeadlineInterval.Duration)
-	return &swWeb{fleet: fleet, worker: worker, server: server, remote: hub, remoteErr: remoteErr, phone: phone}, nil
+	return &swWeb{fleet: fleet, worker: worker, server: server, remote: hub, secret: secret, phone: phone}, nil
 }
 
 func (w *swWeb) addr() string {
@@ -490,4 +485,18 @@ func (w *swWeb) stop() {
 	w.server.stop()
 	w.worker.stop()
 	w.fleet.privacy.stop()
+	w.secret.stop()
+}
+
+// remoteStatus is the lobby status line's note on the glasses' remote: why
+// it is not answering although remote.enabled asked for it, or "". The phone
+// remote's problems go to the log and its own page, not here. Nil-safe.
+func (w *swWeb) remoteStatus() string {
+	if w == nil || w.remote == nil {
+		return ""
+	}
+	if p := w.secret.problem(); p != nil {
+		return "remote: " + p.Brief()
+	}
+	return ""
 }

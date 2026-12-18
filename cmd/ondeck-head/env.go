@@ -72,12 +72,34 @@ var envFileRetryDelays = []time.Duration{
 	400 * time.Millisecond,
 }
 
+// envLookup is how a secret lookup ended: found, absent (every file was read,
+// or there was no file, and none had the key), or unreadable (a file exists
+// but no attempt on it finished in time: a FIFO whose secret agent is locked
+// or not running). Callers that only want the value use envFileValue.
+type envLookup int
+
+const (
+	envFound envLookup = iota
+	envAbsent
+	envUnreadable
+)
+
 // envFileValue returns a key from the first env file that yields one, or "" if
 // no file provides it. Several keys are names for one secret, the preferred
 // first; one read finds whichever is there, since a FIFO is costly to open.
 // Values are unquoted (a FIFO-backed source like a 1Password Environment serves
 // them bare).
 func envFileValue(keyFile string, keys ...string) string {
+	v, _ := envFileLookup(keyFile, keys...)
+	return v
+}
+
+// envFileLookup is envFileValue that also says why it found nothing: a file
+// that timed out is envUnreadable, which a caller should report and retry
+// rather than call the secret missing. A later file that reads fine but lacks
+// the key does not hide an earlier one's timeout.
+func envFileLookup(keyFile string, keys ...string) (string, envLookup) {
+	result := envAbsent
 	for _, path := range claudeHeadEnvPaths(keyFile) {
 		// Retry only a file that EXISTS but yielded nothing — that is the contended
 		// FIFO. A path that simply isn't there will never produce a key, and sleeping
@@ -88,7 +110,7 @@ func envFileValue(keyFile string, keys ...string) string {
 		for attempt := 0; ; attempt++ {
 			v, timedOut := readEnvFileValue(path, keys, envFileTimeout)
 			if v != "" {
-				return v
+				return v, envFound
 			}
 			// A timeout means no writer ever showed up (a locked or absent secret
 			// agent), not contention — every further attempt on this path would
@@ -97,6 +119,7 @@ func envFileValue(keyFile string, keys ...string) string {
 			// times: that is the difference between an ~8.6s startup stall and a
 			// ~2s one.
 			if timedOut {
+				result = envUnreadable
 				break
 			}
 			if attempt >= len(envFileRetryDelays) {
@@ -105,7 +128,7 @@ func envFileValue(keyFile string, keys ...string) string {
 			time.Sleep(envFileRetryDelays[attempt])
 		}
 	}
-	return ""
+	return "", result
 }
 
 // envFileReadAttemptDone, when non-nil, is called exactly once per completed

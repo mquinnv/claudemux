@@ -528,9 +528,11 @@ type swModel struct {
 	// webPublic is web.cloudflare_access.hostname, shown as a second URL.
 	webPublic string
 	webErr    string
-	// remoteErr is why the glasses' remote is off although remote.enabled
-	// asked for it (no token); shown beside the page's address.
-	remoteErr string
+	// remoteStatus says why the glasses' remote is off although
+	// remote.enabled asked for it, or "" (swWeb.remoteStatus). It is asked
+	// on every render, so the note clears by itself once a token that was
+	// slow to read arrives. Nil when the page is off.
+	remoteStatus func() string
 	// sleepers is the last poll's shown sleep records by session name (not
 	// the hidden, colliding ones); the wake keys read it. sleepCollisions
 	// names records hidden because a live session now has their name, for
@@ -2279,8 +2281,10 @@ func (m swModel) View() string {
 		title += "  " + swWaitStyle.Render("web: "+m.webErr)
 	}
 	rest := ""
-	if m.remoteErr != "" {
-		rest = "  " + swWaitStyle.Render(m.remoteErr)
+	if m.remoteStatus != nil {
+		if msg := m.remoteStatus(); msg != "" {
+			rest = "  " + swWaitStyle.Render(msg)
+		}
 	}
 	if m.width > 0 && lipgloss.Width(title+public+rest) > m.width {
 		public = ""
@@ -2830,7 +2834,7 @@ func runSwitchboard(stderr io.Writer) int {
 	} else if web != nil {
 		m.web, m.headliner, m.webAddr = web.fleet, web.worker, web.addr()
 		m.webPublic = cfg.Web.CloudflareAccess.Hostname
-		m.remoteErr = web.remoteErr
+		m.remoteStatus = web.remoteStatus
 	}
 	// The quit path stops the page here; the restart path below stops it
 	// explicitly before exec, since a deferred call never runs past one.
