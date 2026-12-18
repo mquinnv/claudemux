@@ -20,6 +20,23 @@ func TestResolveAccount(t *testing.T) {
 		return func(string) (string, bool) { return acct, found }
 	}
 	proj := func(p string) func(string) string { return func(string) string { return p } }
+	lu := multi
+	lu.Select = "least_used"
+	lu.Accounts = map[string]ClaudeAccount{
+		"ameriglide": {ConfigDir: "/a", Label: "A"},
+		"bespoke":    {Label: "B"},
+	}
+	pm := multi
+	pm.Accounts = lu.Accounts
+	free := func(a, b int) func(string) acctMeter {
+		return func(n string) acctMeter {
+			p := a
+			if n == "bespoke" {
+				p = b
+			}
+			return acctMeter{State: acctFree, Pressure: p}
+		}
+	}
 
 	tests := []struct {
 		name         string
@@ -27,6 +44,7 @@ func TestResolveAccount(t *testing.T) {
 		flag, resume string
 		rec          func(string) (string, bool)
 		proj         string
+		meter        func(string) acctMeter
 		want         accountChoice
 		wantErr      []string
 	}{
@@ -52,6 +70,23 @@ func TestResolveAccount(t *testing.T) {
 			wantErr: []string{"nope"}},
 		{name: "implicit config", cfg: ClaudeConfig{}, rec: rec("", false),
 			want: accountChoice{"default", "", "default"}},
+		{name: "least-used picks bespoke", cfg: lu, proj: "ameriglide", rec: rec("", false), meter: free(60, 10),
+			want: accountChoice{"bespoke", "", "least-used"}},
+		{name: "least-used keeps default when freer", cfg: lu, rec: rec("", false), meter: free(10, 60),
+			want: accountChoice{"ameriglide", "/a", "least-used"}},
+		{name: "record beats least-used", cfg: lu, resume: "s1", rec: rec("ameriglide", true), meter: free(99, 0),
+			want: accountChoice{"ameriglide", "/a", "record"}},
+		{name: "flag beats least-used", cfg: lu, flag: "ameriglide", rec: rec("", false), meter: free(99, 0),
+			want: accountChoice{"ameriglide", "/a", "flag"}},
+		{name: "flag by lower-case label", cfg: lu, flag: "b", rec: rec("", false), meter: free(0, 99),
+			want: accountChoice{"bespoke", "", "flag"}},
+		{name: "flag label conflicts with record", cfg: lu, resume: "s1", flag: "A", rec: rec("bespoke", true),
+			wantErr: []string{"bespoke"}},
+		{name: "project mode flag by label", cfg: pm, flag: "B", rec: rec("", false),
+			want: accountChoice{"bespoke", "", "flag"}},
+		{name: "implicit config least_used never reads meter", cfg: ClaudeConfig{Select: "least_used"}, rec: rec("", false),
+			meter: func(string) acctMeter { t.Error("meter called in single-account mode"); return acctMeter{} },
+			want:  accountChoice{"default", "", "default"}},
 		{name: "legacy record with no ~/.claude account", rec: rec("", true),
 			cfg: ClaudeConfig{DefaultAccount: "a", Accounts: map[string]ClaudeAccount{
 				"a": {ConfigDir: "/a"}, "b": {ConfigDir: "/b"}}},
@@ -59,7 +94,7 @@ func TestResolveAccount(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := resolveAccount(tc.cfg, "/proj", tc.flag, tc.resume, tc.rec, proj(tc.proj))
+			got, err := resolveAccount(tc.cfg, "/proj", tc.flag, tc.resume, tc.rec, proj(tc.proj), tc.meter)
 			if tc.wantErr != nil {
 				if err == nil {
 					t.Fatalf("want error, got %+v", got)

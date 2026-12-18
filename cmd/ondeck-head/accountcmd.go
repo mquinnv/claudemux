@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"time"
 )
 
 // accountChoice is the account a session runs on. Source says why:
-// flag|record|project|default|legacy-record.
+// flag|record|project|default|legacy-record|least-used.
 type accountChoice struct {
 	Name, ConfigDir string
 	Source          string
@@ -16,10 +17,19 @@ type accountChoice struct {
 
 // resolveAccount applies the precedence rules: a resumed session's recorded
 // account wins (a conflicting flag is an error), then the flag, then the
-// project's claude_account, then the configured default. Every name goes
-// through cfg.ConfigDir, so an unknown name is an error, never a fallback.
+// project's claude_account, then the configured default. In least_used mode
+// the project's account is ignored and the account with the most headroom
+// (per meter; nil means all unknown) is used instead. The flag may be an
+// account name or a label. Every name goes through cfg.ConfigDir, so an
+// unknown name is an error, never a fallback.
 func resolveAccount(cfg ClaudeConfig, dir, flag, resumeID string,
-	recordAccount func(id string) (string, bool), projectAccount func(dir string) string) (accountChoice, error) {
+	recordAccount func(id string) (string, bool), projectAccount func(dir string) string,
+	meter func(name string) acctMeter) (accountChoice, error) {
+	if flag != "" {
+		if n, ok := cfg.Lookup(flag); ok {
+			flag = n
+		}
+	}
 	name, source := "", ""
 	if resumeID != "" && recordAccount != nil {
 		if acct, found := recordAccount(resumeID); found {
@@ -39,12 +49,17 @@ func resolveAccount(cfg ClaudeConfig, dir, flag, resumeID string,
 	}
 	if name == "" {
 		proj := ""
-		if projectAccount != nil {
+		if projectAccount != nil && !cfg.LeastUsed() {
 			proj = projectAccount(dir)
 		}
 		switch {
 		case flag != "":
 			name, source = flag, "flag"
+		case cfg.LeastUsed():
+			if meter == nil {
+				meter = func(string) acctMeter { return acctMeter{} }
+			}
+			name, source = leastUsedAccount(cfg, meter), "least-used"
 		case proj != "":
 			name, source = proj, "project"
 		default:
@@ -108,7 +123,11 @@ func runAccountResolve(args []string, stdout, stderr io.Writer) int {
 	recDir := sessionRecordDir()
 	c, err := resolveAccount(cfg.Claude, *dir, *acct, *resume,
 		func(id string) (string, bool) { return recordedAccount(recDir, id) },
-		func(d string) string { return projectAccountFor(cfg.Claude, d, stderr) })
+		func(d string) string { return projectAccountFor(cfg.Claude, d, stderr) },
+		func(n string) acctMeter {
+			rl, err := readRateLimits(rateLimitsPathFor(n, cfg.Claude.Multi()))
+			return acctMeterOf(rl, err == nil, time.Now())
+		})
 	if err != nil {
 		fmt.Fprintf(stderr, "ondeck-head: %v\n", err)
 		return 1
