@@ -497,3 +497,12 @@ func TestLobbyDeferTabCompletesEvent(t *testing.T) {
 		t.Errorf("tab on @b = %q, want @beejax-roll", got)
 	}
 }
+
+// With no self (a head outside a named session) sessions cannot link, so
+// none are offered, but events still complete.
+func TestDeferCandidatesNoSelfStillOffersEvents(t *testing.T) {
+	got := deferCandidates("", completeRows(), []string{"beejax-roll"})
+	if want := []string{"@beejax-roll"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("deferCandidates = %v, want %v", got, want)
+	}
+}

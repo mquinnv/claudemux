@@ -23,11 +23,14 @@ import (
 //
 // Known events follow as "@name": an event is not a session, so it ranks after
 // every session name.
+//
+// With no self (a head outside a named session) no session can link
+// (deferLinkFor), so none is offered; events still are.
 func deferCandidates(self string, rows []fleetRow, events []string) []string {
-	if self == "" {
-		return nil
-	}
 	var kids, rest []string
+	if self == "" {
+		rows = nil
+	}
 	for _, r := range rows {
 		switch {
 		case r.Name == self:

@@ -663,8 +663,9 @@ press `Space` again.
 
 A session can also wait on something that happens outside ondeck: a deploy, a
 release, a nightly job. Name the event, defer on it, and have whatever makes it
-happen announce it. Names are free-form (lowercase letters, digits, `.`, `_`
-and `-`), and the first use creates one. There is nothing to register.
+happen announce it. A name starts with a lowercase letter or a digit, goes on
+with lowercase letters, digits, `.`, `_` and `-`, and is at most 64 characters.
+The first use creates it. There is nothing to register.
 
 - **Wait on it.** In the `d` or `s` prompt, type `@beejax-roll` (`Tab` completes
   names ondeck already knows). An agent does the same with
@@ -681,7 +682,8 @@ does: the mark clears after the same 20-second grace, the session is nudged
 (unless `defer.auto_nudge` is off), and a sleeping one is woken. Any emit made
 after the defer counts, including one made while ondeck was not running: the
 next time the session's head (or, for a sleeping session, the lobby) looks, it
-sees the emit is newer than the defer and releases it. Events are local to one machine.
+sees the emit is newer than the defer and releases it. Events are local to one
+machine.
 
 For example, a session that has to clean up after the next `beejax-platform`
 roll defers on `@beejax-roll`, and the roll runbook ends with

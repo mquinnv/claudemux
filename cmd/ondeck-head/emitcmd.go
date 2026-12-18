@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -28,8 +29,11 @@ func eventWaiters(tmux tmuxRunner, sleepDir string) (map[string][]string, error)
 			waiters[r.DeferEvent] = append(waiters[r.DeferEvent], r.SessionName)
 		}
 	}
-	for _, names := range waiters {
+	// A sleep record hidden behind a live session of the same name (a
+	// collision) would list that name twice.
+	for ev, names := range waiters {
 		sort.Strings(names)
+		waiters[ev] = slices.Compact(names)
 	}
 	return waiters, err
 }
@@ -92,7 +96,9 @@ func runEmit(args []string, stdout, stderr io.Writer, logPath string, now func()
 	fs := flag.NewFlagSet("emit", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	note := fs.String("note", "", "free-text note stored with the emit")
-	// The name leads, so flags after it (`emit roll --note x`) still parse.
+	// The name may lead, so flags after it (`emit roll --note x`) still
+	// parse; flag.Parse stops at the first non-flag. It may also follow the
+	// flags (`emit --note x roll`).
 	var name string
 	rest := args
 	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
@@ -101,7 +107,10 @@ func runEmit(args []string, stdout, stderr io.Writer, logPath string, now func()
 	if err := fs.Parse(rest); err != nil {
 		return 2
 	}
-	if fs.NArg() > 0 { // stray extra arguments
+	switch {
+	case name == "" && fs.NArg() == 1:
+		name = fs.Arg(0)
+	case fs.NArg() > 0: // stray extra arguments
 		name = ""
 	}
 	if !validEventName(name) {

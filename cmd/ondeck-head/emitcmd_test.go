@@ -104,3 +104,40 @@ func TestEventsTmuxFailureListsLogged(t *testing.T) {
 		t.Errorf("out=%q err=%q", out.String(), errb.String())
 	}
 }
+
+// Flags may come before the name: `ondeck emit --note x beejax-roll`.
+func TestEmitNameAfterFlags(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.log")
+	var out, errb bytes.Buffer
+	rc := runEmit([]string{"--note", "rolled 1a2b", "beejax-roll"}, &out, &errb, log, func() time.Time { return fixedNow }, waitTmux(""), t.TempDir())
+	if rc != 0 || strings.TrimSpace(out.String()) != "emitted @beejax-roll" {
+		t.Fatalf("rc=%d out=%q err=%q", rc, out.String(), errb.String())
+	}
+	if m, _ := readEventLog(log); m["beejax-roll"].Note != "rolled 1a2b" {
+		t.Errorf("log = %+v", m)
+	}
+	// Two names are still a usage error, whichever side of the flags.
+	out.Reset()
+	if rc := runEmit([]string{"a", "--note", "x", "b"}, &out, &errb, log, time.Now, waitTmux(""), t.TempDir()); rc != 2 {
+		t.Errorf("two names: rc=%d", rc)
+	}
+}
+
+// A live session and a sleep record hidden behind it under the same name are
+// one waiter, listed once.
+func TestEmitWaitersListedOnce(t *testing.T) {
+	dir := t.TempDir()
+	sleepDir := filepath.Join(dir, "sleeping")
+	if err := writeSleepRecord(sleepDir, sleepRecord{sessionRecord: sessionRecord{
+		SessionName: "bjx", SessionID: "id1", DeferEvent: "beejax-roll"}}); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	tm := waitTmux("bjx\twait\tbeejax-roll\n")
+	if rc := runEmit([]string{"beejax-roll"}, &out, &errb, filepath.Join(dir, "events.log"), func() time.Time { return fixedNow }, tm, sleepDir); rc != 0 {
+		t.Fatalf("rc=%d err=%q", rc, errb.String())
+	}
+	if got := strings.TrimSpace(out.String()); got != "emitted @beejax-roll; releasing: bjx" {
+		t.Errorf("stdout = %q", got)
+	}
+}
