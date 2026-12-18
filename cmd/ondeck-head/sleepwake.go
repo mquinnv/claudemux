@@ -112,6 +112,9 @@ var (
 	}
 )
 
+// wakeFleetFields is how many fields of a wakeListFormat row fleetFormat takes.
+const wakeFleetFields = 5
+
 // parseWakeListing splits a wakeListFormat listing into the fleet rows and
 // the live links (by session name, only for deferred sessions with a link).
 func parseWakeListing(out string) ([]fleetRow, map[string]deferLink) {
@@ -119,16 +122,16 @@ func parseWakeListing(out string) ([]fleetRow, map[string]deferLink) {
 	links := map[string]deferLink{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 11 {
+		if len(f) != wakeFleetFields+deferMarkFields+1 {
 			continue
 		}
-		r := parseFleet(strings.Join(f[:5], "\t"))
+		r := parseFleet(strings.Join(f[:wakeFleetFields], "\t"))
 		if len(r) != 1 {
 			continue
 		}
-		r[0].ParentCreated = f[10]
+		r[0].ParentCreated = f[wakeFleetFields+deferMarkFields]
 		rows = append(rows, r[0])
-		if mark := parseDeferMark(strings.Join(f[5:10], "\t")); isDeferValue(mark.Raw) && mark.Link.On != "" {
+		if mark := parseDeferMark(strings.Join(f[wakeFleetFields:wakeFleetFields+deferMarkFields], "\t")); isDeferValue(mark.Raw) && mark.Link.On != "" {
 			links[r[0].Name] = mark.Link
 		}
 	}

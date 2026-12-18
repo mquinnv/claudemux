@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -62,6 +64,61 @@ const (
 	deferOnSeenOption    = "@claudemux_defer_on_seen"
 )
 
+// The event options say which named event (`ondeck emit <name>`) a defer waits
+// on, in place of a session link: a session carries an event or a link, never
+// both. deferEventOption is the event name and deferEventSinceOption the Unix
+// ms the defer was set, so only an emit after that releases it.
+const (
+	deferEventOption      = "@claudemux_defer_event"
+	deferEventSinceOption = "@claudemux_defer_event_since"
+)
+
+// deferMarkFields is how many tab-separated fields deferMarkFormat prints.
+// Everything that embeds the format in a longer row derives its indices from
+// it, so extending the mark cannot skew them again.
+const deferMarkFields = 7
+
+// deferEvent names the event a defer waits on. The zero value is "no event".
+type deferEvent struct{ Name, Since string }
+
+// set reports whether the event is usable: a valid name and a positive
+// set-time stamp (an emit older than the defer must not release it).
+func (e deferEvent) set() bool {
+	if !validEventName(e.Name) {
+		return false
+	}
+	n, err := strconv.ParseInt(e.Since, 10, 64)
+	return err == nil && n > 0
+}
+
+// eventReason is the blocker text of an event defer: always led by "@name" so
+// the chip shows what it waits on, followed by the user's own words if any.
+func eventReason(name, reason string) string {
+	at := "@" + name
+	reason = sanitizeDeferReason(reason)
+	if reason == "" || reason == at {
+		return at
+	}
+	return at + " " + reason
+}
+
+// eventInText reports whether blocker text names an event: it starts with "@"
+// and the run up to the first space is a valid event name.
+func eventInText(text string) (string, bool) {
+	text = sanitizeDeferReason(text)
+	if !strings.HasPrefix(text, "@") {
+		return "", false
+	}
+	name, _, _ := strings.Cut(text[1:], " ")
+	if !validEventName(name) {
+		return "", false
+	}
+	return name, true
+}
+
+// sinceNow is the stamp deferEvent.Since carries for a defer set at now.
+func sinceNow(now time.Time) string { return strconv.FormatInt(now.UnixMilli(), 10) }
+
 // deferLink names the session a defer waits on. The zero value is "no link".
 type deferLink struct{ On, Created string }
 
@@ -76,17 +133,26 @@ type deferMark struct {
 	Raw, Reason string
 	Link        deferLink
 	Seen        bool
+	Event       deferEvent
 }
 
-// unsetLinkArgs is the ";"-chained unset of all three link options. Every
-// clear and every link-less set appends it, so a stale link can never outlive
-// the defer it belonged to.
-func unsetLinkArgs(target string) []string {
+// unsetEventArgs is the ";"-chained unset of both event options.
+func unsetEventArgs(target string) []string {
 	return []string{
+		";", "set-option", "-t", target, "-u", deferEventOption,
+		";", "set-option", "-t", target, "-u", deferEventSinceOption,
+	}
+}
+
+// unsetLinkArgs is the ";"-chained unset of all three link options and both
+// event options. Every clear and every link-less set appends it, so a stale
+// link or event can never outlive the defer it belonged to.
+func unsetLinkArgs(target string) []string {
+	return append([]string{
 		";", "set-option", "-t", target, "-u", deferOnOption,
 		";", "set-option", "-t", target, "-u", deferOnCreatedOption,
 		";", "set-option", "-t", target, "-u", deferOnSeenOption,
-	}
+	}, unsetEventArgs(target)...)
 }
 
 // deferArgs builds the tmux argv toggling target's mark: set to "1" (plus the
@@ -145,7 +211,23 @@ func deferLinkedArgs(target, value, reason string, link deferLink) []string {
 	return append(deferMarkArgs(target, value, reason), ";",
 		"set-option", "-t", target, deferOnOption, link.On, ";",
 		"set-option", "-t", target, deferOnCreatedOption, link.Created, ";",
-		"set-option", "-t", target, "-u", deferOnSeenOption)
+		"set-option", "-t", target, "-u", deferOnSeenOption,
+		";", "set-option", "-t", target, "-u", deferEventOption,
+		";", "set-option", "-t", target, "-u", deferEventSinceOption)
+}
+
+// deferEventArgs sets a defer that waits on a named event: the mark, the
+// reason, both event options, and an unset of the three session-link options,
+// in one chain so a session never carries an event and a link at once.
+func deferEventArgs(target, value, reason string, ev deferEvent) []string {
+	args := deferMarkArgs(target, value, reason)
+	args = append(args, ";",
+		"set-option", "-t", target, "-u", deferOnOption, ";",
+		"set-option", "-t", target, "-u", deferOnCreatedOption, ";",
+		"set-option", "-t", target, "-u", deferOnSeenOption, ";",
+		"set-option", "-t", target, deferEventOption, ev.Name, ";",
+		"set-option", "-t", target, deferEventSinceOption, ev.Since)
+	return args
 }
 
 // deferSeenArgs records that the blocker has been seen working, which is what
@@ -312,20 +394,22 @@ func setDeferReasonCmd(target, reason string) tea.Cmd {
 // two can never disagree on the field order.
 func deferMarkFormat() string {
 	return "#{" + deferOption + "}\t#{" + deferReasonOption + "}\t#{" + deferOnOption + "}\t#{" +
-		deferOnCreatedOption + "}\t#{" + deferOnSeenOption + "}"
+		deferOnCreatedOption + "}\t#{" + deferOnSeenOption + "}\t#{" + deferEventOption + "}\t#{" +
+		deferEventSinceOption + "}"
 }
 
 // parseDeferMark splits a deferMarkFormat line. An unset option
 // expands to an empty field, so missing trailing fields are the zero value.
 func parseDeferMark(out string) deferMark {
 	f := strings.Split(strings.TrimRight(out, "\n"), "\t")
-	for len(f) < 5 {
+	for len(f) < deferMarkFields {
 		f = append(f, "")
 	}
 	for i := range f {
 		f[i] = strings.TrimSpace(f[i])
 	}
-	return deferMark{Raw: f[0], Reason: f[1], Link: deferLink{On: f[2], Created: f[3]}, Seen: f[4] == "1"}
+	return deferMark{Raw: f[0], Reason: f[1], Link: deferLink{On: f[2], Created: f[3]}, Seen: f[4] == "1",
+		Event: deferEvent{Name: f[5], Since: f[6]}}
 }
 
 // swDeferStyle and swBadgeDeferStyle share one color across both surfaces —

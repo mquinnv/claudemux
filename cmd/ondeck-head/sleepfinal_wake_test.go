@@ -8,7 +8,7 @@ import (
 // childListingLine is a wakeListFormat row for a live, undeferred handoff
 // child of parent, stamped with parentCreated.
 func childListingLine(name, created, parent, parentCreated string) string {
-	return name + "\t" + created + "\tIdle\t\t" + parent + "\t\t\t\t\t\t" + parentCreated
+	return name + "\t" + created + "\tIdle\t\t" + parent + "\t\t\t\t\t\t\t\t" + parentCreated
 }
 
 // A wake moves the live handoff children of the sleeper's old stamp onto its

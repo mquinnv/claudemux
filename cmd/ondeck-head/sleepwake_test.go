@@ -101,7 +101,7 @@ func stubWake(t *testing.T, s *wakeStub) {
 
 // wakeListingLine is one wakeListFormat row.
 func wakeListingLine(name, created, raw, on, onCreated string) string {
-	return name + "\t" + created + "\tIdle\t" + raw + "\t\t" + raw + "\treason\t" + on + "\t" + onCreated + "\t\t"
+	return name + "\t" + created + "\tIdle\t" + raw + "\t\t" + raw + "\treason\t" + on + "\t" + onCreated + "\t\t\t\t"
 }
 
 func TestWakeCmdRelaunchesMarksAndRelinks(t *testing.T) {
@@ -399,5 +399,18 @@ func TestPendingWakeTimesOut(t *testing.T) {
 	}
 	if !strings.Contains(got.undeferNote, undeferNotSent) || !strings.Contains(got.undeferNote, "nap") {
 		t.Errorf("note = %q, want nap + undeferNotSent", got.undeferNote)
+	}
+}
+
+// An event-bearing mark in a wake listing leaves ParentCreated and the link
+// in their own fields.
+func TestParseWakeListingEventMark(t *testing.T) {
+	line := "n\t9\tIdle\t\t\t1\t@beejax-roll\tci\t77\t\tbeejax-roll\t1700000000000\t55"
+	rows, links := parseWakeListing(line + "\n")
+	if len(rows) != 1 || rows[0].ParentCreated != "55" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if links["n"] != (deferLink{On: "ci", Created: "77"}) {
+		t.Errorf("links = %+v", links)
 	}
 }

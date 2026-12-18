@@ -150,6 +150,10 @@ type parsedSnapshot struct {
 	panes          []snapPane
 }
 
+// snapPaneLead is how many pane-row fields precede the defer mark: id,
+// session_id, session_name, dead, window, command.
+const snapPaneLead = 6
+
 func parseSnapshot(out string) parsedSnapshot {
 	var p parsedSnapshot
 	var fleet, lineage strings.Builder
@@ -166,19 +170,21 @@ func parseSnapshot(out string) parsedSnapshot {
 				p.conductSeen = true
 			}
 		case strings.HasPrefix(line, snapTagPane):
-			// id, session_id, session_name, dead, window, command, 5 defer
-			// fields, end request, path: 13 fields, the path keeping any tabs
-			// of its own. The end request never holds a tab (tmux replaced
-			// them, see snapEndRequestFormat), so it cannot shift the path.
-			f := strings.SplitN(strings.TrimPrefix(line, snapTagPane), "\t", 13)
-			if len(f) < 13 || f[0] == "" {
+			// id, session_id, session_name, dead, window, command, the
+			// deferMarkFields defer fields, end request, path: the path keeps
+			// any tabs of its own. The end request never holds a tab (tmux
+			// replaced them, see snapEndRequestFormat), so it cannot shift
+			// the path.
+			const markEnd = snapPaneLead + deferMarkFields
+			f := strings.SplitN(strings.TrimPrefix(line, snapTagPane), "\t", markEnd+2)
+			if len(f) < markEnd+2 || f[0] == "" {
 				continue
 			}
 			p.panes = append(p.panes, snapPane{
 				id: f[0], sessionID: f[1], sessionName: f[2], dead: f[3], windowID: f[4], command: f[5],
-				mark:   parseDeferMark(strings.Join(f[6:11], "\t")),
-				endReq: f[11],
-				path:   f[12],
+				mark:   parseDeferMark(strings.Join(f[snapPaneLead:markEnd], "\t")),
+				endReq: f[markEnd],
+				path:   f[markEnd+1],
 			})
 		}
 	}

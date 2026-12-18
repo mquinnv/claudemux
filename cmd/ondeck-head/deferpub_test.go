@@ -17,6 +17,8 @@ func unsetLinkTail(target string) []string {
 		";", "set-option", "-t", target, "-u", deferOnOption,
 		";", "set-option", "-t", target, "-u", deferOnCreatedOption,
 		";", "set-option", "-t", target, "-u", deferOnSeenOption,
+		";", "set-option", "-t", target, "-u", deferEventOption,
+		";", "set-option", "-t", target, "-u", deferEventSinceOption,
 	}
 }
 
@@ -39,13 +41,13 @@ func argvSets(argv []string, option string) (val string, set, unset bool) {
 
 func TestDeferArgsClearUnsetsLink(t *testing.T) {
 	argv := deferArgs("%1", false, "")
-	for _, o := range []string{deferOption, deferReasonOption, deferOnOption, deferOnCreatedOption, deferOnSeenOption} {
+	for _, o := range []string{deferOption, deferReasonOption, deferOnOption, deferOnCreatedOption, deferOnSeenOption, deferEventOption, deferEventSinceOption} {
 		if _, _, unset := argvSets(argv, o); !unset {
 			t.Errorf("clear argv does not unset %s: %v", o, argv)
 		}
 	}
-	if n := strings.Count(strings.Join(argv, " "), " ; "); n != 4 {
-		t.Errorf("clear argv has %d separators, want 4 (one chained invocation): %v", n, argv)
+	if n := strings.Count(strings.Join(argv, " "), " ; "); n != 6 {
+		t.Errorf("clear argv has %d separators, want 6 (one chained invocation): %v", n, argv)
 	}
 }
 
