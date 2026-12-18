@@ -92,7 +92,7 @@ after it, and what it is working on.
 
 **Cmd+Shift+S** opens a switcher over whatever you're doing, most recently used first,
 each session with its pull request and CI status as in the lobby: pick with a digit, the
-arrow keys, a name or a PR number. The conductor holds still while it is open.
+arrow keys, a name or a PR number, or press `n` to start a new one. The conductor holds still while it is open.
 In the lobby, `/` finds a session by name or PR number, `c` packs the list to one line a
 session, and `u` lists the sessions you
 closed in the last 7 days and reopens one on the same conversation.
@@ -413,7 +413,9 @@ your terminal's own colors, light or dark. `ondeck switch` binds it to `M-S` in 
 unless you've bound that key yourself; a binding from an older version is updated). In the popup,
 `Enter` switches to the highlighted session, `Esc` cancels, `j`/`k` (or the arrow keys) move
 the highlight, `/` filters by name, topic, last prompt or PR number (`311` or `#311`), `1`–`9` jump straight to a row, and pressing
-Cmd+Shift+S again moves down. While the popup is open the lobby's conductor holds still, so
+Cmd+Shift+S again moves down. `n` takes you to the lobby with its new-session picker open (`N` starts it on
+the account list), the same picker the lobby's own `n` opens. A deferred session's `DEFER` (or a
+handoff's `WAIT`) is drawn in the lobby's defer colour. While the popup is open the lobby's conductor holds still, so
 it won't carry you off to another session mid-pick.
 
 **Reopening a closed session**: press `u` in the lobby. A box like the switcher's lists the
@@ -426,6 +428,12 @@ Under the title, the lobby shows the same account budget meters as the head:
 the 5-hour and weekly rate-limit gauges with their reset times (and an
 "empty in X" projection when usage is climbing), so you can see the account's
 headroom without jumping into a session.
+
+Each weekly bar (the account's and any per-model one) carries a pace tick, `│`: the share of
+the week an even split per day allows by the end of today. Usage left of the tick is inside
+today's allowance; past it, today is borrowing from the days still to come. Days run midnight
+to midnight local time, the week's partial first and last days get a matching part of a day,
+and a Saturday or Sunday counts for half a weekday. The web pages draw the same tick.
 
 Each session gets two lines: state, timer, a context-usage meter, and its
 live Haiku-generated topic on the first, and a dimmer second line underneath

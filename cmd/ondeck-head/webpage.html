@@ -54,7 +54,10 @@
   .fleet .acct { margin-left: 6px; }
   .gauge .label { font-size: 12px; color: var(--dim); display: flex; justify-content: space-between; }
   .bar { height: 6px; background: var(--bar); border-radius: 3px; overflow: hidden; margin-top: 3px; }
+  .bar { position: relative; }
   .bar > div { height: 100%; background: var(--fill); }
+  /* Weekly pace tick (pace_pct): today's share of an even daily split. */
+  .bar > .pace { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: currentColor; opacity: .8; }
   table.fleet { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
   .fleet th {
     text-align: left; font-size: 11px; font-weight: 600; letter-spacing: .05em;
@@ -235,6 +238,12 @@
     fill.style.width = Math.min(100, Math.max(0, w.used_pct)) + '%';
     if (w.color) fill.style.background = w.color;
     bar.appendChild(fill);
+    if (w.pace_pct != null) {
+      var tick = el('div', 'pace');
+      tick.style.left = Math.min(100, Math.max(0, w.pace_pct)) + '%';
+      tick.title = 'pace: ' + Math.round(w.pace_pct) + '% by end of today';
+      bar.appendChild(tick);
+    }
     g.appendChild(lab);
     g.appendChild(bar);
     return g;

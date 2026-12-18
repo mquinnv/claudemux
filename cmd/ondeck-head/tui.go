@@ -3563,7 +3563,7 @@ func rateGaugesMode(rl RateLimits, models []ModelWindow, samples []pctSample, no
 	// reflow every time a turn starts or ends.
 	perHour := burnPctPerHour(samples, now)
 	wk := fmt.Sprintf("wk %s %d%%→%s",
-		renderBar(barW, wkPct, paceColor(rl.SevenDay.UsedPercent, rl.SevenDay.ResetsAt, weekWindow, now)),
+		renderWeekBar(barW, wkPct, paceColor(rl.SevenDay.UsedPercent, rl.SevenDay.ResetsAt, weekWindow, now), rl.SevenDay.ResetsAt, now),
 		rl.SevenDay.UsedPercent,
 		rl.SevenDay.ResetsAt.Local().Format("Mon"))
 	var parts []string
@@ -3590,7 +3590,7 @@ func rateGaugesMode(rl RateLimits, models []ModelWindow, samples []pctSample, no
 	for _, mw := range models {
 		pct := float64(mw.UsedPercent)
 		seg := fmt.Sprintf("%s %s %d%%",
-			modelMeterLabel(mw.Name), renderBar(barW, pct, paceColor(mw.UsedPercent, mw.ResetsAt, weekWindow, now)), mw.UsedPercent)
+			modelMeterLabel(mw.Name), renderWeekBar(barW, pct, paceColor(mw.UsedPercent, mw.ResetsAt, weekWindow, now), mw.ResetsAt, now), mw.UsedPercent)
 		// A row with a percent but no parseable reset time still earns its
 		// meter; only the arrow is dropped.
 		if !mw.ResetsAt.IsZero() {

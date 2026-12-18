@@ -165,6 +165,9 @@ type swSnapshotMsg struct {
 	// switcher popup's heartbeat. Like conductReq it survives a fleet-listing
 	// error, so the lobby never loses track of an open popup.
 	switcherHold string
+	// newReq is the raw @claudemux_new_request value — the switcher
+	// popup's `n` asking the lobby to open its new-session picker.
+	newReq string
 	// theme is the lobby's client's #{client_theme} ("light", "dark", or ""
 	// when tmux cannot tell), read every poll so a system appearance switch
 	// reaches the adaptive colours without a restart (see swApplyTheme).
@@ -380,6 +383,9 @@ type swModel struct {
 	// switcherHold is the latest popup heartbeat, copied from every snapshot;
 	// switcherHeld says whether it is still fresh.
 	switcherHold string
+	// newReq is the last popup new-session request this lobby applied, the
+	// already-applied marker, as conductReq is for a head's space.
+	newReq string
 	// standby stops all conducting (space toggles it): the lobby keeps
 	// showing live states but the conductor is never stepped, so the user
 	// can sit and look at the fleet without being dispatched.
@@ -971,7 +977,7 @@ func swPollCmd(selfPane string, rlPaths map[string]string, mode string) tea.Cmd 
 		// still lands on a poll whose fleet listing fails — see
 		// swSnapshotMsg.conductReq.
 		msg := swSnapshotMsg{at: at, rl: rls, rlErr: rlErrs, conductReq: p.conductReq,
-			switcherHold: p.switcherHold, theme: p.theme, beat: p.beat, beatMode: mode}
+			switcherHold: p.switcherHold, newReq: p.newReq, theme: p.theme, beat: p.beat, beatMode: mode}
 		if !p.listed {
 			if err == nil {
 				err = errors.New("tmux listing incomplete")
@@ -1304,6 +1310,12 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if tok, ok := parseConductRequest(msg.conductReq, msg.at); ok && tok != m.conductReq {
 			m.conductReq = tok
 			m.toggleStandby()
+		}
+		// Before the conductor steps below, so it already sees the picker
+		// open and sits out rather than escorting the client away from it.
+		if tok, accountsFirst, ok := parseNewRequest(msg.newReq, msg.at); ok && tok != m.newReq {
+			m.newReq = tok
+			m.openRequestedPicker(accountsFirst, msg.at)
 		}
 		// The conduct-mode heartbeat goes out on every poll, tmux error or
 		// not: the heads' staleness window (conductStaleAfter) is sized

@@ -110,6 +110,9 @@ header {
 .meter { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .m-bar { flex: 1 1 24px; min-width: 16px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .m-bar > i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.m-bar { position: relative; }
+/* Weekly pace tick (pace_pct): today's share of an even daily split. */
+.m-bar > b, .sw-bar > b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); opacity: .8; }
 .m-pct { color: var(--text); font-weight: 600; }
 
 /* ---------- main ---------- */
@@ -2632,6 +2635,7 @@ function meterNode(label, w) {
   fill.style.width = pct + '%';
   if (w.color) fill.style.background = w.color;
   bar.append(fill);
+  paceTick(bar, w);
   m.append(el('span', 'm-lab', label), bar, el('span', 'm-pct', (w.used_pct || 0) + '%'));
   const left = until(w.resets_at);
   m.title = label + ': ' + (w.used_pct || 0) + '% used' + (left ? ', resets in ' + left : '');
@@ -2876,7 +2880,17 @@ function swMeterBar(w) {
   fill.style.width = pct + '%';
   fill.style.background = w.color || swThreshold(pct);
   bar.append(fill);
+  paceTick(bar, w);
   return bar;
+}
+// paceTick marks a weekly bar with its pace (pace_pct): the share of the
+// week an even daily split allows by the end of today.
+function paceTick(bar, w) {
+  if (w.pace_pct == null) return;
+  const t = el('b');
+  t.style.left = Math.min(100, Math.max(0, w.pace_pct)) + '%';
+  t.title = 'pace: ' + Math.round(w.pace_pct) + '% by end of today';
+  bar.append(t);
 }
 // swMeterRow is one account's gauges: 5h, wk, then any per-model window,
 // as the lobby's meter rows (the burn gauge needs samples the API does not

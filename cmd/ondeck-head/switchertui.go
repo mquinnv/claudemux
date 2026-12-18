@@ -38,6 +38,9 @@ type switcherModel struct {
 
 	now      func() time.Time
 	switchFn func(client, target string) error
+	// newFn is `n`/`N`: ask the lobby for its new-session picker and go
+	// there (switcherNewSession).
+	newFn func(client string, accountsFirst bool) error
 }
 
 type switcherSnapMsg struct {
@@ -53,7 +56,7 @@ func newSwitcherModel(client string, fn func(client, target string) error) switc
 	if fn == nil {
 		fn = switcherSwitch
 	}
-	return switcherModel{client: client, now: time.Now, switchFn: fn, last: map[string]int64{}}
+	return switcherModel{client: client, now: time.Now, switchFn: fn, newFn: switcherNewSession, last: map[string]int64{}}
 }
 
 // rows is the filtered, visible list.
@@ -197,6 +200,12 @@ func (m switcherModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filtering = true
 	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		return m.choose(int(s[0] - '1'))
+	case "n", "N":
+		if err := m.newFn(m.client, s == "N"); err != nil {
+			m.errLine = err.Error()
+			return m, nil
+		}
+		return m, tea.Quit
 	}
 	return m, nil
 }
@@ -204,7 +213,7 @@ func (m switcherModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 var swFaint = lipgloss.NewStyle().Faint(true)
 
 // switcherHeader is the popup's first line.
-const switcherHeader = "Switch session — enter go · / filter · esc cancel"
+const switcherHeader = "Switch session — enter go · / filter · n new · esc cancel"
 
 func (m switcherModel) View() string {
 	w := m.width
@@ -275,17 +284,34 @@ func (m switcherModel) switcherName(s swSession) string {
 // switcherStateAge is a row's state cell: the lobby's state text, the defer
 // mark, and how long it has been in that state.
 func switcherStateAge(s swSession, now time.Time) string {
+	return switcherStateCell(s, now, false)
+}
+
+// switcherStateCell is switcherStateAge with the defer mark optionally
+// coloured; the width is the same either way.
+func switcherStateCell(s swSession, now time.Time, colorDefer bool) string {
 	state := swStateText(s.State)
-	switch {
-	case s.Deferred && s.DeferWait:
-		state += " WAIT"
-	case s.Deferred:
-		state += " DEFER"
+	if mark := switcherDeferMark(s); mark != "" {
+		if colorDefer {
+			mark = swDeferStyle.Render(mark)
+		}
+		state += " " + mark
 	}
 	if !s.Since.IsZero() {
 		state += " " + formatDuration(now.Sub(s.Since))
 	}
 	return state
+}
+
+// switcherDeferMark is the defer word a row's state cell carries, "" for none.
+func switcherDeferMark(s swSession) string {
+	switch {
+	case s.Deferred && s.DeferWait:
+		return "WAIT"
+	case s.Deferred:
+		return "DEFER"
+	}
+	return ""
 }
 
 // columns lays out the PR column for a w-wide popup: after the name, as in
@@ -324,7 +350,10 @@ func (m switcherModel) renderRow(i int, s swSession, selected bool, now time.Tim
 	// Plain-text prefix first so truncation by display width is exact; the bar
 	// is styled separately because it carries the project color.
 	lead := num + emojiCell(s.Emoji) + " "
-	rest := "  " + switcherStateAge(s, now)
+	// The defer mark takes the lobby's defer colour, so a parked row stands
+	// out here as it does there. The current row stays plain: it is dimmed
+	// whole, and a styled span would end the dimming early.
+	rest := "  " + switcherStateCell(s, now, !here)
 	if detail != "" {
 		rest += "  " + detail
 	}

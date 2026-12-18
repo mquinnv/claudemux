@@ -198,6 +198,9 @@ type webWindow struct {
 	UsedPct  int    `json:"used_pct"`
 	ResetsAt string `json:"resets_at,omitempty"`
 	Color    string `json:"color"`
+	// PacePct is the weekly window's pace tick (weekPacePct), nil when the
+	// window has none (and always for the 5h window).
+	PacePct *float64 `json:"pace_pct,omitempty"`
 	// Off marks a window the account does not have (the 5h one today): the
 	// object stays so pages that list accounts by it keep them, and the page
 	// draws "off" in place of the bar.
@@ -205,10 +208,11 @@ type webWindow struct {
 }
 
 type webModelWindow struct {
-	Name     string `json:"name"`
-	UsedPct  int    `json:"used_pct"`
-	ResetsAt string `json:"resets_at,omitempty"`
-	Color    string `json:"color"`
+	Name     string   `json:"name"`
+	UsedPct  int      `json:"used_pct"`
+	ResetsAt string   `json:"resets_at,omitempty"`
+	Color    string   `json:"color"`
+	PacePct  *float64 `json:"pace_pct,omitempty"`
 }
 
 type webBudget struct {
@@ -471,11 +475,11 @@ func webBudgetFor(rl RateLimits, windows []ModelWindow, samples []pctSample, now
 	b := &webBudget{
 		FiveHour: fh,
 		Weekly: webWindow{UsedPct: rl.SevenDay.UsedPercent, ResetsAt: webTime(rl.SevenDay.ResetsAt),
-			Color: paceColor(rl.SevenDay.UsedPercent, rl.SevenDay.ResetsAt, weekWindow, now)},
+			Color: paceColor(rl.SevenDay.UsedPercent, rl.SevenDay.ResetsAt, weekWindow, now), PacePct: webPacePct(rl.SevenDay.ResetsAt, now)},
 	}
 	for _, mw := range windows {
 		b.Models = append(b.Models, webModelWindow{Name: mw.Name, UsedPct: mw.UsedPercent, ResetsAt: webTime(mw.ResetsAt),
-			Color: paceColor(mw.UsedPercent, mw.ResetsAt, weekWindow, now)})
+			Color: paceColor(mw.UsedPercent, mw.ResetsAt, weekWindow, now), PacePct: webPacePct(mw.ResetsAt, now)})
 	}
 	if samples != nil {
 		perHour := burnPctPerHour(samples, now)
