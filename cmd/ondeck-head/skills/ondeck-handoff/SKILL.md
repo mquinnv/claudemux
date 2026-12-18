@@ -41,6 +41,12 @@ A subagent inherits this session's cwd, hooks, CLAUDE.md, memory scope and workt
    ```
    The command marks this session as a handoff's (the lobby badges it WAIT, not DEFER) and links it to `<tmux-name>`. The reason is `waiting on <tmux-name>: <goal>`: one line, no tabs or newlines, under about 48 characters so the head's chip shows all of it. Skip this step when the user gave this session other work to continue. If the user deferred this session themselves, the command leaves that mark alone and prints `skipped: this session is deferred by the user`; that is fine, carry on. If the command fails (for example outside tmux), carry on too: the defer is optional, and do not set the tmux options by hand.
 
+   If this session instead has to wait on something the user does themselves and repeats (a deploy, a roll, a release), defer on a named event:
+   ```bash
+   ondeck-head defer --on-event <name> [--reason "<goal>"]
+   ```
+   `<name>` is lowercase letters, digits, `.`, `_` and `-`. Then tell the user the exact line to add to their runbook or script: `ondeck emit <name>`. When the event fires, ondeck clears the mark and prompts this session itself, so don't clear the mark when that prompt arrives; it is already cleared.
+
 ## The brief (the peer's entire knowledge)
 
 Write it with these parts, in order. The first line is a one-sentence summary, because the peer's user sees only that line in the preview.

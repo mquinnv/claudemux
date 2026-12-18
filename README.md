@@ -659,6 +659,34 @@ you get carried to it. To sit and watch the fleet instead, press `Space` — it
 toggles **standby**, which keeps the states live but never dispatches, until you
 press `Space` again.
 
+### Custom events
+
+A session can also wait on something that happens outside ondeck: a deploy, a
+release, a nightly job. Name the event, defer on it, and have whatever makes it
+happen announce it. Names are free-form (lowercase letters, digits, `.`, `_`
+and `-`), and the first use creates one. There is nothing to register.
+
+- **Wait on it.** In the `d` or `s` prompt, type `@beejax-roll` (`Tab` completes
+  names ondeck already knows). An agent does the same with
+  `ondeck-head defer --on-event beejax-roll --reason "<goal>"`. The first defer on
+  a name nobody has emitted yet prints `new event @beejax-roll: run "ondeck emit
+  beejax-roll" when it happens`, so you know what to wire up.
+- **Announce it.** `ondeck emit beejax-roll --note "rolled 3f9a1c2e"` records
+  the event in `~/.claude/claudemux/events.log`. The note is optional free text.
+- **See what is known.** `ondeck events` lists each event, when it last fired,
+  and the sessions waiting on it.
+
+An emit releases every session waiting on that name, the way a finished blocker
+does: the mark clears after the same 20-second grace, the session is nudged
+(unless `defer.auto_nudge` is off), and a sleeping one is woken. Any emit made
+after the defer counts, including one made while ondeck was not running; the
+lobby sees it when it starts. Events are local to one machine.
+
+For example, a session that has to clean up after the next `beejax-platform`
+roll defers on `@beejax-roll`, and the roll runbook ends with
+`ondeck emit beejax-roll --note "rolled <sha8>"`. When the roll finishes, the
+session gets its prompt and can clean up.
+
 ### After a reboot
 
 Every session head keeps a small record of its session in
