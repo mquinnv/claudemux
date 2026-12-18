@@ -59,6 +59,7 @@ func newWebFleet() *webFleet { return &webFleet{title: defaultWebTitle} }
 // RL and RLOK may still be set; the New picker reads them).
 type webAccountFacts struct {
 	Name      string
+	Label     string // display label (ClaudeConfig.Label); Name stays the key
 	Color     string
 	RL        RateLimits
 	RLOK      bool
@@ -173,6 +174,7 @@ type webFleetView struct {
 // cache is readable, the same budget fields as the legacy top-level budget.
 type webAccountView struct {
 	Name  string `json:"name"`
+	Label string `json:"label,omitempty"`
 	Color string `json:"color"`
 	*webBudget
 }
@@ -240,6 +242,7 @@ type webSession struct {
 	// single mode and for a session that publishes no known account.
 	Account      string `json:"account,omitempty"`
 	AccountColor string `json:"account_color,omitempty"`
+	AccountLabel string `json:"account_label,omitempty"`
 	// PR is the session's active pull request as "#N" and PRURL its GitHub
 	// page, both omitted when the session has linked none.
 	PR    string `json:"pr,omitempty"`
@@ -329,9 +332,9 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 	if now.IsZero() {
 		now = time.Now()
 	}
-	acctColor := map[string]string{}
+	acctColor, acctLabel := map[string]string{}, map[string]string{}
 	for _, a := range accounts {
-		acctColor[a.Name] = a.Color
+		acctColor[a.Name], acctLabel[a.Name] = a.Color, a.Label
 	}
 	v.Budget, v.Accounts = webBudgetViews(rl, rlOK, windows, nil, now, accounts)
 	for _, s := range snap.Sessions {
@@ -367,7 +370,7 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 			ws.Color = "#" + s.Color
 		}
 		if c, ok := acctColor[s.Account]; ok && s.Account != "" {
-			ws.Account, ws.AccountColor = s.Account, c
+			ws.Account, ws.AccountColor, ws.AccountLabel = s.Account, c, acctLabel[s.Account]
 		}
 		// The lobby row's action symbol (bell, brain, wrench...), unpadded.
 		if k, ok := publishedStateKind(s.State); ok {
@@ -419,7 +422,7 @@ func webBudgetViews(rl RateLimits, rlOK bool, windows []ModelWindow, samples []p
 		if a.BadgeOnly {
 			continue
 		}
-		av := webAccountView{Name: a.Name, Color: a.Color}
+		av := webAccountView{Name: a.Name, Label: a.Label, Color: a.Color}
 		if a.RLOK {
 			av.webBudget = webBudgetFor(a.RL, a.Windows, a.Samples, now)
 		}

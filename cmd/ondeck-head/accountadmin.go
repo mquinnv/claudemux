@@ -221,7 +221,11 @@ func runAccountList(stdout, stderr io.Writer) int {
 		if n == cfg.Claude.Default() {
 			mark = "\t(default)"
 		}
-		fmt.Fprintf(stdout, "%s\t%s%s\n", n, dir, mark)
+		shown := n
+		if l := cfg.Claude.Label(n); l != n {
+			shown = fmt.Sprintf("%s (%s)", n, l)
+		}
+		fmt.Fprintf(stdout, "%s\t%s%s\n", shown, dir, mark)
 	}
 	return 0
 }

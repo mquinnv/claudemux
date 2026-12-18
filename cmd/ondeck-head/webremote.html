@@ -2485,7 +2485,7 @@ function svHead(ds) {
   // Meters: the account, its context, then that account's gauges.
   const l2 = el('div', 'sw-meter sv-line');
   const acct = ds.account || '';
-  if (acct) { const a = el('span', null, acct + ' '); const c = swAccountColor(acct); if (c) a.style.color = c; l2.append(a); }
+  if (acct) { const a = el('span', null, (ds.account_label || acct) + ' '); const c = swAccountColor(acct); if (c) a.style.color = c; l2.append(a); }
   l2.append(el('span', null, 'ctx'));
   const pct = ds.context_pct;
   const cb = swMeterBar({ used_pct: pct == null ? 0 : pct, color: pct == null ? '' : swThreshold(pct) });
@@ -2641,7 +2641,7 @@ function renderMeters(q) {
   if (accts.length) {
     accts.forEach(a => {
       const g = el('span', 'm-acct');
-      const nm = el('span', 'm-name', a.name);
+      const nm = el('span', 'm-name', a.label || a.name);
       if (a.color) nm.style.color = a.color;
       nm.title = a.name;
       g.append(nm);
@@ -2934,7 +2934,7 @@ function swRow(s, cols, prW, acctW, now) {
     l1.append(pr);
   }
   if (acctW) {
-    const a = swCell(null, s.account || '');
+    const a = swCell(null, s.account_label || s.account || '');
     const c = s.account && swAccountColor(s.account);
     if (c) a.style.color = c;
     l1.append(a);
@@ -3056,8 +3056,8 @@ function renderSwitchboard() {
   const accts = (S.accounts || []).filter(a => a.five_hour);
   const meters = [];
   if (accts.length) {
-    const nameW = Math.max(...accts.map(a => a.name.length));
-    accts.forEach(a => meters.push(swMeterRow(a.name, a.color, nameW, a)));
+    const nameW = Math.max(...accts.map(a => (a.label || a.name).length));
+    accts.forEach(a => meters.push(swMeterRow(a.label || a.name, a.color, nameW, a)));
   } else if (S.budget) meters.push(swMeterRow('', '', 0, S.budget));
   SW.meters.replaceChildren(...meters);
 
@@ -3067,7 +3067,7 @@ function renderSwitchboard() {
   let prW = 0, acctW = 0;
   rows.forEach(s => {
     if (s.pr) prW = Math.max(prW, s.pr.length + (PR_CHECKS[s.pr_checks] ? 2 : 0));
-    if (s.account) acctW = Math.max(acctW, s.account.length);
+    if (s.account) acctW = Math.max(acctW, (s.account_label || s.account).length);
   });
   const cols = ['1ch', (SW_NAME_COL_W + 3) + 'ch', prW && prW + 'ch', acctW && acctW + 'ch',
     'minmax(12ch, ' + SW_TOPIC_COL_W + 'ch)', SW_STATE_COL_W + 'ch', SW_AGE_COL_W + 'ch', SW_CTX_COL_W + 'ch',
@@ -3374,8 +3374,8 @@ function renderNewAccounts() {
     return b;
   };
   const def = newAccounts.find(a => a.default);
-  f.append(choice('', 'Project default', def ? 'default: ' + def.name : '', '', false));
-  newAccounts.forEach(a => f.append(choice(a.name, a.name, acctUsage(a), a.color, a.maxed)));
+  f.append(choice('', 'Project default', def ? 'default: ' + (def.label || def.name) : '', '', false));
+  newAccounts.forEach(a => f.append(choice(a.name, a.label || a.name, acctUsage(a), a.color, a.maxed)));
   if (newDefaultMaxed) f.append(el('span', 'acct-note', '(default maxed)'));
   if (newLeastUsed) f.append(el('span', 'acct-note', '(least used)'));
   host.replaceChildren(f);

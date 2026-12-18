@@ -290,6 +290,9 @@ type model struct {
 	// single mode renders exactly as before.
 	account      string
 	accountColor string
+	// accountLabel is the account's display label (Label), drawn in the badge
+	// in place of account, which stays the key everything else uses.
+	accountLabel string
 	pctSamples   []pctSample // 5h-window snapshots over time, for burn-rate
 
 	// Latest snapshot
@@ -790,14 +793,15 @@ func newModel(cfg Config, jsonlPath, sessionID string, followActive bool) model 
 	acct, acctDir := sessionAccountFor(cfg.Claude)
 	multi := cfg.Claude.Multi()
 
-	var badgeAcct, badgeColor string
+	var badgeAcct, badgeColor, badgeLabel string
 	if multi {
-		badgeAcct, badgeColor = acct, accountColor(cfg.Claude, acct)
+		badgeAcct, badgeColor, badgeLabel = acct, accountColor(cfg.Claude, acct), cfg.Claude.Label(acct)
 	}
 
 	m := model{
 		account:      badgeAcct,
 		accountColor: badgeColor,
+		accountLabel: badgeLabel,
 		jsonlPath:    jsonlPath,
 		sessionID:    sessionID,
 		followActive: followActive,
@@ -3743,7 +3747,11 @@ func accountBadge(name, hex string) string {
 // Surviving bars widen to consume the leftover columns.
 func renderMetersLine(m model, now time.Time) string {
 	avail := max(1, m.width-2)
-	badge := accountBadge(m.account, m.accountColor)
+	label := m.accountLabel
+	if label == "" {
+		label = m.account
+	}
+	badge := accountBadge(label, m.accountColor)
 	if badge != "" {
 		avail = max(1, avail-lipgloss.Width(badge))
 	}

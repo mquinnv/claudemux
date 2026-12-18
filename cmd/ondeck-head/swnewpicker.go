@@ -333,7 +333,7 @@ func (m swModel) accountChoiceText(name string, now time.Time) string {
 	if name == "" {
 		return "project default"
 	}
-	return accountBadge(name, accountColor(m.claude, name)) + swStatusStyle.Render(m.accountUsage(name, now))
+	return accountBadge(m.claude.Label(name), accountColor(m.claude, name)) + swStatusStyle.Render(m.accountUsage(name, now))
 }
 
 // newPickAccountLine is the picker's account line, "" in single-account mode.

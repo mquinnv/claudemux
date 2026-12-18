@@ -61,6 +61,7 @@ type remoteProjectsView struct {
 // whether it is maxed. Meters false means the usage is unknown.
 type remoteAccount struct {
 	Name     string `json:"name"`
+	Label    string `json:"label,omitempty"`
 	Color    string `json:"color"`
 	Default  bool   `json:"default,omitempty"`
 	Meters   bool   `json:"meters"`
@@ -90,6 +91,9 @@ func remoteAccountChoices(cc ClaudeConfig, facts []webAccountFacts, now time.Tim
 	for _, n := range cc.Names() {
 		f := byName[n]
 		a := remoteAccount{Name: n, Color: accountColor(cc, n), Default: n == def, Meters: f.RLOK}
+		if l := cc.Label(n); l != n {
+			a.Label = l
+		}
 		if f.RLOK {
 			a.FiveHour = swWindowPct(f.RL.FiveHour, now)
 			a.Weekly = swWindowPct(f.RL.SevenDay, now)

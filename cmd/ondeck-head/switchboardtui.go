@@ -816,12 +816,12 @@ func (m swModel) webAccounts() []webAccountFacts {
 	rows := m.meterLineAccounts()
 	for _, n := range rows {
 		a := m.meters(n)
-		out = append(out, webAccountFacts{Name: n, Color: accountColor(m.claude, n),
+		out = append(out, webAccountFacts{Name: n, Label: m.claude.Label(n), Color: accountColor(m.claude, n),
 			RL: a.rateLimits, RLOK: a.rateOK, Windows: a.modelWindows, Samples: append([]pctSample{}, a.pctSamples...)})
 	}
 	for _, n := range m.accountOrder() {
 		if !slices.Contains(rows, n) {
-			f := webAccountFacts{Name: n, Color: accountColor(m.claude, n), BadgeOnly: true}
+			f := webAccountFacts{Name: n, Label: m.claude.Label(n), Color: accountColor(m.claude, n), BadgeOnly: true}
 			if a := m.meters(n); a != nil {
 				f.RL, f.RLOK = a.rateLimits, a.rateOK
 			}
@@ -2023,14 +2023,14 @@ func swMetersLine(m swModel, now time.Time) string {
 	names := m.meterLineAccounts()
 	nameW := 0
 	for _, n := range names {
-		nameW = max(nameW, lipgloss.Width(n))
+		nameW = max(nameW, lipgloss.Width(m.claude.Label(n)))
 	}
 	lines := make([]string, len(names))
 	badges := make([]string, len(names))
 	var builds []func(int) gaugeSet
 	var rows []int // index into lines for each build
 	for i, n := range names {
-		badges[i] = swPad(accountBadge(n, accountColor(m.claude, n)), nameW+1)
+		badges[i] = swPad(accountBadge(m.claude.Label(n), accountColor(m.claude, n)), nameW+1)
 		a := m.meters(n)
 		if !a.rateOK {
 			lines[i] = swUnavailableMetersLine(badges[i], m.width)
@@ -2401,7 +2401,7 @@ func (m swModel) View() string {
 			acct := m.rowAccount(sess)
 			cell := ""
 			if acct != "" {
-				cell = strings.TrimSuffix(accountBadge(acct, accountColor(m.claude, acct)), " ")
+				cell = strings.TrimSuffix(accountBadge(m.claude.Label(acct), accountColor(m.claude, acct)), " ")
 			}
 			prCell += " " + swPad(cell, acctW-1)
 		}

@@ -267,7 +267,7 @@
     }
     // The account badge, sent only when several accounts are configured.
     if (s.account) {
-      var ac = el('span', 'acct', s.account);
+      var ac = el('span', 'acct', s.account_label || s.account);
       if (s.account_color) ac.style.color = s.account_color;
       c.appendChild(ac);
     }
@@ -489,7 +489,7 @@
       v.accounts.forEach(function (a) {
         if (!a.five_hour) return;
         var row = el('div', 'acct-row');
-        var badge = el('span', 'acct', a.name);
+        var badge = el('span', 'acct', a.label || a.name);
         if (a.color) badge.style.color = a.color;
         row.appendChild(badge);
         budgetGauges(row, a);

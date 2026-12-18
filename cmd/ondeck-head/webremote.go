@@ -574,6 +574,7 @@ type remoteSession struct {
 	// swDetailParts.
 	Priority     bool               `json:"priority"`
 	Account      string             `json:"account,omitempty"`
+	AccountLabel string             `json:"account_label,omitempty"`
 	Stay         bool               `json:"stay"`
 	Booting      bool               `json:"booting"`
 	SinceUnix    int64              `json:"since_unix"`
@@ -625,6 +626,19 @@ func (r *webRemote) rowAccount(raw string) string {
 		return ""
 	}
 	return r.claude.SessionAccount(raw)
+}
+
+// rowAccountLabel is the display label of an account rowAccount returned: ""
+// when there is no account, or the label is the name (the page falls back to
+// the name).
+func (r *webRemote) rowAccountLabel(acct string) string {
+	if acct == "" {
+		return ""
+	}
+	if l := r.claude.Label(acct); l != acct {
+		return l
+	}
+	return ""
 }
 
 // remoteChildren maps each parent to its linked children, in the arranged
@@ -802,6 +816,7 @@ func (r *webRemote) queueView() remoteQueueView {
 		names[s.Name] = true
 		rs := toRemoteSession(s, pos[s.Name])
 		rs.Account = r.rowAccount(s.Account)
+		rs.AccountLabel = r.rowAccountLabel(rs.Account)
 		rs.Children = kids[s.Name]
 		v.Sessions = append(v.Sessions, rs)
 	}
@@ -1186,6 +1201,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	}
 	v := remoteSessionView{Session: toRemoteSession(s, pos)}
 	v.Session.Account = r.rowAccount(s.Account)
+	v.Session.AccountLabel = r.rowAccountLabel(v.Session.Account)
 	v.Session.Children = remoteChildren(all)[s.Name]
 	if s.Sleeping {
 		// No pane to capture, no transcript to read and nothing to draft
