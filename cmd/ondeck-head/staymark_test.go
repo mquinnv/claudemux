@@ -246,16 +246,16 @@ func TestConductorStatusLineStaying(t *testing.T) {
 func TestConductChipForStaying(t *testing.T) {
 	now := time.Unix(1_754_700_000, 0)
 	fresh := func(mode string) string { return fmt.Sprintf("%s %d", mode, now.Unix()) }
-	if got := conductChipFor(fresh("conducting"), now, true); !strings.Contains(got, "#stay") {
+	if got := conductChipFor(fresh("conducting"), now, true, false); !strings.Contains(got, "#stay") {
 		t.Errorf("conducting + staying = %q, want a #stay chip", got)
 	}
-	if got := conductChipFor(fresh("conducting"), now, false); !strings.Contains(got, "conduct") {
+	if got := conductChipFor(fresh("conducting"), now, false, false); !strings.Contains(got, "conduct") {
 		t.Errorf("conducting, not staying = %q, want the conduct chip", got)
 	}
-	if got := conductChipFor(fresh("standby"), now, true); strings.Contains(got, "#stay") {
+	if got := conductChipFor(fresh("standby"), now, true, false); strings.Contains(got, "#stay") {
 		t.Errorf("standby = %q, must read as standby whatever the turn", got)
 	}
-	if got := conductChipFor("", now, true); got != "" {
+	if got := conductChipFor("", now, true, false); got != "" {
 		t.Errorf("no lobby = %q, want empty", got)
 	}
 }

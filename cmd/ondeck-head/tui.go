@@ -316,7 +316,10 @@ type model struct {
 	// the human here (a #stay prompt, a "Chat about this" answer or a `!`
 	// command) — see turnStays in staymark.go. Published with the state.
 	turnStays bool
-	summary   Summary
+	// stayArm is the switcher's armed stay for this head (stayarm.go), as
+	// the last poll read it and settleStayArm moved it on.
+	stayArm stayArm
+	summary Summary
 	// firstReply is the reader's FirstReply, the summarizer's second anchor
 	// line beside firstPrompt.
 	firstReply string
@@ -957,7 +960,7 @@ func (m *model) recomputeFromEvents(now time.Time) {
 	m.lastPrompt = lastUserPrompt(m.allEvents)
 	m.lastTyped, m.lastTypedPeer = lastTypedPrompt(m.allEvents)
 	m.lastWrapSkill = lastWrapUpSkill(m.allEvents, m.teardownCmdText)
-	m.turnStays = turnStays(m.allEvents)
+	m.turnStays = turnStays(m.allEvents) || stayArmHolds(m.stayArm, m.allEvents)
 	if m.reader != nil {
 		m.firstPrompt = m.reader.FirstPrompt()
 		m.firstReply = m.reader.FirstReply()
@@ -1458,6 +1461,8 @@ func (m model) pollData() tea.Cmd {
 		}
 		cs := pollClaude(hp, in, mirrorLaunchRecord)
 		newEvents, _ := reader.Tail()
+		// After the tail, never before: see stayarm.go for the race.
+		arm := readStayArm(stayArmPath(stayArmDirFn(), selfPane))
 		rl, rlErr := readRateLimits(rlPath)
 		msg := dataMsg{
 			time:          time.Now(),
@@ -1466,6 +1471,8 @@ func (m model) pollData() tea.Cmd {
 			rateLimitErr:  rlErr,
 			claudePollOut: cs,
 			asleep:        sleepingSetOf(readSleepRecords(sleepDirFn())),
+			stayArm:       arm,
+			stayArmRead:   selfPane != "",
 		}
 		applyHeadPoll(hp, &msg)
 		return msg
@@ -1683,6 +1690,11 @@ type dataMsg struct {
 	sessionName   string      // this head's tmux session, valid when lineageOK
 	lineage       []crumb     // handoff ancestors, root first, valid when lineageOK
 	lineageOK     bool        // the lineage read succeeded; false keeps the last chain
+	// stayArm is this head's armed-stay record, read AFTER the transcript
+	// tail so a prompt in newEvents is never seen without an arm made
+	// before it (see stayarm.go). stayArmRead is false outside tmux.
+	stayArm     stayArm
+	stayArmRead bool
 }
 
 // turnEndedByIdle reports whether kind reads as "the main thread's turn
@@ -2441,13 +2453,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Captured before the recompute so the arming check below can see the
 		// EDGE rather than the value — see autoArmTeardown.
 		prevTyped, prevSkill := m.lastTyped, m.lastWrapSkill
+		// The armed stay settles against this poll's events before the
+		// recompute folds it into turnStays, so the state and its stay are
+		// published together below.
+		armCmd := m.settleStayArm(msg.stayArm, msg.stayArmRead, msg.time)
 		m.recomputeFromEvents(msg.time)
 		pubCmd := m.maybePublishState(msg.time)
 		infoCmds := m.maybePublishInfo()
 		// After the recompute, so the watcher judges this session by the state
 		// this poll just read; folded into allPub so every return below keeps it.
 		deferCmd := m.watchDefer(msg.time, msg.deferMarkOK)
-		allPub := tea.Batch(append(infoCmds, pubCmd, deferCmd, startCreditRefresh(m.rateOK, m.rateLimits, m.modelWindows, &m.creditsLoading, m.creditCheckedAt, msg.time, m.claudeConfigDir))...)
+		allPub := tea.Batch(append(infoCmds, pubCmd, deferCmd, armCmd, startCreditRefresh(m.rateOK, m.rateLimits, m.modelWindows, &m.creditsLoading, m.creditCheckedAt, msg.time, m.claudeConfigDir))...)
 		m.lastUpdate = msg.time
 		m.autoArmTeardown(prevTyped, prevSkill, msg.time)
 		// A ready gate is evidence gathered at the moment it opened, not a
@@ -3384,7 +3400,7 @@ func renderStatusbar(m model, now time.Time, chip string) string {
 	if c := m.statusChip(now); c != "" {
 		leftParts = append(leftParts, c)
 	}
-	if c := conductChipFor(m.conductRawFor(now), now, m.stayingTurn()); c != "" {
+	if c := conductChipFor(m.conductRawFor(now), now, m.stayingTurn(), m.stayArm.waiting(now)); c != "" {
 		leftParts = append(leftParts, c)
 	}
 	if c := m.deferChipText(); c != "" {
@@ -3769,7 +3785,7 @@ func renderStateLine(m model, now time.Time) string {
 	if c := m.statusChip(now); c != "" {
 		parts = append(parts, c)
 	}
-	if c := conductChipFor(m.conductRawFor(now), now, m.stayingTurn()); c != "" {
+	if c := conductChipFor(m.conductRawFor(now), now, m.stayingTurn(), m.stayArm.waiting(now)); c != "" {
 		parts = append(parts, c)
 	}
 	if c := m.deferChipText(); c != "" {

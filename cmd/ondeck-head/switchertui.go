@@ -43,6 +43,9 @@ type switcherModel struct {
 	// events are the known events and their waiters, for the Emit rows
 	// (switcherevents.go); read on the poll, never at open.
 	events []swEvent
+	// stayArmed holds the head panes with a stay armed and waiting
+	// (readStayArmed), for the stay actions' labels.
+	stayArmed map[string]bool
 	// prefixKeys are tmux's prefix keys as bubbletea names them
 	// (switcherPrefixKeys). Cmd+S sends prefix then S, and inside a popup
 	// tmux passes both through: prefixPending is set by the prefix, and the
@@ -74,6 +77,9 @@ type switcherModel struct {
 	conductFn func() error
 	// emitFn is an Emit row: emit the named event (switcherEmit).
 	emitFn func(name string) error
+	// stayFn arms (arm) or cancels the stay on the session whose status
+	// pane is pane (switcherStayArm).
+	stayFn func(pane, session string, arm bool) error
 }
 
 type switcherSnapMsg struct {
@@ -85,6 +91,7 @@ type switcherSnapMsg struct {
 	conduct    string
 	prefixKeys []string
 	events     []swEvent
+	stayArmed  map[string]bool
 	err        error
 }
 
@@ -96,7 +103,7 @@ func newSwitcherModel(client string, fn func(client, target string) error) switc
 	}
 	return switcherModel{client: client, now: time.Now, switchFn: fn, newFn: switcherNewSession,
 		backFn: switcherBack, reopenFn: switcherReopen, conductFn: switcherRequestConduct, emitFn: switcherEmit,
-		last: map[string]int64{}}
+		stayFn: switcherStayArm, last: map[string]int64{}}
 }
 
 // rows is the visible sessions: all of them with no query, else the matches
@@ -109,6 +116,7 @@ func (m switcherModel) rows() []swSession { return switcherFilter(m.all, m.query
 func (m switcherModel) applyMsg(msg switcherSnapMsg) (switcherModel, tea.Cmd) {
 	m.conduct = msg.conduct
 	m.events = msg.events
+	m.stayArmed = msg.stayArmed
 	if msg.prefixKeys != nil {
 		m.prefixKeys = msg.prefixKeys
 	}
@@ -155,6 +163,16 @@ func (m switcherModel) backTarget() string {
 		}
 	}
 	return ""
+}
+
+// session is the listed session called name.
+func (m switcherModel) session(name string) (swSession, bool) {
+	for _, s := range m.all {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return swSession{}, false
 }
 
 // selectedItem is the highlighted row; ok=false when none is.
@@ -267,6 +285,12 @@ func (m switcherModel) run(a switcherAction) (switcherModel, tea.Cmd) {
 		return m.done(m.conductFn())
 	case swActEmit:
 		return m.done(m.emitFn(a.arg))
+	case swActStay:
+		s, ok := m.session(a.arg)
+		if !ok {
+			return m, nil
+		}
+		return m.done(m.stayFn(s.HeadPane, s.Name, !m.stayArmed[s.HeadPane]))
 	}
 	return m, nil
 }
@@ -652,6 +676,7 @@ func switcherFetch(ctx context.Context, client string) switcherSnapMsg {
 	// A log that cannot be read lists only the waited-on events.
 	logged, _ := readEventLog(eventLogPath())
 	msg.events = switcherEventsFrom(lastOut, readSleepRecords(sleepRecordDir()), logged)
+	msg.stayArmed = readStayArmed(stayArmDirFn(), time.Now())
 	return msg
 }
 

@@ -172,6 +172,9 @@ const (
 	swActConduct
 	// swActEmit emits the event its arg names (switcherevents.go).
 	swActEmit
+	// swActStay arms the stay on the session its arg names, or cancels it
+	// when the arm is already waiting (stayarm.go).
+	swActStay
 )
 
 // switcherAction is one action row: the label it shows and the words the
@@ -206,6 +209,9 @@ func (m switcherModel) actions() []switcherAction {
 		switcherAction{kind: swActReopen, label: "Reopen a closed session", match: []string{"Reopen a closed session", "restore", "undo"}},
 		switcherAction{kind: swActSwitchboard, label: "Open switchboard", match: []string{"Open switchboard", "switchboard", "lobby", "board", "home"}},
 	)
+	if s, ok := m.currentSession(); ok {
+		out = append(out, m.stayAction(s, "Stay here for the next prompt"))
+	}
 	if mode, ok := parseConductValue(m.conduct, m.now()); ok {
 		label := "Resume conducting"
 		if conductOn(mode) {
@@ -214,6 +220,29 @@ func (m switcherModel) actions() []switcherAction {
 		out = append(out, switcherAction{kind: swActConduct, label: label, match: []string{label, "conduct", "standby", "pause", "resume"}})
 	}
 	return out
+}
+
+// currentSession is the session the client is on, when it is an ondeck
+// session with a status pane to apply per-session actions to: never the
+// lobby, which is not a row.
+func (m switcherModel) currentSession() (swSession, bool) {
+	for _, s := range m.all {
+		if s.Name == m.cur && s.HeadPane != "" {
+			return s, true
+		}
+	}
+	return swSession{}, false
+}
+
+// stayAction is the stay toggle for s: armLabel while nothing is armed,
+// "Cancel stay" while an arm waits for its prompt.
+func (m switcherModel) stayAction(s swSession, armLabel string) switcherAction {
+	if m.stayArmed[s.HeadPane] {
+		return switcherAction{kind: swActStay, label: "Cancel stay", arg: s.Name,
+			match: []string{"Cancel stay", "unstay", "#stay"}}
+	}
+	return switcherAction{kind: swActStay, label: armLabel, arg: s.Name,
+		match: []string{armLabel, "#stay", "hold", "keep"}}
 }
 
 // switcherActionScore is a's best fuzzy score over its match words, on the

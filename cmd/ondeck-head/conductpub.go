@@ -202,7 +202,7 @@ var (
 // blank and indistinguishable: there is no process to report on, and a chip
 // that outlived its lobby would be describing nobody.
 func conductChip(raw string, now time.Time) string {
-	return conductChipFor(raw, now, false)
+	return conductChipFor(raw, now, false, false)
 }
 
 // conductChipFor is conductChip for a session that may be running a #stay
@@ -210,7 +210,7 @@ func conductChip(raw string, now time.Time) string {
 // "⏸ #stay" in the standby hue — this turn will not carry you away — which
 // is also the confirmation that the marker was recognized. Standby and a
 // dead lobby render exactly as conductChip.
-func conductChipFor(raw string, now time.Time, staying bool) string {
+func conductChipFor(raw string, now time.Time, staying, armed bool) string {
 	mode, ok := parseConductValue(raw, now)
 	if !ok {
 		return ""
@@ -220,6 +220,11 @@ func conductChipFor(raw string, now time.Time, staying bool) string {
 	}
 	if staying {
 		return stayChipStyle.Render("⏸ #stay")
+	}
+	// The switcher armed a stay that no prompt has used yet (stayarm.go):
+	// say so before the prompt, so the promise is visible where it applies.
+	if armed {
+		return stayChipStyle.Render("⏸ #stay next")
 	}
 	return conductChipStyle.Render("⏵ conduct")
 }
