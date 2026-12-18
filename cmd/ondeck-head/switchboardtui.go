@@ -396,6 +396,9 @@ type swModel struct {
 	// on, "" when none is pending: set where requests are read, carried out
 	// where the conductor steps, on the fresh snapshot (applyNextRequest).
 	nextReq string
+	// restartReq is a popup's "Restart all heads" waiting for the fresh
+	// snapshot, whose sessions the sweep restarts (restartFleet).
+	restartReq bool
 	// standby stops all conducting (space toggles it): the lobby keeps
 	// showing live states but the conductor is never stepped, so the user
 	// can sit and look at the fleet without being dispatched.
@@ -1443,6 +1446,10 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A popup's "Next waiting session" goes first: it is a decision the
 		// user just made, and the step below would otherwise judge the same
 		// client on the old phase.
+		if m.restartReq {
+			m.restartReq = false
+			wakes = tea.Batch(wakes, m.restartFleet())
+		}
 		if act, ok := m.applyNextRequest(now); ok {
 			return m, tea.Batch(swNextTick(),
 				swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target, now)), pv, pub, restoreScan, creditCmd, wakes)
@@ -1737,15 +1744,8 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.restart = true
 			return m, tea.Quit
 		case "ctrl+r":
-			// Restart the whole fleet: every session head, then self. A
-			// second press while a sweep is already in flight is a no-op —
-			// dispatching another would race two goroutines' send-keys
-			// against each other and double the sends.
-			if m.fleetRestarting {
-				return m, nil
-			}
-			m.fleetRestarting = true
-			return m, swRestartFleetCmd(m.snap.Sessions)
+			cmd := m.restartFleet()
+			return m, cmd
 		case "n", "N":
 			// One launch at a time: a second picker opened while one is in
 			// flight could race it for the client. N starts on the account
@@ -2957,6 +2957,18 @@ func (m swModel) undeferEnter() (tea.Model, tea.Cmd) {
 const undeferHold = 3 * time.Second
 
 // undeferHeld reports whether an undefer's hold is still live at now.
+// restartFleet is ctrl+r, and the switcher's "Restart all heads": restart
+// every session head, then self. A second press while a sweep is already in
+// flight is a no-op (nil): dispatching another would race two goroutines'
+// send-keys against each other and double the sends.
+func (m *swModel) restartFleet() tea.Cmd {
+	if m.fleetRestarting {
+		return nil
+	}
+	m.fleetRestarting = true
+	return swRestartFleetCmd(m.snap.Sessions)
+}
+
 // conductorFree reports whether nothing in the lobby asks the conductor to
 // sit out: standby, a prompt or picker open, a launch or wake in flight, the
 // undefer hold. The switcher popup's hold is checked apart (switcherHeld),

@@ -34,6 +34,8 @@ const (
 	// next waiting session, as leaving for the lobby would, without the
 	// stop there (applyNextRequest).
 	newRequestNext
+	// newRequestRestart restarts every head, then the lobby, as ctrl+r does.
+	newRequestRestart
 )
 
 // The request's verbs, one per kind. One option carries them all: a press is
@@ -43,6 +45,7 @@ const (
 	newRequestAccountsVerb = "new-accounts"
 	newRequestReopenVerb   = "reopen"
 	newRequestNextVerb     = "next"
+	newRequestRestartVerb  = "restart"
 )
 
 // newRequestVerbs maps each kind to its verb; parseNewRequest reads it
@@ -52,6 +55,7 @@ var newRequestVerbs = map[newRequestKind]string{
 	newRequestAccounts: newRequestAccountsVerb,
 	newRequestReopen:   newRequestReopenVerb,
 	newRequestNext:     newRequestNextVerb,
+	newRequestRestart:  newRequestRestartVerb,
 }
 
 func (k newRequestKind) verb() string { return newRequestVerbs[k] }
@@ -122,6 +126,13 @@ func switcherPublishRequest(value string) error {
 	return switcherExecErr(err)
 }
 
+// switcherRestartHeads is the palette's "Restart all heads": the lobby's
+// ctrl+r, which only the lobby can run (it sweeps the heads it lists and
+// then restarts itself).
+func switcherRestartHeads() error {
+	return switcherPublishRequest(newRequestValue(newRequestRestart, time.Now()))
+}
+
 // switcherNext is the palette's "Next waiting session": the lobby moves
 // client on (applyNextRequest), so the popup only asks.
 func switcherNext(client string) error {
@@ -159,6 +170,9 @@ func (m *swModel) applyLobbyRequest(req lobbyRequest, now time.Time) {
 	switch req.kind {
 	case newRequestReopen:
 		m.openRequestedReopen(now)
+	case newRequestRestart:
+		// Also on the fresh snapshot: the sweep restarts the heads it lists.
+		m.restartReq = true
 	case newRequestNext:
 		// Carried out where the conductor steps, on the fresh snapshot
 		// (applyNextRequest), not here on the previous one.

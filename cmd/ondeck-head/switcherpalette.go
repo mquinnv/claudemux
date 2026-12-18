@@ -178,6 +178,8 @@ const (
 	// swActNext asks the lobby to move the client on to the next waiting
 	// session (newRequestNext).
 	swActNext
+	// swActRestart asks the lobby to restart every head (newRequestRestart).
+	swActRestart
 )
 
 // switcherAction is one action row: the label it shows and the words the
@@ -220,6 +222,8 @@ func (m switcherModel) actions() []switcherAction {
 		// readily as New session itself.
 		out = append(out, switcherAction{kind: swActNext, label: "Next waiting session",
 			match: []string{"Next waiting", "skip", "waiting"}})
+		out = append(out, switcherAction{kind: swActRestart, label: "Restart all heads",
+			match: []string{"Restart all heads", "reload", "heads"}})
 	}
 	if mode, ok := parseConductValue(m.conduct, m.now()); ok {
 		label := "Resume conducting"

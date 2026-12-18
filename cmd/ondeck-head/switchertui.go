@@ -83,6 +83,8 @@ type switcherModel struct {
 	// nextFn is "Next waiting session": the request the lobby carries out
 	// (switcherNext).
 	nextFn func(client string) error
+	// restartFn is "Restart all heads" (switcherRestartHeads).
+	restartFn func() error
 }
 
 type switcherSnapMsg struct {
@@ -106,7 +108,7 @@ func newSwitcherModel(client string, fn func(client, target string) error) switc
 	}
 	return switcherModel{client: client, now: time.Now, switchFn: fn, newFn: switcherNewSession,
 		backFn: switcherBack, reopenFn: switcherReopen, conductFn: switcherRequestConduct, emitFn: switcherEmit,
-		stayFn: switcherStayArm, nextFn: switcherNext, last: map[string]int64{}}
+		stayFn: switcherStayArm, nextFn: switcherNext, restartFn: switcherRestartHeads, last: map[string]int64{}}
 }
 
 // rows is the visible sessions: all of them with no query, else the matches
@@ -288,6 +290,8 @@ func (m switcherModel) run(a switcherAction) (switcherModel, tea.Cmd) {
 		return m.done(m.conductFn())
 	case swActEmit:
 		return m.done(m.emitFn(a.arg))
+	case swActRestart:
+		return m.done(m.restartFn())
 	case swActNext:
 		return m.done(m.nextFn(m.client))
 	case swActStay:

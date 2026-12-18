@@ -98,3 +98,42 @@ func TestSwitcherNextAction(t *testing.T) {
 		t.Errorf("calls %v quit %v", got, isQuit(cmd))
 	}
 }
+
+// A restart request runs the fleet sweep once, on the poll that reads it,
+// and not while one is already in flight.
+func TestSwModelAppliesRestartRequest(t *testing.T) {
+	now := time.Now()
+	m := swTestModel()
+	req := newRequestValue(newRequestRestart, now)
+	if _, r, ok := parseNewRequest(req, now); !ok || r.kind != newRequestRestart {
+		t.Fatalf("parse %q: %+v %v", req, r, ok)
+	}
+	// The sweep's cmd sends keys on the suite's tmux server; it is not run.
+	next, _ := m.Update(swSnapshotMsg{at: now, newReq: req, snap: m.snap})
+	m = next.(swModel)
+	if !m.fleetRestarting || m.restartReq {
+		t.Fatalf("fleetRestarting %v pending %v", m.fleetRestarting, m.restartReq)
+	}
+	if m.restartFleet() != nil {
+		t.Error("a second sweep while one is in flight must be a no-op")
+	}
+}
+
+func TestSwitcherRestartAction(t *testing.T) {
+	m := newTestSwitcher(swRows("c", "a"), "c", nil)
+	calls := 0
+	m.restartFn = func() error { calls++; return nil }
+	for _, a := range m.actions() {
+		if a.kind == swActRestart {
+			t.Error("offered without a live lobby")
+		}
+	}
+	m.conduct = conductPublishValue("standby", swTestNow)
+	m = switcherType(m, "restart")
+	if selectedTitle(m) != "Restart all heads" {
+		t.Fatalf("selected %q", selectedTitle(m))
+	}
+	if _, cmd := swKey(m, tea.KeyMsg{Type: tea.KeyEnter}); !isQuit(cmd) || calls != 1 {
+		t.Errorf("calls %d", calls)
+	}
+}
