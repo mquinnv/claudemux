@@ -71,14 +71,21 @@ func TestSwitcherPopupSizeHoldsActions(t *testing.T) {
 	if want := lipgloss.Width("Back to "+long) + 4; w < want {
 		t.Errorf("width %d does not hold the back action (%d)", w, want)
 	}
-	// A long fleet still makes room for the actions under it.
+	// A long fleet is sized to its list alone: typing narrows it, and the
+	// view scrolls, so the actions need no extra rows under it.
 	names := make([]string, 20)
 	for i := range names {
 		names[i] = fmt.Sprintf("s%02d", i)
 	}
 	m = newTestSwitcher(swRows(names...), "s00", nil)
-	if _, h := switcherPopupSize(m, 300, 60); h != 1+(19+len(m.actions())+2)+1+2 {
-		t.Errorf("height %d, want %d for 20 sessions", h, 1+(19+len(m.actions())+2)+1+2)
+	if _, h := switcherPopupSize(m, 300, 60); h != 1+20+1+2 {
+		t.Errorf("height %d, want %d for 20 sessions", h, 1+20+1+2)
+	}
+	// A short fleet still opens tall enough for every action under its
+	// label, below a Sessions label and one match.
+	m = newTestSwitcher(swRows("a", "b"), "a", nil)
+	if _, h := switcherPopupSize(m, 300, 60); h != 1+(len(m.actions())+3)+1+2 {
+		t.Errorf("height %d, want %d for 2 sessions", h, 1+(len(m.actions())+3)+1+2)
 	}
 }
 

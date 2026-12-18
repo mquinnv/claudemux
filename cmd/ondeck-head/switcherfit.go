@@ -62,9 +62,16 @@ func switcherPopupSize(m switcherModel, clientW, clientH int) (w, h int) {
 	// border, plus two columns of slack: an age that ticks from 9:59 to
 	// 10:00 while the popup is open must not cut its row short.
 	w = switcherContentWidth(m) + 2 + 2
+	// header, list, a line for the query, border. The list must also hold
+	// what typing can show: every action under its label, plus a Sessions
+	// label and one match above them. Past that the view scrolls to the
+	// selection, so a big fleet does not open with the actions' worth of
+	// empty rows under it.
 	n := len(m.rows())
-	// header, list, a line for the query, border
-	h = 1 + max(n, n-1+len(m.actions())+2) + 1 + 2
+	if a := len(m.actions()); a > 0 {
+		n = max(n, a+3)
+	}
+	h = 1 + n + 1 + 2
 	if !m.loaded || !switcherHasOther(m.rows(), m.cur) {
 		h++ // the "loading…" / "no other sessions" line
 	}
