@@ -36,6 +36,14 @@ const (
 	newRequestNext
 	// newRequestRestart restarts every head, then the lobby, as ctrl+r does.
 	newRequestRestart
+	// The prompts the lobby keeps for one session, the one the arg names,
+	// opened with that session selected: `d` (defer, or undefer when it
+	// is deferred), `D` (edit its blocker), `s` (sleep, or wake a
+	// sleeper) and `S` (sleep with its blocker, or edit a sleeper's).
+	newRequestDefer
+	newRequestDeferEdit
+	newRequestSleep
+	newRequestSleepEdit
 )
 
 // The request's verbs, one per kind. One option carries them all: a press is
@@ -46,16 +54,24 @@ const (
 	newRequestReopenVerb   = "reopen"
 	newRequestNextVerb     = "next"
 	newRequestRestartVerb  = "restart"
+	newRequestDeferVerb    = "defer"
+	newRequestDeferEdVerb  = "defer-edit"
+	newRequestSleepVerb    = "sleep"
+	newRequestSleepEdVerb  = "sleep-edit"
 )
 
 // newRequestVerbs maps each kind to its verb; parseNewRequest reads it
 // backwards.
 var newRequestVerbs = map[newRequestKind]string{
-	newRequestProjects: newRequestVerb,
-	newRequestAccounts: newRequestAccountsVerb,
-	newRequestReopen:   newRequestReopenVerb,
-	newRequestNext:     newRequestNextVerb,
-	newRequestRestart:  newRequestRestartVerb,
+	newRequestProjects:  newRequestVerb,
+	newRequestAccounts:  newRequestAccountsVerb,
+	newRequestReopen:    newRequestReopenVerb,
+	newRequestNext:      newRequestNextVerb,
+	newRequestRestart:   newRequestRestartVerb,
+	newRequestDefer:     newRequestDeferVerb,
+	newRequestDeferEdit: newRequestDeferEdVerb,
+	newRequestSleep:     newRequestSleepVerb,
+	newRequestSleepEdit: newRequestSleepEdVerb,
 }
 
 func (k newRequestKind) verb() string { return newRequestVerbs[k] }
@@ -63,7 +79,16 @@ func (k newRequestKind) verb() string { return newRequestVerbs[k] }
 // takesArg reports whether k's request names something: the client to move
 // on (next), or the session a prompt is for.
 func (k newRequestKind) takesArg() bool {
-	return k == newRequestNext
+	return k == newRequestNext || k.forSession()
+}
+
+// forSession reports whether k opens a prompt for the session its arg names.
+func (k newRequestKind) forSession() bool {
+	switch k {
+	case newRequestDefer, newRequestDeferEdit, newRequestSleep, newRequestSleepEdit:
+		return true
+	}
+	return false
 }
 
 // lobbyRequest is a parsed request: what to do, and to what.
@@ -133,6 +158,13 @@ func switcherRestartHeads() error {
 	return switcherPublishRequest(newRequestValue(newRequestRestart, time.Now()))
 }
 
+// switcherSessionPrompt is the palette's Defer…, Edit blocker…, Sleep… and
+// Wake… on session: the lobby opens its own prompt for it (newRequestDefer
+// and kin) and the client goes there to answer it.
+func switcherSessionPrompt(client string, kind newRequestKind, session string) error {
+	return switcherLobbyRequestValue(client, newRequestValueFor(kind, session, time.Now()))
+}
+
 // switcherNext is the palette's "Next waiting session": the lobby moves
 // client on (applyNextRequest), so the popup only asks.
 func switcherNext(client string) error {
@@ -143,9 +175,15 @@ func switcherNext(client string) error {
 // where the picker opens. The request goes first, so any poll that sees the
 // client arrive also sees why it came.
 func switcherLobbyRequest(client string, kind newRequestKind) error {
+	return switcherLobbyRequestValue(client, newRequestValue(kind, time.Now()))
+}
+
+// switcherLobbyRequestValue is switcherLobbyRequest for a value already
+// built.
+func switcherLobbyRequestValue(client, value string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	defer cancel()
-	if _, err := swTmux(ctx, "set-option", "-g", newRequestOption, newRequestValue(kind, time.Now())); err != nil {
+	if _, err := swTmux(ctx, "set-option", "-g", newRequestOption, value); err != nil {
 		return switcherExecErr(err)
 	}
 	_, err := swTmux(ctx, "switch-client", "-c", client, "-t", "="+swLobbySession)
@@ -170,6 +208,8 @@ func (m *swModel) applyLobbyRequest(req lobbyRequest, now time.Time) {
 	switch req.kind {
 	case newRequestReopen:
 		m.openRequestedReopen(now)
+	case newRequestDefer, newRequestDeferEdit, newRequestSleep, newRequestSleepEdit:
+		m.openRequestedPrompt(req)
 	case newRequestRestart:
 		// Also on the fresh snapshot: the sweep restarts the heads it lists.
 		m.restartReq = true
@@ -201,6 +241,39 @@ func (m *swModel) openRequestedPicker(accountsFirst bool, now time.Time) {
 		return
 	}
 	m.openNewPicker(accountsFirst, now)
+}
+
+// openRequestedPrompt answers a defer or sleep request: the session it names
+// is selected and its prompt opened, as the key would on that row, under the
+// same rules as openRequestedPicker. A session no longer listed, or a defer
+// asked of a sleeper (which has no tmux session to mark), is dropped.
+func (m *swModel) openRequestedPrompt(req lobbyRequest) {
+	i := -1
+	for j, s := range m.snap.Sessions {
+		if s.Name == req.arg {
+			i = j
+		}
+	}
+	if i < 0 {
+		return
+	}
+	sess := m.snap.Sessions[i]
+	if sess.Sleeping && (req.kind == newRequestDefer || req.kind == newRequestDeferEdit) {
+		return
+	}
+	if !m.closeForRequest() {
+		return
+	}
+	switch req.kind {
+	case newRequestDefer:
+		m.openDeferPrompt(sess)
+	case newRequestDeferEdit:
+		m.openDeferEdit(sess)
+	case newRequestSleep, newRequestSleepEdit:
+		m.openSleepPrompt(sess, req.kind == newRequestSleepEdit)
+	}
+	m.sel = i
+	m.followSelection()
 }
 
 // closeForRequest makes room for a requested picker: false, leaving

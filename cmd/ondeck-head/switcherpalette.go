@@ -215,8 +215,9 @@ func (m switcherModel) actions() []switcherAction {
 		switcherAction{kind: swActSwitchboard, label: "Open switchboard", match: []string{"Open switchboard", "switchboard", "lobby", "board", "home"}},
 	)
 	if s, ok := m.currentSession(); ok {
-		out = append(out, m.stayAction(s, "Stay here for the next prompt"))
+		out = append(out, m.currentActions(s)...)
 	}
+	out = append(out, m.wakeActions()...)
 	if m.lobbyLive() {
 		// Not matched on its whole label: "new session" would find it as
 		// readily as New session itself.
@@ -242,16 +243,10 @@ func (m switcherModel) lobbyLive() bool {
 	return ok
 }
 
-// currentSession is the session the client is on, when it is an ondeck
-// session with a status pane to apply per-session actions to: never the
-// lobby, which is not a row.
+// currentSession is the session the client is on, when it is a listed
+// ondeck session: never the lobby, which is not a row.
 func (m switcherModel) currentSession() (swSession, bool) {
-	for _, s := range m.all {
-		if s.Name == m.cur && s.HeadPane != "" {
-			return s, true
-		}
-	}
-	return swSession{}, false
+	return m.session(m.cur)
 }
 
 // stayAction is the stay toggle for s: armLabel while nothing is armed,
@@ -306,6 +301,9 @@ func (it switcherItem) key() string {
 // last-attached order; with one, the matching sessions and then the matching
 // actions, each group best first.
 func (m switcherModel) items() []switcherItem {
+	if m.panel != "" {
+		return m.panelItems()
+	}
 	var out []switcherItem
 	for _, s := range m.rows() {
 		sc := 0
@@ -326,6 +324,27 @@ func (m switcherModel) items() []switcherItem {
 	acts = append(acts, switcherEventItems(m.query, m.events)...)
 	sort.SliceStable(acts, func(i, j int) bool { return acts[i].score > acts[j].score })
 	return append(out, acts...)
+}
+
+// panelItems is the → panel's list: the panel session's actions, all of
+// them in order with no query, else the matches best first.
+func (m switcherModel) panelItems() []switcherItem {
+	s, ok := m.session(m.panel)
+	if !ok {
+		return nil
+	}
+	var out []switcherItem
+	for _, a := range m.sessionActions(s) {
+		sc := 0
+		if m.query != "" {
+			if sc = switcherActionScore(a, m.query); sc < 0 {
+				continue
+			}
+		}
+		out = append(out, switcherItem{act: a, isAction: true, score: sc})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].score > out[j].score })
+	return out
 }
 
 // switcherBest is where the cursor goes after the query changes: the

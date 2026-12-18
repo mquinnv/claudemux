@@ -46,6 +46,19 @@ type switcherModel struct {
 	// stayArmed holds the head panes with a stay armed and waiting
 	// (readStayArmed), for the stay actions' labels.
 	stayArmed map[string]bool
+	// sleepers are the sleeping sessions' names, for the Wake rows.
+	sleepers []string
+	// clipboard is whether Copy PR link can work here (switcherHasClipboard).
+	clipboard bool
+
+	// panel is the session whose → action list is showing, "" for the
+	// main list. The main list's query, whether anything was typed and the
+	// highlighted row are kept aside while it shows, and restored by ← or
+	// esc.
+	panel      string
+	savedQuery string
+	savedTyped bool
+	savedKey   string
 	// prefixKeys are tmux's prefix keys as bubbletea names them
 	// (switcherPrefixKeys). Cmd+S sends prefix then S, and inside a popup
 	// tmux passes both through: prefixPending is set by the prefix, and the
@@ -85,6 +98,14 @@ type switcherModel struct {
 	nextFn func(client string) error
 	// restartFn is "Restart all heads" (switcherRestartHeads).
 	restartFn func() error
+	// The per-session actions' doers (switcherpanel.go): the priority mark,
+	// a lobby prompt for a session, an end request to its head, and the PR
+	// link opened or copied.
+	priorityFn func(target string, on bool) error
+	promptFn   func(client string, kind newRequestKind, session string) error
+	endFn      func(pane string, verb endVerb) error
+	openFn     func(url string) error
+	copyFn     func(text string) error
 }
 
 type switcherSnapMsg struct {
@@ -97,6 +118,7 @@ type switcherSnapMsg struct {
 	prefixKeys []string
 	events     []swEvent
 	stayArmed  map[string]bool
+	sleepers   []string
 	err        error
 }
 
@@ -108,7 +130,9 @@ func newSwitcherModel(client string, fn func(client, target string) error) switc
 	}
 	return switcherModel{client: client, now: time.Now, switchFn: fn, newFn: switcherNewSession,
 		backFn: switcherBack, reopenFn: switcherReopen, conductFn: switcherRequestConduct, emitFn: switcherEmit,
-		stayFn: switcherStayArm, nextFn: switcherNext, restartFn: switcherRestartHeads, last: map[string]int64{}}
+		stayFn: switcherStayArm, nextFn: switcherNext, restartFn: switcherRestartHeads,
+		priorityFn: switcherSetPriority, promptFn: switcherSessionPrompt, endFn: switcherEndRequest,
+		openFn: switcherOpenURL, copyFn: switcherCopy, last: map[string]int64{}}
 }
 
 // rows is the visible sessions: all of them with no query, else the matches
@@ -122,6 +146,7 @@ func (m switcherModel) applyMsg(msg switcherSnapMsg) (switcherModel, tea.Cmd) {
 	m.conduct = msg.conduct
 	m.events = msg.events
 	m.stayArmed = msg.stayArmed
+	m.sleepers = msg.sleepers
 	if msg.prefixKeys != nil {
 		m.prefixKeys = msg.prefixKeys
 	}
@@ -134,6 +159,11 @@ func (m switcherModel) applySnapshot(sessions []swSession, last map[string]int64
 	prev := m.selectedKey()
 	m.all = switcherOrder(sessions, last, current)
 	m.last, m.cur = last, current
+	if _, ok := m.session(m.panel); m.panel != "" && !ok {
+		// The panel's session is gone: back to the main list.
+		m = m.closePanel()
+		prev = m.savedKey
+	}
 	if !m.loaded {
 		m = m.home()
 	} else {
@@ -148,6 +178,10 @@ func (m switcherModel) applySnapshot(sessions []swSession, last map[string]int64
 // previous session (alt-tab style, switcherStartIndex); with one, on the
 // best match (switcherBest).
 func (m switcherModel) home() switcherModel {
+	if m.panel != "" {
+		m.sel = switcherBest(m.items(), "")
+		return m
+	}
 	if m.query == "" {
 		m.sel = switcherStartIndex(m.rows(), m.cur)
 	} else {
@@ -290,6 +324,10 @@ func (m switcherModel) run(a switcherAction) (switcherModel, tea.Cmd) {
 		return m.done(m.conductFn())
 	case swActEmit:
 		return m.done(m.emitFn(a.arg))
+	default:
+		if kind >= swActPriority {
+			return m.done(m.runSessionAction(a))
+		}
 	case swActRestart:
 		return m.done(m.restartFn())
 	case swActNext:
@@ -302,6 +340,21 @@ func (m switcherModel) run(a switcherAction) (switcherModel, tea.Cmd) {
 		return m.done(m.stayFn(s.HeadPane, s.Name, !m.stayArmed[s.HeadPane]))
 	}
 	return m, nil
+}
+
+// openPanel shows the → action list for session, keeping the main list's
+// query and highlighted row aside.
+func (m switcherModel) openPanel(session string) switcherModel {
+	m.savedQuery, m.savedTyped, m.savedKey = m.query, m.typed, m.selectedKey()
+	m.panel, m.query = session, ""
+	return m.home()
+}
+
+// closePanel returns to the main list as it was.
+func (m switcherModel) closePanel() switcherModel {
+	m.panel = ""
+	m.query, m.typed = m.savedQuery, m.savedTyped
+	return m.reselect(m.savedKey)
 }
 
 // done closes the popup after a step that worked, and keeps it open with the
@@ -334,7 +387,31 @@ func (m switcherModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.prefixPending = true
 		return m, nil
 	}
+	if m.panel != "" {
+		switch k.Type {
+		case tea.KeyLeft, tea.KeyEsc:
+			return m.closePanel(), nil
+		case tea.KeyBackspace, tea.KeyDelete:
+			if m.query == "" {
+				return m.closePanel(), nil
+			}
+		case tea.KeySpace:
+			if m.query == "" {
+				return m, nil
+			}
+		case tea.KeyRight:
+			return m, nil
+		case tea.KeyRunes:
+			if k.Alt && s != "alt+S" {
+				return m, nil // no session rows to jump to
+			}
+		}
+	}
 	switch k.Type {
+	case tea.KeyRight:
+		if it, ok := m.selectedItem(); ok && !it.isAction {
+			m = m.openPanel(it.sess.Name)
+		}
 	case tea.KeyEsc:
 		if m.query != "" {
 			return m.setQuery(""), nil
@@ -393,6 +470,9 @@ const switcherHeader = "Switch — type to search sessions & actions · ␣ swit
 // goes when it goes anywhere, so the key says what it will do before it is
 // pressed, then esc.
 func (m switcherModel) header() string {
+	if m.panel != "" {
+		return m.panel + " — actions · type to filter · ← back · esc"
+	}
 	h := switcherHeader
 	if t := m.backTarget(); t != "" {
 		h += " · ⌫ back to " + t
@@ -415,7 +495,9 @@ func (m switcherModel) View() string {
 		head = append(head, "loading…")
 	case m.query != "" && len(items) == 0:
 		head = append(head, "no matches")
-	case m.query == "" && !switcherHasOther(m.rows(), m.cur):
+	case m.panel != "" && len(items) == 0:
+		head = append(head, "no actions")
+	case m.panel == "" && m.query == "" && !switcherHasOther(m.rows(), m.cur):
 		head = append(head, "no other sessions")
 	}
 	var tail []string
@@ -431,7 +513,7 @@ func (m switcherModel) View() string {
 	var body []string
 	selLine := 0
 	for i, it := range items {
-		if m.query != "" && (i == 0 || it.isAction != items[i-1].isAction) {
+		if m.panel == "" && m.query != "" && (i == 0 || it.isAction != items[i-1].isAction) {
 			label := "Sessions"
 			if it.isAction {
 				label = "Actions"
@@ -588,7 +670,7 @@ func (m switcherModel) renderRow(i int, s swSession, selected bool, now time.Tim
 		}
 		line := bar + ansi.Truncate(pre+swPRCell(s, cols.prW)+post, w-1, "…")
 		if selected {
-			return swHighlightRow(line, w)
+			return swHighlightRow(switcherArrowHint(line, w), w)
 		}
 		return line
 	}
@@ -598,9 +680,22 @@ func (m switcherModel) renderRow(i int, s swSession, selected bool, now time.Tim
 		line = bar + swFaint.Render(text)
 	}
 	if selected {
-		return swHighlightRow(line, w)
+		return swHighlightRow(switcherArrowHint(line, w), w)
 	}
 	return line
+}
+
+// switcherArrowHint ends a highlighted session row with a faint → at the
+// right edge, the sign that → opens its actions. The row is cut to make
+// room when it would reach the arrow.
+func switcherArrowHint(line string, w int) string {
+	if w < 4 {
+		return line
+	}
+	if lipgloss.Width(line) > w-3 {
+		line = ansi.Truncate(line, w-3, "…")
+	}
+	return line + strings.Repeat(" ", w-2-lipgloss.Width(line)) + swFaint.Render("→")
 }
 
 // switcherSwitch moves the popup's client to the named session. The "="
@@ -684,8 +779,10 @@ func switcherFetch(ctx context.Context, client string) switcherSnapMsg {
 	msg.conduct, msg.prefixKeys = parseSwitcherGlobals(lastOut)
 	// A log that cannot be read lists only the waited-on events.
 	logged, _ := readEventLog(eventLogPath())
-	msg.events = switcherEventsFrom(lastOut, readSleepRecords(sleepRecordDir()), logged)
+	recs := readSleepRecords(sleepRecordDir())
+	msg.events = switcherEventsFrom(lastOut, recs, logged)
 	msg.stayArmed = readStayArmed(stayArmDirFn(), time.Now())
+	msg.sleepers = switcherSleepersFrom(recs, msg.sessions)
 	return msg
 }
 
@@ -737,6 +834,7 @@ func runSwitcher(args []string, stderr io.Writer) int {
 	// The opener already read the prefix, so Cmd+S works inside the popup
 	// before its own first listing lands.
 	m.prefixKeys = strings.Fields(*prefix)
+	m.clipboard = switcherHasClipboard()
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintf(stderr, "ondeck-head switcher: %v\n", err)
 		return 1

@@ -1381,8 +1381,13 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// ...except when a client has just come back to the lobby: then the
 		// cursor jumps to the session it left (swArrivedFrom).
+		// A prompt the switcher asked for (openRequestedPrompt) keeps the
+		// cursor on the session it is for, which need not be the one left.
 		if from := swArrivedFrom(m.snap, msg.snap, m.cond.client); from != "" {
 			selName = from
+			if m.deferring && m.deferName != "" {
+				selName = m.deferName
+			}
 		}
 		m.snap = msg.snap
 		if m.web != nil {
@@ -1764,50 +1769,14 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, publishConductCmd(conductMode(m.standby, m.cond.phase), time.Now())
 		case "d":
 			// Guard like the other row keys: a no-op when the list is empty.
-			// Both directions ask first: deferring for the blocker, clearing
-			// for what unblocked it (so the session can be told). A sleeper
-			// has no tmux session to set or clear the mark on.
+			// Not on a sleeper, which has no tmux session to set or clear
+			// the mark on.
 			if m.sel < len(m.snap.Sessions) && !m.snap.Sessions[m.sel].Sleeping {
-				sess := m.snap.Sessions[m.sel]
-				m.deferring = true
-				m.deferInput = ""
-				m.deferEditing = false
-				m.deferClearing = sess.Deferred
-				m.deferWas = ""
-				if sess.Deferred {
-					m.deferWas = sess.DeferReason
-				}
-				m.deferEditValue = ""
-				m.deferComplete.reset()
-				m.deferTarget = swDeferTarget(sess)
-				m.deferName = sess.Name
+				m.openDeferPrompt(m.snap.Sessions[m.sel])
 			}
 		case "D":
-			// Edit the selected row's blocker without clearing its defer:
-			// the same prompt `d` opens, pre-filled with what is recorded
-			// now, so a blocker that moved on ("waiting on Ana" → "waiting
-			// on CI") can be corrected in place instead of cleared and
-			// re-typed. On a row that isn't deferred there is nothing to
-			// edit, so this is `d`'s prompt with an empty line. Not on a
-			// sleeper, which has no tmux session to write to.
 			if m.sel < len(m.snap.Sessions) && !m.snap.Sessions[m.sel].Sleeping {
-				sess := m.snap.Sessions[m.sel]
-				m.deferring = true
-				m.deferInput = ""
-				m.deferClearing = false
-				m.deferWas = ""
-				m.deferEditing = sess.Deferred
-				m.deferEditValue = ""
-				m.deferComplete.reset()
-				if sess.Deferred {
-					m.deferInput = sanitizeDeferReason(sess.DeferReason)
-					m.deferEditValue = deferOnValue
-					if sess.DeferWait {
-						m.deferEditValue = deferWaitValue
-					}
-				}
-				m.deferTarget = swDeferTarget(sess)
-				m.deferName = sess.Name
+				m.openDeferEdit(m.snap.Sessions[m.sel])
 			}
 		case "s", "S":
 			// Sleep an awake row (`S` pre-fills its blocker), or on a
@@ -2957,6 +2926,49 @@ func (m swModel) undeferEnter() (tea.Model, tea.Cmd) {
 const undeferHold = 3 * time.Second
 
 // undeferHeld reports whether an undefer's hold is still live at now.
+// openDeferPrompt is `d` on sess, and the switcher's Defer…/Undefer…. Both
+// directions ask first: deferring for the blocker, clearing for what
+// unblocked it (so the session can be told).
+func (m *swModel) openDeferPrompt(sess swSession) {
+	m.deferring = true
+	m.deferInput = ""
+	m.deferEditing = false
+	m.deferClearing = sess.Deferred
+	m.deferWas = ""
+	if sess.Deferred {
+		m.deferWas = sess.DeferReason
+	}
+	m.deferEditValue = ""
+	m.deferComplete.reset()
+	m.deferTarget = swDeferTarget(sess)
+	m.deferName = sess.Name
+}
+
+// openDeferEdit is `D` on sess, and the switcher's "Edit blocker…": edit the
+// blocker without clearing the defer. The same prompt `d` opens, pre-filled
+// with what is recorded now, so a blocker that moved on ("waiting on Ana" →
+// "waiting on CI") can be corrected in place instead of cleared and
+// re-typed. On a session that isn't deferred there is nothing to edit, so
+// this is `d`'s prompt with an empty line.
+func (m *swModel) openDeferEdit(sess swSession) {
+	m.deferring = true
+	m.deferInput = ""
+	m.deferClearing = false
+	m.deferWas = ""
+	m.deferEditing = sess.Deferred
+	m.deferEditValue = ""
+	m.deferComplete.reset()
+	if sess.Deferred {
+		m.deferInput = sanitizeDeferReason(sess.DeferReason)
+		m.deferEditValue = deferOnValue
+		if sess.DeferWait {
+			m.deferEditValue = deferWaitValue
+		}
+	}
+	m.deferTarget = swDeferTarget(sess)
+	m.deferName = sess.Name
+}
+
 // restartFleet is ctrl+r, and the switcher's "Restart all heads": restart
 // every session head, then self. A second press while a sweep is already in
 // flight is a no-op (nil): dispatching another would race two goroutines'

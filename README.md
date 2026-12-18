@@ -432,6 +432,27 @@ highlighted:
 | Reopen a closed session | `reopen`, `undo` | the lobby's reopen picker, as its `u` |
 | Open switchboard | `switchboard`, `lobby` | the lobby, as `Space` |
 | Pause / Resume conducting | `conduct`, `pause` | flips the conductor, as `Space` in the lobby (offered while the lobby runs) |
+| Next waiting session | `next`, `skip` | skips this session (snoozed, as a walk-away) straight to the next one the conductor would pick, or the lobby when no one waits, without stopping at the lobby |
+| Restart all heads | `restart`, `heads` | the lobby's `Ctrl+R` |
+| Emit @*event* | `emit`, `event`, `@` | `ondeck emit event`, listing every known event (waited-on first) with who it releases; `@name` for a name no one knows yet offers `Emit @name (new)` |
+| Stay here for the next prompt / Cancel stay | `stay`, `#stay` | the next prompt you send here counts as `#stay`, as if you had typed it; the head's chip reads `⏸ #stay next` until then. One-shot, and forgotten after 30 minutes unused |
+| Defer / Undefer this session… | `defer` | opens the lobby's defer prompt for this session, as its `d` |
+| Sleep this session… | `sleep` | opens the lobby's sleep prompt, as its `s` |
+| Wrap up this session | `done`, `wrap` | the status pane's first `x`: the head types the wrap-up, or says on its chip why not |
+| End this session | `end`, `quit` | the final `x`, offered only once the wrap-up is ready to close and claude is at rest |
+| Wake *sleeper*… | `wake`, the name | the lobby's wake prompt for a sleeping session |
+
+The lobby actions (prompts, next, restart, conduct) are offered only while a lobby is running
+to carry them out; the prompts take you to the lobby with that session selected and its prompt
+open.
+
+`→` on a session row (the highlighted one shows a faint `→`) opens that session's own actions in
+place, filtered by typing like the main list; `←` or `Esc` goes back with your search as it was:
+**First in line** / **Not first** (the lobby's `p`), **Defer…** / **Undefer…** and **Edit blocker…**
+(`d`, `D`), **Stay for its next prompt** / **Cancel stay**, **Sleep…** and **Sleep, edit
+blocker…** (`s`, `S`), **Wrap up (/done)** and, when the wrap-up is ready, **End session** (the
+status pane's `x`, decided by that session's head), and for a session with a pull request **Open PR
+in browser** and **Copy PR link** (macOS).
 
 `Enter` runs the highlighted row, `↑`/`↓` (or `Ctrl+P`/`Ctrl+N`, `Tab`/`Shift+Tab`) move,
 `Alt+1`–`Alt+9` jump straight to a session row, and pressing Cmd+S again moves down. `Esc`

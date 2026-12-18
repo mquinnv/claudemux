@@ -14,7 +14,7 @@ import (
 
 func TestEndRequestRoundTrip(t *testing.T) {
 	at := time.Unix(1754700000, 123456789)
-	for _, verb := range []endVerb{endVerbEnd, endVerbForce} {
+	for _, verb := range []endVerb{endVerbEnd, endVerbForce, endVerbWrap} {
 		v := endRequestValue(verb, at)
 		gotVerb, gotAt, ok := parseEndRequest(v)
 		if !ok || gotVerb != verb || !gotAt.Equal(at) {

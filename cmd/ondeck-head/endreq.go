@@ -39,6 +39,11 @@ type endVerb string
 const (
 	endVerbEnd   endVerb = "end"
 	endVerbForce endVerb = "force"
+	// endVerbWrap is the switcher's "Wrap up": the first `x`, which types
+	// the wrap-up into claude and arms the teardown (teardownKey). It ends
+	// nothing by itself; the session is ended later by the final `x` (or
+	// an end request) once the gate has opened.
+	endVerbWrap endVerb = "wrap"
 )
 
 // endRequestMaxAge bounds how long a written request stays live. The head
@@ -79,7 +84,7 @@ func parseEndRequest(v string) (verb endVerb, at time.Time, ok bool) {
 		return "", time.Time{}, false
 	}
 	verb = endVerb(fields[0])
-	if verb != endVerbEnd && verb != endVerbForce {
+	if verb != endVerbEnd && verb != endVerbForce && verb != endVerbWrap {
 		return "", time.Time{}, false
 	}
 	ns, err := strconv.ParseInt(fields[1], 10, 64)
@@ -1406,6 +1411,24 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		var exit tea.Cmd
 		m, exit = m.commitRemoteExit(now, at)
 		return m, tea.Batch(consume, exit)
+	case endVerbWrap:
+		// The first `x`, asked from the switcher. The head decides as the key
+		// does, plus the checks a sender who cannot see the screen needs:
+		// nothing is typed into a startup dialog, and a wrap-up already
+		// under way is not started again.
+		if m.teardown != teardownIdle {
+			return m.refuseEndRequest("a wrap-up is already under way", raw, at, now), consume
+		}
+		if reason := m.remoteStartingReason(); reason != "" {
+			return m.refuseEndRequest(reason, raw, at, now), consume
+		}
+		if m.state.Kind == StateBlocked {
+			return m.refuseEndRequest("claude is "+blockedWhy(m.state.ToolName), raw, at, now), consume
+		}
+		teardownLogf("remote wrap: arm from switcher jsonl=%s", m.jsonlPath)
+		var arm tea.Cmd
+		m, arm = m.teardownKey()
+		return m, tea.Batch(consume, arm)
 	case endVerbForce:
 		// Mid-turn, /exit would be typed into a running turn; still starting,
 		// it would answer a startup dialog (see remoteForceAllowed). A resting
