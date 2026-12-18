@@ -140,8 +140,8 @@ func TestHeadRecordsLegacyAccount(t *testing.T) {
 // as the ~/.claude account (bespoke), not the default.
 func TestSwLegacySessionsAreHomeAccount(t *testing.T) {
 	cfg := swDeployAccounts(t)
-	if got := swMeterAccounts(cfg, swAcctSnap("", "")); !slices.Equal(got, []string{"bespoke"}) {
-		t.Errorf("legacy sessions meter rows = %v, want [bespoke]", got)
+	if got := swMeterAccounts(cfg, swAcctSnap("", "")); !slices.Equal(got, []string{"ameriglide", "bespoke"}) {
+		t.Errorf("legacy sessions meter rows = %v, want [ameriglide bespoke]", got)
 	}
 	if got := swMeterAccounts(cfg, swAcctSnap("", "ameriglide", "ghost")); !slices.Equal(got, []string{"ameriglide", "bespoke"}) {
 		t.Errorf("mixed = %v, want [ameriglide bespoke]", got)
@@ -192,13 +192,13 @@ func TestSwWebBadgesEveryAccount(t *testing.T) {
 	if m.snap.Sessions[0].Account != "" {
 		t.Error("webSnapshot mutated the lobby snapshot")
 	}
-	// Only badges: an account with no live session gets a colour, no row.
+	// Every configured account has a row, live session or not.
 	next, _ = m.Update(swSnapshotMsg{at: time.Now(), snap: swAcctSnap(""),
 		rl: map[string]RateLimits{"bespoke": swRL(40, 50)}, rlErr: map[string]error{"ameriglide": errors.New("x")}})
 	m = next.(swModel)
 	v = buildWebFleetView(m.webSnapshot(), m.rateLimits, m.rateOK, m.modelWindows, time.Now(), webHeadline{}, m.webAccounts()...)
-	if len(v.Accounts) != 1 || v.Accounts[0].Name != "bespoke" {
-		t.Errorf("rows = %+v, want bespoke only", v.Accounts)
+	if len(v.Accounts) != 2 || v.Accounts[0].Name != "ameriglide" || v.Accounts[1].Name != "bespoke" {
+		t.Errorf("rows = %+v, want ameriglide and bespoke", v.Accounts)
 	}
 	// Single mode: no accounts, snapshot as is.
 	sm := newSwModelFor("", ClaudeConfig{})
@@ -232,13 +232,13 @@ func TestSwMetersUnavailableRow(t *testing.T) {
 	if n := strings.Count(m.View(), "\n") + 1; n > m.height {
 		t.Errorf("view is %d lines, pane is %d", n, m.height)
 	}
-	// Only the default's row and nothing readable: still one row, unavailable.
+	// Nothing readable and nothing live: every account still has its row, unavailable.
 	m2 := newSwModelFor("", cfg)
 	m2.width, m2.height = 140, 40
 	next, _ = m2.Update(swSnapshotMsg{at: time.Now(), snap: swSnapshot{},
 		rlErr: map[string]error{"ameriglide": errors.New("x"), "bespoke": errors.New("x")}})
 	m2 = next.(swModel)
-	if got := ansi.Strip(swMetersLine(m2, time.Now())); !strings.Contains(got, "ameriglide") || !strings.Contains(got, "meters unavailable") || m2.meterRows() != 1 {
-		t.Errorf("empty fleet meters = %q rows %d", got, m2.meterRows())
+	if got := ansi.Strip(swMetersLine(m2, time.Now())); !strings.Contains(got, "ameriglide") || !strings.Contains(got, "meters unavailable") || m2.meterRows() != 2 {
+		t.Errorf("empty fleet meters = %q rows %d, want 2", got, m2.meterRows())
 	}
 }

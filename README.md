@@ -1834,8 +1834,8 @@ leaving it unset, or naming an account that isn't listed, is a startup error. An
 hasn't configured is skipped (with a warning, unless there is no `claude:` block), so
 a committed `claude_account` never blocks a teammate's launch. The account covers the whole tmux session (shell
 pane and hooks included). Handoffs resolve the *target* project's account. With more than
-one account configured, sessions show an account badge and the lobby shows a meter row
-per account; an account whose meters can't be read yet shows `meters unavailable`.
+one account configured, sessions show an account badge and the lobby shows a meter row for every configured account,
+idle or not; an account whose meters can't be read yet shows `meters unavailable`.
 
 ### Choosing by usage: `select`
 

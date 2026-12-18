@@ -642,33 +642,15 @@ func swDefaultFirst(cfg ClaudeConfig, names []string) []string {
 	return out
 }
 
-// swMeterAccounts is the accounts that get a meter row: those with at least
-// one live session, default first, then the rest sorted. A session's account
-// is cfg.SessionAccount: one that publishes no account (a session launched
-// before accounts existed) counts as the ~/.claude account's; a name the
-// config does not know counts as nobody's.
-// When nothing is live the default account's row stands in, so a fresh lobby
-// is never meterless. Single mode is always just the one account.
-func swMeterAccounts(cfg ClaudeConfig, snap swSnapshot) []string {
+// swMeterAccounts is the accounts that get a meter row: every configured
+// account, default first, then the rest sorted, whether or not any session is
+// live on it. Single mode is always just the one account. snap is unused now
+// that rows no longer follow live sessions; it stays for the callers.
+func swMeterAccounts(cfg ClaudeConfig, _ swSnapshot) []string {
 	if !cfg.Multi() {
 		return []string{cfg.Default()}
 	}
-	live := map[string]bool{}
-	for _, s := range snap.Sessions {
-		if a := cfg.SessionAccount(s.Account); a != "" {
-			live[a] = true
-		}
-	}
-	if len(live) == 0 {
-		return []string{cfg.Default()}
-	}
-	var names []string
-	for _, n := range cfg.Names() {
-		if live[n] {
-			names = append(names, n)
-		}
-	}
-	return swDefaultFirst(cfg, names)
+	return swDefaultFirst(cfg, cfg.Names())
 }
 
 // meterShown reports whether account has a meter row on screen right now.
@@ -695,10 +677,12 @@ func (m swModel) meterRows() int { return len(m.meterLineAccounts()) }
 
 // usageAllowed is the spawn gate for account's usage loop: its own gauges
 // render, it is outside its quiet window, and its row is on screen — a
-// hidden account never pays for a Claude Code spawn.
+// hidden account never pays for a Claude Code spawn. In multi mode a missing
+// cache does not block the spawn: the probe is what backfills an idle
+// account's cache, and its row shows "meters unavailable" until then.
 func (m swModel) usageAllowed(account string, now time.Time) bool {
 	a := m.meters(account)
-	return a != nil && a.usageMaySpawn(now) && m.meterShown(account)
+	return a != nil && usageMaySpawn(a.rateOK || m.claude.Multi(), a.usageQuietUntil, now) && m.meterShown(account)
 }
 
 // rateLimitsPaths is every account's rate-limits cache, for swPollCmd.
@@ -771,7 +755,7 @@ func (a *swAccountMeters) applyUsage(msg usageMsg) {
 
 // creditRefreshCmd starts a prepaid-credit read for every shown account that
 // needs one (startCreditRefresh's gates), each through its own config dir.
-// Hidden accounts are never read. The snapshot judged is the poll's own when
+// The snapshot judged is the poll's own when
 // it listed the fleet, else the last good one.
 func (m *swModel) creditRefreshCmd(msg swSnapshotMsg) tea.Cmd {
 	snap := m.snap
@@ -803,8 +787,8 @@ func (m *swModel) creditRefreshCmd(msg swSnapshotMsg) tea.Cmd {
 
 // webAccounts is the per-account facts for the web page, nil in single mode
 // so the page keeps its legacy shape: the same meter rows the lobby draws
-// (an unreadable cache is a row with no budget), then every other configured
-// account as badge-only, so session badges never depend on a cache read.
+// (an unreadable cache is a row with no budget). Every configured account has
+// a row now, so the badge-only tail below is a fallback that stays empty.
 // A badge-only account still carries its rate limits when the lobby has
 // them: it draws no meter row, but the phone's New picker reads them to show
 // its usage and decide whether it is maxed (remoteAccountChoices).

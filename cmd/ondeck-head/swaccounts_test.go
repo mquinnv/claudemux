@@ -36,24 +36,38 @@ func swAcctSnap(accounts ...string) swSnapshot {
 	return s
 }
 
-func TestSwMeterAccountsOnlyLive(t *testing.T) {
+func TestSwMeterAccountsEveryConfigured(t *testing.T) {
 	cfg := swTwoAccounts(t)
-	if got := swMeterAccounts(cfg, swAcctSnap("bespoke")); !slices.Equal(got, []string{"bespoke"}) {
-		t.Errorf("bespoke only live = %v, want [bespoke]", got)
+	want := []string{"ameriglide", "bespoke"}
+	if got := swMeterAccounts(cfg, swAcctSnap("bespoke")); !slices.Equal(got, want) {
+		t.Errorf("bespoke only live = %v, want %v", got, want)
 	}
-	if got := swMeterAccounts(cfg, swAcctSnap("bespoke", "ameriglide")); !slices.Equal(got, []string{"ameriglide", "bespoke"}) {
-		t.Errorf("both live = %v, want [ameriglide bespoke]", got)
+	if got := swMeterAccounts(cfg, swAcctSnap("bespoke", "ameriglide")); !slices.Equal(got, want) {
+		t.Errorf("both live = %v, want %v", got, want)
 	}
-	if got := swMeterAccounts(cfg, swSnapshot{}); !slices.Equal(got, []string{"ameriglide"}) {
-		t.Errorf("nothing live = %v, want the default account's row", got)
+	if got := swMeterAccounts(cfg, swSnapshot{}); !slices.Equal(got, want) {
+		t.Errorf("nothing live = %v, want %v", got, want)
 	}
-	// A head that predates @claudemux_account publishes nothing: count it as
-	// the default account. An unknown name is nobody's row.
-	if got := swMeterAccounts(cfg, swAcctSnap("", "ghost")); !slices.Equal(got, []string{"ameriglide"}) {
-		t.Errorf("unlabelled + unknown = %v, want [ameriglide]", got)
+	if got := swMeterAccounts(cfg, swAcctSnap("", "ghost")); !slices.Equal(got, want) {
+		t.Errorf("unlabelled + unknown = %v, want %v", got, want)
 	}
 	if got := swMeterAccounts(ClaudeConfig{}, swAcctSnap("bespoke")); !slices.Equal(got, []string{implicitAccount}) {
 		t.Errorf("single mode = %v, want [%s]", got, implicitAccount)
+	}
+}
+
+func TestSwUsageAllowedMissingCacheMulti(t *testing.T) {
+	now := time.Now()
+	m := newSwModelFor("", swTwoAccounts(t))
+	if a := m.meters("bespoke"); a == nil || a.rateOK {
+		t.Fatalf("precondition: bespoke meters %+v, want rateOK=false", a)
+	}
+	if !m.usageAllowed("bespoke", now) {
+		t.Error("multi mode: missing cache must still allow the backfill spawn")
+	}
+	single := newSwModelFor("", ClaudeConfig{})
+	if single.usageAllowed(single.claude.Default(), now) {
+		t.Error("single mode: missing cache must not allow a spawn")
 	}
 }
 
@@ -108,13 +122,13 @@ func TestSwMetersLinePerAccount(t *testing.T) {
 		t.Errorf("meterRows = %d, want 2", m.meterRows())
 	}
 
-	// Hidden: bespoke has data but no live session.
+	// Shown: bespoke has data but no live session.
 	next, _ = m.Update(swSnapshotMsg{at: time.Now(), snap: swAcctSnap("ameriglide"),
 		rl: map[string]RateLimits{"ameriglide": swRL(22, 32), "bespoke": swRL(74, 84)}})
 	m = next.(swModel)
 	got := ansi.Strip(swMetersLine(m, time.Now()))
-	if strings.Contains(got, "bespoke") || !strings.Contains(got, "ameriglide") {
-		t.Errorf("idle bespoke must be hidden, meters = %q", got)
+	if !strings.Contains(got, "bespoke") || !strings.Contains(got, "ameriglide") {
+		t.Errorf("idle bespoke must still show, meters = %q", got)
 	}
 }
 
@@ -226,7 +240,7 @@ func TestSwHeaderGrowsWithMeterRows(t *testing.T) {
 	}
 }
 
-func TestSwUsageSpawnOnlyForShownAccounts(t *testing.T) {
+func TestSwUsageSpawnForEveryConfiguredAccount(t *testing.T) {
 	cfg := swTwoAccounts(t)
 	m := newSwModelFor("", cfg)
 	next, _ := m.Update(swSnapshotMsg{at: time.Now(), snap: swAcctSnap("ameriglide"),
@@ -236,8 +250,8 @@ func TestSwUsageSpawnOnlyForShownAccounts(t *testing.T) {
 	if !m.usageAllowed("ameriglide", now) {
 		t.Error("shown account may not spawn")
 	}
-	if m.usageAllowed("bespoke", now) {
-		t.Error("hidden account may spawn")
+	if !m.usageAllowed("bespoke", now) {
+		t.Error("idle configured account may not spawn")
 	}
 	if m.others["bespoke"] == nil || m.others["bespoke"].usageCachePath == m.usageCachePath {
 		t.Errorf("bespoke must have its own usage cache, got %+v", m.others["bespoke"])

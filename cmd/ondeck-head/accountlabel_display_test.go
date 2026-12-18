@@ -87,7 +87,13 @@ func TestWebViewsCarryLabels(t *testing.T) {
 	if v.Sessions[0].Account != "bespoke" || v.Sessions[0].AccountLabel != "B" {
 		t.Errorf("session account %q label %q, want bespoke / B", v.Sessions[0].Account, v.Sessions[0].AccountLabel)
 	}
-	if len(v.Accounts) == 0 || v.Accounts[0].Name != "bespoke" || v.Accounts[0].Label != "B" {
+	var bespoke webAccountView
+	for _, a := range v.Accounts {
+		if a.Name == "bespoke" {
+			bespoke = a
+		}
+	}
+	if bespoke.Label != "B" {
 		t.Errorf("accounts = %+v, want bespoke labelled B", v.Accounts)
 	}
 }
