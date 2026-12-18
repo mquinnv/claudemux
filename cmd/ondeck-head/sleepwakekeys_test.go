@@ -218,13 +218,13 @@ func TestLobbyCapitalSOnAwakeRowPrefills(t *testing.T) {
 
 func TestLobbySleepEditKeepsCurrentLink(t *testing.T) {
 	var links []deferLink
-	oldSleep, oldRead := swSleepSessionCmd, swReadDeferLink
+	oldSleep, oldRead := swSleepSessionCmd, swReadDeferMark
 	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
 		links = append(links, link)
 		return func() tea.Msg { return nil }
 	}
-	swReadDeferLink = func(target string) deferLink { return deferLink{On: "ci", Created: "77"} }
-	defer func() { swSleepSessionCmd, swReadDeferLink = oldSleep, oldRead }()
+	swReadDeferMark = func(target string) deferMark { return deferMark{Link: deferLink{On: "ci", Created: "77"}} }
+	defer func() { swSleepSessionCmd, swReadDeferMark = oldSleep, oldRead }()
 	m := swTestModel()
 	m.snap.Sessions[0].Deferred = true
 	m.snap.Sessions[0].DeferReason = "waiting on ci"
@@ -317,5 +317,39 @@ func TestLobbySleepPromptEventHelp(t *testing.T) {
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if view := ansi.Strip(next.(swModel).View()); !strings.Contains(view, newEventHint("beejax-roll")) {
 		t.Errorf("after enter the view lacks the new-event hint:\n%s", view)
+	}
+}
+
+// `S` and the phone's Sleep on a session already deferred on an event, with
+// the prefilled text unchanged, keep the defer's set-time; a different event
+// gets a fresh one.
+func TestLobbySleepKeepsEventSince(t *testing.T) {
+	var got []deferEvent
+	oldSleep, oldRead := swSleepSessionCmd, swReadDeferMark
+	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
+		got = append(got, ev)
+		return func() tea.Msg { return nil }
+	}
+	swReadDeferMark = func(string) deferMark { return beejaxRollMark }
+	defer func() { swSleepSessionCmd, swReadDeferMark = oldSleep, oldRead }()
+	base := swTestModel()
+	base.snap.Sessions[0].Deferred = true
+	base.snap.Sessions[0].DeferReason = "@beejax-roll"
+	base.sel = 0
+
+	next, _ := base.Update(keyRune('S'))
+	_, cmd := next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
+	cmd()
+	done := make(chan error, 2) // one answer per remote sleep
+	_, cmd = base.Update(remoteSleepMsg{name: "api", reason: "@beejax-roll", done: done})
+	cmd()
+	_, cmd = base.Update(remoteSleepMsg{name: "api", reason: "@other-roll", done: done})
+	cmd()
+	keep := deferEvent{Name: "beejax-roll", Since: "1000"}
+	if len(got) != 3 || got[0] != keep || got[1] != keep {
+		t.Fatalf("S, phone Sleep: events %+v, want since 1000 kept", got)
+	}
+	if got[2].Name != "other-roll" || got[2].Since == "1000" {
+		t.Errorf("new event %+v, want a fresh since", got[2])
 	}
 }

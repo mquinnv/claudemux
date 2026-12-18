@@ -100,15 +100,16 @@ var (
 		noteTmuxWrite()
 		return err
 	}
-	// swReadDeferLink reads a live session's current defer link, for a
-	// lobby `S` that rewords a linked blocker (the lobby's rows don't carry
-	// the link).
-	swReadDeferLink = func(target string) deferLink {
+	// swReadDeferMark reads a live session's current defer mark, for a
+	// lobby `D`/`S` (or the phone's Sleep) that keeps what the text does not
+	// change: a reworded linked blocker's link, a resubmitted event's
+	// set-time. The lobby's rows carry neither.
+	swReadDeferMark = func(target string) deferMark {
 		out, err := wakeTmuxOut("display-message", "-p", "-t", target, deferMarkFormat())
 		if err != nil {
-			return deferLink{}
+			return deferMark{}
 		}
-		return parseDeferMark(out).Link
+		return parseDeferMark(out)
 	}
 )
 

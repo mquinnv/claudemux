@@ -12,15 +12,39 @@ import (
 // See docs/superpowers/specs/2026-12-09-sleep-deferred-sessions-design.md,
 // "Keys" and "Waking".
 
+// lobbyDeferCmd is enter in the lobby's `d`/`D` prompt. An edit that
+// names an event keeps the set-time of the event the mark waits on now
+// (keepEventSince); the lobby's rows don't carry it, so it is read here, off
+// the Update loop.
+func lobbyDeferCmd(target, editValue, input, self string, rows []fleetRow, now time.Time) tea.Cmd {
+	if _, ok := eventInText(input); !ok || editValue == "" {
+		return deferSubmitCmd(target, editValue, input, self, rows, now, deferEvent{})
+	}
+	return func() tea.Msg {
+		if cmd := deferSubmitCmd(target, editValue, input, self, rows, now, swReadDeferMark(target).Event); cmd != nil {
+			return cmd()
+		}
+		return nil
+	}
+}
+
 // lobbySleepCmd is the lobby's sleep. An `S` edit whose text names no new
-// blocker keeps the session's current link (sleepLinkFor); the lobby's rows
-// don't carry it, so it is read here, off the Update loop.
+// blocker keeps the session's current link (sleepLinkFor), and one that
+// names the event it already waits on keeps that event's set-time
+// (keepEventSince); the lobby's rows carry neither, so the mark is read
+// here, off the Update loop.
 func lobbySleepCmd(sess swSession, reason string, typed deferLink, ev deferEvent, editValue string, wait bool) tea.Cmd {
-	if editValue == "" || typed.set() || ev.set() {
+	if editValue == "" || typed.set() {
 		return swSleepSessionCmd(sess, reason, typed, ev, wait)
 	}
 	return func() tea.Msg {
-		link := sleepLinkFor(editValue, typed, swReadDeferLink(swDeferTarget(sess)))
+		cur := swReadDeferMark(swDeferTarget(sess))
+		link := typed
+		if ev.set() {
+			ev = keepEventSince(ev, cur.Event)
+		} else {
+			link = sleepLinkFor(editValue, typed, cur.Link)
+		}
 		if cmd := swSleepSessionCmd(sess, reason, link, ev, wait); cmd != nil {
 			return cmd()
 		}

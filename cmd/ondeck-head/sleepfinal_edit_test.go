@@ -109,3 +109,28 @@ func TestRemoteEditSetsEvent(t *testing.T) {
 		t.Errorf("since = %q, want now", got.DeferEventSince)
 	}
 }
+
+// Re-entering the event a sleeper already waits on keeps its set-time, so an
+// emit since then is not lost; a different event gets a fresh one.
+func TestRewriteSleeperKeepsSinceOfSameEvent(t *testing.T) {
+	dir := useSleepDir(t)
+	m := swSleeperModel()
+	rec := m.sleepers["nap"]
+	rec.DeferReason, rec.DeferEvent, rec.DeferEventSince = "@beejax-roll", "beejax-roll", "1000"
+	m.sleepers["nap"] = rec
+	if err := writeSleepRecord(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.rewriteSleeper("nap", "@beejax-roll then clean up"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readSleepRecord(dir, "nap"); got.DeferEvent != "beejax-roll" || got.DeferEventSince != "1000" {
+		t.Errorf("same event: record event %q since %q, want since 1000 kept", got.DeferEvent, got.DeferEventSince)
+	}
+	if err := m.rewriteSleeper("nap", "@other-roll"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := readSleepRecord(dir, "nap"); got.DeferEvent != "other-roll" || got.DeferEventSince == "1000" {
+		t.Errorf("new event: record event %q since %q, want a fresh since", got.DeferEvent, got.DeferEventSince)
+	}
+}

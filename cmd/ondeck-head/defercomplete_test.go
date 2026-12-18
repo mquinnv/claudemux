@@ -142,12 +142,12 @@ func TestFleetFromSnapshot(t *testing.T) {
 func TestDeferSubmitCmdFresh(t *testing.T) {
 	writes := captureDeferWrites(t)
 	rows := completeRows()
-	got := runDeferCmd(t, writes, deferSubmitCmd("%1", "", "phenix ", "beejax", rows, time.Now()))
+	got := runDeferCmd(t, writes, deferSubmitCmd("%1", "", "phenix ", "beejax", rows, time.Now(), deferEvent{}))
 	want := deferLinkedArgs("%1", deferOnValue, "phenix ", deferLink{On: "phenix", Created: "100"})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("fresh linked = %v, want %v", got, want)
 	}
-	got = runDeferCmd(t, writes, deferSubmitCmd("%1", "", "CI", "beejax", rows, time.Now()))
+	got = runDeferCmd(t, writes, deferSubmitCmd("%1", "", "CI", "beejax", rows, time.Now(), deferEvent{}))
 	if want := deferLinkedArgs("%1", deferOnValue, "CI", deferLink{}); !reflect.DeepEqual(got, want) {
 		t.Errorf("fresh free text = %v, want %v", got, want)
 	}
@@ -158,7 +158,7 @@ func TestDeferSubmitCmdFresh(t *testing.T) {
 func TestDeferSubmitCmdEdit(t *testing.T) {
 	writes := captureDeferWrites(t)
 	rows := completeRows()
-	got := runDeferCmd(t, writes, deferSubmitCmd("%1", deferWaitValue, "waiting on phenix-2: ship it", "beejax", rows, time.Now()))
+	got := runDeferCmd(t, writes, deferSubmitCmd("%1", deferWaitValue, "waiting on phenix-2: ship it", "beejax", rows, time.Now(), deferEvent{}))
 	if want := append(deferReasonArgs("%1", "waiting on phenix-2: ship it"), unsetEventArgs("%1")...); !reflect.DeepEqual(got, want) {
 		t.Errorf("edit to free text = %v, want %v", got, want)
 	}
@@ -167,7 +167,7 @@ func TestDeferSubmitCmdEdit(t *testing.T) {
 			t.Errorf("free-text edit touched %s: %v", o, got)
 		}
 	}
-	got = runDeferCmd(t, writes, deferSubmitCmd("%1", deferWaitValue, "phenix-2", "beejax", rows, time.Now()))
+	got = runDeferCmd(t, writes, deferSubmitCmd("%1", deferWaitValue, "phenix-2", "beejax", rows, time.Now(), deferEvent{}))
 	want := deferLinkedArgs("%1", deferWaitValue, "phenix-2", deferLink{On: "phenix-2", Created: "200"})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("edit to a session = %v, want %v", got, want)
@@ -435,11 +435,11 @@ func TestDeferSubmitEvent(t *testing.T) {
 
 func TestDeferSubmitCmdEvent(t *testing.T) {
 	writes := captureDeferWrites(t)
-	got := strings.Join(runDeferCmd(t, writes, deferSubmitCmd("%1", "", "@beejax-roll", "beejax", completeRows(), time.Now())), " ")
+	got := strings.Join(runDeferCmd(t, writes, deferSubmitCmd("%1", "", "@beejax-roll", "beejax", completeRows(), time.Now(), deferEvent{})), " ")
 	if !strings.Contains(got, "@claudemux_defer_event beejax-roll") || !strings.Contains(got, "@claudemux_defer 1") {
 		t.Errorf("new event defer = %q", got)
 	}
-	got = strings.Join(runDeferCmd(t, writes, deferSubmitCmd("%1", deferWaitValue, "@beejax-roll", "beejax", completeRows(), time.Now())), " ")
+	got = strings.Join(runDeferCmd(t, writes, deferSubmitCmd("%1", deferWaitValue, "@beejax-roll", "beejax", completeRows(), time.Now(), deferEvent{})), " ")
 	if !strings.Contains(got, "@claudemux_defer "+deferWaitValue) {
 		t.Errorf("edit keeps value: %q", got)
 	}
@@ -447,7 +447,7 @@ func TestDeferSubmitCmdEvent(t *testing.T) {
 
 func TestDeferSubmitCmdEditDropsEvent(t *testing.T) {
 	writes := captureDeferWrites(t)
-	got := strings.Join(runDeferCmd(t, writes, deferSubmitCmd("%1", deferOnValue, "waiting on Ana", "beejax", completeRows(), time.Now())), " ")
+	got := strings.Join(runDeferCmd(t, writes, deferSubmitCmd("%1", deferOnValue, "waiting on Ana", "beejax", completeRows(), time.Now(), deferEvent{})), " ")
 	if !strings.Contains(got, "-u @claudemux_defer_event") {
 		t.Errorf("argv %q does not unset the event", got)
 	}
@@ -533,5 +533,55 @@ func TestDeferCandidatesNoSelfStillOffersEvents(t *testing.T) {
 	got := deferCandidates("", completeRows(), []string{"beejax-roll"})
 	if want := []string{"@beejax-roll"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("deferCandidates = %v, want %v", got, want)
+	}
+}
+
+// beejaxRollMark is a live defer on @beejax-roll set at 1000.
+var beejaxRollMark = deferMark{Raw: deferOnValue, Reason: "@beejax-roll",
+	Event: deferEvent{Name: "beejax-roll", Since: "1000"}}
+
+// `D` then enter on an unchanged event defer keeps its set-time: restamping
+// would lose an emit that landed but has not been acted on yet. A different
+// event gets a fresh one.
+func TestHeadDeferEditKeepsEventSince(t *testing.T) {
+	writes := captureDeferWrites(t)
+	var m tea.Model = headCompleteModel(beejaxRollMark)
+	m, _ = m.Update(keyRunes("D"))
+	_, cmd := m.Update(keyEnter)
+	want := deferEventArgs("%1", deferOnValue, "@beejax-roll", deferEvent{Name: "beejax-roll", Since: "1000"})
+	if got := runDeferCmd(t, writes, cmd); !reflect.DeepEqual(got, want) {
+		t.Errorf("unchanged resubmit wrote %v, want %v", got, want)
+	}
+	m, _ = tea.Model(headCompleteModel(beejaxRollMark)).Update(keyRunes("D"))
+	hm := m.(model)
+	hm.deferInput = "@other-roll"
+	_, cmd = hm.Update(keyEnter)
+	if got := strings.Join(runDeferCmd(t, writes, cmd), " "); strings.Contains(got, " 1000") || !strings.Contains(got, "other-roll") {
+		t.Errorf("new event wrote %q, want a fresh since", got)
+	}
+}
+
+// The lobby's `D` reads the live mark off the Update loop for the same rule.
+func TestLobbyDeferEditKeepsEventSince(t *testing.T) {
+	writes := captureDeferWrites(t)
+	old := swReadDeferMark
+	swReadDeferMark = func(string) deferMark { return beejaxRollMark }
+	defer func() { swReadDeferMark = old }()
+	base := lobbyCompleteModel()
+	base.snap.Sessions[1].Deferred = true
+	base.snap.Sessions[1].DeferReason = "@beejax-roll"
+
+	m, _ := tea.Model(base).Update(keyRunes("D"))
+	_, cmd := m.Update(keyEnter)
+	want := deferEventArgs("web:", deferOnValue, "@beejax-roll", deferEvent{Name: "beejax-roll", Since: "1000"})
+	if got := runDeferCmd(t, writes, cmd); !reflect.DeepEqual(got, want) {
+		t.Errorf("unchanged resubmit wrote %v, want %v", got, want)
+	}
+	m, _ = tea.Model(base).Update(keyRunes("D"))
+	sm := m.(swModel)
+	sm.deferInput = "@other-roll"
+	_, cmd = sm.Update(keyEnter)
+	if got := strings.Join(runDeferCmd(t, writes, cmd), " "); strings.Contains(got, " 1000") || !strings.Contains(got, "other-roll") {
+		t.Errorf("new event wrote %q, want a fresh since", got)
 	}
 }

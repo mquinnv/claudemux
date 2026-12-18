@@ -4063,7 +4063,7 @@ func (m model) deferPromptKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		input, editValue := m.deferInput, m.deferEditValue
 		m.closeDeferPrompt()
 		self, rows := m.deferScope()
-		cmd := deferSubmitCmd(m.selfPane, editValue, input, self, rows, time.Now())
+		cmd := deferSubmitCmd(m.selfPane, editValue, input, self, rows, time.Now(), m.currentEvent())
 		m.eventNote = newEventNote(m.events, input, self, rows)
 		return m, cmd
 	}
@@ -4101,6 +4101,7 @@ func (m model) sleepEnter() (model, tea.Cmd) {
 	}
 	self, rows := m.deferScope()
 	reason, link, ev := deferSubmit(m.deferInput, self, rows, time.Now())
+	ev = keepEventSince(ev, m.currentEvent())
 	if !ev.set() {
 		link = sleepLinkFor(m.deferEditValue, link, m.deferMark.Link)
 	}
@@ -4116,7 +4117,16 @@ func (m model) sleepEnter() (model, tea.Cmd) {
 		Context: int(m.contextPct),
 	}
 	rec := sleepRecordFor(m.sessionRecordFor(time.Now()), sess, m.paneSessionID(), reason, link, ev, wait, time.Now())
-	return m, sleepHeadCmd(rec, m.selfPane, m.workDir)
+	return m, headSleepCmd(rec, m.selfPane, m.workDir)
+}
+
+// currentEvent is the event this session's defer waits on now, none when
+// it is not deferred.
+func (m model) currentEvent() deferEvent {
+	if !isDeferValue(m.deferMark.Raw) {
+		return deferEvent{}
+	}
+	return m.deferMark.Event
 }
 
 // paneSessionID is the session id the claude pane's hook recorded, "" when

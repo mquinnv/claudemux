@@ -1627,7 +1627,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if note := newEventNote(m.events, input, name, rows); note != "" {
 					m.undeferNote = note
 				}
-				return m, deferSubmitCmd(target, editValue, input, name, rows, time.Now())
+				return m, lobbyDeferCmd(target, editValue, input, name, rows, time.Now())
 			default:
 				// An edit answers a refused sleep: the note goes until
 				// the next enter.

@@ -418,9 +418,11 @@ func (m *swModel) rewriteSleeper(name, input string) error {
 	}
 	rec = cur
 	reason, link, ev := deferSubmit(input, name, fleetFromSnapshot(m.snap.Sessions), time.Now())
+	ev = keepEventSince(ev, deferEvent{Name: rec.DeferEvent, Since: rec.DeferEventSince})
 	rec.DeferReason = sanitizeDeferReason(reason)
-	// New text with an event sets it (since now) and drops any link; text
-	// without one clears the event, as deferSubmitCmd's reworded edit does.
+	// New text with an event sets it (since now, unless it is the event the
+	// record already waits on) and drops any link; text without one clears
+	// the event, as deferSubmitCmd's reworded edit does.
 	rec.DeferEvent, rec.DeferEventSince = ev.Name, ev.Since
 	switch {
 	case ev.set():

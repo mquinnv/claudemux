@@ -151,15 +151,29 @@ func deferSubmit(input, self string, rows []fleetRow, now time.Time) (reason str
 	return input, deferLinkFor(sanitizeDeferReason(input), self, rows), deferEvent{}
 }
 
+// keepEventSince is ev, keeping cur's set-time when ev names the event cur
+// already waits on. S, D and the phone's Sleep all prefill the current
+// blocker, so enter on unchanged text must not restamp it: an emit that
+// landed but has not been acted on yet (inside the grace, or before a
+// sleeper's next look) would be lost. A different event is stamped afresh.
+func keepEventSince(ev, cur deferEvent) deferEvent {
+	if ev.set() && cur.set() && cur.Name == ev.Name {
+		ev.Since = cur.Since
+	}
+	return ev
+}
+
 // deferSubmitCmd is the write enter makes in either prompt. editValue is the
 // mark of the defer being edited (`D` on a deferred session), "" for a new
 // defer. A new defer is the user's "1", linked or not. An edit keeps the
 // mark's value; it relinks only when the text names a session or an event,
 // and otherwise rewrites the reason alone, because an edit that merely
 // reworded a linked blocker must not silently unlink it. That rewrite does
-// drop an event, which the reworded text no longer names.
-func deferSubmitCmd(target, editValue, input, self string, rows []fleetRow, now time.Time) tea.Cmd {
+// drop an event, which the reworded text no longer names. cur is the event
+// the mark waits on now: resubmitting it keeps its set-time (keepEventSince).
+func deferSubmitCmd(target, editValue, input, self string, rows []fleetRow, now time.Time, cur deferEvent) tea.Cmd {
 	reason, link, ev := deferSubmit(input, self, rows, now)
+	ev = keepEventSince(ev, cur)
 	value := editValue
 	if value == "" {
 		value = deferOnValue

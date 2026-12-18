@@ -35,6 +35,7 @@ var (
 	heartbeatDirFn   = sessionRecordDir
 	sleepNowFn       = time.Now
 	sleepTmuxTimeout = 2 * time.Second
+	headSleepCmd     = sleepHeadCmd
 )
 
 // sleepRecordFor builds the record from the session's heartbeat plus what the

@@ -15,13 +15,13 @@ import (
 func TestLobbyRemoteSleepKeepsLinkAndWait(t *testing.T) {
 	var gotLink deferLink
 	var gotWait bool
-	oldSleep, oldRead := swSleepSessionCmd, swReadDeferLink
+	oldSleep, oldRead := swSleepSessionCmd, swReadDeferMark
 	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
 		gotLink, gotWait = link, wait
 		return func() tea.Msg { return sleptMsg{name: sess.Name} }
 	}
-	swReadDeferLink = func(string) deferLink { return deferLink{On: "web", Created: "77"} }
-	defer func() { swSleepSessionCmd, swReadDeferLink = oldSleep, oldRead }()
+	swReadDeferMark = func(string) deferMark { return deferMark{Link: deferLink{On: "web", Created: "77"}} }
+	defer func() { swSleepSessionCmd, swReadDeferMark = oldSleep, oldRead }()
 	m := swTestModel()
 	m.snap.Sessions[0].Deferred, m.snap.Sessions[0].DeferWait, m.snap.Sessions[0].DeferReason = true, true, "web's deploy"
 	done := make(chan error, 1)

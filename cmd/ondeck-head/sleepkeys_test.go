@@ -132,3 +132,32 @@ func TestHeadSleepPromptEventHelp(t *testing.T) {
 		t.Errorf("after enter chip = %q, want the new-event hint", text)
 	}
 }
+
+// The head's `S` on an unchanged event defer keeps its set-time.
+func TestHeadSleepKeepsEventSince(t *testing.T) {
+	var recs []sleepRecord
+	old := headSleepCmd
+	headSleepCmd = func(rec sleepRecord, pane, workDir string) tea.Cmd {
+		recs = append(recs, rec)
+		return func() tea.Msg { return nil }
+	}
+	defer func() { headSleepCmd = old }()
+	for _, c := range []struct{ input, since string }{{"", "1000"}, {"@other-roll", ""}} {
+		hm := headCompleteModel(beejaxRollMark)
+		hm.state = State{Kind: StateIdle}
+		var m tea.Model = hm
+		m, _ = m.Update(keyRune('S'))
+		if c.input != "" {
+			sm := m.(model)
+			sm.deferInput = c.input
+			m = sm
+		}
+		m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	if len(recs) != 2 || recs[0].DeferEvent != "beejax-roll" || recs[0].DeferEventSince != "1000" {
+		t.Fatalf("records %+v, want the unchanged event's since 1000 kept", recs)
+	}
+	if recs[1].DeferEvent != "other-roll" || recs[1].DeferEventSince == "1000" {
+		t.Errorf("new event record since %q, want fresh", recs[1].DeferEventSince)
+	}
+}
