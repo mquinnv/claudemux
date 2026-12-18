@@ -3282,7 +3282,7 @@ const NEW_TIMEOUT_MS = 40000;
 // default is maxed. newAccountPicked: the user chose this open, so a reload
 // (unknown_dir) keeps their choice instead of the server's preselection.
 let newProjects = null, newRoots = [], newRootErrors = [], newBusy = '', newLoadError = '', newLoadSeq = 0, newKeepFilter = false;
-let newAccounts = [], newAccount = '', newDefaultMaxed = false, newAccountPicked = false;
+let newAccounts = [], newAccount = '', newDefaultMaxed = false, newLeastUsed = false, newAccountPicked = false;
 function closeNewSheet() { $('newSheet').classList.add('hidden'); }
 // The sheet covers the whole page, so a failure that renders setup or an
 // error page underneath must close it to be seen. A refused token (401) or
@@ -3300,7 +3300,7 @@ async function loadProjects() {
     const v = await api('/api/remote/projects');
     if (seq !== newLoadSeq) return;
     newProjects = v.projects || []; newRoots = v.roots || []; newRootErrors = v.root_errors || [];
-    newAccounts = v.accounts || []; newDefaultMaxed = !!v.default_maxed;
+    newAccounts = v.accounts || []; newDefaultMaxed = !!v.default_maxed; newLeastUsed = !!v.least_used;
     // A kept choice that is no longer configured falls back to the server's.
     if (!newAccountPicked || (newAccount && !newAccounts.some(a => a.name === newAccount))) {
       newAccount = v.account || ''; newAccountPicked = false;
@@ -3377,6 +3377,7 @@ function renderNewAccounts() {
   f.append(choice('', 'Project default', def ? 'default: ' + def.name : '', '', false));
   newAccounts.forEach(a => f.append(choice(a.name, a.name, acctUsage(a), a.color, a.maxed)));
   if (newDefaultMaxed) f.append(el('span', 'acct-note', '(default maxed)'));
+  if (newLeastUsed) f.append(el('span', 'acct-note', '(least used)'));
   host.replaceChildren(f);
 }
 function renderNewSheet() {

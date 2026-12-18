@@ -282,7 +282,7 @@ func TestSwNewPickerPreselectsWhenDefaultMaxed(t *testing.T) {
 	m.meters("alt").rateOK, m.meters("alt").rateLimits = true, maxed
 	m.meters("work").rateOK, m.meters("work").rateLimits = true, ok
 	m, _ = swPickPress(t, m, swRunes("n"))
-	if m.newPick.account != "work" || !m.newPick.defaultMaxed {
+	if m.newPick.account != "work" || m.newPick.why != preselectDefaultMaxed {
 		t.Fatalf("maxed default must preselect the first unmaxed account: %+v", m.newPick)
 	}
 	view := ansi.Strip(m.View())
@@ -312,13 +312,13 @@ func TestSwNewPickerPreselectsWhenDefaultMaxed(t *testing.T) {
 	m = swPickModel(t, swPickAccounts())
 	m.meters("home").rateOK = true
 	m.meters("home").rateLimits = RateLimits{FiveHour: Window{UsedPercent: 100, ResetsAt: now.Add(-time.Minute)}}
-	if m, _ = swPickPress(t, m, swRunes("n")); m.newPick.account != "" || m.newPick.defaultMaxed {
+	if m, _ = swPickPress(t, m, swRunes("n")); m.newPick.account != "" || m.newPick.why != preselectNone {
 		t.Errorf("a reset window is not maxed: %+v", m.newPick)
 	}
 
 	// Default not maxed, or its meters unknown: project default stays.
 	m = swPickModel(t, swPickAccounts())
-	if m, _ = swPickPress(t, m, swRunes("n")); m.newPick.account != "" || m.newPick.defaultMaxed {
+	if m, _ = swPickPress(t, m, swRunes("n")); m.newPick.account != "" || m.newPick.why != preselectNone {
 		t.Errorf("unknown default meters must not preselect: %+v", m.newPick)
 	}
 }
@@ -375,14 +375,14 @@ func TestPreselectAccount(t *testing.T) {
 		{"else first unknown", map[string]acctMeterState{"home": acctMaxed, "work": acctMaxed}, "alt", true},
 		{"all maxed", map[string]acctMeterState{"home": acctMaxed, "alt": acctMaxed, "work": acctMaxed}, "", true},
 	} {
-		got, maxed := preselectAccount(cc, func(n string) acctMeterState { return tc.states[n] })
-		if got != tc.want || maxed != tc.maxed {
+		got, why := preselectAccount(cc, func(n string) acctMeter { return acctMeter{State: tc.states[n]} })
+		if maxed := why == preselectDefaultMaxed; got != tc.want || maxed != tc.maxed {
 			t.Errorf("%s: got %q, %v; want %q, %v", tc.name, got, maxed, tc.want, tc.maxed)
 		}
 	}
 	single := ClaudeConfig{DefaultAccount: "home", Accounts: map[string]ClaudeAccount{"home": {}}}
-	if got, maxed := preselectAccount(single, func(string) acctMeterState { return acctMaxed }); got != "" || maxed {
-		t.Errorf("single account: got %q, %v; want no preselection", got, maxed)
+	if got, why := preselectAccount(single, func(string) acctMeter { return acctMeter{State: acctMaxed} }); got != "" || why != preselectNone {
+		t.Errorf("single account: got %q, %v; want no preselection", got, why)
 	}
 }
 

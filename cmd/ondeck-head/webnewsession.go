@@ -41,8 +41,9 @@ type remoteProject struct {
 // configured, so a single-account page shows no selector: Accounts is the
 // choices besides "project default", Account the one to start on ("" for
 // project default, omitted) and DefaultMaxed whether that preselection was
-// made because the default account is at its limit (preselectAccount, the
-// rule the lobby's picker uses).
+// made because the default account is at its limit and LeastUsed whether it
+// is the least-used account in claude.select: least_used mode
+// (preselectAccount, the rule the lobby's picker uses).
 type remoteProjectsView struct {
 	Roots        []string        `json:"roots"`
 	Projects     []remoteProject `json:"projects"`
@@ -50,6 +51,7 @@ type remoteProjectsView struct {
 	Accounts     []remoteAccount `json:"accounts,omitempty"`
 	Account      string          `json:"account,omitempty"`
 	DefaultMaxed bool            `json:"default_maxed,omitempty"`
+	LeastUsed    bool            `json:"least_used,omitempty"`
 }
 
 // remoteAccount is one account choice: its name, badge colour ("#rrggbb"),
@@ -72,17 +74,17 @@ type remoteAccount struct {
 // the phone shows the lobby's own meter reads instead of reading the caches
 // again. An account the lobby has not published (before its first poll)
 // counts as unknown. Nothing in single-account mode.
-func remoteAccountChoices(cc ClaudeConfig, facts []webAccountFacts, now time.Time) (accounts []remoteAccount, preselect string, defaultMaxed bool) {
+func remoteAccountChoices(cc ClaudeConfig, facts []webAccountFacts, now time.Time) (accounts []remoteAccount, preselect string, why preselectWhy) {
 	if !cc.Multi() {
-		return nil, "", false
+		return nil, "", preselectNone
 	}
 	byName := map[string]webAccountFacts{}
 	for _, f := range facts {
 		byName[f.Name] = f
 	}
-	state := func(n string) acctMeterState {
+	meter := func(n string) acctMeter {
 		f := byName[n]
-		return acctStateOf(f.RL, f.RLOK, now)
+		return acctMeterOf(f.RL, f.RLOK, now)
 	}
 	def := cc.Default()
 	for _, n := range cc.Names() {
@@ -91,12 +93,12 @@ func remoteAccountChoices(cc ClaudeConfig, facts []webAccountFacts, now time.Tim
 		if f.RLOK {
 			a.FiveHour = swWindowPct(f.RL.FiveHour, now)
 			a.Weekly = swWindowPct(f.RL.SevenDay, now)
-			a.Maxed = state(n) == acctMaxed
+			a.Maxed = meter(n).State == acctMaxed
 		}
 		accounts = append(accounts, a)
 	}
-	preselect, defaultMaxed = preselectAccount(cc, state)
-	return accounts, preselect, defaultMaxed
+	preselect, why = preselectAccount(cc, meter)
+	return accounts, preselect, why
 }
 
 // newSessionQueryRunes bounds a free-text launch query: a project name or a
@@ -222,7 +224,9 @@ func (r *webRemote) handleProjects(w http.ResponseWriter, req *http.Request) {
 		roots = append(roots, tildePath(d))
 	}
 	v := remoteProjectsView{Roots: roots, Projects: projects, RootErrors: rootErrors}
-	v.Accounts, v.Account, v.DefaultMaxed = remoteAccountChoices(r.claude, r.fleet.accountFacts(), time.Now())
+	var why preselectWhy
+	v.Accounts, v.Account, why = remoteAccountChoices(r.claude, r.fleet.accountFacts(), time.Now())
+	v.DefaultMaxed, v.LeastUsed = why == preselectDefaultMaxed, why == preselectLeastUsed
 	remoteJSON(w, v)
 }
 

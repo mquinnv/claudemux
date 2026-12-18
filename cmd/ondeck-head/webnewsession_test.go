@@ -991,6 +991,15 @@ func TestRemoteProjectsAccounts(t *testing.T) {
 		t.Errorf("preselect = %q, %v; want work, true", v.Account, v.DefaultMaxed)
 	}
 
+	// least_used mode: the lobby's published usage picks work (12%) over
+	// home (100%), and the response says why.
+	r.claude.Select = selectLeastUsed
+	v, _ = get()
+	if v.Account != "work" || !v.LeastUsed || v.DefaultMaxed {
+		t.Errorf("least_used: preselect = %q, least_used %v, default_maxed %v; want work, true, false", v.Account, v.LeastUsed, v.DefaultMaxed)
+	}
+	r.claude.Select = ""
+
 	// Before the lobby has published anything, accounts are listed with
 	// unknown meters and nothing is preselected.
 	r.fleet.publish(swSnapshot{}, RateLimits{}, false, nil, now)
@@ -1004,7 +1013,7 @@ func TestRemoteProjectsAccounts(t *testing.T) {
 // both kinds of launch (startNew adds it to whichever body it is given).
 func TestRemotePageNewSheetAccount(t *testing.T) {
 	page := string(webRemoteHTML)
-	for _, want := range []string{`id="newAcct"`, "v.accounts", "v.default_maxed", "{ account: newAccount }", "(default maxed)", "unknown_account"} {
+	for _, want := range []string{`id="newAcct"`, "v.accounts", "v.default_maxed", "{ account: newAccount }", "(default maxed)", "(least used)", "v.least_used", "unknown_account"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("webremote.html has no %s", want)
 		}

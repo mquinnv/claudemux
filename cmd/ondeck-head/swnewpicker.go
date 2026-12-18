@@ -36,9 +36,9 @@ type swNewPicker struct {
 	// so the launcher picks the project's claude_account or
 	// claude.default_account exactly as on the command line.
 	account string
-	// defaultMaxed records, at open, that the config's default account was
-	// at its limit (swAccountMaxed). It drives the "(default maxed)" note.
-	defaultMaxed bool
+	// why records, at open, why account was preselected (the default was
+	// maxed, or it is the least used). It drives the note after the account.
+	why preselectWhy
 	// accountsFocus is `N`'s first step: the account list has the keys
 	// until enter picks one. acctCursor indexes swNewPickChoices.
 	accountsFocus bool
@@ -109,47 +109,66 @@ func acctStateOf(rl RateLimits, ok bool, now time.Time) acctMeterState {
 	return acctFree
 }
 
+// preselectWhy says why a picker preselected what it did, for the note
+// beside the account line.
+type preselectWhy int
+
+const (
+	preselectNone         preselectWhy = iota // nothing worth a note
+	preselectDefaultMaxed                     // project mode: the default is maxed
+	preselectLeastUsed                        // least_used mode: not the default
+)
+
 // preselectAccount is the account a new-session picker starts on, shared by
 // the lobby's picker and the phone remote's so the two can't drift.
-// Normally "" (the project default). When cc's default account is maxed it is
-// the first other account (in cc.Names order) known not to be maxed, else
-// the first whose meters are unknown, else still "" — there is nothing
-// better to offer. maxed reports whether the default was maxed, for the
+// In least_used mode it is leastUsedAccount, with preselectLeastUsed when
+// that is not the default account.
+// In project mode it is normally "" (the project default). When cc's default
+// account is maxed it is the first other account (in cc.Names order) known
+// not to be maxed, else the first whose meters are unknown, else still "" --
+// there is nothing better to offer -- with preselectDefaultMaxed for the
 // "(default maxed)" note. Single-account configs never preselect: there is
 // no other account to move to.
-func preselectAccount(cc ClaudeConfig, state func(name string) acctMeterState) (account string, maxed bool) {
+func preselectAccount(cc ClaudeConfig, meter func(name string) acctMeter) (account string, why preselectWhy) {
 	if !cc.Multi() {
-		return "", false
+		return "", preselectNone
 	}
 	def := cc.Default()
-	if state(def) != acctMaxed {
-		return "", false
+	if cc.LeastUsed() {
+		best := leastUsedAccount(cc, meter)
+		if best != def {
+			return best, preselectLeastUsed
+		}
+		return best, preselectNone
+	}
+	if meter(def).State != acctMaxed {
+		return "", preselectNone
 	}
 	unknown := ""
 	for _, n := range cc.Names() {
 		if n == def {
 			continue
 		}
-		switch state(n) {
+		switch meter(n).State {
 		case acctFree:
-			return n, true
+			return n, preselectDefaultMaxed
 		case acctUnknown:
 			if unknown == "" {
 				unknown = n
 			}
 		}
 	}
-	return unknown, true
+	return unknown, preselectDefaultMaxed
 }
 
 // swPreselectAccount is preselectAccount over the lobby's own meters.
-func (m *swModel) swPreselectAccount(now time.Time) (account string, maxed bool) {
-	return preselectAccount(m.claude, func(n string) acctMeterState {
+func (m *swModel) swPreselectAccount(now time.Time) (account string, why preselectWhy) {
+	return preselectAccount(m.claude, func(n string) acctMeter {
 		a := m.meters(n)
 		if a == nil {
-			return acctUnknown
+			return acctMeter{}
 		}
-		return acctStateOf(a.rateLimits, a.rateOK, now)
+		return acctMeterOf(a.rateLimits, a.rateOK, now)
 	})
 }
 
@@ -162,7 +181,7 @@ func (m *swModel) openNewPicker(accountsFirst bool, now time.Time) {
 	m.createErr = ""
 	m.createErrReopen = false
 	p := swNewPicker{projects: listRemoteProjects(m.projectDirs)}
-	p.account, p.defaultMaxed = m.swPreselectAccount(now)
+	p.account, p.why = m.swPreselectAccount(now)
 	if accountsFirst && m.claude.Multi() {
 		p.accountsFocus = true
 		// Start on the preselection, so enter alone takes the suggestion.
@@ -323,8 +342,11 @@ func (m swModel) newPickAccountLine(now time.Time) string {
 		return ""
 	}
 	line := "account: " + m.accountChoiceText(m.newPick.account, now)
-	if m.newPick.defaultMaxed {
+	switch m.newPick.why {
+	case preselectDefaultMaxed:
 		line += swWaitStyle.Render("  (default maxed)")
+	case preselectLeastUsed:
+		line += swWaitStyle.Render("  (least used)")
 	}
 	return line
 }
