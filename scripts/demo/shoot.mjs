@@ -118,6 +118,23 @@ const shots = {
     await waitForPane('=switchboard:', 'Do you want to proceed?');
     await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'lobby.png');
   },
+  // The same lobby packed to one line a session with c. Toggled back after,
+  // so the shots that follow (and the saved setting) see the full list.
+  async lobbyCompact(browser) {
+    await waitForPane('=switchboard:', 'deferred');
+    tmux('send-keys', '-t', '=switchboard:', 'j');
+    await sleep(400);
+    tmux('send-keys', '-t', '=switchboard:', 'k');
+    await waitForPane('=switchboard:', 'Do you want to proceed?');
+    tmux('send-keys', '-t', '=switchboard:', 'c');
+    try {
+      await sleep(800);
+      await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'lobby-compact.png');
+    } finally {
+      tmux('send-keys', '-t', '=switchboard:', 'c');
+      await sleep(400);
+    }
+  },
   // A session's window: the head on top of its claude and shell panes.
   async head(browser) {
     await waitForPane('=billing-service:.0', 'topic');

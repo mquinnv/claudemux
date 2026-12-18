@@ -60,6 +60,7 @@ All names, projects, PRs and accounts live in `fleet.mjs`.
 | File | What it shows |
 |---|---|
 | `lobby.png` | The switchboard: fleet, account meters, preview |
+| `lobby-compact.png` | The same lobby packed to one line a session (`c`) |
 | `session-head.png` | A session window: head, `claude`, shell |
 | `new-session-picker.png` | `n` in the lobby with the default account maxed |
 | `reopen-picker.png` | `u` in the lobby: recently closed sessions |
