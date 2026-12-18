@@ -1075,3 +1075,91 @@ func TestConductorParkedDispatchesClosingFirst(t *testing.T) {
 		t.Fatalf("act = %+v ok=%v", act, ok)
 	}
 }
+
+// backFleet is the switcher-back scenario: a handed back, the conductor
+// carried the user on to b, and c waits behind b.
+func backFleet(at string, a swSession) swSnapshot {
+	return snapAt(at, a, waiting("b", 200), waiting("c", 300))
+}
+
+// escortedOnFromA steps a fresh conductor to "escorting b, having just left a".
+func escortedOnFromA(t *testing.T, now time.Time) conductor {
+	t.Helper()
+	c := newConductor()
+	if act, ok := c.step(backFleet("switchboard", waiting("a", 100)), now); !ok || act.Target != "a" {
+		t.Fatalf("dispatch: act %+v ok %v, want a", act, ok)
+	}
+	if act, ok := c.step(backFleet("a", busy("a")), now); !ok || act.Target != "b" {
+		t.Fatalf("hand-back: act %+v ok %v, want b", act, ok)
+	}
+	return c
+}
+
+// Going back from the switcher is not walking away: b keeps its place, so
+// once a is handed back again the conductor carries the user to b, not c.
+func TestConductorBackKeepsEscorteePlace(t *testing.T) {
+	now := time.Unix(1_754_700_000, 0)
+	c := escortedOnFromA(t, now)
+	c.noteBack("b", now)
+	if _, ok := c.step(backFleet("a", busy("a")), now); ok {
+		t.Fatal("the back tick itself must not switch")
+	}
+	if _, ok := c.snoozed["b"]; ok {
+		t.Fatal("going back must not snooze b")
+	}
+	if c.phase != swPaused || c.backFrom != "" {
+		t.Fatalf("phase %v backFrom %q, want paused and the note consumed", c.phase, c.backFrom)
+	}
+	// Paused on a busy a: nothing happens until a waits and is handed back.
+	for i := 0; i < 3; i++ {
+		if act, ok := c.step(backFleet("a", busy("a")), now); ok {
+			t.Fatalf("busy a, tick %d: act %+v, want no action", i, act)
+		}
+	}
+	if act, ok := c.step(backFleet("a", waiting("a", 400)), now); ok {
+		t.Fatalf("a waiting: act %+v, want no action", act)
+	}
+	act, ok := c.step(backFleet("a", busy("a")), now)
+	if !ok || act.Target != "b" {
+		t.Errorf("a handed back: act %+v ok %v, want b, still first in line", act, ok)
+	}
+}
+
+// Back on a, then to the lobby by hand: b is still first.
+func TestConductorBackThenLobbyResumesEscortee(t *testing.T) {
+	now := time.Unix(1_754_700_000, 0)
+	c := escortedOnFromA(t, now)
+	c.noteBack("b", now)
+	c.step(backFleet("a", busy("a")), now)
+	if _, ok := c.step(backFleet("switchboard", busy("a")), now); ok {
+		t.Fatal("the lobby-arrival tick must not switch")
+	}
+	act, ok := c.step(backFleet("switchboard", busy("a")), now)
+	if !ok || act.Target != "b" {
+		t.Errorf("act %+v ok %v, want b", act, ok)
+	}
+}
+
+// Only a fresh note for the escortee itself spares it: a stale one, one
+// naming another session, or none at all is an ordinary walk-away.
+func TestConductorBackNoteMustBeFreshAndMatch(t *testing.T) {
+	now := time.Unix(1_754_700_000, 0)
+	for _, tc := range []struct {
+		name string
+		note func(c *conductor)
+	}{
+		{"no note", func(*conductor) {}},
+		{"stale", func(c *conductor) { c.noteBack("b", now.Add(-conductStaleAfter)) }},
+		{"other session", func(c *conductor) { c.noteBack("c", now) }},
+	} {
+		c := escortedOnFromA(t, now)
+		tc.note(&c)
+		c.step(backFleet("a", busy("a")), now)
+		if _, ok := c.snoozed["b"]; !ok {
+			t.Errorf("%s: walking away must still snooze b", tc.name)
+		}
+		if c.backFrom != "" {
+			t.Errorf("%s: backFrom %q, want the note cleared", tc.name, c.backFrom)
+		}
+	}
+}

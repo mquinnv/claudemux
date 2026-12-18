@@ -33,8 +33,8 @@ func TestSwitcherContentWidthFollowsWidestRow(t *testing.T) {
 	rows[1].Topic = strings.Repeat("x", 90)
 	long := newTestSwitcher(rows, "a", nil)
 	sw, lw := switcherContentWidth(short), switcherContentWidth(long)
-	if sw != lipgloss.Width(switcherHeader) {
-		t.Errorf("short rows: content width %d, want the header's %d", sw, lipgloss.Width(switcherHeader))
+	if sw != lipgloss.Width(short.header()) {
+		t.Errorf("short rows: content width %d, want the header's %d", sw, lipgloss.Width(short.header()))
 	}
 	if lw <= 90 {
 		t.Errorf("content width %d does not hold a 90-column topic", lw)

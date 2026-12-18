@@ -2421,3 +2421,33 @@ func TestLobbyRowShowsEventGlyph(t *testing.T) {
 		}
 	}
 }
+
+// ⌫ and forward-delete in the lobby are esc: back to the last session.
+func TestSwModelBackspaceReturnsToLastSession(t *testing.T) {
+	for _, k := range []tea.KeyMsg{{Type: tea.KeyBackspace}, {Type: tea.KeyDelete}} {
+		m := swTestModel()
+		if _, cmd := m.Update(k); cmd == nil {
+			t.Errorf("%v with a client must produce a switch-back cmd", k)
+		}
+		m.cond.client = ""
+		m.snap.Clients = map[string]string{}
+		if _, cmd := m.Update(k); cmd != nil {
+			t.Errorf("%v without a client must be a no-op", k)
+		}
+	}
+}
+
+// The find prompt still owns backspace: it edits the query.
+func TestSwModelBackspaceInFindEdits(t *testing.T) {
+	m := swTestModel()
+	m = swKeyRunes(m, "/")
+	m = swKeyRunes(m, "ap")
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	m = next.(swModel)
+	if !m.finding {
+		t.Fatal("backspace in find must not leave the lobby")
+	}
+	if m.findInput != "a" {
+		t.Errorf("findInput = %q, want a", m.findInput)
+	}
+}

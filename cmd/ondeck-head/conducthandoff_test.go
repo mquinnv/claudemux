@@ -101,7 +101,10 @@ func TestConductHandoffMissing(t *testing.T) {
 func TestConductorFieldsAreAccountedForInHandoff(t *testing.T) {
 	// carried: phase, client, escortee, snoozed, pausedCur, pausedCurWaiting,
 	// pausedHandedBack, pausedCurDeferred.
-	const accountedFor = 8
+	// not carried: backFrom, backAt. The note lives conductStaleAfter, and
+	// the replacement lobby starts with no already-noted marker, so a
+	// request still fresh is noted again on its first poll.
+	const accountedFor = 10
 	if got := reflect.TypeOf(conductor{}).NumField(); got != accountedFor {
 		t.Fatalf("conductor has %d fields, the handoff accounts for %d — decide whether the new field belongs in writeConductHandoff/readConductHandoff (and in this count) before changing this number", got, accountedFor)
 	}

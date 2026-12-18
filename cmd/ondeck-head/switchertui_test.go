@@ -328,3 +328,76 @@ func TestSwitcherKeysOnEmptyFilteredList(t *testing.T) {
 		t.Fatal("switched on an empty list")
 	}
 }
+
+// ⌫ (and forward-delete) go straight back to the previous session — the
+// first row after the current one in last-attached order — whatever the
+// cursor or a typed filter says, naming the session being left.
+func TestSwitcherBackKey(t *testing.T) {
+	type call struct{ client, left, target string }
+	for _, key := range []tea.KeyMsg{{Type: tea.KeyBackspace}, {Type: tea.KeyDelete}} {
+		m := newTestSwitcher(swRows("c", "a", "b"), "c", nil)
+		var calls []call
+		m.backFn = func(client, left, target string) error {
+			calls = append(calls, call{client, left, target})
+			return nil
+		}
+		m = m.move(1) // cursor on b: the target is still a
+		_, cmd := swKey(m, key)
+		if !isQuit(cmd) {
+			t.Errorf("%v: back must close the popup", key)
+		}
+		if len(calls) != 1 || calls[0] != (call{"c1", "c", "a"}) {
+			t.Errorf("%v: backFn calls = %+v, want one (c1, c, a)", key, calls)
+		}
+	}
+
+	// A filter typed and committed (not editing) does not narrow the target.
+	var target string
+	m := newTestSwitcher(swRows("c", "a", "b"), "c", nil)
+	m.backFn = func(_, _, tgt string) error { target = tgt; return nil }
+	m.filter = "b"
+	m = m.reselect("")
+	if _, cmd := swKey(m, tea.KeyMsg{Type: tea.KeyBackspace}); !isQuit(cmd) || target != "a" {
+		t.Errorf("with filter %q: target %q quit %v, want a", m.filter, target, isQuit(cmd))
+	}
+}
+
+func TestSwitcherBackKeyWhileFilteringEdits(t *testing.T) {
+	m := newTestSwitcher(swRows("c", "a", "b"), "c", nil)
+	m.backFn = func(string, string, string) error { t.Error("⌫ while filtering must edit, not go back"); return nil }
+	m, _ = swRune(m, "/")
+	m, _ = swRune(m, "a")
+	m, _ = swRune(m, "b")
+	m, cmd := swKey(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.filter != "a" || isQuit(cmd) {
+		t.Errorf("filter = %q quit %v, want a and open", m.filter, isQuit(cmd))
+	}
+}
+
+func TestSwitcherBackKeyNoOtherSession(t *testing.T) {
+	m := newTestSwitcher(swRows("c"), "c", nil)
+	m.backFn = func(string, string, string) error { t.Error("no other session: back must be a no-op"); return nil }
+	if _, cmd := swKey(m, tea.KeyMsg{Type: tea.KeyBackspace}); isQuit(cmd) {
+		t.Error("no other session: the popup must stay open")
+	}
+	if strings.Contains(m.View(), "back to") {
+		t.Errorf("no target, but the header offers one: %q", m.View())
+	}
+}
+
+func TestSwitcherBackKeyError(t *testing.T) {
+	m := newTestSwitcher(swRows("c", "a"), "c", nil)
+	m.backFn = func(string, string, string) error { return errors.New("no such session") }
+	m, cmd := swKey(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	if isQuit(cmd) || !strings.Contains(m.View(), "no such session") {
+		t.Errorf("failed back: quit %v, view %q", isQuit(cmd), m.View())
+	}
+}
+
+func TestSwitcherHeaderNamesBackTarget(t *testing.T) {
+	m := newTestSwitcher(swRows("c", "a", "b"), "c", nil)
+	head := strings.SplitN(m.View(), "\n", 2)[0]
+	if !strings.Contains(head, "⌫ back to a") {
+		t.Errorf("header %q, want it to name the back target", head)
+	}
+}

@@ -19,7 +19,7 @@ import (
 // chosen for what a failure may cost:
 //   - the heartbeat first, so a poll that reads nothing still writes it;
 //   - the globals next, so a head's request, the switcher's hold and its
-//     new-session request survive a failed listing (see
+//     new-session and back requests survive a failed listing (see
 //     swSnapshotMsg.conductReq);
 //   - the listings, then an end marker: without it the listings are not
 //     trusted, and the lobby keeps the fleet it has;
@@ -33,6 +33,7 @@ const (
 	lobbyTagRequest  = "R\t"
 	lobbyTagSwitcher = "H\t"
 	lobbyTagNew      = "N\t"
+	lobbyTagBack     = "B\t"
 	lobbyTagSession  = "S\t"
 	lobbyTagPane     = "P\t"
 	lobbyTagClient   = "K\t"
@@ -56,6 +57,7 @@ func lobbyPollArgs(selfPane, heartbeat string) []string {
 		"list-sessions", "-F", lobbyTagRequest + "#{" + conductRequestOption + "}", ";",
 		"list-sessions", "-F", lobbyTagSwitcher + "#{" + switcherOption + "}", ";",
 		"list-sessions", "-F", lobbyTagNew + "#{" + newRequestOption + "}", ";",
+		"list-sessions", "-F", lobbyTagBack + "#{" + backRequestOption + "}", ";",
 		"list-sessions", "-F", lobbyTagSession + swSessionListFormat, ";",
 		"list-panes", "-a", "-F", lobbyTagPane + swPaneListFormat, ";",
 		"list-clients", "-F", lobbyTagClient + swClientListFormat, ";",
@@ -71,15 +73,15 @@ func lobbyPollArgs(selfPane, heartbeat string) []string {
 // (any tagged line means the command before it ran); listed is whether every
 // listing ran.
 type lobbyPoll struct {
-	conductReq, switcherHold, newReq, theme string
-	sessOut, paneOut, clientOut             string
-	beat, listed                            bool
+	conductReq, switcherHold, newReq, backReq, theme string
+	sessOut, paneOut, clientOut                      string
+	beat, listed                                     bool
 }
 
 func parseLobbyPoll(out string) lobbyPoll {
 	var p lobbyPoll
 	var sess, panes, clients strings.Builder
-	seenReq, seenHold, seenNew := false, false, false
+	seenReq, seenHold, seenNew, seenBack := false, false, false, false
 	for _, line := range strings.Split(out, "\n") {
 		switch {
 		case strings.HasPrefix(line, lobbyTagRequest):
@@ -93,6 +95,10 @@ func parseLobbyPoll(out string) lobbyPoll {
 		case strings.HasPrefix(line, lobbyTagNew):
 			if !seenNew {
 				p.newReq, seenNew = strings.TrimSpace(strings.TrimPrefix(line, lobbyTagNew)), true
+			}
+		case strings.HasPrefix(line, lobbyTagBack):
+			if !seenBack {
+				p.backReq, seenBack = strings.TrimSpace(strings.TrimPrefix(line, lobbyTagBack)), true
 			}
 		case strings.HasPrefix(line, lobbyTagSession):
 			sess.WriteString(strings.TrimPrefix(line, lobbyTagSession) + "\n")

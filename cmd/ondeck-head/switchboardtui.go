@@ -168,6 +168,9 @@ type swSnapshotMsg struct {
 	// newReq is the raw @claudemux_new_request value — the switcher
 	// popup's `n` asking the lobby to open its new-session picker.
 	newReq string
+	// backReq is the raw @claudemux_back_request value — the switcher
+	// popup's ⌫ naming the session it went back from.
+	backReq string
 	// theme is the lobby's client's #{client_theme} ("light", "dark", or ""
 	// when tmux cannot tell), read every poll so a system appearance switch
 	// reaches the adaptive colours without a restart (see swApplyTheme).
@@ -386,6 +389,9 @@ type swModel struct {
 	// newReq is the last popup new-session request this lobby applied, the
 	// already-applied marker, as conductReq is for a head's space.
 	newReq string
+	// backReq is the last popup back request this lobby noted, the same kind
+	// of marker.
+	backReq string
 	// standby stops all conducting (space toggles it): the lobby keeps
 	// showing live states but the conductor is never stepped, so the user
 	// can sit and look at the fleet without being dispatched.
@@ -979,7 +985,7 @@ func swPollCmd(selfPane string, rlPaths map[string]string, mode string) tea.Cmd 
 		// still lands on a poll whose fleet listing fails — see
 		// swSnapshotMsg.conductReq.
 		msg := swSnapshotMsg{at: at, rl: rls, rlErr: rlErrs, conductReq: p.conductReq,
-			switcherHold: p.switcherHold, newReq: p.newReq, theme: p.theme, beat: p.beat, beatMode: mode}
+			switcherHold: p.switcherHold, newReq: p.newReq, backReq: p.backReq, theme: p.theme, beat: p.beat, beatMode: mode}
 		if !p.listed {
 			if err == nil {
 				err = errors.New("tmux listing incomplete")
@@ -1318,6 +1324,14 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if tok, accountsFirst, ok := parseNewRequest(msg.newReq, msg.at); ok && tok != m.newReq {
 			m.newReq = tok
 			m.openRequestedPicker(accountsFirst, msg.at)
+		}
+		// Also before the conductor steps: the popup publishes the request
+		// before it switches, so the poll that first sees the client off its
+		// escortee already carries the reason, and the walk-away branch can
+		// spare the session the user went back from.
+		if tok, left, ok := parseBackRequest(msg.backReq, msg.at); ok && tok != m.backReq {
+			m.backReq = tok
+			m.cond.noteBack(left, msg.at)
 		}
 		// The conduct-mode heartbeat goes out on every poll, tmux error or
 		// not: the heads' staleness window (conductStaleAfter) is sized
@@ -1861,10 +1875,12 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.sel < len(m.snap.Sessions) && m.cond.client != "" {
 				return m, swSwitchCmd(m.cond.client, m.snap.Sessions[m.sel].Name, nil)
 			}
-		case "esc":
+		case "esc", "backspace", "delete":
 			// Back out of the lobby to wherever the client came from. Same
 			// conductor story as enter: the client moves, the next poll sees
-			// it, and the conductor pauses.
+			// it, and the conductor pauses. ⌫ (the Mac's delete key) and
+			// forward-delete do the same, as they go back in the switcher
+			// popup; the modal prompts above have already taken theirs.
 			if m.cond.client != "" {
 				return m, swSwitchLastCmd(m.cond.client)
 			}

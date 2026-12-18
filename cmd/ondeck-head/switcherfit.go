@@ -35,7 +35,7 @@ const (
 // unselected and untruncated: the header and every row.
 func switcherContentWidth(m switcherModel) int {
 	const wide = 1 << 12
-	w := lipgloss.Width(switcherHeader)
+	w := lipgloss.Width(m.header())
 	now := m.now()
 	cols := m.columns(now, wide)
 	for i, s := range m.rows() {

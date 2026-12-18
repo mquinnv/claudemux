@@ -41,6 +41,10 @@ type switcherModel struct {
 	// newFn is `n`/`N`: ask the lobby for its new-session picker and go
 	// there (switcherNewSession).
 	newFn func(client string, accountsFirst bool) error
+	// backFn is ⌫: go back to the previous session, telling the lobby which
+	// session is being left so its conductor does not snooze it
+	// (switcherBack).
+	backFn func(client, left, target string) error
 }
 
 type switcherSnapMsg struct {
@@ -56,7 +60,7 @@ func newSwitcherModel(client string, fn func(client, target string) error) switc
 	if fn == nil {
 		fn = switcherSwitch
 	}
-	return switcherModel{client: client, now: time.Now, switchFn: fn, newFn: switcherNewSession, last: map[string]int64{}}
+	return switcherModel{client: client, now: time.Now, switchFn: fn, newFn: switcherNewSession, backFn: switcherBack, last: map[string]int64{}}
 }
 
 // rows is the filtered, visible list.
@@ -76,6 +80,20 @@ func (m switcherModel) applySnapshot(sessions []swSession, last map[string]int64
 	m.loaded = true
 	m.pollErr = ""
 	return m, nil
+}
+
+// backTarget is where ⌫ goes: the session the client was on before this
+// one, which is the first row after the current one in last-attached order
+// (the lobby is never a row). It reads the unfiltered list, so a filter
+// narrows what the user sees but never where "back" is. "" when there is no
+// other session.
+func (m switcherModel) backTarget() string {
+	for _, s := range m.all {
+		if s.Name != m.cur {
+			return s.Name
+		}
+	}
+	return ""
 }
 
 // selectedName is the highlighted row's session, or "" when none is.
@@ -206,6 +224,19 @@ func (m switcherModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, tea.Quit
+	case "backspace", "delete":
+		// The Mac's delete key sends backspace; forward-delete is the same
+		// gesture on keyboards that have one. While filtering, the branch
+		// above owns backspace and it edits the filter.
+		target := m.backTarget()
+		if target == "" {
+			return m, nil
+		}
+		if err := m.backFn(m.client, m.cur, target); err != nil {
+			m.errLine = err.Error()
+			return m, nil
+		}
+		return m, tea.Quit
 	}
 	return m, nil
 }
@@ -215,12 +246,22 @@ var swFaint = lipgloss.NewStyle().Faint(true)
 // switcherHeader is the popup's first line.
 const switcherHeader = "Switch session — enter go · / filter · n new · esc cancel"
 
+// header is the popup's first line as drawn: switcherHeader, then where ⌫
+// goes when it goes anywhere, so the key says what it will do before it is
+// pressed.
+func (m switcherModel) header() string {
+	if t := m.backTarget(); t != "" {
+		return switcherHeader + " · ⌫ back to " + t
+	}
+	return switcherHeader
+}
+
 func (m switcherModel) View() string {
 	w := m.width
 	if w <= 0 {
 		w = 80
 	}
-	head := []string{swFaint.Render(ansi.Truncate(switcherHeader, w, "…"))}
+	head := []string{swFaint.Render(ansi.Truncate(m.header(), w, "…"))}
 	if m.filtering || m.filter != "" {
 		head = append(head, ansi.Truncate("/"+m.filter, w, "…"))
 	}

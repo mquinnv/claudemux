@@ -158,8 +158,14 @@ func TestSwitcherPRColumnYieldsWhenNarrow(t *testing.T) {
 
 // The popup is sized to hold the PR column.
 func TestSwitcherContentWidthHoldsPRs(t *testing.T) {
-	with := newTestSwitcher(swPRRows(), "billing-service", nil)
-	rows := swPRRows()
+	// A topic long enough that the rows, not the header (which names the
+	// back target), decide the width either way.
+	long := func(rows []swSession) []swSession {
+		rows[0].Topic = strings.Repeat("x", 80)
+		return rows
+	}
+	with := newTestSwitcher(long(swPRRows()), "billing-service", nil)
+	rows := long(swPRRows())
 	for i := range rows {
 		rows[i].PRNumber = 0
 	}
