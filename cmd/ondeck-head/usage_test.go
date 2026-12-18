@@ -262,7 +262,7 @@ func TestRefreshUsageCacheIsSingleFlight(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		go func() {
 			defer signalDone(done)
-			_, _ = refreshUsageCache(context.Background(), path, bin, "", now)
+			_, _ = refreshUsageCache(context.Background(), path, "", bin, "", now)
 		}()
 	}
 	for i := 0; i < 5; i++ {
@@ -331,7 +331,7 @@ func TestRefreshUsageCacheBacksOffAfterFailure(t *testing.T) {
 	bin := countingClaude(t, counter, "", 1)
 
 	now := time.Now()
-	if _, err := refreshUsageCache(context.Background(), path, bin, "", now); err == nil {
+	if _, err := refreshUsageCache(context.Background(), path, "", bin, "", now); err == nil {
 		t.Fatal("refreshUsageCache returned nil error for a failing fetch, want an error")
 	}
 	if n := spawnCount(t, counter); n != 1 {
@@ -341,7 +341,7 @@ func TestRefreshUsageCacheBacksOffAfterFailure(t *testing.T) {
 	// Every later attempt inside the window — this process's next tick, and
 	// any other pane's — must not spawn.
 	for _, after := range []time.Duration{time.Minute, 5 * time.Minute, usageTTL - time.Second} {
-		if _, err := refreshUsageCache(context.Background(), path, bin, "", now.Add(after)); err != nil {
+		if _, err := refreshUsageCache(context.Background(), path, "", bin, "", now.Add(after)); err != nil {
 			t.Errorf("refreshUsageCache at +%s returned %v, want the backoff reported as a plain cache read", after, err)
 		}
 		if n := spawnCount(t, counter); n != 1 {
@@ -350,7 +350,7 @@ func TestRefreshUsageCacheBacksOffAfterFailure(t *testing.T) {
 	}
 
 	// Past the window it tries again — the backoff is a delay, not a latch.
-	if _, err := refreshUsageCache(context.Background(), path, bin, "", now.Add(usageTTL+time.Minute)); err == nil {
+	if _, err := refreshUsageCache(context.Background(), path, "", bin, "", now.Add(usageTTL+time.Minute)); err == nil {
 		t.Error("refreshUsageCache past the backoff window returned nil error, want the failing fetch's error")
 	}
 	if n := spawnCount(t, counter); n != 2 {
@@ -375,7 +375,7 @@ func TestRefreshUsageCacheFailureKeepsGoodCache(t *testing.T) {
 	}
 
 	bin := countingClaude(t, counter, "", 1)
-	if _, err := refreshUsageCache(context.Background(), path, bin, "", now); err == nil {
+	if _, err := refreshUsageCache(context.Background(), path, "", bin, "", now); err == nil {
 		t.Fatal("want an error from the failing fetch")
 	}
 	got, _ := readUsageCache(path, now)
@@ -385,7 +385,7 @@ func TestRefreshUsageCacheFailureKeepsGoodCache(t *testing.T) {
 
 	// And during the backoff the stored rows are what callers get back, so a
 	// pane that restarts mid-outage still shows them.
-	served, err := refreshUsageCache(context.Background(), path, bin, "", now.Add(time.Minute))
+	served, err := refreshUsageCache(context.Background(), path, "", bin, "", now.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("refreshUsageCache inside the backoff = %v, want nil", err)
 	}
@@ -405,7 +405,7 @@ func TestRefreshUsageCacheSuccessClearsBackoff(t *testing.T) {
 	counter := filepath.Join(dir, "spawns")
 	now := time.Now()
 
-	if _, err := refreshUsageCache(context.Background(), path, countingClaude(t, counter, "", 1), "", now); err == nil {
+	if _, err := refreshUsageCache(context.Background(), path, "", countingClaude(t, counter, "", 1), "", now); err == nil {
 		t.Fatal("want an error from the failing fetch")
 	}
 	if !usageBackoffActive(path, now.Add(time.Minute)) {
@@ -413,7 +413,7 @@ func TestRefreshUsageCacheSuccessClearsBackoff(t *testing.T) {
 	}
 
 	good := countingClaude(t, counter, fixture(t, "get_usage_response.json"), 0)
-	if _, err := refreshUsageCache(context.Background(), path, good, "", now.Add(usageTTL+time.Minute)); err != nil {
+	if _, err := refreshUsageCache(context.Background(), path, "", good, "", now.Add(usageTTL+time.Minute)); err != nil {
 		t.Fatalf("refreshUsageCache after the window: %v", err)
 	}
 	if usageBackoffActive(path, now.Add(usageTTL+time.Minute)) {
@@ -462,7 +462,7 @@ func TestRefreshUsageCacheKeepsSharedRowsWhenUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := refreshUsageCache(context.Background(), path, unavailableClaude(t, counter), "", now)
+	got, err := refreshUsageCache(context.Background(), path, "", unavailableClaude(t, counter), "", now)
 	if err != nil {
 		t.Fatalf("refreshUsageCache: %v", err)
 	}
@@ -495,7 +495,7 @@ func TestRefreshUsageCacheUnavailableArmsNoBackoff(t *testing.T) {
 	counter := filepath.Join(dir, "spawns")
 	now := time.Now()
 
-	if _, err := refreshUsageCache(context.Background(), path, unavailableClaude(t, counter), "", now); err != nil {
+	if _, err := refreshUsageCache(context.Background(), path, "", unavailableClaude(t, counter), "", now); err != nil {
 		t.Fatalf("refreshUsageCache: %v", err)
 	}
 	if usageBackoffActive(path, now.Add(time.Second)) {
@@ -503,7 +503,7 @@ func TestRefreshUsageCacheUnavailableArmsNoBackoff(t *testing.T) {
 	}
 
 	good := countingClaude(t, counter, fixture(t, "get_usage_response.json"), 0)
-	got, err := refreshUsageCache(context.Background(), path, good, "", now.Add(time.Second))
+	got, err := refreshUsageCache(context.Background(), path, "", good, "", now.Add(time.Second))
 	if err != nil {
 		t.Fatalf("refreshUsageCache from a subscriber pane: %v", err)
 	}
@@ -556,7 +556,7 @@ func TestUsageWindowsAgreeAcrossABackwardClockJump(t *testing.T) {
 	// the real clock: nothing may spawn while a future-stamped cache is inside
 	// the window.
 	t.Setenv("CLAUDEMUX_CLAUDE_BIN", countingClaude(t, counter, fixture(t, "get_usage_response.json"), 0))
-	_ = usageCmd(path, "", true)()
+	_ = usageCmd(path, "", "", true)()
 	if n := spawnCount(t, counter); n != 0 {
 		t.Errorf("spawned %d times against a future-stamped cache, want 0", n)
 	}
@@ -576,14 +576,14 @@ func TestUsageWindowsAgreeAcrossABackwardClockJump(t *testing.T) {
 	if usageStampFresh(now.Add(24*time.Hour), now) {
 		t.Error("usageStampFresh accepts a day-ahead stamp; a backoff marker carrying one could then wedge the poller off")
 	}
-	_ = usageCmd(ahead, "", true)()
+	_ = usageCmd(ahead, "", "", true)()
 	if n := spawnCount(t, counter); n != 1 {
 		t.Fatalf("spawned %d times for the day-ahead cache, want exactly 1", n)
 	}
 	if _, fresh := readUsageCache(ahead, now); !fresh {
 		t.Error("the refetch did not re-stamp the cache against the current clock: the machine would spawn again on the very next check")
 	}
-	_ = usageCmd(ahead, "", true)()
+	_ = usageCmd(ahead, "", "", true)()
 	if n := spawnCount(t, counter); n != 1 {
 		t.Errorf("spawned %d times by the second check, want still 1", n)
 	}
@@ -655,7 +655,7 @@ func TestUsageMirrorsLegacyForDefaultAccountOnly(t *testing.T) {
 	base := filepath.Join(home, ".claude", "claudemux")
 	now := time.Now()
 
-	if _, err := refreshUsageCache(context.Background(), usageCachePathFor("bespoke", true), bin, "", now); err != nil {
+	if _, err := refreshUsageCache(context.Background(), usageCachePathFor("bespoke", true), "", bin, "", now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(base, "usage-bespoke.json")); err != nil {
@@ -665,12 +665,130 @@ func TestUsageMirrorsLegacyForDefaultAccountOnly(t *testing.T) {
 		t.Error("non-default account wrote the legacy usage.json")
 	}
 
-	if _, err := refreshUsageCache(context.Background(), usageCachePathFor("ameriglide", true), bin, "/x", now); err != nil {
+	if _, err := refreshUsageCache(context.Background(), usageCachePathFor("ameriglide", true), "", bin, "/x", now); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []string{"usage-ameriglide.json", "usage.json"} {
 		if _, err := os.Stat(filepath.Join(base, f)); err != nil {
 			t.Errorf("default account did not write %s: %v", f, err)
 		}
+	}
+}
+
+func TestParseUsageResponseOverallWindows(t *testing.T) {
+	blob := []byte(`{"rate_limits_available":true,"rate_limits":{"limits":[
+		{"kind":"weekly_all","percent":100,"percent_precise":99.6,"resets_at":"2026-12-21T21:00:00+00:00","scope":null},
+		{"kind":"session","percent":40,"resets_at":"2026-12-18T20:00:00+00:00","scope":null},
+		{"kind":"weekly_scoped","percent":66,"resets_at":"2026-12-21T21:00:00+00:00","scope":{"model":{"display_name":"Fable"}}}]}}`)
+	got, err := parseUsageResponse(blob, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SevenDay == nil || got.SevenDay.Used != 99.6 || got.SevenDay.UsedPercent != 100 {
+		t.Fatalf("SevenDay = %+v, want Used 99.6 / 100%%", got.SevenDay)
+	}
+	if want := time.Date(2026, 12, 21, 21, 0, 0, 0, time.UTC); !got.SevenDay.ResetsAt.Equal(want) {
+		t.Errorf("SevenDay.ResetsAt = %v, want %v", got.SevenDay.ResetsAt, want)
+	}
+	if got.FiveHour == nil || got.FiveHour.Used != 40 {
+		t.Errorf("FiveHour = %+v, want Used 40", got.FiveHour)
+	}
+	if len(got.Models) != 1 || got.Models[0].Name != "Fable" || got.Models[0].UsedPercent != 66 {
+		t.Errorf("Models = %+v, want the Fable 66 row", got.Models)
+	}
+}
+
+func TestParseUsageResponseOverallFallbackNamed(t *testing.T) {
+	blob := []byte(`{"rate_limits_available":true,"rate_limits":{"five_hour":null,
+		"seven_day":{"utilization":11,"utilization_precise":11,"resets_at":"2026-12-23T00:00:00+00:00"},"limits":[]}}`)
+	got, err := parseUsageResponse(blob, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SevenDay == nil || got.SevenDay.UsedPercent != 11 {
+		t.Errorf("SevenDay = %+v, want 11", got.SevenDay)
+	}
+	if got.FiveHour != nil {
+		t.Errorf("FiveHour = %+v, want nil", got.FiveHour)
+	}
+}
+
+func TestBackfillRateLimits(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	resets := time.Date(2026, 12, 21, 21, 0, 0, 0, time.UTC)
+	u := PlanUsage{SevenDay: &Window{UsedPercent: 100, Used: 100, ResetsAt: resets}}
+	seed := func(path string, age time.Duration) {
+		var raw rawRateLimitsFile
+		raw.Source = "claudemux"
+		raw.UpdatedAt = now.Add(-age).Unix()
+		raw.SevenDay.UsedPercentage = 5
+		if err := writeJSONAtomic(path, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "rl.json")
+	if !backfillRateLimits(path, u, now) {
+		t.Fatal("missing cache: not written")
+	}
+	got, err := readRateLimits(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Source != "usage-probe" || got.SevenDay.UsedPercent != 100 || !got.SevenDay.ResetsAt.Equal(resets) {
+		t.Errorf("written = %+v", got)
+	}
+	if got.FiveHour.Used != 0 || got.FiveHour.ResetsAt.Unix() != 0 {
+		t.Errorf("FiveHour = %+v, want zeroed", got.FiveHour)
+	}
+
+	fresh := filepath.Join(t.TempDir(), "fresh.json")
+	seed(fresh, 5*time.Minute)
+	before, _ := os.ReadFile(fresh)
+	if backfillRateLimits(fresh, u, now) {
+		t.Error("fresh cache overwritten")
+	}
+	if after, _ := os.ReadFile(fresh); string(after) != string(before) {
+		t.Error("fresh cache bytes changed")
+	}
+
+	stale := filepath.Join(t.TempDir(), "stale.json")
+	seed(stale, 20*time.Minute)
+	if !backfillRateLimits(stale, u, now) {
+		t.Error("stale cache not written")
+	}
+
+	none := filepath.Join(t.TempDir(), "none.json")
+	if backfillRateLimits(none, PlanUsage{}, now) {
+		t.Error("written without a weekly window")
+	}
+	if _, err := os.Stat(none); err == nil {
+		t.Error("file exists without a weekly window")
+	}
+}
+
+func TestRefreshUsageCacheBackfills(t *testing.T) {
+	body := `{"type":"control_response","response":{"subtype":"success","request_id":"usage-1","response":{"rate_limits_available":true,"rate_limits":{"limits":[{"kind":"weekly_all","percent":100,"percent_precise":100,"resets_at":"2026-12-21T21:00:00+00:00","scope":null}]}}}}`
+	bin := fakeClaude(t, body, 0, 0)
+	now := time.Now()
+	dir := t.TempDir()
+
+	rl := filepath.Join(dir, "rl.json")
+	if _, err := refreshUsageCache(context.Background(), filepath.Join(dir, "u1.json"), rl, bin, "", now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readRateLimits(rl)
+	if err != nil {
+		t.Fatalf("rate-limits file not written: %v", err)
+	}
+	if got.SevenDay.UsedPercent != 100 {
+		t.Errorf("SevenDay = %+v, want 100", got.SevenDay)
+	}
+
+	if _, err := refreshUsageCache(context.Background(), filepath.Join(dir, "u2.json"), "", bin, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := filepath.Glob(filepath.Join(dir, "*rl*")); len(entries) != 1 {
+		t.Errorf("unexpected rate-limits files: %v", entries)
 	}
 }

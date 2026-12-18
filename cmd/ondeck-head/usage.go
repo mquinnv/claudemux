@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +37,11 @@ type PlanUsage struct {
 	// OF THE PROCESS THAT ASKED, not on the machine — see Fetched.
 	Available bool
 	Models    []ModelWindow
+	// FiveHour and SevenDay are the account's overall windows (nil = the
+	// response carried none). In-memory only, not in rawUsageCache: they feed
+	// backfillRateLimits, which puts them in the rate-limits cache.
+	FiveHour  *Window
+	SevenDay  *Window
 	FetchedAt time.Time
 	// Fetched marks a value this process obtained from its own spawn, as
 	// opposed to one it read out of the machine-global cache. It is in-memory
@@ -296,26 +302,36 @@ func filterEnv(environ []string, key string) []string {
 	return out
 }
 
-// parseUsageResponse extracts the per-model weekly windows from a get_usage
-// response body.
+// parseUsageResponse extracts the per-model weekly windows, and the overall
+// 5h / weekly windows, from a get_usage response body. The overall windows come
+// from limits[] (kinds "session" and "weekly_all") and fall back to the named
+// rate_limits.five_hour / seven_day objects; an idle 5h window is absent from
+// limits[] and null in five_hour, and stays nil.
 //
 // The rows come from limits[], NOT from the named seven_day_opus /
 // seven_day_sonnet keys: on a live Max account both named keys were null while
-// limits[] carried the Fable row. session and weekly_all rows are skipped —
-// the 5h and wk gauges already cover them from the free statusline path.
+// limits[] carried the Fable row. session and weekly_all rows are not
+// model rows; they become FiveHour / SevenDay.
 //
 // The shape is documented Experimental, so every field is decoded into its own
 // tolerant type and a mismatch yields zero rows rather than an error. Only a
 // body that is not JSON at all fails.
 func parseUsageResponse(blob []byte, now time.Time) (PlanUsage, error) {
+	type named struct {
+		Utilization *float64 `json:"utilization"`
+		ResetsAt    string   `json:"resets_at"`
+	}
 	var body struct {
 		Available  bool `json:"rate_limits_available"`
 		RateLimits *struct {
-			Limits []struct {
-				Kind     string   `json:"kind"`
-				Percent  *float64 `json:"percent"`
-				ResetsAt string   `json:"resets_at"`
-				Scope    *struct {
+			FiveHour *named `json:"five_hour"`
+			SevenDay *named `json:"seven_day"`
+			Limits   []struct {
+				Kind           string   `json:"kind"`
+				Percent        *float64 `json:"percent"`
+				PercentPrecise *float64 `json:"percent_precise"`
+				ResetsAt       string   `json:"resets_at"`
+				Scope          *struct {
 					Model *struct {
 						DisplayName string `json:"display_name"`
 					} `json:"model"`
@@ -342,7 +358,26 @@ func parseUsageResponse(blob []byte, now time.Time) (PlanUsage, error) {
 	if body.RateLimits == nil {
 		return usage, nil
 	}
+	mkWindow := func(used float64, resets string) *Window {
+		w := &Window{UsedPercent: int(math.Round(used)), Used: used}
+		if t, err := time.Parse(time.RFC3339, resets); err == nil {
+			w.ResetsAt = t
+		}
+		return w
+	}
 	for _, l := range body.RateLimits.Limits {
+		if (l.Kind == "session" || l.Kind == "weekly_all") && l.Percent != nil {
+			used := *l.Percent
+			if l.PercentPrecise != nil {
+				used = *l.PercentPrecise
+			}
+			if l.Kind == "session" {
+				usage.FiveHour = mkWindow(used, l.ResetsAt)
+			} else {
+				usage.SevenDay = mkWindow(used, l.ResetsAt)
+			}
+			continue
+		}
 		if l.Kind != "weekly_scoped" || l.Scope == nil || l.Scope.Model == nil {
 			continue
 		}
@@ -356,7 +391,42 @@ func parseUsageResponse(blob []byte, now time.Time) (PlanUsage, error) {
 		}
 		usage.Models = append(usage.Models, w)
 	}
+	if usage.FiveHour == nil && body.RateLimits.FiveHour != nil && body.RateLimits.FiveHour.Utilization != nil {
+		usage.FiveHour = mkWindow(*body.RateLimits.FiveHour.Utilization, body.RateLimits.FiveHour.ResetsAt)
+	}
+	if usage.SevenDay == nil && body.RateLimits.SevenDay != nil && body.RateLimits.SevenDay.Utilization != nil {
+		usage.SevenDay = mkWindow(*body.RateLimits.SevenDay.Utilization, body.RateLimits.SevenDay.ResetsAt)
+	}
 	return usage, nil
+}
+
+// backfillRateLimits writes the probe's overall windows into the account's
+// rate-limits cache so an account with no live session still has meters. It
+// writes only when the probe carried a weekly window and the cache is missing
+// or at least usageTTL old (absolute age): a live session's statusline cache
+// is fresher and authoritative and must never be overwritten. An absent 5h
+// window is written as zero. Reports whether it wrote.
+func backfillRateLimits(path string, u PlanUsage, now time.Time) bool {
+	if path == "" || u.SevenDay == nil {
+		return false
+	}
+	if cur, err := readRateLimits(path); err == nil && usageStampFresh(cur.UpdatedAt, now) {
+		return false
+	}
+	var raw rawRateLimitsFile
+	raw.Source = "usage-probe"
+	raw.UpdatedAt = now.Unix()
+	raw.SevenDay.UsedPercentage = u.SevenDay.Used
+	if !u.SevenDay.ResetsAt.IsZero() {
+		raw.SevenDay.ResetsAt = u.SevenDay.ResetsAt.Unix()
+	}
+	if u.FiveHour != nil {
+		raw.FiveHour.UsedPercentage = u.FiveHour.Used
+		if !u.FiveHour.ResetsAt.IsZero() {
+			raw.FiveHour.ResetsAt = u.FiveHour.ResetsAt.Unix()
+		}
+	}
+	return writeJSONAtomic(path, raw) == nil
 }
 
 // usageTTL is how long a cached usage read stays authoritative.
@@ -540,8 +610,9 @@ func clearUsageFailure(path string) { _ = os.Remove(usageFailMarkerPath(path)) }
 // panes on one machine cause one spawn rather than N. A caller that loses the
 // race returns the current cache immediately instead of waiting. A caller
 // arriving inside the post-failure backoff window does the same, without
-// spawning anything.
-func refreshUsageCache(ctx context.Context, path, claudeBin, configDir string, now time.Time) (PlanUsage, error) {
+// spawning anything. A successful, available fetch also backfills
+// rateLimitsPath (see backfillRateLimits) when that is non-empty.
+func refreshUsageCache(ctx context.Context, path, rateLimitsPath, claudeBin, configDir string, now time.Time) (PlanUsage, error) {
 	lock := path + ".lock"
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return PlanUsage{}, err
@@ -585,6 +656,9 @@ func refreshUsageCache(ctx context.Context, path, claudeBin, configDir string, n
 		// return value (Fetched is set), which is exactly the scope it
 		// applies to: this process.
 		return usage, nil
+	}
+	if rateLimitsPath != "" {
+		backfillRateLimits(rateLimitsPath, usage, now)
 	}
 	if writeErr := writeUsageCache(path, usage); writeErr != nil {
 		// The fetch succeeded; a cache we could not persist still serves this

@@ -1287,7 +1287,7 @@ func (m model) Init() tea.Cmd {
 	// first poll lands, so usageMaySpawn says no. That is the right answer
 	// anyway — a fleet coming up together would otherwise race to spawn before
 	// any of them knows whether it can render a meter line at all.
-	cmds := []tea.Cmd{m.pollData(), m.tick(), usageCmd(m.usageCachePath, m.claudeConfigDir, m.usageMaySpawn(time.Now())), prStatusTickCmd()}
+	cmds := []tea.Cmd{m.pollData(), m.tick(), usageCmd(m.usageCachePath, m.rateLimitsPath, m.claudeConfigDir, m.usageMaySpawn(time.Now())), prStatusTickCmd()}
 	// The PR status loop, like the usage loop, reschedules itself (prTickMsg);
 	// a transcript that already links a PR gets its status (and head branch,
 	// which decides ownership) now, not a tick in.
@@ -1393,10 +1393,12 @@ func (m model) usageMaySpawn(now time.Time) bool {
 // can show nothing (usageMaySpawn) from paying for answers it cannot render,
 // without ever cutting it off from an answer someone else paid for.
 //
-// The whole loop is additive: it feeds the per-model rows and nothing else, so
-// every failure mode here degrades to no model rows and never touches the
-// 5h/wk gauges.
-func usageCmd(cachePath, configDir string, allowSpawn bool) tea.Cmd {
+// The per-model rows are its product. As a side effect a successful spawn
+// backfills rateLimitsPath (only when that cache is missing or stale, see
+// backfillRateLimits), so an account with no live session still gets 5h/wk
+// meters. Every failure mode degrades to no model rows and leaves the
+// 5h/wk gauges as they were.
+func usageCmd(cachePath, rateLimitsPath, configDir string, allowSpawn bool) tea.Cmd {
 	return func() tea.Msg {
 		if cachePath == "" {
 			// No home directory to cache under. Refusing here matters: with an
@@ -1409,7 +1411,7 @@ func usageCmd(cachePath, configDir string, allowSpawn bool) tea.Cmd {
 		if fresh || !allowSpawn {
 			return usageMsg{usage: cached}
 		}
-		usage, err := refreshUsageCache(context.Background(), cachePath, usageClaudeBin(), configDir, now)
+		usage, err := refreshUsageCache(context.Background(), cachePath, rateLimitsPath, usageClaudeBin(), configDir, now)
 		return usageMsg{usage: usage, err: err}
 	}
 }
@@ -2968,7 +2970,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The tick itself never stops: it is a file read, and it is how a pane
 		// picks up rows another pane fetched. Whether it may also SPAWN is the
 		// single gate in usageMaySpawn.
-		return m, usageCmd(m.usageCachePath, m.claudeConfigDir, m.usageMaySpawn(time.Now()))
+		return m, usageCmd(m.usageCachePath, m.rateLimitsPath, m.claudeConfigDir, m.usageMaySpawn(time.Now()))
 
 	case usageMsg:
 		if msg.err != nil {

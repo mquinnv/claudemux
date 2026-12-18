@@ -902,10 +902,10 @@ func (m *swModel) toggleStandby() {
 func (m swModel) Init() tea.Cmd {
 	now := time.Now()
 	cmds := []tea.Cmd{accountCheckCmd(m.accountDirs), swPollCmd(m.selfPane, m.rateLimitsPaths(), conductMode(m.standby, m.cond.phase)),
-		usageCmd(m.usageCachePath, m.claudeConfigDir, m.usageAllowed(m.claude.Default(), now))}
+		usageCmd(m.usageCachePath, m.rateLimitsPath, m.claudeConfigDir, m.usageAllowed(m.claude.Default(), now))}
 	for _, n := range m.accountOrder() {
 		if a := m.others[n]; a != nil {
-			cmds = append(cmds, swTagCmd(n, usageCmd(a.usageCachePath, a.claudeConfigDir, m.usageAllowed(n, now))))
+			cmds = append(cmds, swTagCmd(n, usageCmd(a.usageCachePath, a.rateLimitsPath, a.claudeConfigDir, m.usageAllowed(n, now))))
 		}
 	}
 	return tea.Batch(cmds...)
@@ -1477,7 +1477,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case usageTickMsg:
 		// See the head's usageTickMsg case: the tick is a file read and never
 		// stops; usageAllowed is the only gate on spawning.
-		return m, usageCmd(m.usageCachePath, m.claudeConfigDir, m.usageAllowed(m.claude.Default(), time.Now()))
+		return m, usageCmd(m.usageCachePath, m.rateLimitsPath, m.claudeConfigDir, m.usageAllowed(m.claude.Default(), time.Now()))
 	case usageMsg:
 		m.swAccountMeters.applyUsage(msg)
 		return m, usageTick()
@@ -1492,7 +1492,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case creditMsg:
 			a.applyCredits(inner)
 		case usageTickMsg:
-			return m, swTagCmd(msg.account, usageCmd(a.usageCachePath, a.claudeConfigDir, m.usageAllowed(msg.account, time.Now())))
+			return m, swTagCmd(msg.account, usageCmd(a.usageCachePath, a.rateLimitsPath, a.claudeConfigDir, m.usageAllowed(msg.account, time.Now())))
 		case usageMsg:
 			a.applyUsage(inner)
 			return m, swTagCmd(msg.account, usageTick())
