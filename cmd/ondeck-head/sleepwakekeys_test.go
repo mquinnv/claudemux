@@ -269,3 +269,27 @@ func TestLobbyEnterOnCollisionSwitchesToLive(t *testing.T) {
 		t.Errorf("enter must switch to the live session, not wake: cmd %v, wakes %+v", cmd != nil, *calls)
 	}
 }
+
+// A sleep typed as `@beejax-roll` in the lobby's prompt hands the event to the
+// sleep, with a since stamp.
+func TestLobbySleepPromptPassesEvent(t *testing.T) {
+	var got []deferEvent
+	old := swSleepSessionCmd
+	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
+		got = append(got, ev)
+		return func() tea.Msg { return nil }
+	}
+	defer func() { swSleepSessionCmd = old }()
+	m := swTestModel()
+	m.sel = 0 // idle
+	next, _ := m.Update(keyRune('s'))
+	m = typeText(next.(swModel), "@beejax-roll")
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("an idle sleep must run")
+	}
+	cmd()
+	if len(got) != 1 || got[0].Name != "beejax-roll" || got[0].Since == "" {
+		t.Errorf("sleep got ev %+v, want beejax-roll with a since", got)
+	}
+}

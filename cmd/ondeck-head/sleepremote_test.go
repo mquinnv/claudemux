@@ -489,3 +489,22 @@ func TestRemotePageSleepControls(t *testing.T) {
 		t.Error("reasonSheet is not generalised")
 	}
 }
+
+func TestLobbyRemoteSleepPassesEvent(t *testing.T) {
+	var got []deferEvent
+	old := swSleepSessionCmd
+	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
+		got = append(got, ev)
+		return func() tea.Msg { return sleptMsg{name: sess.Name} }
+	}
+	defer func() { swSleepSessionCmd = old }()
+	done := make(chan error, 1)
+	_, cmd := swTestModel().Update(remoteSleepMsg{name: "api", reason: "@beejax-roll", done: done})
+	if cmd == nil {
+		t.Fatal("no sleep command")
+	}
+	cmd()
+	if len(got) != 1 || got[0].Name != "beejax-roll" || got[0].Since == "" {
+		t.Errorf("sleep got ev %+v, want beejax-roll with a since", got)
+	}
+}
