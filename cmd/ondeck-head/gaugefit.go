@@ -22,6 +22,10 @@ func fitGaugeIndexes(gs gaugeSet, avail int) []int {
 		kept[i] = i
 	}
 	for len(kept) > 1 && lipgloss.Width(selectedGauges(gs, kept)) > avail {
+		if k, ok := dropSoft(gs, kept); ok {
+			kept = k
+			continue
+		}
 		for i := len(kept) - 1; i >= 0; i-- {
 			if gs.bars != nil && kept[i] == gs.creditIndex {
 				continue
@@ -48,10 +52,27 @@ func fitGaugeLine(build func(int) gaugeSet, avail int) string {
 	return line
 }
 
+// dropSoft removes the budget-less placeholder part ("5h off", collapsed)
+// when it is still kept; it goes before any real gauge.
+func dropSoft(gs gaugeSet, kept []int) ([]int, bool) {
+	if gs.softIdx == 0 {
+		return kept, false
+	}
+	for j, i := range kept {
+		if i == gs.softIdx-1 {
+			return append(kept[:j:j], kept[j+1:]...), true
+		}
+	}
+	return kept, false
+}
+
 // keptBarCount is how many of the kept gauges carry a bar.
 func keptBarCount(gs gaugeSet, kept []int) int {
 	n := 0
 	for _, i := range kept {
+		if gs.hasNoBar(i) {
+			continue
+		}
 		if gs.bars != nil {
 			if gs.bars[i] {
 				n++
@@ -66,6 +87,9 @@ func keptBarCount(gs gaugeSet, kept []int) int {
 // dropLastGauge removes the last kept gauge that fitGaugeIndexes may drop (never
 // a credit replacement). ok is false when nothing could go.
 func dropLastGauge(gs gaugeSet, kept []int) ([]int, bool) {
+	if k, ok := dropSoft(gs, kept); ok {
+		return k, true
+	}
 	for i := len(kept) - 1; i >= 0; i-- {
 		if gs.bars != nil && kept[i] == gs.creditIndex {
 			continue

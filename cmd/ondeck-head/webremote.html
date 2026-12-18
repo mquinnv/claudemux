@@ -2887,8 +2887,15 @@ function swMeterRow(name, color, nameW, b, fiveMode) {
   };
   const off = !!(b.five_hour && b.five_hour.off);
   if (off) {
-    row.append(el('span', 'sw-dim', ''), el('span', null, '5h '), el('span', 'sw-dim', 'off'));
-    if (fiveMode !== 'collapse' && b.burn) row.append(el('span', 'sw-dim', ' · '), el('span', null, 'burn '), el('span', 'sw-dim', '—'));
+    if (fiveMode === 'collapse') {
+      row.append(el('span', 'sw-dim', ''), el('span', null, '5h '), el('span', 'sw-dim', 'off'));
+    } else {
+      // Same skeleton as seg (an invisible bar and a min-width pct) so the
+      // wk column lines up with rows whose window is on.
+      const ghost = () => { const g = swMeterBar({ used_pct: 0 }); g.style.visibility = 'hidden'; return g; };
+      row.append(el('span', 'sw-dim', ''), el('span', null, '5h'), ghost(), el('span', 'sw-pct sw-dim', 'off'));
+      if (b.burn) row.append(el('span', 'sw-dim', ' · '), el('span', null, 'burn'), ghost(), el('span', 'sw-pct sw-burn sw-dim', '—'));
+    }
   } else seg('5h', b.five_hour, true, true);
   // The spike gauge sits after 5h, as creditGauges orders it.
   if (b.burn && !off) {

@@ -460,5 +460,14 @@ func creditGaugesMode(rl RateLimits, models []ModelWindow, samples []pctSample, 
 		parts = append(parts, p)
 		bars = append(bars, true)
 	}
-	return gaugeSet{parts: parts, barred: len(parts) - 1, bars: bars, creditIndex: creditIndex}
+	out := gaugeSet{parts: parts, barred: len(parts) - 1, bars: bars, creditIndex: creditIndex}
+	if mode != fiveHourOn && len(parts) > 0 && parts[0] == gs.parts[0] {
+		// The off 5h placeholder kept slot 0: no bar, and (collapsed) first to go.
+		out.bars[0] = false
+		out.noBar = []int{0}
+		if mode == fiveHourOffCollapsed {
+			out.softIdx = 1
+		}
+	}
+	return out
 }

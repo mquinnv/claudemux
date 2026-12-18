@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -125,5 +126,35 @@ func TestWebBudgetFiveHourOff(t *testing.T) {
 	b, _ = json.Marshal(webBudgetFor(swRL(20, 12), nil, nil, now))
 	if strings.Contains(string(b), `"off"`) {
 		t.Errorf("on window carries off: %s", b)
+	}
+}
+
+func TestFiveHourOffCollapsedDropsOffFirstWhenNarrow(t *testing.T) {
+	now := time.Now()
+	rl := offRL(now, 12)
+	build := func(barW int) gaugeSet {
+		return creditGaugesMode(rl, nil, nil, now, barW, PrepaidCredits{}, fiveHourOffCollapsed)
+	}
+	full := ansi.Strip(fitGaugeLine(build, 200))
+	if !strings.Contains(full, "5h off") || !strings.Contains(full, "wk") {
+		t.Fatalf("wide = %q", full)
+	}
+	wkOnly := ansi.Strip(selectedGauges(build(defaultBarW), []int{1}))
+	narrow := ansi.Strip(fitGaugeLine(build, lipgloss.Width(wkOnly)))
+	if strings.Contains(narrow, "5h off") || !strings.Contains(narrow, "wk") {
+		t.Fatalf("narrow = %q, want wk kept and 5h off dropped", narrow)
+	}
+}
+
+func TestFiveHourOffPlaceholdersDoNotCountAsBars(t *testing.T) {
+	now := time.Now()
+	rl := offRL(now, 12)
+	gs := creditGaugesMode(rl, nil, nil, now, defaultBarW, PrepaidCredits{}, fiveHourOffCollapsed)
+	if n := keptBarCount(gs, []int{0, 1}); n != 1 {
+		t.Errorf("collapsed bar count = %d, want 1", n)
+	}
+	gs = creditGaugesMode(rl, nil, nil, now, defaultBarW, PrepaidCredits{}, fiveHourOffPadded)
+	if n := keptBarCount(gs, []int{0, 1, 2}); n != 1 {
+		t.Errorf("padded bar count = %d, want 1", n)
 	}
 }

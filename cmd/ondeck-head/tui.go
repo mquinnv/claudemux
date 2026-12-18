@@ -3424,6 +3424,8 @@ func renderStatusbar(m model, now time.Time, chip string) string {
 			right = selectedGauges(gs, fitGaugeIndexes(gs, m.width-leftW-5))
 			if leftW+lipgloss.Width(right)+5 <= m.width {
 				line = " " + left + " · " + right + " "
+			} else if gs.creditIndex < 0 || gs.creditIndex >= len(gs.parts) {
+				line = " " + left + " "
 			} else {
 				line = " " + gs.parts[gs.creditIndex] + " "
 			}
@@ -3432,10 +3434,17 @@ func renderStatusbar(m model, now time.Time, chip string) string {
 		// Too narrow even inline. Drop right-group items from the end
 		// (eta → model rows → wk → burn → 5h) until packing left + " · " + right
 		// fits.
+		softLeft := gs.softIdx > 0
 		for len(rightParts) > 0 {
 			right = strings.Join(rightParts, " · ")
 			if leftW+lipgloss.Width(right)+5 <= m.width {
 				break
+			}
+			if softLeft && len(rightParts) > gs.softIdx-1 {
+				// The off placeholder carries no budget: it goes first.
+				rightParts = append(append([]string{}, rightParts[:gs.softIdx-1]...), rightParts[gs.softIdx:]...)
+				softLeft = false
+				continue
 			}
 			rightParts = rightParts[:len(rightParts)-1]
 		}
@@ -3460,6 +3469,21 @@ type gaugeSet struct {
 	// bars overrides the leading-bar convention for a credit replacement.
 	bars        []bool
 	creditIndex int // protected from width fitting when bars is non-nil
+	// softIdx is 1 + the index of a part that carries no budget (the
+	// collapsed "5h off"): fitting drops it before anything else. 0 = none.
+	softIdx int
+	// noBar lists leading parts that sit among the barred ones but draw no
+	// bar (the off placeholders), so bar growth does not count them.
+	noBar []int
+}
+
+func (gs gaugeSet) hasNoBar(i int) bool {
+	for _, n := range gs.noBar {
+		if n == i {
+			return true
+		}
+	}
+	return false
 }
 
 // rateGaugeParts builds the right-group budget gauges — 5h, wk, any per-model
@@ -3531,11 +3555,14 @@ func rateGaugesMode(rl RateLimits, models []ModelWindow, samples []pctSample, no
 		rl.SevenDay.UsedPercent,
 		rl.SevenDay.ResetsAt.Local().Format("Mon"))
 	var parts []string
+	soft, noBar := 0, []int(nil)
 	switch mode {
 	case fiveHourOffCollapsed:
 		parts = []string{swStatusStyle.Render("5h off"), wk}
+		soft, noBar = 1, []int{0}
 	case fiveHourOffPadded:
 		parts = []string{"5h " + swStatusStyle.Render("off"), "burn " + swStatusStyle.Render("—"), wk}
+		noBar = []int{0, 1}
 	default:
 		parts = []string{
 			fmt.Sprintf("5h %s %d%%→%s",
@@ -3568,7 +3595,7 @@ func rateGaugesMode(rl RateLimits, models []ModelWindow, samples []pctSample, no
 			parts = append(parts, "empty in "+formatDuration(eta))
 		}
 	}
-	return gaugeSet{parts: parts, barred: barred}
+	return gaugeSet{parts: parts, barred: barred, softIdx: soft, noBar: noBar}
 }
 
 // modelMeterLabelCells bounds a model gauge's label. The name is whatever the
@@ -3805,6 +3832,12 @@ func renderMetersLine(m model, now time.Time) string {
 	build := func(barW int) gaugeSet {
 		gs := rateGaugeParts(m, now, barW)
 		out := gaugeSet{parts: append([]string{ctxSegment(m, barW)}, gs.parts...), barred: gs.barred + 1}
+		if gs.softIdx > 0 {
+			out.softIdx = gs.softIdx + 1
+		}
+		for _, n := range gs.noBar {
+			out.noBar = append(out.noBar, n+1)
+		}
 		if gs.bars != nil {
 			out.bars = append([]bool{true}, gs.bars...)
 			out.creditIndex = gs.creditIndex + 1
