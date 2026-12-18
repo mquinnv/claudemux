@@ -54,6 +54,20 @@ func switcherEndValid(s swSession) bool {
 	return ok && remoteEndAllowed(kind)
 }
 
+// switcherAct is an action on s, found by its label, words and keys.
+func switcherAct(s swSession, kind switcherActionKind, keys, label string, words ...string) switcherAction {
+	return switcherAction{kind: kind, label: label, arg: s.Name, keys: keys, match: append([]string{label}, words...)}
+}
+
+// sleepKeys are the keys Sleep answers to: `S` is its own row when there is
+// a blocker to edit, and plain sleep when there is none.
+func sleepKeys(s swSession) string {
+	if s.Deferred {
+		return "s"
+	}
+	return "sS"
+}
+
 // switcherWrapOffered reports whether "Wrap up" is offered: the session has
 // a head to ask, and no teardown is under way. Whether it is taken (claude
 // blocked on a dialog, still starting) is the head's call.
@@ -63,42 +77,42 @@ func switcherWrapOffered(s swSession) bool {
 
 // sessionActions is the → panel for s, in display order.
 func (m switcherModel) sessionActions(s swSession) []switcherAction {
-	act := func(kind switcherActionKind, label string, words ...string) switcherAction {
-		return switcherAction{kind: kind, label: label, arg: s.Name, match: append([]string{label}, words...)}
+	act := func(kind switcherActionKind, keys, label string, words ...string) switcherAction {
+		return switcherAct(s, kind, keys, label, words...)
 	}
 	var out []switcherAction
 	if s.Priority {
-		out = append(out, act(swActPriority, "Not first in line", "priority", "unpin"))
+		out = append(out, act(swActPriority, "p", "Not first in line", "priority", "unpin"))
 	} else {
-		out = append(out, act(swActPriority, "First in line", "priority", "pin"))
+		out = append(out, act(swActPriority, "p", "First in line", "priority", "pin"))
 	}
 	if m.lobbyLive() {
 		if s.Deferred {
-			out = append(out, act(swActDefer, "Undefer…", "unblock"),
-				act(swActDeferEdit, "Edit blocker…", "reason", "defer"))
+			out = append(out, act(swActDefer, "d", "Undefer…", "unblock"),
+				act(swActDeferEdit, "D", "Edit blocker…", "reason", "defer"))
 		} else {
-			out = append(out, act(swActDefer, "Defer…", "block", "later"))
+			out = append(out, act(swActDefer, "d", "Defer…", "block", "later"))
 		}
 	}
 	if s.HeadPane != "" {
 		out = append(out, m.stayAction(s, "Stay for its next prompt"))
 	}
 	if m.lobbyLive() {
-		out = append(out, act(swActSleep, "Sleep…", "park"))
+		out = append(out, act(swActSleep, sleepKeys(s), "Sleep…", "park"))
 		if s.Deferred {
-			out = append(out, act(swActSleepEdit, "Sleep, edit blocker…", "park", "reason"))
+			out = append(out, act(swActSleepEdit, "S", "Sleep, edit blocker…", "park", "reason"))
 		}
 	}
 	if switcherWrapOffered(s) {
-		out = append(out, act(swActWrap, "Wrap up (/done)", "done", "finish", "close"))
+		out = append(out, act(swActWrap, "x", "Wrap up (/done)", "done", "finish", "close"))
 	}
 	if switcherEndValid(s) {
-		out = append(out, act(swActEnd, "End session", "close", "quit", "exit"))
+		out = append(out, act(swActEnd, "x", "End session", "close", "quit", "exit"))
 	}
 	if prURL(s.PRRepo, s.PRNumber) != "" {
-		out = append(out, act(swActOpenPR, "Open PR in browser", "pull request", "github"))
+		out = append(out, act(swActOpenPR, "", "Open PR in browser", "pull request", "github"))
 		if m.clipboard {
-			out = append(out, act(swActCopyPR, "Copy PR link", "pull request", "url"))
+			out = append(out, act(swActCopyPR, "", "Copy PR link", "pull request", "url"))
 		}
 	}
 	return out
@@ -107,28 +121,37 @@ func (m switcherModel) sessionActions(s swSession) []switcherAction {
 // currentActions are the top-level actions on the session the client is
 // on: the common per-session ones, worded for "this session".
 func (m switcherModel) currentActions(s swSession) []switcherAction {
-	act := func(kind switcherActionKind, label string, words ...string) switcherAction {
-		return switcherAction{kind: kind, label: label, arg: s.Name, match: append([]string{label}, words...)}
+	act := func(kind switcherActionKind, keys, label string, words ...string) switcherAction {
+		return switcherAct(s, kind, keys, label, words...)
 	}
 	var out []switcherAction
+	if s.Priority {
+		out = append(out, act(swActPriority, "p", "This session: not first in line", "not first", "unpin"))
+	} else {
+		out = append(out, act(swActPriority, "p", "This session: first in line", "first in line", "priority", "pin"))
+	}
 	if m.lobbyLive() {
 		if s.Deferred {
-			out = append(out, act(swActDefer, "Undefer this session…", "unblock"))
+			out = append(out, act(swActDefer, "d", "Undefer this session…", "unblock"),
+				act(swActDeferEdit, "D", "Edit this session's blocker…", "edit blocker", "reason"))
 		} else {
-			out = append(out, act(swActDefer, "Defer this session…", "block", "later"))
+			out = append(out, act(swActDefer, "d", "Defer this session…", "block", "later"))
 		}
 	}
 	if s.HeadPane != "" {
 		out = append(out, m.stayAction(s, "Stay here for the next prompt"))
 	}
 	if m.lobbyLive() {
-		out = append(out, act(swActSleep, "Sleep this session…", "park"))
+		out = append(out, act(swActSleep, sleepKeys(s), "Sleep this session…", "park"))
+		if s.Deferred {
+			out = append(out, act(swActSleepEdit, "S", "Sleep this session, edit blocker…"))
+		}
 	}
 	if switcherWrapOffered(s) {
-		out = append(out, act(swActWrap, "Wrap up this session", "done", "wrap", "finish", "close"))
+		out = append(out, act(swActWrap, "x", "Wrap up this session", "done", "wrap", "finish", "close"))
 	}
 	if switcherEndValid(s) {
-		out = append(out, act(swActEnd, "End this session", "end", "close", "quit", "exit"))
+		out = append(out, act(swActEnd, "x", "End this session", "end", "close", "quit", "exit"))
 	}
 	return out
 }

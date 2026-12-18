@@ -201,6 +201,117 @@ func TestSwitcherCurrentSessionActions(t *testing.T) {
 	}
 }
 
+// The keys the lobby and the head use select the same action when typed into
+// the palette, at the top level and in the → panel, even when a session's
+// name starts with that letter; a second letter is a search again.
+func TestSwitcherShortcutKeys(t *testing.T) {
+	plain := func(s *swSession) {}
+	first := func(s *swSession) { s.Priority = true }
+	deferred := func(s *swSession) { s.Deferred = true }
+	ready := func(s *swSession) { s.Closing, s.State = "ready", "Idle" }
+	for _, c := range []struct {
+		key        string
+		state      func(*swSession)
+		top, panel string
+		what       string // the doer called; "" for the lobby-wide ones
+		onSession  bool   // recorded by session name, not head pane
+	}{
+		{"p", plain, "This session: first in line", "First in line", "priority", false},
+		{"p", first, "This session: not first in line", "Not first in line", "priority", false},
+		{"d", plain, "Defer this session…", "Defer…", "prompt:defer", true},
+		{"d", deferred, "Undefer this session…", "Undefer…", "prompt:defer", true},
+		{"D", deferred, "Edit this session's blocker…", "Edit blocker…", "prompt:defer-edit", true},
+		{"s", plain, "Sleep this session…", "Sleep…", "prompt:sleep", true},
+		{"S", plain, "Sleep this session…", "Sleep…", "prompt:sleep", true},
+		{"s", deferred, "Sleep this session…", "Sleep…", "prompt:sleep", true},
+		{"S", deferred, "Sleep this session, edit blocker…", "Sleep, edit blocker…", "prompt:sleep-edit", true},
+		{"x", plain, "Wrap up this session", "Wrap up (/done)", "end:wrap", false},
+		{"x", ready, "End this session", "End session", "end:end", false},
+		{"n", plain, "New session", "", "", false},
+		{"N", plain, "New session — choose account", "", "", false},
+		{"u", plain, "Reopen a closed session", "", "", false},
+	} {
+		rows := panelRows()
+		rows[1].Name = strings.ToLower(c.key) + "zq" // a name the key also finds
+		c.state(&rows[0])
+		c.state(&rows[1])
+		check := func(where, want, session, pane string, m switcherModel, calls *[]panelCall) {
+			t.Helper()
+			if selectedTitle(m) != want {
+				t.Errorf("%s %q: selected %q, want %q (%v)", where, c.key, selectedTitle(m), want, itemTitles(m))
+				return
+			}
+			if c.what == "" {
+				return
+			}
+			swKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+			if len(*calls) != 1 || (*calls)[0].what != c.what {
+				t.Errorf("%s %q: calls %v, want %s", where, c.key, *calls, c.what)
+				return
+			}
+			got := (*calls)[0]
+			target := pane
+			if c.onSession {
+				target = session
+			}
+			if got.a != target && got.b != target {
+				t.Errorf("%s %q: acted on %v, want %s", where, c.key, got, target)
+			}
+		}
+		mp, calls := panelSwitcher(rows)
+		m := switcherType(*mp, c.key)
+		check("top", c.top, "c", "%1", m, calls)
+		if m = switcherType(m, "z"); selectedTitle(m) != rows[1].Name {
+			t.Errorf("%qz: selected %q, want the session", c.key, selectedTitle(m))
+		}
+		if c.panel == "" {
+			continue
+		}
+		mp, calls = panelSwitcher(rows)
+		m = switcherType(*mp, rows[1].Name)
+		m, _ = swKey(m, tea.KeyMsg{Type: tea.KeyRight})
+		check("panel", c.panel, rows[1].Name, "%2", switcherType(m, c.key), calls)
+	}
+}
+
+// A key whose action is not offered is an ordinary search.
+func TestSwitcherShortcutKeysNotOffered(t *testing.T) {
+	for _, c := range []struct {
+		key    string
+		change func(*switcherModel, []swSession)
+	}{
+		{"d", func(m *switcherModel, _ []swSession) { m.conduct = "" }},
+		{"s", func(m *switcherModel, _ []swSession) { m.conduct = "" }},
+		{"x", func(_ *switcherModel, rows []swSession) { rows[0].HeadPane = "" }},
+		{"x", func(_ *switcherModel, rows []swSession) { rows[0].Closing, rows[0].State = "ready", "Thinking" }},
+	} {
+		rows := panelRows()
+		rows[1].Name = c.key + "zq"
+		c.change(&switcherModel{}, rows)
+		mp, _ := panelSwitcher(rows)
+		c.change(mp, rows)
+		if m := switcherType(*mp, c.key); selectedTitle(m) != rows[1].Name {
+			t.Errorf("%q: selected %q (%v)", c.key, selectedTitle(m), itemTitles(m))
+		}
+	}
+}
+
+// Ctrl+R restarts every head, as in the lobby, and only with a lobby to ask.
+func TestSwitcherCtrlR(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		mp, _ := panelSwitcher(panelRows())
+		n := 0
+		mp.restartFn = func() error { n++; return nil }
+		if !live {
+			mp.conduct = ""
+		}
+		swKey(*mp, tea.KeyMsg{Type: tea.KeyCtrlR})
+		if (n == 1) != live {
+			t.Errorf("lobby live %v: %d restarts", live, n)
+		}
+	}
+}
+
 func TestSwitcherWakeRows(t *testing.T) {
 	mp, calls := panelSwitcher(panelRows())
 	m := *mp

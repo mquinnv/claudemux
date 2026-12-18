@@ -113,6 +113,10 @@ const (
 	swTextScore    = 5
 	swPRExactScore = 1000
 	swPRPrefixScr  = 900
+	// swActionKeyScore is an action whose key was typed (switcherAction.keys):
+	// ahead of any name match, so a session starting with x cannot take `x`
+	// from End. One more letter and it is a search again.
+	swActionKeyScore = 500
 )
 
 // switcherSessionScore scores s against query; -1 for no match.
@@ -194,6 +198,11 @@ type switcherAction struct {
 	arg string
 	// hint is drawn faint after the label: who an emit releases.
 	hint string
+	// keys are the letters that run this action in the lobby or the head.
+	// A query that is exactly one of them selects the action, so the keys
+	// the user already knows work here too. Case counts, as it does there:
+	// d defers, D edits the blocker.
+	keys string
 }
 
 // actions lists what the palette can do from here, in the order equal
@@ -209,9 +218,9 @@ func (m switcherModel) actions() []switcherAction {
 			match: []string{"Back to previous session", "return"}})
 	}
 	out = append(out,
-		switcherAction{kind: swActNew, label: "New session", match: []string{"New session", "create", "project"}},
-		switcherAction{kind: swActNewAccounts, label: "New session — choose account", match: []string{"New session — choose account", "account"}},
-		switcherAction{kind: swActReopen, label: "Reopen a closed session", match: []string{"Reopen a closed session", "restore", "undo"}},
+		switcherAction{kind: swActNew, label: "New session", keys: "n", match: []string{"New session", "create", "project"}},
+		switcherAction{kind: swActNewAccounts, label: "New session — choose account", keys: "N", match: []string{"New session — choose account", "account"}},
+		switcherAction{kind: swActReopen, label: "Reopen a closed session", keys: "u", match: []string{"Reopen a closed session", "restore", "undo"}},
 		switcherAction{kind: swActSwitchboard, label: "Open switchboard", match: []string{"Open switchboard", "switchboard", "lobby", "board", "home"}},
 	)
 	if s, ok := m.currentSession(); ok {
@@ -261,8 +270,12 @@ func (m switcherModel) stayAction(s swSession, armLabel string) switcherAction {
 }
 
 // switcherActionScore is a's best fuzzy score over its match words, on the
-// name scale so actions and sessions compare; -1 for no match.
+// name scale so actions and sessions compare; -1 for no match. Typing
+// exactly one of a's keys beats any name.
 func switcherActionScore(a switcherAction, query string) int {
+	if len(query) == 1 && strings.Contains(a.keys, query) {
+		return swActionKeyScore
+	}
 	best := -1
 	for _, w := range a.match {
 		if f, ok := swFuzzyScore(query, w); ok {

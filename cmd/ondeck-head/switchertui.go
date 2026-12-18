@@ -419,6 +419,12 @@ func (m switcherModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case tea.KeyEnter:
 		return m.choose(m.sel)
+	case tea.KeyCtrlR:
+		// The lobby's ctrl+r. A chord is never query text, so it runs
+		// rather than selecting; with no lobby there is no one to ask.
+		if m.lobbyLive() {
+			return m.run(switcherAction{kind: swActRestart})
+		}
 	case tea.KeyUp, tea.KeyShiftTab, tea.KeyCtrlP:
 		m = m.move(-1)
 	case tea.KeyDown, tea.KeyTab, tea.KeyCtrlN:

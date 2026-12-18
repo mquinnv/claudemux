@@ -427,20 +427,26 @@ highlighted:
 | Action | Finds it | Does |
 |---|---|---|
 | Back to *previous* | `back`, `return` | what `⌫` does on an empty search, below |
-| New session | `new` | the lobby's new-session picker, as its `n` |
-| New session — choose account | `new`, `account` | the same picker on the account list, as `N` |
-| Reopen a closed session | `reopen`, `undo` | the lobby's reopen picker, as its `u` |
+| New session | `n`, `new` | the lobby's new-session picker, as its `n` |
+| New session — choose account | `N`, `account` | the same picker on the account list, as `N` |
+| Reopen a closed session | `u`, `reopen`, `undo` | the lobby's reopen picker, as its `u` |
 | Open switchboard | `switchboard`, `lobby` | the lobby, as `Space` |
 | Pause / Resume conducting | `conduct`, `pause` | flips the conductor, as `Space` in the lobby (offered while the lobby runs) |
 | Next waiting session | `next`, `skip` | skips this session (snoozed, as a walk-away) straight to the next one the conductor would pick, or the lobby when no one waits, without stopping at the lobby |
-| Restart all heads | `restart`, `heads` | the lobby's `Ctrl+R` |
+| Restart all heads | `Ctrl+R`, `restart`, `heads` | the lobby's `Ctrl+R` |
 | Emit @*event* | `emit`, `event`, `@` | `ondeck emit event`, listing every known event (waited-on first) with who it releases; `@name` for a name no one knows yet offers `Emit @name (new)` |
 | Stay here for the next prompt / Cancel stay | `stay`, `#stay` | the next prompt you send here counts as `#stay`, as if you had typed it; the head's chip reads `⏸ #stay next` until then. One-shot, and forgotten after 30 minutes unused |
-| Defer / Undefer this session… | `defer` | opens the lobby's defer prompt for this session, as its `d` |
-| Sleep this session… | `sleep` | opens the lobby's sleep prompt, as its `s` |
-| Wrap up this session | `done`, `wrap` | the status pane's first `x`: the head types the wrap-up, or says on its chip why not |
-| End this session | `end`, `quit` | the final `x`, offered only once the wrap-up is ready to close and claude is at rest |
+| Defer / Undefer this session… | `d`, `defer` | opens the lobby's defer prompt for this session, as its `d` |
+| Sleep this session… | `s`, `sleep` | opens the lobby's sleep prompt, as its `s` (`S`, for a deferred session, edits its blocker too) |
+| Edit this session's blocker… | `D`, `blocker` | the lobby's `D`, offered on a deferred session |
+| This session: first in line / not first | `p`, `first` | the lobby's `p` |
+| Wrap up this session | `x`, `done`, `wrap` | the status pane's first `x`: the head types the wrap-up, or says on its chip why not |
+| End this session | `x`, `end`, `quit` | the final `x`, offered only once the wrap-up is ready to close and claude is at rest |
 | Wake *sleeper*… | `wake`, the name | the lobby's wake prompt for a sleeping session |
+
+The single letters are the lobby's and status pane's own keys. Typed alone they select that
+action, here and in the `→` list below, ahead of any session name; type a second letter and it is
+a search again. `Ctrl+R` runs at once, as it does in the lobby.
 
 The lobby actions (prompts, next, restart, conduct) are offered only while a lobby is running
 to carry them out; the prompts take you to the lobby with that session selected and its prompt
