@@ -92,7 +92,9 @@ after it, and what it is working on.
 
 **Cmd+Shift+S** opens a switcher over whatever you're doing, most recently used first,
 each session with its pull request and CI status as in the lobby: pick with a digit, the
-arrow keys, a name or a PR number, or press `n` to start a new one. The conductor holds still while it is open.
+arrow keys, a name or a PR number, or press `n` to start a new one. `⌫` (delete) goes straight
+back to the session you were just on, for the thought that arrives as the conductor moves you on;
+the session it moved you to keeps its place in line. The conductor holds still while it is open.
 In the lobby, `/` finds a session by name or PR number, `c` packs the list to one line a
 session, and `u` lists the sessions you
 closed in the last 7 days and reopens one on the same conversation.
@@ -414,7 +416,12 @@ unless you've bound that key yourself; a binding from an older version is update
 `Enter` switches to the highlighted session, `Esc` cancels, `j`/`k` (or the arrow keys) move
 the highlight, `/` filters by name, topic, last prompt or PR number (`311` or `#311`), `1`–`9` jump straight to a row, and pressing
 Cmd+Shift+S again moves down. `n` takes you to the lobby with its new-session picker open (`N` starts it on
-the account list), the same picker the lobby's own `n` opens. A deferred session's `DEFER` (or a
+the account list), the same picker the lobby's own `n` opens. `⌫` (the Mac's delete key, or
+forward-delete) goes straight back to the previous session, whatever the highlight or filter,
+and the header names it (`⌫ back to acme-api`); while you are typing a filter it edits the filter
+instead. Going back this way is not a walk-away: the session the conductor had just brought you to
+is not snoozed, and keeps its normal place in line for when you hand the other one back. In the
+lobby, `⌫` does what `Esc` does. A deferred session's `DEFER` (or a
 handoff's `WAIT`) is drawn in the lobby's defer colour. While the popup is open the lobby's conductor holds still, so
 it won't carry you off to another session mid-pick.
 
@@ -494,7 +501,7 @@ Keys in the lobby: `Space` toggles conducting/standby, `j`/`k` select, `Enter`
 jumps to a session (and pauses conducting), `d` defers the selected
 row. On a deferred row it asks why the session is unblocked instead. `D` edits that row's blocker, `p` puts the selected session first (see
 below), `v` hides or shows the preview box, `c` switches between
-the compact list and the full one, `Esc`
+the compact list and the full one, `Esc` (or `⌫`)
 returns to the session you came from (tmux's per-client last session), `n`
 starts a new session (`N` picks its account first), `u` reopens a recently closed one,
 `/` finds a session by name or PR number, `R` restarts the lobby in place (to pick up
