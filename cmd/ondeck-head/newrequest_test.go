@@ -14,27 +14,32 @@ import (
 func TestParseNewRequest(t *testing.T) {
 	now := time.Unix(1_754_700_000, 0)
 	cases := []struct {
-		name           string
-		value          string
-		wantOK, wantAF bool
+		name     string
+		value    string
+		wantOK   bool
+		wantKind newRequestKind
 	}{
-		{"projects", newRequestValue(false, now), true, false},
-		{"accounts", newRequestValue(true, now), true, true},
-		{"empty", "", false, false},
-		{"unknown verb", "open 1754700000000000000", false, false},
-		{"bad time", "new soon", false, false},
-		{"stale", newRequestValue(false, now.Add(-conductStaleAfter)), false, false},
+		{"projects", newRequestValue(newRequestProjects, now), true, newRequestProjects},
+		{"accounts", newRequestValue(newRequestAccounts, now), true, newRequestAccounts},
+		{"reopen", newRequestValue(newRequestReopen, now), true, newRequestReopen},
+		{"empty", "", false, 0},
+		{"unknown verb", "open 1754700000000000000", false, 0},
+		{"bad time", "new soon", false, 0},
+		{"stale", newRequestValue(newRequestProjects, now.Add(-conductStaleAfter)), false, 0},
 	}
 	for _, c := range cases {
-		tok, af, ok := parseNewRequest(c.value, now)
-		if ok != c.wantOK || af != c.wantAF {
-			t.Errorf("%s: parseNewRequest(%q) = ok %v accounts %v, want %v %v", c.name, c.value, ok, af, c.wantOK, c.wantAF)
+		tok, kind, ok := parseNewRequest(c.value, now)
+		if ok != c.wantOK || (ok && kind != c.wantKind) {
+			t.Errorf("%s: parseNewRequest(%q) = ok %v kind %v, want %v %v", c.name, c.value, ok, kind, c.wantOK, c.wantKind)
 		}
 		if ok && tok != c.value {
 			t.Errorf("%s: token %q, want the raw value", c.name, tok)
 		}
 	}
-	if newRequestValue(false, now) == newRequestValue(false, now.Add(time.Nanosecond)) {
+	if v := newRequestValue(newRequestReopen, now); !strings.HasPrefix(v, "reopen ") {
+		t.Errorf("reopen request %q, want the reopen verb", v)
+	}
+	if newRequestValue(newRequestProjects, now) == newRequestValue(newRequestProjects, now.Add(time.Nanosecond)) {
 		t.Error("two presses must make two tokens")
 	}
 }
@@ -55,7 +60,7 @@ func TestParseLobbyPollNewRequest(t *testing.T) {
 func TestSwModelAppliesNewRequest(t *testing.T) {
 	now := time.Now()
 	m := swTestModel()
-	req := newRequestValue(false, now)
+	req := newRequestValue(newRequestProjects, now)
 	next, _ := m.Update(swSnapshotMsg{at: now, newReq: req, err: errors.New("tmux is wedged")})
 	m = next.(swModel)
 	if !m.creating {
@@ -70,7 +75,7 @@ func TestSwModelAppliesNewRequest(t *testing.T) {
 	}
 	// A launch in flight wins over a new press.
 	m.createBusy = true
-	next, _ = m.Update(swSnapshotMsg{at: now, newReq: newRequestValue(false, now.Add(time.Millisecond))})
+	next, _ = m.Update(swSnapshotMsg{at: now, newReq: newRequestValue(newRequestProjects, now.Add(time.Millisecond))})
 	if next.(swModel).creating {
 		t.Error("a request during a launch must be dropped")
 	}
@@ -80,7 +85,7 @@ func TestSwModelNewRequestClosesFind(t *testing.T) {
 	now := time.Now()
 	m := swTestModel()
 	m.finding, m.helpVisible = true, true
-	next, _ := m.Update(swSnapshotMsg{at: now, newReq: newRequestValue(false, now)})
+	next, _ := m.Update(swSnapshotMsg{at: now, newReq: newRequestValue(newRequestProjects, now)})
 	m = next.(swModel)
 	if !m.creating || m.finding || m.helpVisible {
 		t.Errorf("creating %v finding %v help %v, want the picker alone", m.creating, m.finding, m.helpVisible)
@@ -90,7 +95,7 @@ func TestSwModelNewRequestClosesFind(t *testing.T) {
 func TestSwModelIgnoresStaleNewRequest(t *testing.T) {
 	now := time.Now()
 	m := swTestModel()
-	next, _ := m.Update(swSnapshotMsg{at: now, newReq: newRequestValue(false, now.Add(-time.Minute))})
+	next, _ := m.Update(swSnapshotMsg{at: now, newReq: newRequestValue(newRequestProjects, now.Add(-time.Minute))})
 	if next.(swModel).creating {
 		t.Error("a stale request must not open the picker")
 	}
@@ -151,5 +156,45 @@ func TestSwitcherDeferColored(t *testing.T) {
 		if strings.Contains(line, "(here)") && strings.Contains(line, swDeferStyle.Render("DEFER")) {
 			t.Errorf("current row coloured: %q", line)
 		}
+	}
+}
+
+// The palette's "Reopen a closed session" lands as a request and opens the
+// lobby's own `u` picker, once per press.
+func TestSwModelAppliesReopenRequest(t *testing.T) {
+	now := time.Now()
+	m := reopenModel(t, recentClosed("old", "i1", time.Hour))
+	m.finding, m.helpVisible = true, true
+	req := newRequestValue(newRequestReopen, now)
+	next, _ := m.Update(swSnapshotMsg{at: now, newReq: req})
+	m = next.(swModel)
+	if m.reopen == nil || len(m.reopen.recs) != 1 {
+		t.Fatalf("a fresh reopen request must open the reopen picker, got %+v", m.reopen)
+	}
+	if m.finding || m.helpVisible || m.creating {
+		t.Errorf("finding %v help %v creating %v, want the reopen picker alone", m.finding, m.helpVisible, m.creating)
+	}
+	// The same press re-read after the user closed it: no reopen.
+	m.reopen = nil
+	next, _ = m.Update(swSnapshotMsg{at: now, newReq: req})
+	if next.(swModel).reopen != nil {
+		t.Error("an already-applied request must not reopen the picker")
+	}
+}
+
+// The same guards as `u`: a launch in flight, or a picker already open, wins.
+func TestSwModelReopenRequestGuards(t *testing.T) {
+	now := time.Now()
+	m := reopenModel(t, recentClosed("old", "i1", time.Hour))
+	m.createBusy = true
+	next, _ := m.Update(swSnapshotMsg{at: now, newReq: newRequestValue(newRequestReopen, now)})
+	if next.(swModel).reopen != nil {
+		t.Error("a reopen request during a launch must be dropped")
+	}
+	m = reopenModel(t, recentClosed("old", "i1", time.Hour))
+	m.openNewPicker(false, now)
+	next, _ = m.Update(swSnapshotMsg{at: now, newReq: newRequestValue(newRequestReopen, now)})
+	if m2 := next.(swModel); m2.reopen != nil || !m2.creating {
+		t.Error("a reopen request must not replace an open new-session picker")
 	}
 }

@@ -1321,9 +1321,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// Before the conductor steps below, so it already sees the picker
 		// open and sits out rather than escorting the client away from it.
-		if tok, accountsFirst, ok := parseNewRequest(msg.newReq, msg.at); ok && tok != m.newReq {
+		if tok, kind, ok := parseNewRequest(msg.newReq, msg.at); ok && tok != m.newReq {
 			m.newReq = tok
-			m.openRequestedPicker(accountsFirst, msg.at)
+			m.applyLobbyRequest(kind, msg.at)
 		}
 		// Also before the conductor steps: the popup publishes the request
 		// before it switches, so the poll that first sees the client off its
