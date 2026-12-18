@@ -69,8 +69,10 @@ type remoteAccount struct {
 	Default  bool   `json:"default,omitempty"`
 	Meters   bool   `json:"meters"`
 	FiveHour int    `json:"five_hour_pct"`
-	Weekly   int    `json:"weekly_pct"`
-	Maxed    bool   `json:"maxed,omitempty"`
+	// FiveHourOff is true when the account has no 5h window.
+	FiveHourOff bool `json:"five_hour_off,omitempty"`
+	Weekly      int  `json:"weekly_pct"`
+	Maxed       bool `json:"maxed,omitempty"`
 }
 
 // remoteAccountChoices is the New picker's account choices from cc and the
@@ -99,6 +101,7 @@ func remoteAccountChoices(cc ClaudeConfig, facts []webAccountFacts, now time.Tim
 		}
 		if f.RLOK {
 			a.FiveHour = swWindowPct(f.RL.FiveHour, now)
+			a.FiveHourOff = fiveHourOff(f.RL)
 			a.Weekly = swWindowPct(f.RL.SevenDay, now)
 			a.Maxed = meter(n).State == acctMaxed
 		}

@@ -14,6 +14,7 @@ import (
 func TestRemoteQueueCarriesBudget(t *testing.T) {
 	rl := RateLimits{}
 	rl.FiveHour.UsedPercent = 12
+	rl.FiveHour.ResetsAt = rt0.Add(2 * time.Hour)
 	rl.SevenDay.UsedPercent = 34
 	rl.SevenDay.ResetsAt = rt0.Add(48 * time.Hour)
 	sessions := swSnapshot{Sessions: []swSession{{Name: "a", State: "Idle", Since: rt0, Context: -1}}}

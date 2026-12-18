@@ -198,6 +198,10 @@ type webWindow struct {
 	UsedPct  int    `json:"used_pct"`
 	ResetsAt string `json:"resets_at,omitempty"`
 	Color    string `json:"color"`
+	// Off marks a window the account does not have (the 5h one today): the
+	// object stays so pages that list accounts by it keep them, and the page
+	// draws "off" in place of the bar.
+	Off bool `json:"off,omitempty"`
 }
 
 type webModelWindow struct {
@@ -459,9 +463,13 @@ func (w *webFleet) budgetView() (*webBudget, []webAccountView) {
 // functions the lobby's meter row uses (creditGauges), so the two cannot
 // drift.
 func webBudgetFor(rl RateLimits, windows []ModelWindow, samples []pctSample, now time.Time) *webBudget {
+	fh := webWindow{UsedPct: rl.FiveHour.UsedPercent, ResetsAt: webTime(rl.FiveHour.ResetsAt),
+		Color: paceColor(rl.FiveHour.UsedPercent, rl.FiveHour.ResetsAt, fiveHourWindow, now)}
+	if fiveHourOff(rl) {
+		fh = webWindow{Off: true}
+	}
 	b := &webBudget{
-		FiveHour: webWindow{UsedPct: rl.FiveHour.UsedPercent, ResetsAt: webTime(rl.FiveHour.ResetsAt),
-			Color: paceColor(rl.FiveHour.UsedPercent, rl.FiveHour.ResetsAt, fiveHourWindow, now)},
+		FiveHour: fh,
 		Weekly: webWindow{UsedPct: rl.SevenDay.UsedPercent, ResetsAt: webTime(rl.SevenDay.ResetsAt),
 			Color: paceColor(rl.SevenDay.UsedPercent, rl.SevenDay.ResetsAt, weekWindow, now)},
 	}

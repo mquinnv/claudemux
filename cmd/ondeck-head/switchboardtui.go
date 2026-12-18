@@ -2004,7 +2004,7 @@ func swDetailParts(sess swSession, reasonInline bool) []swDetailPart {
 // it) padded to the widest shown name so the gauges start in one column.
 func swMetersLine(m swModel, now time.Time) string {
 	if !m.claude.Multi() {
-		return swAccountMetersLine(m.swAccountMeters, "", m.width, now)
+		return swAccountMetersLine(m.swAccountMeters, "", m.width, now, fiveHourModeFor(m.swAccountMeters.rateLimits))
 	}
 	names := m.meterLineAccounts()
 	nameW := 0
@@ -2013,6 +2013,28 @@ func swMetersLine(m swModel, now time.Time) string {
 	}
 	lines := make([]string, len(names))
 	badges := make([]string, len(names))
+	// The 5h slot collapses to "5h off" only when every row with readable
+	// meters is off; with a mix, off rows keep padded slots so the columns
+	// still line up.
+	mode, anyOff, anyOn := fiveHourOn, false, false
+	for _, n := range names {
+		if a := m.meters(n); a != nil && a.rateOK {
+			if fiveHourOff(a.rateLimits) {
+				anyOff = true
+			} else {
+				anyOn = true
+			}
+		}
+	}
+	if anyOff && !anyOn {
+		mode = fiveHourOffCollapsed
+	}
+	rowMode := func(a *swAccountMeters) fiveHourMode {
+		if mode == fiveHourOn && fiveHourOff(a.rateLimits) {
+			return fiveHourOffPadded
+		}
+		return mode
+	}
 	var builds []func(int) gaugeSet
 	var rows []int // index into lines for each build
 	for i, n := range names {
@@ -2023,11 +2045,12 @@ func swMetersLine(m swModel, now time.Time) string {
 			continue
 		}
 		if m.width <= 0 {
-			lines[i] = swAccountMetersLine(*a, badges[i], m.width, now)
+			lines[i] = swAccountMetersLine(*a, badges[i], m.width, now, rowMode(a))
 			continue
 		}
+		rm := rowMode(a)
 		builds = append(builds, func(barW int) gaugeSet {
-			return creditGauges(a.rateLimits, a.modelWindows, a.pctSamples, now, barW, a.credits)
+			return creditGaugesMode(a.rateLimits, a.modelWindows, a.pctSamples, now, barW, a.credits, rm)
 		})
 		rows = append(rows, i)
 	}
@@ -2054,9 +2077,9 @@ func swUnavailableMetersLine(badge string, width int) string {
 }
 
 // swAccountMetersLine is one account's meter row, badge first ("" for none).
-func swAccountMetersLine(a swAccountMeters, badge string, width int, now time.Time) string {
+func swAccountMetersLine(a swAccountMeters, badge string, width int, now time.Time, mode fiveHourMode) string {
 	build := func(barW int) gaugeSet {
-		return creditGauges(a.rateLimits, a.modelWindows, a.pctSamples, now, barW, a.credits)
+		return creditGaugesMode(a.rateLimits, a.modelWindows, a.pctSamples, now, barW, a.credits, mode)
 	}
 	if width <= 0 {
 		return " " + badge + strings.Join(build(defaultBarW).parts, " · ")

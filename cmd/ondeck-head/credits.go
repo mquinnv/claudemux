@@ -422,20 +422,31 @@ func formatCreditMoney(amount float64, currency string) string {
 }
 
 func creditGauges(rl RateLimits, models []ModelWindow, samples []pctSample, now time.Time, barW int, credits PrepaidCredits) gaugeSet {
-	gs := rateGauges(rl, models, samples, now, barW)
+	return creditGaugesMode(rl, models, samples, now, barW, credits, fiveHourModeFor(rl))
+}
+
+// creditGaugesMode is creditGauges with the 5h mode chosen by the caller.
+// The slots are located by role, since a collapsed 5h drops the burn slot.
+func creditGaugesMode(rl RateLimits, models []ModelWindow, samples []pctSample, now time.Time, barW int, credits PrepaidCredits, mode fiveHourMode) gaugeSet {
+	gs := rateGaugesMode(rl, models, samples, now, barW, mode)
 	if !credits.Enabled || !exhaustedBudget(rl, models, now) {
 		return gs
 	}
 	parts := []string{}
 	bars := []bool{}
 	creditIndex := -1
+	burnIdx, wkIdx := 1, 2
+	if mode == fiveHourOffCollapsed {
+		burnIdx, wkIdx = -1, 1
+	}
+	modelBase := wkIdx + 1
 	for i, p := range gs.parts {
-		if i == 1 || i >= gs.barred {
+		if i == burnIdx || i >= gs.barred {
 			continue
 		} // burn and ETA are no longer meaningful
-		exhausted := i == 0 && exhaustedWindow(rl.FiveHour, now) || i == 2 && exhaustedWindow(rl.SevenDay, now)
-		if i >= 3 {
-			exhausted = models[i-3].usedExact() >= 100 && models[i-3].ResetsAt.After(now)
+		exhausted := i == 0 && exhaustedWindow(rl.FiveHour, now) || i == wkIdx && exhaustedWindow(rl.SevenDay, now)
+		if i >= modelBase {
+			exhausted = models[i-modelBase].usedExact() >= 100 && models[i-modelBase].ResetsAt.After(now)
 		}
 		if exhausted {
 			if creditIndex < 0 {

@@ -3480,6 +3480,41 @@ func rateGaugeParts(m model, now time.Time, barW int) gaugeSet {
 // switchboard (swMetersLine) so both panels build the identical gauge text
 // from the same raw data.
 func rateGauges(rl RateLimits, models []ModelWindow, samples []pctSample, now time.Time, barW int) gaugeSet {
+	return rateGaugesMode(rl, models, samples, now, barW, fiveHourModeFor(rl))
+}
+
+// fiveHourMode is how the 5h window is drawn.
+type fiveHourMode int
+
+const (
+	// fiveHourOn draws the 5h bar and the burn gauge as usual.
+	fiveHourOn fiveHourMode = iota
+	// fiveHourOffPadded keeps the 5h and burn slots, dimmed ("off", "—"), so
+	// the later columns still line up with rows whose window is on.
+	fiveHourOffPadded
+	// fiveHourOffCollapsed replaces the 5h slot with a short "5h off" and
+	// drops the burn gauge.
+	fiveHourOffCollapsed
+)
+
+// fiveHourOff reports whether an account has no 5h window: its cache read
+// cleanly (callers check that) and the window carries no reset time. A real
+// window always has one.
+func fiveHourOff(rl RateLimits) bool {
+	return rl.FiveHour.ResetsAt.Unix() <= 0
+}
+
+// fiveHourModeFor is the mode for a surface showing a single account: on, or
+// collapsed when the window is off.
+func fiveHourModeFor(rl RateLimits) fiveHourMode {
+	if fiveHourOff(rl) {
+		return fiveHourOffCollapsed
+	}
+	return fiveHourOn
+}
+
+// rateGaugesMode is rateGauges with the 5h mode chosen by the caller.
+func rateGaugesMode(rl RateLimits, models []ModelWindow, samples []pctSample, now time.Time, barW int, mode fiveHourMode) gaugeSet {
 	// Bars are colored by pace to the reset, not by fill (paceColor): a
 	// nearly-full week that will end under the limit is not an alarm, and a
 	// half-full one that will not is.
@@ -3491,16 +3526,25 @@ func rateGauges(rl RateLimits, models []ModelWindow, samples []pctSample, now ti
 	// stays on the line at 0%/h when idle so the gauges beside it don't
 	// reflow every time a turn starts or ends.
 	perHour := burnPctPerHour(samples, now)
-	parts := []string{
-		fmt.Sprintf("5h %s %d%%→%s",
-			renderBar(barW, fhPct, paceColor(rl.FiveHour.UsedPercent, rl.FiveHour.ResetsAt, fiveHourWindow, now)),
-			rl.FiveHour.UsedPercent,
-			rl.FiveHour.ResetsAt.Local().Format("3:04p")),
-		fmt.Sprintf("burn %s %.0f%%/h", renderBar(barW, burnFillPct(perHour), burnColor(perHour)), perHour),
-		fmt.Sprintf("wk %s %d%%→%s",
-			renderBar(barW, wkPct, paceColor(rl.SevenDay.UsedPercent, rl.SevenDay.ResetsAt, weekWindow, now)),
-			rl.SevenDay.UsedPercent,
-			rl.SevenDay.ResetsAt.Local().Format("Mon")),
+	wk := fmt.Sprintf("wk %s %d%%→%s",
+		renderBar(barW, wkPct, paceColor(rl.SevenDay.UsedPercent, rl.SevenDay.ResetsAt, weekWindow, now)),
+		rl.SevenDay.UsedPercent,
+		rl.SevenDay.ResetsAt.Local().Format("Mon"))
+	var parts []string
+	switch mode {
+	case fiveHourOffCollapsed:
+		parts = []string{swStatusStyle.Render("5h off"), wk}
+	case fiveHourOffPadded:
+		parts = []string{"5h " + swStatusStyle.Render("off"), "burn " + swStatusStyle.Render("—"), wk}
+	default:
+		parts = []string{
+			fmt.Sprintf("5h %s %d%%→%s",
+				renderBar(barW, fhPct, paceColor(rl.FiveHour.UsedPercent, rl.FiveHour.ResetsAt, fiveHourWindow, now)),
+				rl.FiveHour.UsedPercent,
+				rl.FiveHour.ResetsAt.Local().Format("3:04p")),
+			fmt.Sprintf("burn %s %.0f%%/h", renderBar(barW, burnFillPct(perHour), burnColor(perHour)), perHour),
+			wk,
+		}
 	}
 	// Per-model weekly rows sit here — after wk, before the eta — so that the
 	// drop-from-the-end order comes out as eta, models, wk, burn, 5h.
@@ -3518,7 +3562,7 @@ func rateGauges(rl RateLimits, models []ModelWindow, samples []pctSample, now ti
 	barred := len(parts)
 
 	rate := burnRatePctPerMin(samples, now)
-	if rate > 0 {
+	if rate > 0 && mode == fiveHourOn {
 		eta := etaToEmptyPct(rl.FiveHour.UsedPercent, rate)
 		if eta > 0 && now.Add(eta).Before(rl.FiveHour.ResetsAt) {
 			parts = append(parts, "empty in "+formatDuration(eta))

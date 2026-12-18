@@ -320,7 +320,11 @@ func (m swModel) accountUsage(name string, now time.Time) string {
 	if a == nil || !a.rateOK {
 		return "no meters"
 	}
-	s := fmt.Sprintf("5h %d%% · wk %d%%", swWindowPct(a.rateLimits.FiveHour, now), swWindowPct(a.rateLimits.SevenDay, now))
+	fh := fmt.Sprintf("5h %d%%", swWindowPct(a.rateLimits.FiveHour, now))
+	if fiveHourOff(a.rateLimits) {
+		fh = "5h off"
+	}
+	s := fmt.Sprintf("%s · wk %d%%", fh, swWindowPct(a.rateLimits.SevenDay, now))
 	if swAccountMaxed(a, now) {
 		s += " · maxed"
 	}

@@ -222,6 +222,12 @@
   function gauge(label, w, now) {
     var g = el('div', 'gauge');
     var lab = el('div', 'label');
+    if (w.off) {
+      g.style.opacity = '0.55';
+      lab.appendChild(el('span', null, label + ' off'));
+      g.appendChild(lab);
+      return g;
+    }
     lab.appendChild(el('span', null, label + ' ' + w.used_pct + '%'));
     if (w.resets_at) lab.appendChild(el('span', null, 'resets in ' + until(w.resets_at, now)));
     var bar = el('div', 'bar');
