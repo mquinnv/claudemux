@@ -90,9 +90,11 @@ after it, and what it is working on.
   <img src="docs/screenshots/switcher.png" alt="The session switcher popup over a session, most recently used first">
 </picture>
 
-**Cmd+Shift+S** opens a switcher over whatever you're doing, most recently used first,
-each session with its pull request and CI status as in the lobby: pick with a digit, the
-arrow keys, a name or a PR number, or press `n` to start a new one. `⌫` (delete) goes straight
+**Cmd+S** opens a switcher over whatever you're doing, most recently used first,
+each session with its pull request and CI status as in the lobby. It is a command palette:
+type to narrow it to sessions by name, topic or PR number and to actions such as
+**New session**, **Reopen a closed session** or **Open switchboard**, then `Enter`. `Space`
+takes you to the lobby, and `⌫` (delete) goes straight
 back to the session you were just on, for the thought that arrives as the conductor moves you on;
 the session it moved you to keeps its place in line. The conductor holds still while it is open.
 In the lobby, `/` finds a session by name or PR number, `c` packs the list to one line a
@@ -400,26 +402,44 @@ The iTerm2 tab color follows you as you're carried between sessions — each
 session paints its project color, and sessions without one (the lobby included)
 reset the tab to the terminal default.
 
-To **skip** a session you don't want to answer right now, jump back to the lobby —
-`ondeck switch` binds `prefix + S` to do exactly that (unless you've bound
-`prefix + S` yourself, in which case it's left alone). The skipped session is
+To **skip** a session you don't want to answer right now, jump back to the lobby:
+**Cmd+S** then `Space` (the switcher's way to the switchboard; typing `switchboard`
+and `Enter` does the same). The skipped session is
 snoozed and the conductor carries you to the next waiting one. A snooze only
 says "someone else first": the moment every session is busy, deferred, or
 snoozed, all snoozes are released and the conductor carries you back through
 the skipped sessions in the usual order. To stay out of a session, defer it.
 
-**Cmd+Shift+S** opens a session switcher popup over whatever you're doing, listing every
+**Cmd+S** opens a session switcher popup over whatever you're doing, listing every
 session most-recently-used first, with its pull request beside its name in the lobby's
 glyphs and colours (`#311 ✓`; the number alone until a head has cached its status). The popup is sized to fit the list and centered, drawn in
-your terminal's own colors, light or dark. `ondeck switch` binds it to `M-S` in tmux (again,
-unless you've bound that key yourself; a binding from an older version is updated). In the popup,
-`Enter` switches to the highlighted session, `Esc` cancels, `j`/`k` (or the arrow keys) move
-the highlight, `/` filters by name, topic, last prompt or PR number (`311` or `#311`), `1`–`9` jump straight to a row, and pressing
-Cmd+Shift+S again moves down. `n` takes you to the lobby with its new-session picker open (`N` starts it on
-the account list), the same picker the lobby's own `n` opens. `⌫` (the Mac's delete key, or
-forward-delete) goes straight back to the previous session, whatever the highlight or filter,
-and the header names it (`⌫ back to acme-api`); while you are typing a filter it edits the filter
-instead. Going back this way is not a walk-away: the session the conductor had just brought you to
+your terminal's own colors, light or dark. `ondeck switch` binds it to `prefix + S`, which
+is what Cmd+S sends (see [Keyboard shortcuts](#keyboard-shortcuts-in-your-terminal)), and to
+`M-S` (Alt+Shift+S) as well; either key is left alone if you've bound it yourself, and a
+binding from an older version, including the old `prefix + S` jump to the lobby, is updated.
+
+The popup works like Cmd+K in other apps: every key you type goes into a search, from the
+first one. With nothing typed it lists the sessions; once you type, it shows the matching
+**Sessions** (by name, fuzzily, so `bjxp` finds `beejax-platform`; by topic or last prompt;
+or by PR number, `311` or `#311`) and then the matching **Actions**, with the best match
+highlighted:
+
+| Action | Finds it | Does |
+|---|---|---|
+| Back to *previous* | `back`, `return` | what `⌫` does on an empty search, below |
+| New session | `new` | the lobby's new-session picker, as its `n` |
+| New session — choose account | `new`, `account` | the same picker on the account list, as `N` |
+| Reopen a closed session | `reopen`, `undo` | the lobby's reopen picker, as its `u` |
+| Open switchboard | `switchboard`, `lobby` | the lobby, as `Space` |
+| Pause / Resume conducting | `conduct`, `pause` | flips the conductor, as `Space` in the lobby (offered while the lobby runs) |
+
+`Enter` runs the highlighted row, `↑`/`↓` (or `Ctrl+P`/`Ctrl+N`, `Tab`/`Shift+Tab`) move,
+`Alt+1`–`Alt+9` jump straight to a session row, and pressing Cmd+S again moves down. `Esc`
+clears the search, and a second `Esc` closes the popup. `Space` on an empty search takes you to
+the lobby, the way to skip a session. `⌫` (the Mac's delete key, or forward-delete) on a popup
+you haven't typed in goes straight back to the previous session, whatever the highlight, and
+the header names it (`⌫ back to acme-api`); once you've typed, it only edits the search.
+Going back this way is not a walk-away: the session the conductor had just brought you to
 is not snoozed, and keeps its normal place in line for when you hand the other one back. In the
 lobby, `⌫` does what `Esc` does. A deferred session's `DEFER` (or a
 handoff's `WAIT`) is drawn in the lobby's defer colour. While the popup is open the lobby's conductor holds still, so
@@ -555,22 +575,27 @@ blocker line under it, and the lobby remembers which list you chose.
 
 ### Keyboard shortcuts in your terminal
 
-tmux only sees what your terminal sends, so **Cmd+S** and **Cmd+Shift+S** need a one-time
-mapping on macOS, where `⌘` never reaches the terminal program. Map **Cmd+S** to send
-your tmux prefix followed by `S` (`\x02S` for the default `C-b` prefix; use `\x01S` for
-`C-a`), and **Cmd+Shift+S** to send `Esc S`, which tmux reads as `M-S`:
+tmux only sees what your terminal sends, so **Cmd+S** needs a one-time mapping on macOS,
+where `⌘` never reaches the terminal program. Map it to send your tmux prefix followed by
+`S` (`\x02S` for the default `C-b` prefix; use `\x01S` for `C-a`), which tmux reads as
+`prefix + S`, the switcher:
 
-| Terminal | Cmd+S (skip to the lobby) | Cmd+Shift+S (switcher) |
-|---|---|---|
-| iTerm2 | Settings → Keys → Key Bindings → `+` → `⌘S` → **Send Hex Codes** `0x02 0x53` | `⌘⇧S` → **Send Escape Sequence** `S` |
-| Ghostty | `keybind = super+s=text:\x02S` | `keybind = super+shift+s=esc:S` |
-| WezTerm | `{ key = 's', mods = 'CMD', action = wezterm.action.SendString '\x02S' }` | `{ key = 'S', mods = 'CMD\|SHIFT', action = wezterm.action.SendString '\x1bS' }` |
-| kitty | `map cmd+s send_text all \x02S` | `map cmd+shift+s send_text all \x1bS` |
+| Terminal | Cmd+S (switcher) |
+|---|---|
+| iTerm2 | Settings → Keys → Key Bindings → `+` → `⌘S` → **Send Hex Codes** `0x02 0x53` |
+| Ghostty | `keybind = super+s=text:\x02S` |
+| WezTerm | `{ key = 's', mods = 'CMD', action = wezterm.action.SendString '\x02S' }` |
+| kitty | `map cmd+s send_text all \x02S` |
 
-On **Linux and Windows** (WSL) there is no `⌘` to map, and none is needed: most terminals
-(GNOME Terminal, Konsole, Windows Terminal, and the Linux builds of the ones above) already
-send `Esc S` for **Alt+Shift+S**, so that opens the switcher as-is, and `prefix + S` skips
-to the lobby. If your terminal binds Alt+Shift+S to something of its own, unbind it there.
+If you mapped **Cmd+Shift+S** for an older version, you can drop that mapping: it still opens
+the switcher (as `M-S`), but Cmd+S does everything it did, and Cmd+S then `Space` is the way
+to the lobby.
+
+On **Linux and Windows** (WSL) there is no `⌘` to map, and none is needed: `prefix + S` opens
+the switcher, and most terminals (GNOME Terminal, Konsole, Windows Terminal, and the Linux
+builds of the ones above) already send `Esc S` for **Alt+Shift+S**, which tmux reads as `M-S`,
+so that opens it in one chord as-is. If your terminal binds Alt+Shift+S to something of its
+own, unbind it there.
 On macOS, Option+Shift+S works the same way when the terminal treats Option as Meta
 (iTerm2: Profiles → Keys → Left Option key → Esc+).
 
