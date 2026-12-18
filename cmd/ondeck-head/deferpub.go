@@ -462,7 +462,11 @@ func deferChip(raw, reason string) string {
 		label = "◆ wait"
 	}
 	if reason = sanitizeDeferReason(reason); reason != "" {
-		return swDeferStyle.Render(label + ": " + ansi.Truncate(reason, deferReasonMaxCells, "…"))
+		sep := ": "
+		if _, ok := eventInText(reason); ok {
+			label, sep = "⧗", " "
+		}
+		return swDeferStyle.Render(label + sep + ansi.Truncate(reason, deferReasonMaxCells, "…"))
 	}
 	return swDeferStyle.Render(label)
 }
@@ -471,9 +475,14 @@ func deferChip(raw, reason string) string {
 // `d` is collecting one: the typed input with a cursor after it. linked says
 // enter would link the defer to the session the input names, which is worth
 // showing because only an exact name links and the difference is otherwise
-// invisible until the blocker goes away and nothing happens.
+// invisible until the blocker goes away and nothing happens. An empty prompt
+// also says what Tab completes.
 func deferPromptText(input string, linked bool) string {
-	return promptText("◆ blocker: ", input, linked)
+	text := promptText("◆ blocker: ", input, linked)
+	if input == "" {
+		text += "  Tab: sessions, @events"
+	}
+	return text
 }
 
 // sleepPromptText is the same prompt in sleep mode (`s`/`S`).

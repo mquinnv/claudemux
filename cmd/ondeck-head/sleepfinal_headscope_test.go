@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
 )
 
 // The head's d/s/S can name a sleeping session as its blocker, linked to the
@@ -20,14 +21,14 @@ func TestHeadDeferScopeIncludesSleepers(t *testing.T) {
 	if self != "me" {
 		t.Fatalf("self = %q", self)
 	}
-	if _, link := deferSubmit("nap", self, rows); link != (deferLink{On: "nap", Created: "100"}) {
+	if _, link, _ := deferSubmit("nap", self, rows, time.Now()); link != (deferLink{On: "nap", Created: "100"}) {
 		t.Errorf("link to a sleeper = %+v, want nap@100", link)
 	}
 	// A live name wins over a record that has it (a hidden collision).
-	if _, link := deferSubmit("ci", self, rows); link != (deferLink{On: "ci", Created: "77"}) {
+	if _, link, _ := deferSubmit("ci", self, rows, time.Now()); link != (deferLink{On: "ci", Created: "77"}) {
 		t.Errorf("link to ci = %+v, want the live ci@77", link)
 	}
-	if c := deferCandidates(self, rows); !slices.Contains(c, "nap") || slices.Contains(c, "lobby") {
+	if c := deferCandidates(self, rows, nil); !slices.Contains(c, "nap") || slices.Contains(c, "lobby") {
 		t.Errorf("candidates = %v, want nap and no lobby", c)
 	}
 	n := 0

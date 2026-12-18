@@ -275,3 +275,21 @@ func TestUndeferPromptText(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestDeferChipEvent(t *testing.T) {
+	if got := ansi.Strip(deferChip("wait", "@beejax-roll")); !strings.HasPrefix(got, "⧗ @beejax-roll") {
+		t.Errorf("chip = %q", got)
+	}
+	if got := ansi.Strip(deferChip("1", "waiting")); got != "◆ defer: waiting" {
+		t.Errorf("plain chip = %q", got)
+	}
+}
+
+func TestDeferPromptHint(t *testing.T) {
+	if got := deferPromptText("", false); !strings.Contains(got, "Tab: sessions, @events") {
+		t.Errorf("empty = %q", got)
+	}
+	if got := deferPromptText("x", false); strings.Contains(got, "Tab:") {
+		t.Errorf("typed = %q", got)
+	}
+}

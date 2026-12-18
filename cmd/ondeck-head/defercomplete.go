@@ -1,8 +1,10 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -18,7 +20,10 @@ import (
 // handoff children first, then every other session, each group in rows'
 // order. self is never included. Children lead because a session handed work
 // to them and is most likely waiting on one of them.
-func deferCandidates(self string, rows []fleetRow) []string {
+//
+// Known events follow as "@name": an event is not a session, so it ranks after
+// every session name.
+func deferCandidates(self string, rows []fleetRow, events []string) []string {
 	if self == "" {
 		return nil
 	}
@@ -32,7 +37,28 @@ func deferCandidates(self string, rows []fleetRow) []string {
 			rest = append(rest, r.Name)
 		}
 	}
-	return append(kids, rest...)
+	out := append(kids, rest...)
+	for _, e := range events {
+		out = append(out, "@"+e)
+	}
+	return out
+}
+
+// eventNamesOf is the known event names of a reader, none for a nil one.
+func eventNamesOf(r *eventLogReader) []string {
+	if r == nil {
+		return nil
+	}
+	return r.Names()
+}
+
+// eventIsNew reports whether name is absent from the log's known events, so a
+// typo or a first use of a custom event gets the new-event note.
+func eventIsNew(r *eventLogReader, name string) bool {
+	if r == nil {
+		return false
+	}
+	return !slices.Contains(r.Names(), name)
 }
 
 // deferCompleter is the cycling state of one blocker prompt. Zero value is
@@ -100,28 +126,41 @@ func deferLinkFor(input, self string, rows []fleetRow) deferLink {
 	return deferLink{}
 }
 
-// deferSubmit is what enter makes of the prompt's text: the reason as typed,
-// and the link it names, if any. The link is judged on the sanitized text so
-// a trailing space after a completion still links.
-func deferSubmit(input, self string, rows []fleetRow) (reason string, link deferLink) {
-	return input, deferLinkFor(sanitizeDeferReason(input), self, rows)
+// deferSubmit is what enter makes of the prompt's text: the reason, and the
+// link or event it names, if any. A text led by "@name" is an event defer: the
+// reason is normalized to start with the name, the event is stamped now and
+// there is no link. Otherwise the reason is as typed and the link is judged on
+// the sanitized text so a trailing space after a completion still links.
+func deferSubmit(input, self string, rows []fleetRow, now time.Time) (reason string, link deferLink, ev deferEvent) {
+	if name, ok := eventInText(input); ok {
+		_, rest, _ := strings.Cut(sanitizeDeferReason(input)[1:], " ")
+		return eventReason(name, rest), deferLink{}, deferEvent{Name: name, Since: sinceNow(now)}
+	}
+	return input, deferLinkFor(sanitizeDeferReason(input), self, rows), deferEvent{}
 }
 
 // deferSubmitCmd is the write enter makes in either prompt. editValue is the
 // mark of the defer being edited (`D` on a deferred session), "" for a new
 // defer. A new defer is the user's "1", linked or not. An edit keeps the
-// mark's value; it relinks only when the text names a session, and otherwise
-// rewrites the reason alone, because an edit that merely reworded a linked
-// blocker must not silently unlink it.
-func deferSubmitCmd(target, editValue, input, self string, rows []fleetRow) tea.Cmd {
-	reason, link := deferSubmit(input, self, rows)
+// mark's value; it relinks only when the text names a session or an event,
+// and otherwise rewrites the reason alone, because an edit that merely
+// reworded a linked blocker must not silently unlink it. That rewrite does
+// drop an event, which the reworded text no longer names.
+func deferSubmitCmd(target, editValue, input, self string, rows []fleetRow, now time.Time) tea.Cmd {
+	reason, link, ev := deferSubmit(input, self, rows, now)
+	value := editValue
+	if value == "" {
+		value = deferOnValue
+	}
 	switch {
+	case ev.set():
+		return deferWriteCmd(deferEventArgs(target, value, reason, ev))
 	case editValue == "":
 		return setDeferLinkedCmd(target, deferOnValue, reason, link)
 	case link.set():
 		return setDeferLinkedCmd(target, editValue, reason, link)
 	default:
-		return setDeferReasonCmd(target, reason)
+		return deferWriteCmd(append(deferReasonArgs(target, reason), unsetEventArgs(target)...))
 	}
 }
 

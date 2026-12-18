@@ -296,7 +296,7 @@ func (m swModel) sleepPromptEnter() (tea.Model, tea.Cmd) {
 		m.sleepRefused = why
 		return m, nil
 	}
-	reason, typed := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions))
+	reason, typed, _ := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now()) // Task 6
 	editValue, wait := m.deferEditValue, m.sleepWait
 	m.closeDeferPrompt()
 	cmd, ok := m.sleepStart(sess, reason, typed, editValue, wait)

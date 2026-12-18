@@ -1,9 +1,11 @@
 package main
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -24,7 +26,7 @@ func TestDeferCandidatesChildrenFirst(t *testing.T) {
 		{Name: "beejax-platform", Parent: "beejax"},
 		{Name: "remix"},
 	}
-	got := deferCandidates("beejax", rows)
+	got := deferCandidates("beejax", rows, nil)
 	want := []string{"beejax-platform", "phenix", "remix"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("deferCandidates = %v, want %v", got, want)
@@ -130,7 +132,7 @@ func TestFleetFromSnapshot(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("fleetFromSnapshot = %+v, want %+v", got, want)
 	}
-	if deferCandidates("x", got)[1] != "b" {
+	if deferCandidates("x", got, nil)[1] != "b" {
 		t.Error("a row with no creation stamp must still be offered")
 	}
 }
@@ -139,12 +141,12 @@ func TestFleetFromSnapshot(t *testing.T) {
 func TestDeferSubmitCmdFresh(t *testing.T) {
 	writes := captureDeferWrites(t)
 	rows := completeRows()
-	got := runDeferCmd(t, writes, deferSubmitCmd("%1", "", "phenix ", "beejax", rows))
+	got := runDeferCmd(t, writes, deferSubmitCmd("%1", "", "phenix ", "beejax", rows, time.Now()))
 	want := deferLinkedArgs("%1", deferOnValue, "phenix ", deferLink{On: "phenix", Created: "100"})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("fresh linked = %v, want %v", got, want)
 	}
-	got = runDeferCmd(t, writes, deferSubmitCmd("%1", "", "CI", "beejax", rows))
+	got = runDeferCmd(t, writes, deferSubmitCmd("%1", "", "CI", "beejax", rows, time.Now()))
 	if want := deferLinkedArgs("%1", deferOnValue, "CI", deferLink{}); !reflect.DeepEqual(got, want) {
 		t.Errorf("fresh free text = %v, want %v", got, want)
 	}
@@ -155,8 +157,8 @@ func TestDeferSubmitCmdFresh(t *testing.T) {
 func TestDeferSubmitCmdEdit(t *testing.T) {
 	writes := captureDeferWrites(t)
 	rows := completeRows()
-	got := runDeferCmd(t, writes, deferSubmitCmd("%1", deferWaitValue, "waiting on phenix-2: ship it", "beejax", rows))
-	if want := deferReasonArgs("%1", "waiting on phenix-2: ship it"); !reflect.DeepEqual(got, want) {
+	got := runDeferCmd(t, writes, deferSubmitCmd("%1", deferWaitValue, "waiting on phenix-2: ship it", "beejax", rows, time.Now()))
+	if want := append(deferReasonArgs("%1", "waiting on phenix-2: ship it"), unsetEventArgs("%1")...); !reflect.DeepEqual(got, want) {
 		t.Errorf("edit to free text = %v, want %v", got, want)
 	}
 	for _, o := range []string{deferOption, deferOnOption, deferOnCreatedOption, deferOnSeenOption} {
@@ -164,7 +166,7 @@ func TestDeferSubmitCmdEdit(t *testing.T) {
 			t.Errorf("free-text edit touched %s: %v", o, got)
 		}
 	}
-	got = runDeferCmd(t, writes, deferSubmitCmd("%1", deferWaitValue, "phenix-2", "beejax", rows))
+	got = runDeferCmd(t, writes, deferSubmitCmd("%1", deferWaitValue, "phenix-2", "beejax", rows, time.Now()))
 	want := deferLinkedArgs("%1", deferWaitValue, "phenix-2", deferLink{On: "phenix-2", Created: "200"})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("edit to a session = %v, want %v", got, want)
@@ -292,7 +294,7 @@ func TestHeadDeferPromptTabCompletes(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("enter wrote %v, want %v", got, want)
 	}
-	if reason, link := deferSubmit("phenix", "beejax", m.(model).fleet); reason != "phenix" || link.On != "phenix" {
+	if reason, link, _ := deferSubmit("phenix", "beejax", m.(model).fleet, time.Now()); reason != "phenix" || link.On != "phenix" {
 		t.Errorf("deferSubmit = %q %+v, want phenix's link", reason, link)
 	}
 }
@@ -330,7 +332,7 @@ func TestHeadDeferEditKeepsMarkAndLink(t *testing.T) {
 	m, _ = m.Update(keyRunes("D"))
 	m, _ = m.Update(keyRunes("!"))
 	_, cmd := m.Update(keyEnter)
-	if got, want := runDeferCmd(t, writes, cmd), deferReasonArgs("%1", "waiting on phenix: goal!"); !reflect.DeepEqual(got, want) {
+	if got, want := runDeferCmd(t, writes, cmd), append(deferReasonArgs("%1", "waiting on phenix: goal!"), unsetEventArgs("%1")...); !reflect.DeepEqual(got, want) {
 		t.Errorf("free-text edit wrote %v, want %v", got, want)
 	}
 
@@ -389,7 +391,7 @@ func TestLobbyDeferEditKeepsMarkAndLink(t *testing.T) {
 	m, _ = m.Update(keyRunes("D"))
 	m, _ = m.Update(keyRunes("!"))
 	_, cmd := m.Update(keyEnter)
-	if got, want := runDeferCmd(t, writes, cmd), deferReasonArgs("web:", "waiting on api: goal!"); !reflect.DeepEqual(got, want) {
+	if got, want := runDeferCmd(t, writes, cmd), append(deferReasonArgs("web:", "waiting on api: goal!"), unsetEventArgs("web:")...); !reflect.DeepEqual(got, want) {
 		t.Errorf("free-text edit wrote %v, want %v", got, want)
 	}
 
@@ -400,5 +402,68 @@ func TestLobbyDeferEditKeepsMarkAndLink(t *testing.T) {
 	want := deferLinkedArgs("web:", deferWaitValue, "api", deferLink{"api", "100"})
 	if got := runDeferCmd(t, writes, cmd); !reflect.DeepEqual(got, want) {
 		t.Errorf("relink wrote %v, want %v", got, want)
+	}
+}
+
+func TestDeferCandidatesEvents(t *testing.T) {
+	got := deferCandidates("beejax", completeRows(), []string{"beejax-roll"})
+	want := []string{"phenix", "phenix-2", "remix", "@beejax-roll"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("deferCandidates = %v, want %v", got, want)
+	}
+	var c deferCompleter
+	if in := c.next("@b", got, +1); in != "@beejax-roll" {
+		t.Errorf("tab on @b = %q, want @beejax-roll", in)
+	}
+}
+
+func TestDeferSubmitEvent(t *testing.T) {
+	now := time.UnixMilli(1700000000000)
+	reason, link, ev := deferSubmit("@beejax-roll clean flags", "beejax", completeRows(), now)
+	if reason != "@beejax-roll clean flags" || link != (deferLink{}) ||
+		ev != (deferEvent{Name: "beejax-roll", Since: "1700000000000"}) {
+		t.Errorf("got %q %+v %+v", reason, link, ev)
+	}
+	if reason, _, ev := deferSubmit("@beejax-roll", "beejax", completeRows(), now); reason != "@beejax-roll" || !ev.set() {
+		t.Errorf("bare event = %q %+v", reason, ev)
+	}
+	if _, _, ev := deferSubmit("beejax-roll", "beejax", completeRows(), now); ev.set() {
+		t.Errorf("no @ gave event %+v", ev)
+	}
+}
+
+func TestDeferSubmitCmdEvent(t *testing.T) {
+	writes := captureDeferWrites(t)
+	got := strings.Join(runDeferCmd(t, writes, deferSubmitCmd("%1", "", "@beejax-roll", "beejax", completeRows(), time.Now())), " ")
+	if !strings.Contains(got, "@claudemux_defer_event beejax-roll") || !strings.Contains(got, "@claudemux_defer 1") {
+		t.Errorf("new event defer = %q", got)
+	}
+	got = strings.Join(runDeferCmd(t, writes, deferSubmitCmd("%1", deferWaitValue, "@beejax-roll", "beejax", completeRows(), time.Now())), " ")
+	if !strings.Contains(got, "@claudemux_defer "+deferWaitValue) {
+		t.Errorf("edit keeps value: %q", got)
+	}
+}
+
+func TestDeferSubmitCmdEditDropsEvent(t *testing.T) {
+	writes := captureDeferWrites(t)
+	got := strings.Join(runDeferCmd(t, writes, deferSubmitCmd("%1", deferOnValue, "waiting on Ana", "beejax", completeRows(), time.Now())), " ")
+	if !strings.Contains(got, "-u @claudemux_defer_event") {
+		t.Errorf("argv %q does not unset the event", got)
+	}
+	if strings.Contains(got, "-u @claudemux_defer_on ") {
+		t.Errorf("argv %q unsets the session link", got)
+	}
+}
+
+func TestHeadDeferNewEventNote(t *testing.T) {
+	captureDeferWrites(t)
+	hm := headCompleteModel(deferMark{})
+	hm.events = newEventLogReader(filepath.Join(t.TempDir(), "events.jsonl"))
+	var m tea.Model = hm
+	for _, k := range []tea.KeyMsg{keyRunes("d"), keyRunes("@fresh-one"), keyEnter} {
+		m, _ = m.Update(k)
+	}
+	if got := ansi.Strip(m.(model).deferDoneNote); got != newEventHint("fresh-one") {
+		t.Errorf("note = %q, want the new-event hint", got)
 	}
 }

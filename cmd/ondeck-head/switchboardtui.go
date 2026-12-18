@@ -482,6 +482,9 @@ type swModel struct {
 	// undeferNote says an undefer's message could not be delivered and the
 	// session is still deferred. Shown on the status line until the next key.
 	undeferNote string
+	// events reads the named-event log for the blocker prompt's completion
+	// and new-event note; nil when the log's path is unknown.
+	events *eventLogReader
 	// restart records that the user (R) or the binary watcher asked for a
 	// re-exec rather than a quit; runSwitchboard checks it after Run
 	// returns, mirroring the session head's flow in main().
@@ -582,6 +585,7 @@ func newSwModelFor(selfPane string, cc ClaudeConfig) swModel {
 		banner:          bannerScoreboard,
 		claude:          cc,
 		swAccountMeters: meters(cc.Default()),
+		events:          eventReaderFor(eventLogPath()),
 	}
 	if multi {
 		m.others = map[string]*swAccountMeters{}
@@ -1619,7 +1623,11 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				target, input, editValue := m.deferTarget, m.deferInput, m.deferEditValue
 				name := m.deferName
 				m.closeDeferPrompt()
-				return m, deferSubmitCmd(target, editValue, input, name, fleetFromSnapshot(m.snap.Sessions))
+				rows := fleetFromSnapshot(m.snap.Sessions)
+				if _, _, ev := deferSubmit(input, name, rows, time.Now()); ev.set() && eventIsNew(m.events, ev.Name) {
+					m.undeferNote = newEventHint(ev.Name)
+				}
+				return m, deferSubmitCmd(target, editValue, input, name, rows, time.Now())
 			default:
 				// An edit answers a refused sleep: the note goes until
 				// the next enter.
@@ -1631,7 +1639,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 				m.deferInput = deferPromptEdit(m.deferInput, &m.deferComplete, msg,
-					deferCandidates(m.deferName, fleetFromSnapshot(m.snap.Sessions)))
+					deferCandidates(m.deferName, fleetFromSnapshot(m.snap.Sessions), eventNamesOf(m.events)))
 			}
 			return m, nil
 		}
@@ -2533,7 +2541,7 @@ func (m swModel) View() string {
 		status = swDeferStyle.Render("undefer "+m.deferName+" ") + undeferPromptText(m.deferInput)
 		statusStyled = false
 	case m.deferring && m.deferSleeping:
-		_, link := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions))
+		_, link, _ := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
 		status = swDeferStyle.Render("sleep "+m.deferName+" ") + sleepPromptText(m.deferInput, link.set())
 		if m.sleepRefused != "" {
 			status += swDeferStyle.Render(" · can't sleep: " + m.sleepRefused)
@@ -2544,8 +2552,8 @@ func (m swModel) View() string {
 		if m.deferEditing {
 			verb = "blocker "
 		}
-		_, link := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions))
-		status = swDeferStyle.Render(verb+m.deferName+" ") + deferPromptText(m.deferInput, link.set())
+		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
+		status = swDeferStyle.Render(verb+m.deferName+" ") + deferPromptText(m.deferInput, link.set() || ev.set())
 		statusStyled = false
 	case m.createBusy:
 		status = "creating session…"

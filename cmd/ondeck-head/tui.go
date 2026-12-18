@@ -4058,7 +4058,11 @@ func (m model) deferPromptKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		input, editValue := m.deferInput, m.deferEditValue
 		m.closeDeferPrompt()
 		self, rows := m.deferScope()
-		return m, deferSubmitCmd(m.selfPane, editValue, input, self, rows)
+		cmd := deferSubmitCmd(m.selfPane, editValue, input, self, rows, time.Now())
+		if _, _, ev := deferSubmit(input, self, rows, time.Now()); ev.set() && eventIsNew(m.events, ev.Name) {
+			m.deferDoneNote = swDeferStyle.Render(newEventHint(ev.Name))
+		}
+		return m, cmd
 	}
 	if m.deferClearing {
 		// What unblocked it is free text: no session names to complete.
@@ -4066,7 +4070,7 @@ func (m model) deferPromptKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		return m, nil
 	}
 	self, rows := m.deferScope()
-	m.deferInput = deferPromptEdit(m.deferInput, &m.deferComplete, msg, deferCandidates(self, rows))
+	m.deferInput = deferPromptEdit(m.deferInput, &m.deferComplete, msg, deferCandidates(self, rows, eventNamesOf(m.events)))
 	return m, nil
 }
 
@@ -4093,7 +4097,7 @@ func (m model) sleepEnter() (model, tea.Cmd) {
 		return m, nil
 	}
 	self, rows := m.deferScope()
-	reason, link := deferSubmit(m.deferInput, self, rows)
+	reason, link, _ := deferSubmit(m.deferInput, self, rows, time.Now()) // Task 6
 	link = sleepLinkFor(m.deferEditValue, link, m.deferMark.Link)
 	wait := m.sleepWait
 	m.closeDeferPrompt()
@@ -4185,7 +4189,7 @@ func (m model) deferChipText() string {
 	}
 	if m.deferPrompting {
 		self, rows := m.deferScope()
-		_, link := deferSubmit(m.deferInput, self, rows)
+		_, link, ev := deferSubmit(m.deferInput, self, rows, time.Now())
 		if m.deferSleeping {
 			text := sleepPromptText(m.deferInput, link.set())
 			if m.sleepNote != "" {
@@ -4193,7 +4197,7 @@ func (m model) deferChipText() string {
 			}
 			return swDeferStyle.Render(text)
 		}
-		return swDeferStyle.Render(deferPromptText(m.deferInput, link.set()))
+		return swDeferStyle.Render(deferPromptText(m.deferInput, link.set() || ev.set()))
 	}
 	if m.sleepNote != "" {
 		return swDeferStyle.Render("◆ " + m.sleepNote)

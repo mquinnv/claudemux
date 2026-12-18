@@ -311,7 +311,7 @@ func (m *swModel) remoteSleep(msg remoteSleepMsg) tea.Cmd {
 	if why := sleepRefusal(sess.State); why != "" {
 		return fail("busy", why)
 	}
-	reason, typed := deferSubmit(msg.reason, msg.name, fleetFromSnapshot(m.snap.Sessions))
+	reason, typed, _ := deferSubmit(msg.reason, msg.name, fleetFromSnapshot(m.snap.Sessions), time.Now()) // Task 6
 	// An already-deferred session keeps its link and WAIT mark, as `S` in
 	// the lobby keeps them (the phone's Sleep pre-fills its blocker).
 	editValue, wait := sleepEditMark(sess)
@@ -417,7 +417,7 @@ func (m *swModel) rewriteSleeper(name, input string) error {
 		return &remoteLobbyError{code: "gone", msg: name + " is no longer asleep"}
 	}
 	rec = cur
-	reason, link := deferSubmit(input, name, fleetFromSnapshot(m.snap.Sessions))
+	reason, link, _ := deferSubmit(input, name, fleetFromSnapshot(m.snap.Sessions), time.Now()) // Task 6
 	rec.DeferReason = sanitizeDeferReason(reason)
 	if link.set() {
 		rec.DeferOn, rec.DeferOnCreated, rec.DeferOnSeen = link.On, link.Created, false
