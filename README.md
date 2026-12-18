@@ -1576,10 +1576,12 @@ onepassword:
 # Several Claude logins; see "Multiple Claude accounts". Omit for one login.
 # claude:
 #   default_account: work
+#   select: project          # or least_used: pick the account with most headroom
 #   accounts:
 #     work:
 #       config_dir: ~/.claude-accounts/work
 #       color: blue            # optional badge color
+#       label: A               # optional display-only name
 #     personal: {}             # no config_dir = ~/.claude
 
 launch:
@@ -1817,6 +1819,9 @@ claude:
     personal: {}           # no config_dir = the login already in ~/.claude
 ```
 
+To spread sessions across the logins by remaining headroom instead of by project, set
+`select: least_used` (see below). To show short names in the UI, give accounts a `label:`.
+
 An account with no `config_dir` uses `~/.claude` and launches with `CLAUDE_CONFIG_DIR`
 unset; at most one account may do that. Names match `[a-z0-9][a-z0-9_-]{0,31}`. With no
 `claude:` block nothing changes: one implicit account, no badges.
@@ -1831,6 +1836,37 @@ a committed `claude_account` never blocks a teammate's launch. The account cover
 pane and hooks included). Handoffs resolve the *target* project's account. With more than
 one account configured, sessions show an account badge and the lobby shows a meter row
 per account; an account whose meters can't be read yet shows `meters unavailable`.
+
+### Choosing by usage: `select`
+
+`claude.select` decides how the account is picked for a new session:
+
+- `select: project` (the default) is the behaviour above: resume record, then `-a`, then
+  the project's `claude_account`, then `default_account`.
+- `select: least_used` goes resume record, then `-a`, then the account with the most
+  headroom. Project `claude_account` pins are ignored. Each account's pressure is the
+  higher of its 5-hour and weekly used percent (a window that has reset counts as 0).
+  Accounts with known usage that aren't maxed come first (lowest pressure wins), then
+  accounts with unknown usage, then maxed ones; ties and "nothing known" go to
+  `default_account`. Single-account setups are unaffected. The lobby's and phone
+  remote's New pickers start on the same account and note "(least used)" when it isn't
+  the default.
+
+### Labels
+
+`label:` is an optional, display-only name shown in the head badge, the lobby, the web
+pages and `account list`. `-a` accepts a label in any case (`-a b`). Labels must be
+unique and can't equal another account's name. Account keys (and so session records,
+cache files and project pins) are unchanged.
+
+```yaml
+claude:
+  default_account: work
+  select: least_used
+  accounts:
+    work:     { config_dir: ~/.claude-accounts/work, label: A }
+    personal: { color: yellow, label: B }
+```
 
 Resuming (`-r <id>`, reboot restore) always uses the account recorded for that session;
 a `-a` that contradicts the record is an error rather than a switch. A session with no
