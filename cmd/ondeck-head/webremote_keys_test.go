@@ -200,3 +200,45 @@ func TestWebRemoteKeyParityRulings(t *testing.T) {
 		t.Error("an empty find must close when it loses focus")
 	}
 }
+
+// An event wait reads differently from free text on the web too: both pages'
+// blockerGlyph says ⧗ exactly when eventInText finds an @event, and every
+// place they draw a blocker asks it.
+func TestWebBlockerGlyphMatchesEventInText(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	cases := []string{"@beejax-roll", "@beejax-roll clean up", "@Bad", "waiting on CI", "", "@", "@a\tb", "email@x"}
+	in, _ := json.Marshal(cases)
+	re := regexp.MustCompile(`function blockerGlyph\(reason, other\) \{.*\}`)
+	for _, p := range []struct {
+		name, page string
+		calls      int
+	}{{"webpage.html", string(webPageHTML), 2}, {"webremote.html", string(webRemoteHTML), 3}} {
+		fn := re.FindString(p.page)
+		if fn == "" {
+			t.Fatalf("%s has no blockerGlyph", p.name)
+		}
+		if n := strings.Count(p.page, "blockerGlyph(") - 1; n != p.calls {
+			t.Errorf("%s calls blockerGlyph %d times, want %d (every blocker it draws)", p.name, n, p.calls)
+		}
+		out, err := exec.Command(node, "-e", fn+"\nconsole.log(JSON.stringify("+string(in)+".map(r => blockerGlyph(r, 'x'))));").CombinedOutput()
+		if err != nil {
+			t.Fatalf("node: %v\n%s", err, out)
+		}
+		var got []string
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		for i, c := range cases {
+			want := "x"
+			if _, ok := eventInText(c); ok {
+				want = "⧗"
+			}
+			if got[i] != want {
+				t.Errorf("%s: blockerGlyph(%q) = %q, want %q", p.name, c, got[i], want)
+			}
+		}
+	}
+}

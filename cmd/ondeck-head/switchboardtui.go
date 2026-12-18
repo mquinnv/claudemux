@@ -1624,8 +1624,8 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				name := m.deferName
 				m.closeDeferPrompt()
 				rows := fleetFromSnapshot(m.snap.Sessions)
-				if _, _, ev := deferSubmit(input, name, rows, time.Now()); ev.set() && eventIsNew(m.events, ev.Name) {
-					m.undeferNote = newEventHint(ev.Name)
+				if note := newEventNote(m.events, input, name, rows); note != "" {
+					m.undeferNote = note
 				}
 				return m, deferSubmitCmd(target, editValue, input, name, rows, time.Now())
 			default:
@@ -1988,7 +1988,7 @@ func swDetailParts(sess swSession, reasonInline bool) []swDetailPart {
 	// with no ◆: a second ◆ one line down read as another deferred session
 	// nested under this one.
 	if sess.Deferred && !reasonInline {
-		if reason := sanitizeDeferReason(sess.DeferReason); reason != "" {
+		if reason := blockerText(sess.DeferReason); reason != "" {
 			parts = append(parts, swDetailPart{reason, swDetailBlocker})
 		}
 	}
@@ -2220,7 +2220,7 @@ func swInlineReason(sess swSession, width, topicW int) string {
 	if width <= 0 || swGroupOf(sess) != swGroupDeferred {
 		return ""
 	}
-	reason := sanitizeDeferReason(sess.DeferReason)
+	reason := blockerText(sess.DeferReason)
 	if reason == "" {
 		return ""
 	}
@@ -2541,8 +2541,8 @@ func (m swModel) View() string {
 		status = swDeferStyle.Render("undefer "+m.deferName+" ") + undeferPromptText(m.deferInput)
 		statusStyled = false
 	case m.deferring && m.deferSleeping:
-		_, link, _ := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
-		status = swDeferStyle.Render("sleep "+m.deferName+" ") + sleepPromptText(m.deferInput, link.set())
+		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
+		status = swDeferStyle.Render("sleep "+m.deferName+" ") + sleepPromptText(m.deferInput, link.set() || ev.set())
 		if m.sleepRefused != "" {
 			status += swDeferStyle.Render(" · can't sleep: " + m.sleepRefused)
 		}

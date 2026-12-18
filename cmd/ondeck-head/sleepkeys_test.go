@@ -109,3 +109,26 @@ func TestHeadSleepFailedShowsNote(t *testing.T) {
 		t.Errorf("chip = %q, want the error", text)
 	}
 }
+
+// The head's sleep prompt gives events the help the blocker prompt does:
+// the Tab hint while empty, the links marker on an @event, and the new-event
+// hint once enter is pressed.
+func TestHeadSleepPromptEventHelp(t *testing.T) {
+	captureDeferWrites(t)
+	hm := headCompleteModel(deferMark{})
+	hm.state = State{Kind: StateIdle}
+	hm.events = newEventLogReader(t.TempDir() + "/events.jsonl")
+	var m tea.Model = hm
+	m, _ = m.Update(keyRune('s'))
+	if text := ansi.Strip(m.(model).deferChipText()); !strings.Contains(text, "Tab: sessions, @events") {
+		t.Errorf("empty sleep prompt = %q, want the Tab hint", text)
+	}
+	m, _ = m.Update(keyRunes("@beejax-roll"))
+	if text := ansi.Strip(m.(model).deferChipText()); !strings.Contains(text, "◆ sleep: @beejax-roll▌ ↳ links") {
+		t.Errorf("sleep prompt = %q, want the links marker", text)
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if text := ansi.Strip(m.(model).deferChipText()); text != newEventHint("beejax-roll") {
+		t.Errorf("after enter chip = %q, want the new-event hint", text)
+	}
+}

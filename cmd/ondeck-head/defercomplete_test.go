@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -455,16 +456,44 @@ func TestDeferSubmitCmdEditDropsEvent(t *testing.T) {
 	}
 }
 
+// The new-event hint shows in the chip slot, ahead of the chip, even after a
+// poll reads the new mark, for a new defer and a D edit alike; the next key
+// acknowledges it.
 func TestHeadDeferNewEventNote(t *testing.T) {
 	captureDeferWrites(t)
-	hm := headCompleteModel(deferMark{})
-	hm.events = newEventLogReader(filepath.Join(t.TempDir(), "events.jsonl"))
-	var m tea.Model = hm
-	for _, k := range []tea.KeyMsg{keyRunes("d"), keyRunes("@fresh-one"), keyEnter} {
-		m, _ = m.Update(k)
+	logPath := filepath.Join(t.TempDir(), "events.jsonl")
+	since := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	poll := func(m tea.Model, mark deferMark) tea.Model {
+		next, _ := m.Update(deferPoll(time.Now(), mark, m.(model).fleet, true))
+		return next
 	}
-	if got := ansi.Strip(m.(model).deferDoneNote); got != newEventHint("fresh-one") {
-		t.Errorf("note = %q, want the new-event hint", got)
+	cases := []struct {
+		name  string
+		start deferMark
+		keys  []tea.KeyMsg
+		ev    string
+	}{
+		{"d", deferMark{}, []tea.KeyMsg{keyRunes("d"), keyRunes("@fresh-one"), keyEnter}, "fresh-one"},
+		{"D", deferMark{Raw: deferOnValue},
+			[]tea.KeyMsg{keyRunes("D"), keyRunes("@fresh-two"), keyEnter}, "fresh-two"},
+	}
+	for _, c := range cases {
+		hm := headCompleteModel(c.start)
+		hm.events = newEventLogReader(logPath)
+		var m tea.Model = hm
+		for _, k := range c.keys {
+			m, _ = m.Update(k)
+		}
+		m = poll(m, deferMark{Raw: deferOnValue, Reason: "@" + c.ev, Event: deferEvent{Name: c.ev, Since: since}})
+		m = poll(m, deferMark{Raw: deferOnValue, Reason: "@" + c.ev, Event: deferEvent{Name: c.ev, Since: since}})
+		if got := ansi.Strip(m.(model).deferChipText()); got != newEventHint(c.ev) {
+			t.Errorf("%s: chip after polls = %q, want the new-event hint", c.name, got)
+		}
+		m, _ = m.Update(keyRunes("?"))
+		m, _ = m.Update(keyRunes("?"))
+		if got := ansi.Strip(m.(model).deferChipText()); got != "⧗ @"+c.ev {
+			t.Errorf("%s: chip after a key = %q, want the event chip", c.name, got)
+		}
 	}
 }
 

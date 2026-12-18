@@ -249,6 +249,11 @@
 
   var PR_CHECKS = { pass: ['✓', 'checks pass'], pending: ['●', 'checks running'], fail: ['✗', 'checks failing'] };
 
+  // blockerGlyph is the glyph before a blocker: \u29d7 for an event wait (a
+  // reason led by a valid @name, as eventInText in deferpub.go), so it reads
+  // differently from free text; otherwise the caller's own.
+  function blockerGlyph(reason, other) { return /^\s*@[a-z0-9][a-z0-9._-]{0,63}(\s|$)/.test(reason || '') ? '\u29d7' : other; }
+
   function nameCell(s) {
     var n = el('span', 'name');
     if (s.emoji) n.appendChild(el('span', 'ico', s.emoji));
@@ -309,7 +314,7 @@
         tl.appendChild(el('span', 'badge-close', cb));
         lines.push(cb);
       } else if (keptDeferred) {
-        var b = '\u25c6 ' + (s.defer_reason || (s.defer_wait ? 'waiting' : 'deferred'));
+        var b = blockerGlyph(s.defer_reason, '\u25c6') + ' ' + (s.defer_reason || (s.defer_wait ? 'waiting' : 'deferred'));
         tl.appendChild(el('span', 'badge-defer', b));
         lines.push(b);
       }
@@ -409,7 +414,7 @@
     r.appendChild(nameCell(s));
     if (!s.closing) {
       var rc = td('reason', null, s.defer_reason);
-      if (s.deferred) rc.appendChild(el('span', 'badge-defer', '◆ ' + (s.defer_reason || (s.defer_wait ? 'waiting' : 'deferred'))));
+      if (s.deferred) rc.appendChild(el('span', 'badge-defer', blockerGlyph(s.defer_reason, '◆') + ' ' + (s.defer_reason || (s.defer_wait ? 'waiting' : 'deferred'))));
       else rc.appendChild(el('span', 'dim', '—'));
       r.appendChild(rc);
     } else {

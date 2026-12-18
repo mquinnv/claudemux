@@ -2401,3 +2401,23 @@ func TestSwSessionListFormatMatchesParser(t *testing.T) {
 		t.Fatalf("parsed %+v, want account %q, priority and end result %q", s.Sessions, row[18], row[21])
 	}
 }
+
+// A lobby row deferred on an event shows its blocker as ⧗ @name, inline or
+// on the detail line; free text keeps no glyph.
+func TestLobbyRowShowsEventGlyph(t *testing.T) {
+	for _, width := range []int{200, 60} {
+		m := swTestModel()
+		m.width = width
+		m.snap.Sessions[0].Deferred = true
+		m.snap.Sessions[0].DeferReason = "@beejax-roll clean up"
+		m.snap.Sessions[2].Deferred = true
+		m.snap.Sessions[2].DeferReason = "waiting on Ana"
+		view := ansi.Strip(m.View())
+		if !strings.Contains(view, "⧗ @beejax-roll clean up") {
+			t.Errorf("width %d: view lacks ⧗ @beejax-roll:\n%s", width, view)
+		}
+		if strings.Contains(view, "⧗ waiting on Ana") {
+			t.Errorf("width %d: free text got the event glyph:\n%s", width, view)
+		}
+	}
+}

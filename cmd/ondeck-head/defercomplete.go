@@ -64,6 +64,15 @@ func eventIsNew(r *eventLogReader, name string) bool {
 	return !slices.Contains(r.Names(), name)
 }
 
+// newEventNote is the note enter leaves for a prompt's text: the new-event
+// hint when it defers on an event the log has never seen, else "".
+func newEventNote(r *eventLogReader, input, self string, rows []fleetRow) string {
+	if _, _, ev := deferSubmit(input, self, rows, time.Now()); ev.set() && eventIsNew(r, ev.Name) {
+		return newEventHint(ev.Name)
+	}
+	return ""
+}
+
 // deferCompleter is the cycling state of one blocker prompt. Zero value is
 // ready; any edit other than Tab/Shift+Tab must call reset.
 type deferCompleter struct {

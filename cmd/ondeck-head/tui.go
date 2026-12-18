@@ -394,6 +394,10 @@ type model struct {
 	// kept because the poll may refresh deferMark.Reason while the user types.
 	deferClearing bool
 	deferWas      string
+	// eventNote is the new-event hint (newEventHint) after enter defers on an
+	// event nobody has emitted yet. The chip slot shows it ahead of the chip
+	// until the next key, so it outlives the poll that reads the new mark.
+	eventNote string
 	// undeferNote means the last undefer's message could not be typed into
 	// claude's prompt, so the session is still deferred; the chip says so
 	// until the next key.
@@ -1991,6 +1995,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Any key acknowledges the undefer note.
 		m.undeferNote = false
 		m.sleepNote = ""
+		m.eventNote = ""
 		if m.helpVisible {
 			return m.headHelpKey(msg)
 		}
@@ -4059,9 +4064,7 @@ func (m model) deferPromptKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		m.closeDeferPrompt()
 		self, rows := m.deferScope()
 		cmd := deferSubmitCmd(m.selfPane, editValue, input, self, rows, time.Now())
-		if _, _, ev := deferSubmit(input, self, rows, time.Now()); ev.set() && eventIsNew(m.events, ev.Name) {
-			m.deferDoneNote = swDeferStyle.Render(newEventHint(ev.Name))
-		}
+		m.eventNote = newEventNote(m.events, input, self, rows)
 		return m, cmd
 	}
 	if m.deferClearing {
@@ -4102,6 +4105,8 @@ func (m model) sleepEnter() (model, tea.Cmd) {
 		link = sleepLinkFor(m.deferEditValue, link, m.deferMark.Link)
 	}
 	wait := m.sleepWait
+	// Shown only if the sleep fails: a slept head is gone with its session.
+	m.eventNote = newEventNote(m.events, m.deferInput, self, rows)
 	m.closeDeferPrompt()
 	sess := swSession{
 		Name:    m.sessionName,
@@ -4193,7 +4198,7 @@ func (m model) deferChipText() string {
 		self, rows := m.deferScope()
 		_, link, ev := deferSubmit(m.deferInput, self, rows, time.Now())
 		if m.deferSleeping {
-			text := sleepPromptText(m.deferInput, link.set())
+			text := sleepPromptText(m.deferInput, link.set() || ev.set())
 			if m.sleepNote != "" {
 				text += " (" + m.sleepNote + ")"
 			}
@@ -4208,6 +4213,9 @@ func (m model) deferChipText() string {
 	// note would be a lie, and would hide the done note.
 	if m.undeferNote && isDeferValue(m.deferMark.Raw) {
 		return swDeferStyle.Render("◆ " + undeferNotSent)
+	}
+	if m.eventNote != "" {
+		return swDeferStyle.Render(m.eventNote)
 	}
 	if c := deferChip(m.deferMark.Raw, m.deferMark.Reason); c != "" {
 		return c

@@ -1063,6 +1063,11 @@ const byName = name => S.sessions.find(s => s.name === name);
 // a dialog, but it refuses typed text, and both verbs refuse it.
 const FORCE_RESTING = new Set(['Idle', 'Awaiting', 'Error', 'Asking', 'Tool:AskUserQuestion']);
 const forceRests = st => FORCE_RESTING.has(st) || st.startsWith('Background:') || st.startsWith('Unsure:');
+// blockerGlyph is the glyph before a blocker: ⧗ for an event wait (a reason
+// led by a valid @name, as eventInText in deferpub.go), so it reads
+// differently from free text; otherwise the caller's own.
+function blockerGlyph(reason, other) { return /^\s*@[a-z0-9][a-z0-9._-]{0,63}(\s|$)/.test(reason || '') ? '⧗' : other; }
+
 function endMode(s) {
   if (s.closing === 'exiting' || s.blocked) return '';
   if (s.closing === 'ready' && s.waiting && !s.dialog) return 'end';
@@ -1777,7 +1782,7 @@ function sessionRow(s, fam) {
   const why = s.deferred && s.defer_reason;
   // The topic leads (what the session is for), then what it is doing now.
   const about = [s.topic, s.summary].filter(Boolean).join(' — ') || s.prompt || '';
-  const sub = el('div', 'row-sub' + (why ? ' deferred' : ''), why ? '⏸ ' + s.defer_reason : about);
+  const sub = el('div', 'row-sub' + (why ? ' deferred' : ''), why ? blockerGlyph(s.defer_reason, '⏸') + ' ' + s.defer_reason : about);
   sub.title = why ? s.defer_reason : about;
   mid.append(sub);
   r.append(mid);
@@ -2003,7 +2008,7 @@ function renderSleeper(s) {
   card.append(head);
   const meta = el('div', 'meta');
   const facts = el('div', 'facts');
-  facts.append(el('span', 'defer-reason', '⏸ blocked on: ' + (s.defer_reason || 'nothing recorded')));
+  facts.append(el('span', 'defer-reason', blockerGlyph(s.defer_reason, '⏸ blocked on:') + ' ' + (s.defer_reason || 'nothing recorded')));
   if (s.context_pct != null) facts.append(el('span', null, 'ctx ' + s.context_pct + '%'));
   if (s.model) facts.append(el('span', null, s.model));
   if (!S.viewByConductor) facts.append(el('span', null, '📌 opened from list'));
@@ -2101,7 +2106,7 @@ function renderDetail() {
   if (ds.since) facts.append(el('span', null, ago(ds.since)));
   if (ds.context_pct != null) facts.append(el('span', null, 'ctx ' + ds.context_pct + '%'));
   if (ds.model) facts.append(el('span', null, ds.model));
-  if (ds.deferred) facts.append(el('span', 'defer-reason', '⏸ deferred' + (ds.defer_reason ? ': ' + ds.defer_reason : '')));
+  if (ds.deferred) facts.append(el('span', 'defer-reason', ds.defer_reason ? blockerGlyph(ds.defer_reason, '⏸ deferred:') + ' ' + ds.defer_reason : '⏸ deferred'));
   if (!S.viewByConductor) facts.append(el('span', null, '📌 opened from list'));
   if (facts.childNodes.length) meta.append(facts);
   card.append(meta);

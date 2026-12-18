@@ -293,3 +293,29 @@ func TestLobbySleepPromptPassesEvent(t *testing.T) {
 		t.Errorf("sleep got ev %+v, want beejax-roll with a since", got)
 	}
 }
+
+// The lobby's sleep prompt gives events the help its blocker prompt does.
+func TestLobbySleepPromptEventHelp(t *testing.T) {
+	old := swSleepSessionCmd
+	swSleepSessionCmd = func(swSession, string, deferLink, deferEvent, bool) tea.Cmd {
+		return func() tea.Msg { return nil }
+	}
+	defer func() { swSleepSessionCmd = old }()
+	m := swTestModel()
+	m.width = 200
+	m.events = newEventLogReader(t.TempDir() + "/events.jsonl")
+	m.sel = 0
+	next, _ := m.Update(keyRune('s'))
+	m = next.(swModel)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Tab: sessions, @events") {
+		t.Errorf("empty sleep prompt lacks the Tab hint:\n%s", view)
+	}
+	m = typeText(m, "@beejax-roll")
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "◆ sleep: @beejax-roll▌ ↳ links") {
+		t.Errorf("sleep prompt lacks the links marker:\n%s", view)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if view := ansi.Strip(next.(swModel).View()); !strings.Contains(view, newEventHint("beejax-roll")) {
+		t.Errorf("after enter the view lacks the new-event hint:\n%s", view)
+	}
+}

@@ -296,12 +296,17 @@ func (m swModel) sleepPromptEnter() (tea.Model, tea.Cmd) {
 		m.sleepRefused = why
 		return m, nil
 	}
-	reason, typed, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
+	rows := fleetFromSnapshot(m.snap.Sessions)
+	reason, typed, ev := deferSubmit(m.deferInput, m.deferName, rows, time.Now())
+	note := newEventNote(m.events, m.deferInput, m.deferName, rows)
 	editValue, wait := m.deferEditValue, m.sleepWait
 	m.closeDeferPrompt()
 	cmd, ok := m.sleepStart(sess, reason, typed, ev, editValue, wait)
-	if !ok {
+	switch {
+	case !ok:
 		m.undeferNote = sleepInFlightText(sess.Name)
+	case note != "":
+		m.undeferNote = note
 	}
 	return m, cmd
 }
@@ -328,8 +333,12 @@ func (m swModel) sleeperEditEnter() (tea.Model, tea.Cmd) {
 	// A record gone or waking meanwhile is left alone silently; only a
 	// failed write is worth a note.
 	var le *remoteLobbyError
-	if err := m.rewriteSleeper(name, input); errors.As(err, &le) && le.code == "write" {
+	err := m.rewriteSleeper(name, input)
+	switch {
+	case errors.As(err, &le) && le.code == "write":
 		m.undeferNote = le.msg
+	case err == nil:
+		m.undeferNote = newEventNote(m.events, input, name, fleetFromSnapshot(m.snap.Sessions))
 	}
 	return m, nil
 }

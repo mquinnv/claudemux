@@ -447,6 +447,17 @@ func swDeferBadgeLabel(sess swSession) (label, kind string) {
 	return "DEFER", "defer"
 }
 
+// blockerText is a recorded blocker as the lobby's row draws it: sanitized,
+// and led by ⧗ when it is an event wait (eventInText), so one reads
+// differently from free text. The web pages' blockerGlyph is the same rule.
+func blockerText(reason string) string {
+	reason = sanitizeDeferReason(reason)
+	if _, ok := eventInText(reason); ok {
+		return "⧗ " + reason
+	}
+	return reason
+}
+
 // deferChip renders the head's defer chip from the raw option value: visible
 // only when the mark is actually set, blank otherwise (no lobby-liveness
 // gating here, unlike conductChip — the mark means something with or without
@@ -478,11 +489,7 @@ func deferChip(raw, reason string) string {
 // invisible until the blocker goes away and nothing happens. An empty prompt
 // also says what Tab completes.
 func deferPromptText(input string, linked bool) string {
-	text := promptText("◆ blocker: ", input, linked)
-	if input == "" {
-		text += "  Tab: sessions, @events"
-	}
-	return text
+	return promptText("◆ blocker: ", input, linked)
 }
 
 // sleepPromptText is the same prompt in sleep mode (`s`/`S`).
@@ -494,6 +501,9 @@ func promptText(label, input string, linked bool) string {
 	text := label + input + "▌"
 	if linked {
 		text += " ↳ links"
+	}
+	if input == "" {
+		text += "  Tab: sessions, @events"
 	}
 	return text
 }
