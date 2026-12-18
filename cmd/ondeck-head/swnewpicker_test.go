@@ -423,3 +423,16 @@ func TestRemoteAccountChoicesAgreeWithLobby(t *testing.T) {
 		}
 	}
 }
+
+func TestSwNewPickerLeastUsedText(t *testing.T) {
+	cc := swPickAccounts()
+	m := swPickModel(t, cc)
+	if got := m.accountChoiceText("", time.Now()); got != "project default" {
+		t.Errorf("project mode text = %q, want project default", got)
+	}
+	cc.Select = selectLeastUsed
+	m = swPickModel(t, cc)
+	if got := m.accountChoiceText("", time.Now()); got != "auto (least used)" {
+		t.Errorf("least_used text = %q, want auto (least used)", got)
+	}
+}

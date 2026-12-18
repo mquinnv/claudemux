@@ -74,3 +74,15 @@ func TestPreselectLeastUsedMode(t *testing.T) {
 		t.Errorf("a20/b50: got %q, %v", got, why)
 	}
 }
+
+func TestAcctMeterOfMissingResetTime(t *testing.T) {
+	now := time.Now()
+	m := acctMeterOf(RateLimits{FiveHour: Window{UsedPercent: 95, ResetsAt: time.Unix(0, 0)}}, true, now)
+	if m.Pressure != 95 {
+		t.Errorf("pressure = %d, want 95 (missing reset time is not a reset)", m.Pressure)
+	}
+	m = acctMeterOf(RateLimits{FiveHour: Window{UsedPercent: 95, ResetsAt: now.Add(-time.Minute)}}, true, now)
+	if m.Pressure != 0 {
+		t.Errorf("pressure after a real reset = %d, want 0", m.Pressure)
+	}
+}

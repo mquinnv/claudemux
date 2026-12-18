@@ -370,7 +370,10 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 			ws.Color = "#" + s.Color
 		}
 		if c, ok := acctColor[s.Account]; ok && s.Account != "" {
-			ws.Account, ws.AccountColor, ws.AccountLabel = s.Account, c, acctLabel[s.Account]
+			ws.Account, ws.AccountColor = s.Account, c
+			if l := acctLabel[s.Account]; l != s.Account {
+				ws.AccountLabel = l
+			}
 		}
 		// The lobby row's action symbol (bell, brain, wrench...), unpadded.
 		if k, ok := publishedStateKind(s.State); ok {
@@ -422,7 +425,10 @@ func webBudgetViews(rl RateLimits, rlOK bool, windows []ModelWindow, samples []p
 		if a.BadgeOnly {
 			continue
 		}
-		av := webAccountView{Name: a.Name, Label: a.Label, Color: a.Color}
+		av := webAccountView{Name: a.Name, Color: a.Color}
+		if a.Label != a.Name {
+			av.Label = a.Label
+		}
 		if a.RLOK {
 			av.webBudget = webBudgetFor(a.RL, a.Windows, a.Samples, now)
 		}

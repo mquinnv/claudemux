@@ -15,8 +15,16 @@ type acctMeter struct {
 
 // acctMeterOf folds rate-limit facts into an acctMeter.
 func acctMeterOf(rl RateLimits, ok bool, now time.Time) acctMeter {
-	p := swWindowPct(rl.FiveHour, now)
-	if w := swWindowPct(rl.SevenDay, now); w > p {
+	// A window with no reset time decodes as time.Unix(0, 0); that is
+	// missing data, not a reset, so its percentage stands.
+	pct := func(w Window) int {
+		if w.ResetsAt.Unix() <= 0 {
+			return w.UsedPercent
+		}
+		return swWindowPct(w, now)
+	}
+	p := pct(rl.FiveHour)
+	if w := pct(rl.SevenDay); w > p {
 		p = w
 	}
 	return acctMeter{State: acctStateOf(rl, ok, now), Pressure: p}

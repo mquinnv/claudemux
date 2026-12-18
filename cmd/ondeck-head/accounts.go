@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // implicitAccount names the one account that exists when config.yml has no
@@ -65,8 +66,9 @@ func (c ClaudeConfig) Lookup(nameOrLabel string) (string, bool) {
 		}
 		return "", false
 	}
-	if _, ok := c.Accounts[nameOrLabel]; ok {
-		return nameOrLabel, true
+	// Account names are always lower-case, so fold the input first.
+	if _, ok := c.Accounts[strings.ToLower(nameOrLabel)]; ok {
+		return strings.ToLower(nameOrLabel), true
 	}
 	for _, n := range c.Names() {
 		if l := strings.TrimSpace(c.Accounts[n].Label); l != "" && strings.EqualFold(l, nameOrLabel) {
@@ -226,6 +228,16 @@ func (c ClaudeConfig) Validate() error {
 	}
 	labels := map[string]string{}
 	for _, n := range c.Names() {
+		if l := c.Accounts[n].Label; l != "" {
+			if len([]rune(l)) > 16 {
+				return fmt.Errorf("account %q label %q is longer than 16 characters", n, l)
+			}
+			for _, r := range l {
+				if !unicode.IsPrint(r) || unicode.IsSpace(r) {
+					return fmt.Errorf("account %q label %q must be printable characters with no whitespace", n, l)
+				}
+			}
+		}
 		l := strings.ToLower(strings.TrimSpace(c.Accounts[n].Label))
 		if l == "" {
 			continue

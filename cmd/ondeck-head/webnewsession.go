@@ -52,6 +52,9 @@ type remoteProjectsView struct {
 	Account      string          `json:"account,omitempty"`
 	DefaultMaxed bool            `json:"default_maxed,omitempty"`
 	LeastUsed    bool            `json:"least_used,omitempty"`
+	// SelectLeastUsed is the claude.select: least_used mode itself, so the
+	// page can name the empty choice "Auto (least used)".
+	SelectLeastUsed bool `json:"select_least_used,omitempty"`
 }
 
 // remoteAccount is one account choice: its name, badge colour ("#rrggbb"),
@@ -230,6 +233,7 @@ func (r *webRemote) handleProjects(w http.ResponseWriter, req *http.Request) {
 	v := remoteProjectsView{Roots: roots, Projects: projects, RootErrors: rootErrors}
 	var why preselectWhy
 	v.Accounts, v.Account, why = remoteAccountChoices(r.claude, r.fleet.accountFacts(), time.Now())
+	v.SelectLeastUsed = r.claude.LeastUsed()
 	v.DefaultMaxed, v.LeastUsed = why == preselectDefaultMaxed, why == preselectLeastUsed
 	remoteJSON(w, v)
 }

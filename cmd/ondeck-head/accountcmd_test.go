@@ -76,6 +76,8 @@ func TestResolveAccount(t *testing.T) {
 			want: accountChoice{"ameriglide", "/a", "least-used"}},
 		{name: "record beats least-used", cfg: lu, resume: "s1", rec: rec("ameriglide", true), meter: free(99, 0),
 			want: accountChoice{"ameriglide", "/a", "record"}},
+		{name: "resume with no record falls back to project, not least-used", cfg: lu, resume: "s1", proj: "ameriglide", rec: rec("", false), meter: free(99, 0),
+			want: accountChoice{"ameriglide", "/a", "project"}},
 		{name: "flag beats least-used", cfg: lu, flag: "ameriglide", rec: rec("", false), meter: free(99, 0),
 			want: accountChoice{"ameriglide", "/a", "flag"}},
 		{name: "flag by lower-case label", cfg: lu, flag: "b", rec: rec("", false), meter: free(0, 99),

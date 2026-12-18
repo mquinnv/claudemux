@@ -331,6 +331,9 @@ func (m swModel) accountUsage(name string, now time.Time) string {
 // account's colour badge and usage.
 func (m swModel) accountChoiceText(name string, now time.Time) string {
 	if name == "" {
+		if m.claude.LeastUsed() {
+			return "auto (least used)"
+		}
 		return "project default"
 	}
 	return accountBadge(m.claude.Label(name), accountColor(m.claude, name)) + swStatusStyle.Render(m.accountUsage(name, now))

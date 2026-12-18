@@ -166,3 +166,29 @@ func TestClaudeConfigSelectAndLabels(t *testing.T) {
 		t.Error("single Lookup(x) want false")
 	}
 }
+
+func TestLookupLowercasesName(t *testing.T) {
+	cc := goodClaudeConfig()
+	for n := range cc.Accounts {
+		if got, ok := cc.Lookup(strings.ToUpper(n)); !ok || got != n {
+			t.Errorf("Lookup(%q) = %q, %v; want %q", strings.ToUpper(n), got, ok, n)
+		}
+	}
+}
+
+func TestValidateLabelShape(t *testing.T) {
+	mk := func(l string) ClaudeConfig {
+		return ClaudeConfig{DefaultAccount: "ameriglide", Accounts: map[string]ClaudeAccount{
+			"ameriglide": {ConfigDir: "~/.claude-accounts/ameriglide", Label: l}, "bespoke": {}}}
+	}
+	for _, l := range []string{"work acct", "a\tb", strings.Repeat("x", 17), "a\x01"} {
+		if err := mk(l).Validate(); err == nil {
+			t.Errorf("label %q accepted, want error", l)
+		}
+	}
+	for _, l := range []string{"", "A", strings.Repeat("x", 16)} {
+		if err := mk(l).Validate(); err != nil {
+			t.Errorf("label %q rejected: %v", l, err)
+		}
+	}
+}

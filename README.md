@@ -177,7 +177,7 @@ type into anything.
   <img src="docs/screenshots/new-session-picker.png" alt="The new-session picker starting on the account that still has headroom">
 </picture>
 
-Pin each session to an account (say work and personal), see 5-hour and weekly meters
+Pin each session to an account (say work and personal), or have each new session take the account with the most headroom (see `select` under [Multiple Claude accounts](#multiple-claude-accounts)); see 5-hour and weekly meters
 for every account in the lobby, and start new sessions from the lobby with `n` or from the remote's New picker, whose
 Account row offers the same choice. When the default account is at its limit, either
 picker starts on one that is not.

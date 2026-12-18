@@ -1311,9 +1311,11 @@ create_session() {
     esac
   fi
 
-  # Which Claude account this session runs on, decided by the head (flag, then a
-  # resumed session's account, then the project's claude_account, then the
-  # default). Resolved after the attach-to-existing branch above: switching to a
+  # Which Claude account this session runs on, decided by the head (a resumed
+  # session's recorded account, then -a, then the project's claude_account, then
+  # the default). With claude.select: least_used the order is resume record >
+  # -a > the account with the most usage headroom; project pins are ignored.
+  # Resolved after the attach-to-existing branch above: switching to a
   # running session starts no claude, so nothing is resolved or changed there.
   # A failure is fatal, and happens before any tmux session exists.
   local ACCOUNT="" ACCOUNT_DIR="" ACCOUNT_SRC="" acct_out acct_err acct_rc=0 acct_prefix

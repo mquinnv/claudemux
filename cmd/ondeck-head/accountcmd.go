@@ -49,13 +49,16 @@ func resolveAccount(cfg ClaudeConfig, dir, flag, resumeID string,
 	}
 	if name == "" {
 		proj := ""
-		if projectAccount != nil && !cfg.LeastUsed() {
+		// least_used applies only to a fresh session; a resume whose record
+		// is missing keeps the project -> default behaviour.
+		lu := cfg.LeastUsed() && resumeID == ""
+		if projectAccount != nil && !lu {
 			proj = projectAccount(dir)
 		}
 		switch {
 		case flag != "":
 			name, source = flag, "flag"
-		case cfg.LeastUsed():
+		case lu:
 			if meter == nil {
 				meter = func(string) acctMeter { return acctMeter{} }
 			}

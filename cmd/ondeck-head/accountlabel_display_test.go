@@ -146,3 +146,25 @@ func TestAccountListShowsLabel(t *testing.T) {
 		t.Errorf("list = %q: an unlabelled account must print bare", s)
 	}
 }
+
+func TestWebFleetOmitsLabelEqualToName(t *testing.T) {
+	cfg := labelled(t)
+	m := newSwModelFor("", cfg)
+	m.width, m.height = 140, 40
+	next, _ := m.Update(swSnapshotMsg{at: time.Now(), snap: swAcctSnap("bespoke"),
+		rl: map[string]RateLimits{"bespoke": swRL(40, 50), "ameriglide": swRL(10, 10)}})
+	m = next.(swModel)
+	facts := m.webAccounts()
+	for i := range facts {
+		facts[i].Label = facts[i].Name
+	}
+	v := buildWebFleetView(m.webSnapshot(), m.rateLimits, m.rateOK, m.modelWindows, time.Now(), webHeadline{}, facts...)
+	if v.Sessions[0].AccountLabel != "" {
+		t.Errorf("session label = %q, want omitted when equal to name", v.Sessions[0].AccountLabel)
+	}
+	for _, a := range v.Accounts {
+		if a.Label != "" {
+			t.Errorf("account %s label = %q, want omitted", a.Name, a.Label)
+		}
+	}
+}
