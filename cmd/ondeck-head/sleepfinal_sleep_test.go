@@ -38,7 +38,7 @@ func TestSleepSessionCmdRefusesUnwakeableRecord(t *testing.T) {
 	if err := writeSessionRecord(hbDir, sessionRecord{SessionName: "api", SessionID: "sid-api"}); err != nil {
 		t.Fatal(err)
 	}
-	msg := sleepSessionCmd(swSession{Name: "api"}, "", deferLink{}, false)()
+	msg := sleepSessionCmd(swSession{Name: "api"}, "", deferLink{}, deferEvent{}, false)()
 	if _, ok := msg.(sleepFailedMsg); !ok {
 		t.Fatalf("no launch dir: msg = %#v, want sleepFailedMsg", msg)
 	}
@@ -49,7 +49,7 @@ func TestSleepSessionCmdRefusesUnwakeableRecord(t *testing.T) {
 	if err := writeSessionRecord(hbDir, sessionRecord{SessionName: "api", LaunchDir: "/p"}); err != nil {
 		t.Fatal(err)
 	}
-	msg = sleepSessionCmd(swSession{Name: "api"}, "", deferLink{}, false)()
+	msg = sleepSessionCmd(swSession{Name: "api"}, "", deferLink{}, deferEvent{}, false)()
 	if f, ok := msg.(sleepFailedMsg); !ok || !strings.Contains(f.err.Error(), "no session record yet") {
 		t.Fatalf("no session id: msg = %#v, want the no-record failure", msg)
 	}
@@ -118,7 +118,7 @@ func isSleepFailed(msg tea.Msg, want string) bool {
 func TestLobbySleepInFlightGuard(t *testing.T) {
 	var slept []string
 	old := swSleepSessionCmd
-	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, wait bool) tea.Cmd {
+	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
 		return func() tea.Msg {
 			slept = append(slept, sess.Name)
 			return sleptMsg{name: sess.Name}

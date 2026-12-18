@@ -284,7 +284,7 @@ func lobbyCode(err error) string {
 func TestLobbyRemoteSleepGoesThroughTheGate(t *testing.T) {
 	var slept []swSession
 	old := swSleepSessionCmd
-	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, wait bool) tea.Cmd {
+	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
 		slept = append(slept, sess)
 		return func() tea.Msg { return sleptMsg{name: sess.Name} }
 	}
@@ -326,7 +326,7 @@ func TestLobbyRemoteSleepGoesThroughTheGate(t *testing.T) {
 	}
 
 	// A failed sleep is reported.
-	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, wait bool) tea.Cmd {
+	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
 		return func() tea.Msg { return sleepFailedMsg{name: sess.Name, err: errors.New("no session record yet")} }
 	}
 	done = make(chan error, 1)

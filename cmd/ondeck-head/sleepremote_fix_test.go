@@ -16,7 +16,7 @@ func TestLobbyRemoteSleepKeepsLinkAndWait(t *testing.T) {
 	var gotLink deferLink
 	var gotWait bool
 	oldSleep, oldRead := swSleepSessionCmd, swReadDeferLink
-	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, wait bool) tea.Cmd {
+	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
 		gotLink, gotWait = link, wait
 		return func() tea.Msg { return sleptMsg{name: sess.Name} }
 	}
@@ -36,7 +36,7 @@ func TestLobbyRemoteSleepKeepsLinkAndWait(t *testing.T) {
 	if gotLink != (deferLink{On: "web", Created: "77"}) || !gotWait {
 		t.Errorf("link %+v wait %v, want the current link and WAIT kept", gotLink, gotWait)
 	}
-	rec := sleepRecordFor(sessionRecord{SessionID: "x"}, m.snap.Sessions[0], "", "still the deploy", gotLink, gotWait, rt0)
+	rec := sleepRecordFor(sessionRecord{SessionID: "x"}, m.snap.Sessions[0], "", "still the deploy", gotLink, deferEvent{}, gotWait, rt0)
 	if rec.DeferOn != "web" || rec.DeferOnCreated != "77" || !rec.DeferWait {
 		t.Errorf("record = %+v", rec)
 	}

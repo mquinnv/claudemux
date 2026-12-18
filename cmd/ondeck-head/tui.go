@@ -4097,8 +4097,10 @@ func (m model) sleepEnter() (model, tea.Cmd) {
 		return m, nil
 	}
 	self, rows := m.deferScope()
-	reason, link, _ := deferSubmit(m.deferInput, self, rows, time.Now()) // Task 6
-	link = sleepLinkFor(m.deferEditValue, link, m.deferMark.Link)
+	reason, link, ev := deferSubmit(m.deferInput, self, rows, time.Now())
+	if !ev.set() {
+		link = sleepLinkFor(m.deferEditValue, link, m.deferMark.Link)
+	}
 	wait := m.sleepWait
 	m.closeDeferPrompt()
 	sess := swSession{
@@ -4108,7 +4110,7 @@ func (m model) sleepEnter() (model, tea.Cmd) {
 		Summary: sanitizeOptionValue(m.summary.Now),
 		Context: int(m.contextPct),
 	}
-	rec := sleepRecordFor(m.sessionRecordFor(time.Now()), sess, m.paneSessionID(), reason, link, wait, time.Now())
+	rec := sleepRecordFor(m.sessionRecordFor(time.Now()), sess, m.paneSessionID(), reason, link, ev, wait, time.Now())
 	return m, sleepHeadCmd(rec, m.selfPane, m.workDir)
 }
 

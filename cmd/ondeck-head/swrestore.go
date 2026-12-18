@@ -251,6 +251,9 @@ func deferRestoreArgs(name string, rec sessionRecord) []string {
 	if rec.DeferWait {
 		value = deferWaitValue
 	}
+	if rec.DeferEvent != "" {
+		return deferEventArgs(name+":", value, rec.DeferReason, deferEvent{Name: rec.DeferEvent, Since: rec.DeferEventSince})
+	}
 	return deferValueArgs(name+":", true, value, rec.DeferReason)
 }
 

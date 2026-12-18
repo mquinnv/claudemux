@@ -24,17 +24,17 @@ func TestSleepWatchMarksSeenThenWakes(t *testing.T) {
 	r := linkedSleeper("nap")
 	var w deferWatch
 	t0 := time.Unix(1_800_000_000, 0)
-	if act, seen := sleepWatchStep(r, &w, ciRow("Thinking"), nil, t0, true); !seen || act == watchClear || act == watchClearNudge {
+	if act, seen := sleepWatchStep(r, &w, ciRow("Thinking"), nil, t0, true, nil, false); !seen || act == watchClear || act == watchClearNudge {
 		t.Fatalf("working blocker: act=%v seen=%v, want markSeen", act, seen)
 	}
 	r.DeferOnSeen = true // the lobby rewrote the record
-	if act, seen := sleepWatchStep(r, &w, ciRow("Idle"), nil, t0.Add(time.Second), true); act != watchNone || seen {
+	if act, seen := sleepWatchStep(r, &w, ciRow("Idle"), nil, t0.Add(time.Second), true, nil, false); act != watchNone || seen {
 		t.Fatalf("stopped blocker, grace start: act=%v seen=%v, want none", act, seen)
 	}
-	if act, _ := sleepWatchStep(r, &w, ciRow("Idle"), nil, t0.Add(time.Second+deferGrace/2), true); act != watchNone {
+	if act, _ := sleepWatchStep(r, &w, ciRow("Idle"), nil, t0.Add(time.Second+deferGrace/2), true, nil, false); act != watchNone {
 		t.Fatalf("inside the grace: act=%v, want none", act)
 	}
-	if act, _ := sleepWatchStep(r, &w, ciRow("Idle"), nil, t0.Add(2*time.Second+deferGrace), true); act != watchClearNudge {
+	if act, _ := sleepWatchStep(r, &w, ciRow("Idle"), nil, t0.Add(2*time.Second+deferGrace), true, nil, false); act != watchClearNudge {
 		t.Fatalf("past the grace: act=%v, want watchClearNudge", act)
 	}
 }
@@ -44,8 +44,8 @@ func TestSleepWatchNudgeOffClearsOnly(t *testing.T) {
 	r.DeferOnSeen = true
 	var w deferWatch
 	t0 := time.Unix(1_800_000_000, 0)
-	sleepWatchStep(r, &w, ciRow("Idle"), nil, t0, false)
-	if act, _ := sleepWatchStep(r, &w, ciRow("Idle"), nil, t0.Add(deferGrace+time.Second), false); act != watchClear {
+	sleepWatchStep(r, &w, ciRow("Idle"), nil, t0, false, nil, false)
+	if act, _ := sleepWatchStep(r, &w, ciRow("Idle"), nil, t0.Add(deferGrace+time.Second), false, nil, false); act != watchClear {
 		t.Fatalf("nudge off: act=%v, want watchClear", act)
 	}
 }
@@ -55,10 +55,10 @@ func TestSleepWatchSeenSurvivesRestart(t *testing.T) {
 	r.DeferOnSeen = true
 	w := &deferWatch{} // a fresh lobby
 	t0 := time.Unix(1_800_000_000, 0)
-	if act, _ := sleepWatchStep(r, w, ciRow("Idle"), nil, t0, true); act != watchNone {
+	if act, _ := sleepWatchStep(r, w, ciRow("Idle"), nil, t0, true, nil, false); act != watchNone {
 		t.Fatalf("grace start: act=%v", act)
 	}
-	if act, _ := sleepWatchStep(r, w, ciRow("Idle"), nil, t0.Add(deferGrace+time.Second), true); act != watchClearNudge {
+	if act, _ := sleepWatchStep(r, w, ciRow("Idle"), nil, t0.Add(deferGrace+time.Second), true, nil, false); act != watchClearNudge {
 		t.Fatalf("past the grace: act=%v, want watchClearNudge", act)
 	}
 }
@@ -70,7 +70,7 @@ func TestSleepWatchSleepingBlockerHolds(t *testing.T) {
 	asleep := sleepingSet{"ci": "77"}
 	t0 := time.Unix(1_800_000_000, 0)
 	for _, d := range []time.Duration{0, deferGrace, 3 * deferGrace} {
-		if act, seen := sleepWatchStep(r, &w, nil, asleep, t0.Add(d), true); act != watchNone || seen {
+		if act, seen := sleepWatchStep(r, &w, nil, asleep, t0.Add(d), true, nil, false); act != watchNone || seen {
 			t.Fatalf("sleeping blocker at +%v: act=%v seen=%v, want hold", d, act, seen)
 		}
 	}
@@ -81,7 +81,7 @@ func TestSleepWatchNoLinkDoesNothing(t *testing.T) {
 	var w deferWatch
 	t0 := time.Unix(1_800_000_000, 0)
 	for _, d := range []time.Duration{0, 3 * deferGrace} {
-		if act, seen := sleepWatchStep(r, &w, ciRow("Idle"), nil, t0.Add(d), true); act != watchNone || seen {
+		if act, seen := sleepWatchStep(r, &w, ciRow("Idle"), nil, t0.Add(d), true, nil, false); act != watchNone || seen {
 			t.Fatalf("no link at +%v: act=%v seen=%v", d, act, seen)
 		}
 	}
@@ -291,5 +291,75 @@ func TestStaleReconcileSameStampDoesNotUnsee(t *testing.T) {
 	}
 	if len(readSleepRecords(sleepDirFn())) != 0 {
 		t.Error("the stale record must be deleted")
+	}
+}
+
+func eventSleeper(name string) sleepRecord {
+	r := testSleepRecord(name, "sid-"+name)
+	r.DeferReason, r.DeferEvent, r.DeferEventSince = "@beejax-roll", "beejax-roll", "1000"
+	return r
+}
+
+func TestSleepWatchEventEmitted(t *testing.T) {
+	r := eventSleeper("nap")
+	t0 := time.Unix(1_800_000_000, 0)
+	newer := map[string]eventEntry{"beejax-roll": {Name: "beejax-roll", At: 2000}}
+	var w deferWatch
+	if act, _ := sleepWatchStep(r, &w, nil, nil, t0, true, newer, true); act != watchNone {
+		t.Fatalf("grace start: act=%v", act)
+	}
+	if act, _ := sleepWatchStep(r, &w, nil, nil, t0.Add(deferGrace+time.Second), true, newer, true); act != watchClearNudge {
+		t.Fatalf("past the grace: act=%v, want watchClearNudge", act)
+	}
+	older := map[string]eventEntry{"beejax-roll": {Name: "beejax-roll", At: 500}}
+	w = deferWatch{}
+	for _, d := range []time.Duration{0, deferGrace + time.Second, 3 * deferGrace} {
+		if act, seen := sleepWatchStep(r, &w, nil, nil, t0.Add(d), true, older, true); act != watchNone || seen {
+			t.Fatalf("older emit at +%v: act=%v seen=%v, want none", d, act, seen)
+		}
+	}
+	// An unreadable log holds, whatever the last good map said.
+	w = deferWatch{}
+	for _, d := range []time.Duration{0, deferGrace + time.Second} {
+		if act, _ := sleepWatchStep(r, &w, nil, nil, t0.Add(d), true, newer, false); act != watchNone {
+			t.Fatalf("log unreadable at +%v: act=%v, want none", d, act)
+		}
+	}
+}
+
+func TestWatchSleepersEventNudgeText(t *testing.T) {
+	useSleepDir(t)
+	calls := recordWakes(t)
+	path := t.TempDir() + "/events.jsonl"
+	rec := eventSleeper("nap")
+	m, msg := sleepWatchModel(t, rec, "Idle")
+	m.deferAutoNudge = true
+	m.events = newEventLogReader(path)
+	if err := appendEvent(path, "beejax-roll", "image 4b2", time.UnixMilli(5000)); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	msg.at = t0
+	next, _ := m.Update(msg)
+	msg.at = t0.Add(deferGrace + time.Second)
+	next.(swModel).Update(msg)
+	if len(*calls) != 1 || (*calls)[0].then != wakeNudge ||
+		(*calls)[0].note != deferEventNudgeText("beejax-roll", "image 4b2", "@beejax-roll") {
+		t.Fatalf("wakes = %+v, want one event nudge", *calls)
+	}
+}
+
+func TestWatchSleepersNoEventsReaderHolds(t *testing.T) {
+	useSleepDir(t)
+	calls := recordWakes(t)
+	m, msg := sleepWatchModel(t, eventSleeper("nap"), "Idle")
+	m.events = nil
+	t0 := time.Now()
+	msg.at = t0
+	next, _ := m.Update(msg)
+	msg.at = t0.Add(3 * deferGrace)
+	next.(swModel).Update(msg)
+	if len(*calls) != 0 {
+		t.Errorf("woke with no event log: %+v", *calls)
 	}
 }

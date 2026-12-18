@@ -168,7 +168,7 @@ func TestLobbyWokeSwitchesOrHoldsNote(t *testing.T) {
 func TestLobbySleepRefusedWhenBusy(t *testing.T) {
 	var slept []string
 	old := swSleepSessionCmd
-	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, wait bool) tea.Cmd {
+	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
 		slept = append(slept, sess.Name)
 		return func() tea.Msg { return nil }
 	}
@@ -219,7 +219,7 @@ func TestLobbyCapitalSOnAwakeRowPrefills(t *testing.T) {
 func TestLobbySleepEditKeepsCurrentLink(t *testing.T) {
 	var links []deferLink
 	oldSleep, oldRead := swSleepSessionCmd, swReadDeferLink
-	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, wait bool) tea.Cmd {
+	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
 		links = append(links, link)
 		return func() tea.Msg { return nil }
 	}

@@ -414,3 +414,22 @@ func TestParseWakeListingEventMark(t *testing.T) {
 		t.Errorf("links = %+v", links)
 	}
 }
+
+func TestRecordMarkArgsEvent(t *testing.T) {
+	r := testSleepRecord("nap", "sid-1")
+	r.DeferReason, r.DeferEvent, r.DeferEventSince = "@beejax-roll", "beejax-roll", "1700000000000"
+	got := recordMarkArgs(r, nil)
+	want := deferEventArgs("nap:", deferOnValue, "@beejax-roll", deferEvent{Name: "beejax-roll", Since: "1700000000000"})
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("args = %q, want %q", got, want)
+	}
+	j := strings.Join(got, " ")
+	for _, w := range []string{"@claudemux_defer_event beejax-roll", "@claudemux_defer_event_since 1700000000000", "-u @claudemux_defer_on "} {
+		if !strings.Contains(j, w) {
+			t.Errorf("argv %q lacks %q", j, w)
+		}
+	}
+	if strings.Contains(j, "@claudemux_defer_on ") && !strings.Contains(j, "-u @claudemux_defer_on ") {
+		t.Errorf("argv %q sets the session link", j)
+	}
+}

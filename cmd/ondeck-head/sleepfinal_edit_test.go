@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"testing"
 	"time"
 )
@@ -66,5 +67,45 @@ func TestMarkSleeperSeenOnlyUpdatesWhenWritten(t *testing.T) {
 	}
 	if got, _ := readSleepRecord(dir, "nap"); got.DeferOnSeen {
 		t.Error("the moved record must not be marked seen")
+	}
+}
+
+func TestRemoteEditDropsEvent(t *testing.T) {
+	dir := useSleepDir(t)
+	m := swSleeperModel()
+	rec := m.sleepers["nap"]
+	rec.DeferReason, rec.DeferEvent, rec.DeferEventSince = "@beejax-roll", "beejax-roll", "1000"
+	m.sleepers["nap"] = rec
+	if err := writeSleepRecord(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.rewriteSleeper("nap", "waiting on Ana"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := readSleepRecord(dir, "nap")
+	if got.DeferEvent != "" || got.DeferEventSince != "" || got.DeferReason != "waiting on Ana" {
+		t.Errorf("record = %+v, want the event dropped", got)
+	}
+}
+
+func TestRemoteEditSetsEvent(t *testing.T) {
+	dir := useSleepDir(t)
+	m := swSleeperModel()
+	rec := m.sleepers["nap"]
+	rec.DeferOn, rec.DeferOnCreated, rec.DeferOnSeen = "ci", "77", true
+	m.sleepers["nap"] = rec
+	if err := writeSleepRecord(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().UnixMilli()
+	if err := m.rewriteSleeper("nap", "@beejax-roll after the roll"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := readSleepRecord(dir, "nap")
+	if got.DeferEvent != "beejax-roll" || got.DeferOn != "" || got.DeferOnCreated != "" || got.DeferOnSeen {
+		t.Errorf("record = %+v, want the event set and the link dropped", got)
+	}
+	if since, _ := strconv.ParseInt(got.DeferEventSince, 10, 64); since < before {
+		t.Errorf("since = %q, want now", got.DeferEventSince)
 	}
 }

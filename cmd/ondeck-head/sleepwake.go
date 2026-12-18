@@ -227,6 +227,11 @@ func recordMarkArgs(r sleepRecord, rows []fleetRow) []string {
 	if r.DeferWait {
 		value = deferWaitValue
 	}
+	if r.DeferEvent != "" {
+		// The original since is kept, so an emit while the session slept
+		// still releases it.
+		return deferEventArgs(r.SessionName+":", value, r.DeferReason, deferEvent{Name: r.DeferEvent, Since: r.DeferEventSince})
+	}
 	return wakeMarkArgs(r.SessionName+":", value, r.DeferReason, link, r.DeferOnSeen)
 }
 

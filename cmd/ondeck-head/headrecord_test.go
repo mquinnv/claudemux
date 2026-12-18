@@ -578,3 +578,26 @@ func TestWriteRecordIfSessionStandsLookupFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionRecordCarriesEvent(t *testing.T) {
+	m := model{sessionID: "abc", workDir: "/p/x", deferMark: deferMark{
+		Raw: "1", Reason: "@beejax-roll", Event: deferEvent{Name: "beejax-roll", Since: "1700000000000"}}}
+	r := m.sessionRecordFor(time.Unix(1_800_000_000, 0))
+	b, _ := json.Marshal(r)
+	for _, want := range []string{`"defer_event":"beejax-roll"`, `"defer_event_since":"1700000000000"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("record json %s lacks %s", b, want)
+		}
+	}
+	m.deferMark.Event = deferEvent{}
+	if b, _ := json.Marshal(m.sessionRecordFor(time.Now())); strings.Contains(string(b), "defer_event") {
+		t.Errorf("record without an event has event fields: %s", b)
+	}
+	// A changed event name is a changed defer, so the record is due at once.
+	a := model{deferMark: deferMark{Raw: "1", Reason: "@a", Event: deferEvent{Name: "a", Since: "1"}}}
+	b2 := a
+	b2.deferMark.Event.Name = "b"
+	if a.recordDeferKey() == b2.recordDeferKey() {
+		t.Error("recordDeferKey ignores the event name")
+	}
+}

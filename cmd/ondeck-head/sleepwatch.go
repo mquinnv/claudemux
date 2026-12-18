@@ -23,11 +23,13 @@ import (
 // sleeper is idle at its prompt by definition, so OwnIdle is always true and
 // OwnWorking always false. markSeen asks the caller to write DeferOnSeen into
 // the record, the record being the sleeper's only copy of its defer mark.
-func sleepWatchStep(r sleepRecord, w *deferWatch, rows []fleetRow, asleep sleepingSet, now time.Time, nudge bool) (action deferWatchAction, markSeen bool) {
+func sleepWatchStep(r sleepRecord, w *deferWatch, rows []fleetRow, asleep sleepingSet, now time.Time, nudge bool, latest map[string]eventEntry, eventsOK bool) (action deferWatchAction, markSeen bool) {
 	mark := sleepRecordMark(r)
 	verdict := blockerHold
 	if mark.Link.set() {
 		verdict = judgeBlocker(mark.Link, mark.Seen, rows, true, asleep)
+	} else if mark.Event.set() {
+		verdict, _ = judgeEvent(mark.Event, latest, eventsOK)
 	}
 	action, _ = w.step(deferWatchInput{
 		Now: now, Mark: mark, MarkOK: true, Verdict: verdict,
@@ -44,8 +46,9 @@ func sleepRecordMark(r sleepRecord) deferMark {
 	}
 	return deferMark{
 		Raw: raw, Reason: r.DeferReason,
-		Link: deferLink{On: r.DeferOn, Created: r.DeferOnCreated},
-		Seen: r.DeferOnSeen,
+		Link:  deferLink{On: r.DeferOn, Created: r.DeferOnCreated},
+		Seen:  r.DeferOnSeen,
+		Event: deferEvent{Name: r.DeferEvent, Since: r.DeferEventSince},
 	}
 }
 
@@ -84,6 +87,12 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 	restoreHeld := m.restoreHeldBlockers()
 	rows := fleetFromSnapshot(m.snap.Sessions)
 	asleep := sleepingSetOf(recs)
+	// An unreadable or absent log reads as ok=false: event sleepers hold.
+	var latest map[string]eventEntry
+	eventsOK := false
+	if m.events != nil {
+		latest, eventsOK = m.events.Latest()
+	}
 	names := make([]string, 0, len(m.sleepers))
 	for name := range m.sleepers {
 		names = append(names, name)
@@ -111,7 +120,7 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 			w = &deferWatch{}
 			m.sleepWatch[name] = w
 		}
-		act, markSeen := sleepWatchStep(r, w, rows, asleep, now, m.deferAutoNudge)
+		act, markSeen := sleepWatchStep(r, w, rows, asleep, now, m.deferAutoNudge, latest, eventsOK)
 		switch {
 		case markSeen:
 			wrote, err := markSleeperSeen(sleepDirFn(), r)
@@ -125,6 +134,9 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 				r.DeferOnSeen = true
 				m.sleepers[name] = r
 			}
+		case act == watchClearNudge && r.DeferEvent != "":
+			_, emitted := judgeEvent(deferEvent{Name: r.DeferEvent, Since: r.DeferEventSince}, latest, eventsOK)
+			cmds = append(cmds, m.autoWakeStart(name, wakeNudge, deferEventNudgeText(r.DeferEvent, emitted.Note, r.DeferReason)))
 		case act == watchClearNudge:
 			link := deferLink{On: r.DeferOn, Created: r.DeferOnCreated}
 			gone := judgeBlocker(link, r.DeferOnSeen, rows, true, asleep) == blockerGone

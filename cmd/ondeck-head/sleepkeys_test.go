@@ -96,7 +96,7 @@ func TestHeadCapitalSKeepsLinkOnReword(t *testing.T) {
 	if l := sleepLinkFor("1", newer, cur); l != newer {
 		t.Errorf("a newly named link must win, got %+v", l)
 	}
-	rec := sleepRecordFor(sessionRecord{}, swSession{Name: "n"}, "", "reworded", sleepLinkFor("1", deferLink{}, cur), false, time.Unix(1, 0))
+	rec := sleepRecordFor(sessionRecord{}, swSession{Name: "n"}, "", "reworded", sleepLinkFor("1", deferLink{}, cur), deferEvent{}, false, time.Unix(1, 0))
 	if rec.DeferOn != "ci" || rec.DeferOnCreated != "77" {
 		t.Errorf("record link = %q/%q", rec.DeferOn, rec.DeferOnCreated)
 	}

@@ -15,11 +15,11 @@ func writeFileForTest(path string) error {
 
 func TestSleepRecordForPrefersPaneID(t *testing.T) {
 	hb := sessionRecord{SessionName: "x", SessionID: "old", Topic: "t"}
-	got := sleepRecordFor(hb, swSession{Name: "x"}, "new", "", deferLink{}, false, time.Unix(100, 0))
+	got := sleepRecordFor(hb, swSession{Name: "x"}, "new", "", deferLink{}, deferEvent{}, false, time.Unix(100, 0))
 	if got.SessionID != "new" {
 		t.Errorf("SessionID = %q, want the pane id", got.SessionID)
 	}
-	got = sleepRecordFor(hb, swSession{Name: "x"}, "", "", deferLink{}, false, time.Unix(100, 0))
+	got = sleepRecordFor(hb, swSession{Name: "x"}, "", "", deferLink{}, deferEvent{}, false, time.Unix(100, 0))
 	if got.SessionID != "old" {
 		t.Errorf("SessionID = %q, want the heartbeat id when the pane has none", got.SessionID)
 	}
@@ -30,7 +30,7 @@ func TestSleepRecordForPrefersPaneID(t *testing.T) {
 
 func TestSleepRecordForCarriesLink(t *testing.T) {
 	sess := swSession{Name: "me", Created: 55, Color: "aabbcc", Emoji: "E", Model: "opus", Summary: "sum", Context: 42, ParentCreated: 44}
-	got := sleepRecordFor(sessionRecord{SessionID: "id"}, sess, "", " waiting on ci ", deferLink{On: "ci", Created: "77"}, true, time.Unix(1234, 0))
+	got := sleepRecordFor(sessionRecord{SessionID: "id"}, sess, "", " waiting on ci ", deferLink{On: "ci", Created: "77"}, deferEvent{}, true, time.Unix(1234, 0))
 	if got.ParentCreated != 44 {
 		t.Errorf("ParentCreated = %d, want the lobby row's 44", got.ParentCreated)
 	}
@@ -125,9 +125,23 @@ func TestSleepSessionCmdNoRecord(t *testing.T) {
 	oldHB := heartbeatDirFn
 	defer func() { heartbeatDirFn = oldHB }()
 	heartbeatDirFn = func() string { return t.TempDir() }
-	msg := sleepSessionCmd(swSession{Name: "nobody"}, "", deferLink{}, false)()
+	msg := sleepSessionCmd(swSession{Name: "nobody"}, "", deferLink{}, deferEvent{}, false)()
 	f, ok := msg.(sleepFailedMsg)
 	if !ok || !strings.Contains(f.err.Error(), "no session record yet") {
 		t.Fatalf("msg = %#v, want the no-record failure", msg)
+	}
+}
+
+func TestSleepRecordForEvent(t *testing.T) {
+	ev := deferEvent{Name: "beejax-roll", Since: "1700000000000"}
+	hb := sessionRecord{SessionID: "id", DeferEvent: "old", DeferEventSince: "1", DeferOn: "ci"}
+	got := sleepRecordFor(hb, swSession{Name: "x"}, "", "@beejax-roll", deferLink{}, ev, false, time.Unix(100, 0))
+	if got.DeferEvent != "beejax-roll" || got.DeferEventSince != "1700000000000" || got.DeferOn != "" {
+		t.Errorf("event record = %+v", got)
+	}
+	// A zero ev clears what the heartbeat carried, as a link does.
+	got = sleepRecordFor(hb, swSession{Name: "x"}, "", "waiting", deferLink{}, deferEvent{}, false, time.Unix(100, 0))
+	if got.DeferEvent != "" || got.DeferEventSince != "" {
+		t.Errorf("zero ev left %q/%q", got.DeferEvent, got.DeferEventSince)
 	}
 }

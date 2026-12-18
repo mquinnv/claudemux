@@ -94,7 +94,7 @@ func (m model) recordDeferKey() string {
 		return ""
 	}
 	return m.deferMark.Raw + "\t" + sanitizeDeferReason(m.deferMark.Reason) +
-		"\t" + m.deferMark.Link.On
+		"\t" + m.deferMark.Link.On + "\t" + m.deferMark.Event.Name
 }
 
 // sessionRecordFor builds the record from what the head knows. The session
@@ -124,6 +124,10 @@ func (m model) sessionRecordFor(now time.Time) sessionRecord {
 		r.DeferReason = sanitizeDeferReason(m.deferMark.Reason)
 		if m.deferMark.Link.set() {
 			r.DeferOn = m.deferMark.Link.On
+		}
+		if m.deferMark.Event.set() {
+			r.DeferEvent = m.deferMark.Event.Name
+			r.DeferEventSince = m.deferMark.Event.Since
 		}
 	}
 	return r

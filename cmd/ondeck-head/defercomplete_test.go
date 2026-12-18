@@ -467,3 +467,33 @@ func TestHeadDeferNewEventNote(t *testing.T) {
 		t.Errorf("note = %q, want the new-event hint", got)
 	}
 }
+
+func TestLobbyDeferNewEventNote(t *testing.T) {
+	captureDeferWrites(t)
+	m := lobbyCompleteModel()
+	m.events = newEventLogReader(t.TempDir() + "/events.jsonl")
+	var tm tea.Model = m
+	for _, k := range []tea.KeyMsg{keyRunes("d"), keyRunes("@new-name"), keyEnter} {
+		tm, _ = tm.Update(k)
+	}
+	if got := tm.(swModel).undeferNote; got != newEventHint("new-name") {
+		t.Errorf("note = %q, want %q", got, newEventHint("new-name"))
+	}
+}
+
+func TestLobbyDeferTabCompletesEvent(t *testing.T) {
+	captureDeferWrites(t)
+	path := t.TempDir() + "/events.jsonl"
+	if err := appendEvent(path, "beejax-roll", "", time.UnixMilli(5000)); err != nil {
+		t.Fatal(err)
+	}
+	m := lobbyCompleteModel()
+	m.events = newEventLogReader(path)
+	var tm tea.Model = m
+	for _, k := range []tea.KeyMsg{keyRunes("d"), keyRunes("@b"), keyTab} {
+		tm, _ = tm.Update(k)
+	}
+	if got := tm.(swModel).deferInput; got != "@beejax-roll" {
+		t.Errorf("tab on @b = %q, want @beejax-roll", got)
+	}
+}

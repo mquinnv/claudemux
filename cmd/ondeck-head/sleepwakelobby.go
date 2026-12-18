@@ -15,13 +15,13 @@ import (
 // lobbySleepCmd is the lobby's sleep. An `S` edit whose text names no new
 // blocker keeps the session's current link (sleepLinkFor); the lobby's rows
 // don't carry it, so it is read here, off the Update loop.
-func lobbySleepCmd(sess swSession, reason string, typed deferLink, editValue string, wait bool) tea.Cmd {
-	if editValue == "" || typed.set() {
-		return swSleepSessionCmd(sess, reason, typed, wait)
+func lobbySleepCmd(sess swSession, reason string, typed deferLink, ev deferEvent, editValue string, wait bool) tea.Cmd {
+	if editValue == "" || typed.set() || ev.set() {
+		return swSleepSessionCmd(sess, reason, typed, ev, wait)
 	}
 	return func() tea.Msg {
 		link := sleepLinkFor(editValue, typed, swReadDeferLink(swDeferTarget(sess)))
-		if cmd := swSleepSessionCmd(sess, reason, link, wait); cmd != nil {
+		if cmd := swSleepSessionCmd(sess, reason, link, ev, wait); cmd != nil {
 			return cmd()
 		}
 		return nil
@@ -98,11 +98,11 @@ type sleepSettledMsg struct{ name string }
 // behind the in-flight guard. ok is false when a sleep of the name is
 // already in flight; nothing runs then. The guard clears when the result
 // lands (sleptMsg, sleepFailedMsg, or sleepSettledMsg).
-func (m *swModel) sleepStart(sess swSession, reason string, typed deferLink, editValue string, wait bool) (cmd tea.Cmd, ok bool) {
+func (m *swModel) sleepStart(sess swSession, reason string, typed deferLink, ev deferEvent, editValue string, wait bool) (cmd tea.Cmd, ok bool) {
 	if m.sleeping[sess.Name] {
 		return nil, false
 	}
-	inner := lobbySleepCmd(sess, reason, typed, editValue, wait)
+	inner := lobbySleepCmd(sess, reason, typed, ev, editValue, wait)
 	if inner == nil {
 		return nil, true
 	}
@@ -296,10 +296,10 @@ func (m swModel) sleepPromptEnter() (tea.Model, tea.Cmd) {
 		m.sleepRefused = why
 		return m, nil
 	}
-	reason, typed, _ := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now()) // Task 6
+	reason, typed, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
 	editValue, wait := m.deferEditValue, m.sleepWait
 	m.closeDeferPrompt()
-	cmd, ok := m.sleepStart(sess, reason, typed, editValue, wait)
+	cmd, ok := m.sleepStart(sess, reason, typed, ev, editValue, wait)
 	if !ok {
 		m.undeferNote = sleepInFlightText(sess.Name)
 	}

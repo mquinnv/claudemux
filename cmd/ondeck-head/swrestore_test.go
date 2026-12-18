@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -358,5 +359,17 @@ func TestRestoreStartsRelinkAfterLastStep(t *testing.T) {
 	sm = mm.(swModel)
 	if cmd == nil || len(sm.restore.restored) != 2 {
 		t.Errorf("relink cmd=%v restored=%v, want a relink of both", cmd != nil, sm.restore.restored)
+	}
+}
+
+func TestRestoreArgsEvent(t *testing.T) {
+	rec := sessionRecord{Deferred: true, DeferReason: "@beejax-roll", DeferEvent: "beejax-roll", DeferEventSince: "1700000000000"}
+	got := deferRestoreArgs("nap", rec)
+	want := deferEventArgs("nap:", deferOnValue, "@beejax-roll", deferEvent{Name: "beejax-roll", Since: "1700000000000"})
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("args = %q, want %q", got, want)
+	}
+	if j := strings.Join(got, " "); !strings.Contains(j, "@claudemux_defer_event_since 1700000000000") || strings.Contains(j, "@claudemux_defer_on ") && !strings.Contains(j, "-u @claudemux_defer_on ") {
+		t.Errorf("argv %q must keep the original since and unset the link", j)
 	}
 }

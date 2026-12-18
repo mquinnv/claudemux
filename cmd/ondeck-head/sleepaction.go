@@ -40,7 +40,7 @@ var (
 // sleepRecordFor builds the record from the session's heartbeat plus what the
 // caller knows of it. paneSessionID (from the hook's pane map) is fresher than
 // the heartbeat's id, which lags up to a heartbeat behind a /clear.
-func sleepRecordFor(hb sessionRecord, sess swSession, paneSessionID string, reason string, link deferLink, wait bool, now time.Time) sleepRecord {
+func sleepRecordFor(hb sessionRecord, sess swSession, paneSessionID string, reason string, link deferLink, ev deferEvent, wait bool, now time.Time) sleepRecord {
 	r := sleepRecord{sessionRecord: hb}
 	if paneSessionID != "" {
 		r.SessionID = paneSessionID
@@ -51,6 +51,12 @@ func sleepRecordFor(hb sessionRecord, sess swSession, paneSessionID string, reas
 	r.DeferReason = sanitizeDeferReason(reason)
 	r.DeferOn = link.On
 	r.DeferOnCreated = link.Created
+	// The caller's event wins over the heartbeat's, as the link does: a zero
+	// ev clears it. A record never holds an event and a link at once.
+	r.DeferEvent, r.DeferEventSince = ev.Name, ev.Since
+	if ev.set() {
+		r.DeferOn, r.DeferOnCreated = "", ""
+	}
 	r.SleptAt = now.Unix()
 	r.Created = sess.Created
 	r.ParentCreated = sess.ParentCreated
@@ -89,7 +95,7 @@ func sleepCmd(rec sleepRecord, pane string) tea.Cmd {
 // resumes from the heartbeat's launch dir and session id, so a session whose
 // heartbeat has not been written yet (or lacks either) is refused: a record
 // built without them could never wake.
-func sleepSessionCmd(sess swSession, reason string, link deferLink, wait bool) tea.Cmd {
+func sleepSessionCmd(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
 	return func() tea.Msg {
 		var hb sessionRecord
 		for _, lr := range readSessionRecords(heartbeatDirFn()) {
@@ -105,7 +111,7 @@ func sleepSessionCmd(sess swSession, reason string, link deferLink, wait bool) t
 		if hb.SessionID == "" || hb.LaunchDir == "" {
 			return sleepFailedMsg{name: sess.Name, err: fmt.Errorf("no session record yet, try again in 30s")}
 		}
-		rec := sleepRecordFor(hb, sess, paneID, reason, link, wait, sleepNowFn())
+		rec := sleepRecordFor(hb, sess, paneID, reason, link, ev, wait, sleepNowFn())
 		pane := sess.ClaudePane
 		if pane == "" {
 			pane = sess.HeadPane
