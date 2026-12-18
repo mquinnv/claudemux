@@ -2,6 +2,9 @@ package main
 
 import (
 	"errors"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -277,5 +280,41 @@ func TestWatchDeferHoldsWhileBlockerBlocked(t *testing.T) {
 	}
 	if cmd := m.watchDefer(at.Add(21*time.Second), true); cmd == nil || m.deferRelease != watchClearNudge {
 		t.Errorf("cmd = %v release = %v, want a clear with a nudge", cmd != nil, m.deferRelease)
+	}
+}
+
+// An event defer releases, with the event's nudge and chip, once the head's
+// log reader sees an emit newer than the defer's set-time.
+func TestWatchDeferEventEmit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.log")
+	since := time.Now().UnixMilli()
+	if err := appendEvent(path, "beejax-roll", "rolled 1a2b3c4d", time.UnixMilli(since+5)); err != nil {
+		t.Fatal(err)
+	}
+	mark := deferMark{
+		Raw: deferOnValue, Reason: "@beejax-roll",
+		Event: deferEvent{Name: "beejax-roll", Since: strconv.FormatInt(since, 10)},
+	}
+	m := watchedModel(mark)
+	m.events = newEventLogReader(path)
+	if cmd := m.watchDefer(t0, true); cmd != nil {
+		t.Fatal("first poll returned a cmd; the grace period must run first")
+	}
+	if cmd := m.watchDefer(t0.Add(deferGrace), true); cmd == nil || m.deferRelease != watchClearNudge {
+		t.Fatalf("cmd = %v release = %v, want a clear with a nudge", cmd != nil, m.deferRelease)
+	}
+	if !strings.Contains(m.deferDoneNote, "@beejax-roll happened") {
+		t.Errorf("deferDoneNote = %q", m.deferDoneNote)
+	}
+}
+
+// A head with no event log (nil reader) just holds.
+func TestWatchDeferEventNoLog(t *testing.T) {
+	mark := deferMark{Raw: deferOnValue, Event: deferEvent{Name: "x", Since: "5"}}
+	m := watchedModel(mark)
+	for _, at := range []time.Duration{0, time.Hour} {
+		if cmd := m.watchDefer(t0.Add(at), true); cmd != nil {
+			t.Fatal("a head without an event log released")
+		}
 	}
 }

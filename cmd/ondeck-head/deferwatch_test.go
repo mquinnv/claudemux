@@ -306,3 +306,74 @@ func TestDeferWatchUnlinkedWaitNeverReleases(t *testing.T) {
 		}
 	}
 }
+
+func TestJudgeEvent(t *testing.T) {
+	ev := deferEvent{Name: "roll", Since: "2000"}
+	at := func(n string, ms int64) map[string]eventEntry {
+		return map[string]eventEntry{n: {Name: n, At: ms, Note: "rolled"}}
+	}
+	cases := []struct {
+		name   string
+		latest map[string]eventEntry
+		ok     bool
+		want   blockerVerdict
+	}{
+		{"no entry", map[string]eventEntry{}, true, blockerHold},
+		{"older", at("roll", 1999), true, blockerHold},
+		{"equal", at("roll", 2000), true, blockerHold},
+		{"newer", at("roll", 2001), true, blockerEmitted},
+		{"unreadable", at("roll", 2001), false, blockerHold},
+		{"other name", at("other", 2001), true, blockerHold},
+	}
+	for _, c := range cases {
+		got, e := judgeEvent(ev, c.latest, c.ok)
+		if got != c.want {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+		if got == blockerEmitted && e.Note != "rolled" {
+			t.Errorf("%s: entry note = %q", c.name, e.Note)
+		}
+	}
+	if got, _ := judgeEvent(deferEvent{Name: "roll", Since: "x"}, at("roll", 5), true); got != blockerHold {
+		t.Errorf("unparsable since: got %v want hold", got)
+	}
+}
+
+func eventIn(at time.Time, name string, v blockerVerdict) deferWatchInput {
+	return deferWatchInput{
+		Now:    at,
+		Mark:   deferMark{Raw: "1", Event: deferEvent{Name: name, Since: "1000"}},
+		MarkOK: true, Verdict: v, NudgeEnabled: true, OwnIdle: true,
+	}
+}
+
+func TestStepEventEmittedReleases(t *testing.T) {
+	var w deferWatch
+	if act, _ := w.step(eventIn(t0, "a", blockerEmitted)); act != watchNone {
+		t.Fatalf("at t0 got %v want watchNone", act)
+	}
+	act, gone := w.step(eventIn(t0.Add(deferGrace), "a", blockerEmitted))
+	if act != watchClearNudge || gone {
+		t.Fatalf("got %v gone=%v want watchClearNudge, false", act, gone)
+	}
+}
+
+func TestStepEventChangeAbandonsGrace(t *testing.T) {
+	var w deferWatch
+	w.step(eventIn(t0, "a", blockerEmitted))
+	if act, _ := w.step(eventIn(t0.Add(deferGrace), "b", blockerEmitted)); act != watchNone {
+		t.Fatalf("got %v want watchNone: a new event starts a new grace", act)
+	}
+}
+
+func TestStepNoLinkNoEventResets(t *testing.T) {
+	var w deferWatch
+	w.step(eventIn(t0, "a", blockerEmitted))
+	in := deferWatchInput{Now: t0.Add(time.Second), Mark: deferMark{Raw: "1"}, MarkOK: true, Verdict: blockerEmitted}
+	if act, _ := w.step(in); act != watchNone {
+		t.Fatalf("got %v want watchNone", act)
+	}
+	if !w.graceSince.IsZero() {
+		t.Fatal("a free-text defer must reset the grace")
+	}
+}

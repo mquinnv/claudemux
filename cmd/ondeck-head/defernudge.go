@@ -260,6 +260,27 @@ func deferNudgeText(blocker string, gone bool, reason string) string {
 		". Check for its report, then pick up where you left off."
 }
 
+// deferEventNudgeText is deferNudgeText for an event defer. The reason is
+// dropped when it only repeats "@name", as the blocker case drops a reason
+// that repeats the blocker.
+func deferEventNudgeText(name, note, reason string) string {
+	at := "@" + name
+	out := "ondeck: " + at + " happened"
+	if note != "" {
+		out += " (" + note + ")"
+	}
+	out += ", so this session is no longer deferred on it"
+	if reason != "" && reason != at {
+		out += " (" + reason + ")"
+	}
+	return out + ". Pick up where you left off."
+}
+
+// deferEventDoneChip is deferDoneChip for an event defer.
+func deferEventDoneChip(name string) string {
+	return swDeferStyle.Render("◆ @" + name + " happened")
+}
+
 // deferDoneChip is the head's note that a blocker finished, shown in place of
 // the defer chip so the user sees why the session left the deferred group.
 func deferDoneChip(blocker string, gone bool) string {

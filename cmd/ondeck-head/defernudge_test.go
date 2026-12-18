@@ -256,3 +256,16 @@ func TestDeferDoneChip(t *testing.T) {
 		t.Errorf("gone chip = %q", got)
 	}
 }
+
+func TestDeferEventNudgeText(t *testing.T) {
+	got := deferEventNudgeText("beejax-roll", "rolled 1a2b3c4d", "@beejax-roll")
+	want := "ondeck: @beejax-roll happened (rolled 1a2b3c4d), so this session is no longer deferred on it. Pick up where you left off."
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	got = deferEventNudgeText("beejax-roll", "", "@beejax-roll clean flags")
+	want = "ondeck: @beejax-roll happened, so this session is no longer deferred on it (@beejax-roll clean flags). Pick up where you left off."
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}

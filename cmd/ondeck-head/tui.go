@@ -364,6 +364,9 @@ type model struct {
 	asleep sleepingSet
 	// deferWatch is the grace-period machine for a linked defer (deferwatch.go).
 	deferWatch deferWatch
+	// events reads the named-event log for event defers; nil when the log's
+	// path could not be resolved, which holds every event defer.
+	events *eventLogReader
 	// deferAutoNudge is defer.auto_nudge: whether a release also types a
 	// prompt into the claude pane. The clear itself always happens.
 	deferAutoNudge bool
@@ -831,6 +834,7 @@ func newModel(cfg Config, jsonlPath, sessionID string, followActive bool) model 
 		showFirst:          cfg.Head.ShowFirst,
 		teardownCmdText:    cfg.Teardown.Command,
 		deferAutoNudge:     cfg.Defer.AutoNudge,
+		events:             eventReaderFor(eventLogPath()),
 		shellSplitSize:     shellSplitSize("", cfg.Launch.ShellSize),
 		launchLayout:       launchLayoutOf(cfg.Launch.Layout),
 		launchShellSize:    declaredShellSize("", cfg.Launch.ShellSize),
@@ -4236,10 +4240,19 @@ func (m *model) watchDefer(now time.Time, markOK bool) tea.Cmd {
 	}
 	var cmd tea.Cmd
 	act, gone := watchNone, false
+	var emitted eventEntry
 	if m.deferRelease == watchNone {
 		verdict := blockerHold
-		if m.deferMark.Link.set() {
+		switch {
+		case m.deferMark.Link.set():
 			verdict = judgeBlocker(m.deferMark.Link, m.deferMark.Seen, m.fleet, m.fleetOK, m.asleep)
+		case m.deferMark.Event.set():
+			var latest map[string]eventEntry
+			ok := false
+			if m.events != nil {
+				latest, ok = m.events.Latest()
+			}
+			verdict, emitted = judgeEvent(m.deferMark.Event, latest, ok)
 		}
 		act, gone = m.deferWatch.step(deferWatchInput{
 			Now: now, Mark: m.deferMark, MarkOK: markOK, Verdict: verdict,
@@ -4251,11 +4264,17 @@ func (m *model) watchDefer(now time.Time, markOK bool) tea.Cmd {
 	case watchMarkSeen:
 		cmd = deferSeenCmd(m.selfPane)
 	case watchClear, watchClearNudge:
-		blocker := m.deferMark.Link.On
-		text := deferNudgeText(blocker, gone, m.deferMark.Reason)
+		var text string
+		if ev := m.deferMark.Event; ev.set() && !m.deferMark.Link.set() {
+			text = deferEventNudgeText(ev.Name, emitted.Note, m.deferMark.Reason)
+			m.deferDoneNote = deferEventDoneChip(ev.Name)
+		} else {
+			blocker := m.deferMark.Link.On
+			text = deferNudgeText(blocker, gone, m.deferMark.Reason)
+			m.deferDoneNote = deferDoneChip(blocker, gone)
+		}
 		cmd = deferReleaseCmd(m.selfPane, m.paneDir, text, act == watchClearNudge)
 		m.deferRelease = act
-		m.deferDoneNote = deferDoneChip(blocker, gone)
 		return cmd
 	}
 	if working {
@@ -4916,4 +4935,12 @@ func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool)
 	m = m.withLeftTypedWarning(warn, note)
 	m.teardownNoteAt = now
 	return m
+}
+
+// eventReaderFor is the head's event-log reader, nil when there is no path.
+func eventReaderFor(path string) *eventLogReader {
+	if path == "" {
+		return nil
+	}
+	return newEventLogReader(path)
 }

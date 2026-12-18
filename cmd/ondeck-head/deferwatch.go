@@ -52,6 +52,7 @@ const (
 	blockerWorking                       // in the way AND working right now: mark it seen
 	blockerStopped                       // seen working, now waiting on a human, not Blocked, not deferred
 	blockerGone                          // no live session with that name and creation time
+	blockerEmitted                       // the named event was emitted after the defer was set
 )
 
 // sleepingSet maps a sleeping session's name to its Created stamp as a
@@ -105,6 +106,25 @@ func judgeBlocker(link deferLink, seen bool, rows []fleetRow, rowsOK bool, aslee
 	return blockerGone
 }
 
+// judgeEvent decides whether an event defer's event has happened: the name's
+// latest emit must be strictly newer than the moment the defer was set, so an
+// emit that predates the defer (or lands in the same millisecond) never
+// releases it. An unreadable log or an unparsable stamp always holds, for the
+// same reason an unreadable fleet listing does.
+func judgeEvent(ev deferEvent, latest map[string]eventEntry, ok bool) (blockerVerdict, eventEntry) {
+	if !ok {
+		return blockerHold, eventEntry{}
+	}
+	since, err := strconv.ParseInt(ev.Since, 10, 64)
+	if err != nil {
+		return blockerHold, eventEntry{}
+	}
+	if e, found := latest[ev.Name]; found && e.At > since {
+		return blockerEmitted, e
+	}
+	return blockerHold, eventEntry{}
+}
+
 // deferWatchAction is what the head should do after one poll.
 type deferWatchAction int
 
@@ -133,6 +153,9 @@ type deferWatchInput struct {
 type deferWatch struct {
 	graceSince time.Time
 	graceLink  deferLink
+	// graceEvent is the event the grace began on; a change abandons it as a
+	// link change does.
+	graceEvent deferEvent
 	// graceOwnWorking is whether this session was mid-turn when the grace
 	// started. Such a session waits the grace out and is never nudged.
 	graceOwnWorking bool
@@ -153,11 +176,11 @@ func (w *deferWatch) step(in deferWatchInput) (act deferWatchAction, gone bool) 
 	if !in.MarkOK {
 		return watchNone, false
 	}
-	if !isDeferValue(in.Mark.Raw) || !in.Mark.Link.set() {
+	if !isDeferValue(in.Mark.Raw) || !(in.Mark.Link.set() || in.Mark.Event.set()) {
 		*w = deferWatch{}
 		return watchNone, false
 	}
-	if !w.graceSince.IsZero() && in.Mark.Link != w.graceLink {
+	if !w.graceSince.IsZero() && (in.Mark.Link != w.graceLink || in.Mark.Event != w.graceEvent) {
 		*w = deferWatch{}
 	}
 	switch in.Verdict {
@@ -167,10 +190,10 @@ func (w *deferWatch) step(in deferWatchInput) (act deferWatchAction, gone bool) 
 			return watchMarkSeen, false
 		}
 		return watchNone, false
-	case blockerStopped, blockerGone:
+	case blockerStopped, blockerGone, blockerEmitted:
 		gone = in.Verdict == blockerGone
 		if w.graceSince.IsZero() {
-			*w = deferWatch{graceSince: in.Now, graceLink: in.Mark.Link, graceOwnWorking: in.OwnWorking}
+			*w = deferWatch{graceSince: in.Now, graceLink: in.Mark.Link, graceEvent: in.Mark.Event, graceOwnWorking: in.OwnWorking}
 			return watchNone, gone
 		}
 		if in.Now.Sub(w.graceSince) < deferGrace {
